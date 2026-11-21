@@ -78,15 +78,15 @@ class DockTilePlugIn: NSObject, NSDockTilePlugIn {
             switch row {
             case .separator: m.addItem(.separator())
             case .info(let s):
-                let i = NSMenuItem(title: s, action: nil, keyEquivalent: ""); i.isEnabled = false; m.addItem(i)
+                m.addItem(MenuRows.info(s))                 // (short rows: a menu is as wide as its widest)
             case .full(let s):
-                let i = NSMenuItem(title: s, action: nil, keyEquivalent: ""); i.isEnabled = false
-                i.attributedTitle = NSAttributedString(string: s, attributes: [
+                let i = MenuRows.info(s)
+                i.attributedTitle = NSAttributedString(string: i.title, attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), .foregroundColor: Painter.crimson])
                 m.addItem(i)
             case .action(let s, let act):
-                let i = NSMenuItem(title: s, action: #selector(picked(_:)), keyEquivalent: "")
-                i.target = self; i.representedObject = act.rawValue; m.addItem(i)
+                let i = MenuRows.action(s, #selector(picked(_:)), target: self)
+                i.representedObject = act.rawValue; m.addItem(i)
             }
         }
         log("menu asked")

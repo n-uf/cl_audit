@@ -8,7 +8,7 @@ the notes before updating.
 
 ## Unreleased
 
-Nothing pending.
+- The Dock icon's and the menu bar icon's menus stay narrow: a notice or a Sign in key shows its short form, an address its short name (the part before the @), and a row is at most 48 characters, cut in the middle. Hold the pointer over a cut row for the full words; the windows and panels still say them in full.
 
 ## 26.11.82 — 2026-11-21
 

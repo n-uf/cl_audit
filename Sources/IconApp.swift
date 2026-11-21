@@ -456,9 +456,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return m < 1 ? "just now" : m < 60 ? "\(m) min ago" : "\(m / 60) h \(m % 60) min ago"
     }
 
-    func info(_ title: String) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: nil, keyEquivalent: ""); i.isEnabled = false; return i
-    }
+    /// A row of words in the menu: short, addresses as short names, the full words its tooltip (MenuRows).
+    func info(_ title: String) -> NSMenuItem { MenuRows.info(title) }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         if isSettingsApp { return managerDockMenu() }
@@ -485,7 +484,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let top = info(SwitchMenu.dockTitle(name: account.name, named, plan: plan.map(Account.planWords)))
         if d.lamp, SwitchMenu.inUseShort(named) != nil { top.image = SwitchMenu.lamp() }
         m.addItem(top)
-        if let n = show?.lineWords(short: false) { m.addItem(info(n)) }
+        // (the line's short form: a menu is as wide as its widest row; the full sentence is the row's tooltip)
+        if let n = show?.lineWords(short: true) {
+            let i = info(n)
+            if let full = show?.lineWords(short: false), full != i.title { i.toolTip = full }
+            m.addItem(i)
+        }
         m.addItem(.separator())
         // the profile's other accounts (Accounts.swift): Switch account › with every standby account; while a limit is full,
         // the one offered first also right under the full line. Each opens cl_audit's Switch page with that account picked
@@ -522,15 +526,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let usage { m.addItem(info("Updated \(Self.ago(usage.fetchedAt)) · \(usage.source)")) }
         if let why = problem { m.addItem(info(why)) }
         if let note = status?.renewNote { m.addItem(info(note)) }
-        if Privacy.shared.show || loginEmail == nil { m.addItem(info("Sign-in: \(loginEmail ?? "checking…")")) }
+        if Privacy.shared.show || loginEmail == nil { m.addItem(info("Sign-in: \(loginEmail.map(AccountNames.short) ?? "checking…")")) }
         if d.otherAccount, let want = expectedEmail {
-            m.addItem(info(Privacy.shared.show ? "⚠︎ This folder is set up for \(want)" : "⚠︎ This folder is set up for a different account"))
+            m.addItem(info(Privacy.shared.show ? "⚠︎ This folder is set up for \(AccountNames.short(want))" : "⚠︎ This folder is set up for a different account"))
         }
         // the one key: Sign in…, or in the split Claude Code's own sign-in to the Claude app's account (the same Sign in,
-        // its address filled in)
-        if let k = show?.keyWords(short: false) {
-            let login = NSMenuItem(title: k, action: #selector(logIn), keyEquivalent: "")
-            login.target = self; m.addItem(login)
+        // its address filled in; its short form, the full one its tooltip)
+        if let k = show?.keyWords(short: true) {
+            let login = MenuRows.action(k, #selector(logIn), target: self)
+            if let full = show?.keyWords(short: false), full != login.title { login.toolTip = full }
+            m.addItem(login)
         }
         m.addItem(.separator())
 

@@ -358,7 +358,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         view.frame.size = view.fittingSize
         let row = NSMenuItem(); row.view = view
         menu.addItem(row)
-        func info(_ s: String) { let i = NSMenuItem(title: s, action: nil, keyEquivalent: ""); i.isEnabled = false; menu.addItem(i) }
+        func info(_ s: String) { menu.addItem(MenuRows.info(s)) }     // (short, addresses as short names: MenuRows)
         if let u = p.usage { info("Updated \(DetailsFormat.ago(u.fetchedAt)) · \(u.source)") }
         if let why = p.problem { info(why) }
         menu.addItem(.separator())
@@ -385,7 +385,12 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         add("Refresh now", #selector(refreshNow(_:)))
         // the one key: Sign in…, or in the split Claude Code's own sign-in to the Claude app's account (the same Sign in,
         // its address filled in; the key carries its "…")
-        if let k = p.show.keyWords(short: false) { add(k, #selector(logIn(_:))) }
+        if let k = p.show.keyWords(short: true) {
+            let i = MenuRows.action(k, #selector(logIn(_:)), target: self)
+            i.representedObject = id
+            if let full = p.show.keyWords(short: false), full != i.title { i.toolTip = full }
+            menu.addItem(i)
+        }
         menu.addItem(.separator())
         add("Dashboard", #selector(dashboard(_:)))
         add("Profile settings…", #selector(settings(_:)))

@@ -1587,7 +1587,12 @@ do {
     MainActor.assumeIsolated {
     let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = ProfileShow.load(e)
     let dockKey = dockApp.profileMenu().items.first { $0.action == #selector(AppDelegate.logIn) }
-    check(dockKey?.title == ProfileShow.load(e).keyWords(short: false) && dockKey?.target === dockApp, "(the Dock menu has the Sign in key in the split: \(dockKey?.title ?? "none"))")
+    let keyShow = ProfileShow.load(e)
+    check(dockKey?.title == keyShow.keyWords(short: true).map { MenuRows.text($0) } && dockKey?.toolTip == keyShow.keyWords(short: false)
+          && dockKey?.target === dockApp, "(the Dock menu has the Sign in key in the split, its short form, the full one its tooltip: \(dockKey?.title ?? "none"))")
+    // a menu is as wide as its widest row: in the split no row of the Dock menu is over MenuRows' 48 characters or names an address
+    let rows = dockApp.profileMenu().items.filter { !$0.isSeparatorItem }.map(\.title)
+    check(rows.allSatisfy { $0.count <= MenuRows.maxCharacters && !$0.contains("@") }, "the Dock menu in the split: short rows, short names (\(rows))")
     let dockPresses: [(String, () -> Void)] = [("the Dock menu's Sign in", { if let k = dockKey, let a = k.action { _ = dockApp.perform(a) } }),
                                                ("the Dock panel's Sign in", { dockApp.detailsActions().logIn() })]
     for (what, press) in dockPresses {
@@ -3998,6 +4003,22 @@ do {
           && ClaudeCLI.loginWords(.folderNotReady, folder: goneDir) == ClaudeCLI.goneLine(goneDir) && ClaudeCLI.goneLine(goneDir) != nil,
           "the shared words name no page's key; a folder that's gone says goneLine's words")
     try? fm.removeItem(atPath: expand(dir))
+}
+
+// ============ 16. a menu's rows: short, addresses as short names, the full words the tooltip (MenuRows) ============
+do {
+    let long = "cl_audit can't read pat@example.com's usage: Claude Code in Terminal is signed in to mo@example.com."
+    let t = MenuRows.text(long, shown: true)
+    check(t.count == MenuRows.maxCharacters && !t.contains("@") && t.hasPrefix("cl_audit can't read pat") && t.contains("…") && t.hasSuffix("mo."),
+          "a long notice in a menu: short names, at most 48 characters, the middle cut (\(t))")
+    check(MenuRows.text("Can't read pat@example.com's usage\nTerminal: mo@example.com", shown: true) == "Can't read pat's usage · Terminal: mo",
+          "a two-line short form on one row, short names")
+    check(MenuRows.text("Sign-in: \(Privacy.mask("pat@example.com"))", shown: false) == "Sign-in: p•••",
+          "emails hidden: the masked address as its short name")
+    let row = MenuRows.info(long), plain = MenuRows.info("Weekly limit: 40% · resets Thu 09:00")
+    check(row.toolTip == long && !row.isEnabled && !row.title.contains("@") && row.title.count <= MenuRows.maxCharacters
+          && plain.toolTip == nil && plain.title == "Weekly limit: 40% · resets Thu 09:00",
+          "a cut row keeps the full words as its tooltip; a short row is as it is, no tooltip")
 }
 
 print("checks: \(passed) passed, \(failed) failed")
