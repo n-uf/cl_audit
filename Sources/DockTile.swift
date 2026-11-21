@@ -207,7 +207,18 @@ enum DockTileMenu {
     static func menu(_ rows: [Row], target: AnyObject, action: Selector) -> NSMenu {
         let m = NSMenu(); m.autoenablesItems = false
         add(rows, to: m, target: target, action: action)
+        var next = 1
+        tag(m, from: &next)
         return m
+    }
+
+    /// Every item its own tag, the submenus' too: the Dock hands a click on a Dock tile's menu back by the item's tag
+    /// (_sendDockMenuCommand:withTag:), and with one tag for all every click went to the first item (seen live).
+    static func tag(_ m: NSMenu, from next: inout Int) {
+        for i in m.items {
+            i.tag = next; next += 1
+            if let sub = i.submenu { tag(sub, from: &next) }
+        }
     }
 
     /// The rows' items added to `m` (the menu bar's menu adds them under its own row).
