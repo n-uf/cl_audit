@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ProfileCore
 
 // The Dock tile plug-in's shared parts (DockTile/Plugin.swift is the plug-in): its name in an app, the class name each
@@ -89,20 +89,35 @@ enum DockTile {
 /// are in cl_audit).
 enum DockTileMenu {
     enum Act: String, CaseIterable {
-        case quickChat, openWindow, quitWindow, refresh, dashboard, settings
+        case signIn, switchTo, quickChat, openWindow, quitWindow, refresh, dashboard, settings
     }
     enum Row: Equatable {
+        case title(String, lamp: Bool)  // the profile and its account in use (the lamp: in use, its numbers may show)
         case info(String)
         case full(String)               // a full limit, drawn in crimson
         case separator
-        case action(String, Act)
+        case action(String, Act, String) // the profile's id, or for a switch the Switch page's key ("<profile>~<standby>")
     }
 
-    /// The menu's rows for a profile and its value now; `windowOpen`: the agent's word on its Claude window. The actions
-    /// are the agent's to do: with no agent running, the menu says so instead of offering them.
+    /// The one right-click menu of a profile's Dock icon, the Dock icon app's (IconApp.profileMenu) and the Dock tile's own
+    /// alike: the profile; its state in one short line (the card's reason) or its limits; the way back right under it (Sign
+    /// in…, the switch to the account Terminal is on, the offer while a limit is full); the Claude window (Open while it's
+    /// closed; Show and Quit while it's open); Quick chat; Refresh now; Dashboard; Profile settings…. Short names only, one
+    /// short line each (MenuRows). `windowOpen`: the Claude window runs. Without the agent (`agentRuns` false, the Dock
+    /// tile's) the actions, the agent's to do, are left out and the menu says so.
     static func rows(_ e: AccountEntry, _ show: ProfileShow, windowOpen: Bool, agentRuns: Bool = true, now: Date = Date()) -> [Row] {
         let d = show.display, u = show.usage
-        var rows: [Row] = [.info(e.name.isEmpty ? Account.label(e) : e.name)]
+        let name = e.name.isEmpty ? Account.label(e) : e.name
+        var rows: [Row] = [.title(SwitchMenu.dockTitle(name: name, show.named, plan: show.plan.map(Account.planWords)),
+                                  lamp: d.lamp && SwitchMenu.inUseShort(show.named) != nil)]
+        // the state: the record's own line (the split's short form), else the card's reason while there are no numbers
+        if let line = show.lineWords(short: true) {
+            rows.append(.info(line))
+        } else if d.otherAccount {
+            rows.append(.info("Terminal is signed in to another account"))
+        } else if u == nil {
+            rows.append(.info(show.noNumbersWords ?? (show.record == nil ? "No usage read yet" : "No numbers yet")))
+        }
         if let full = d.full(now: now) { rows.append(.full("\(full.title) · \(full.both())")) }
         func line(_ title: String, _ p: Double?, _ r: Date?) {
             rows.append(.info("\(title): \(Painter.pct(p))" + (r.map { " · resets \(TimeWords.when($0))" } ?? "")))
@@ -110,23 +125,73 @@ enum DockTileMenu {
         if let u {
             if u.noFiveHour != true { line("5-hour limit", u.fiveHour, u.fiveHourResets) }
             line("Weekly limit", u.weekly, u.weeklyResets)
-            for s in e.showFable ? u.scoped : [] { line("\(s.name) weekly limit", s.percent, s.resets) }
-            rows.append(.info("Updated \(ago(u.fetchedAt, now: now))"))
-        } else {
-            rows.append(.info("No usage read yet"))
+            for s in e.showFable ? u.scoped : [] {
+                if AtLimit.isFull(s.percent), let r = s.resets { rows.append(.info("\(s.name) weekly limit: full · \(TimeWords.back(r))")) }
+                else { line("\(s.name) weekly limit", s.percent, s.resets) }
+            }
+            if let c = u.credits, c.inUse(fiveHour: u.fiveHour, weekly: u.weekly) { rows.append(.info(c.line)) }
+            rows.append(.info("Updated \(ago(u.fetchedAt, now: now)) · \(u.source)"))
+        }
+        if let why = show.record?.problem { rows.append(.info(why)) }
+        if let note = show.record?.renewNote { rows.append(.info(note)) }
+        guard agentRuns else {
+            rows.append(.separator)
+            rows.append(.info("cl_audit's agent isn't running: open cl_audit"))
+            return rows
+        }
+        // the way back, right under the state: the card's key, the switch to Terminal's account, the full limit's offer
+        var keys: Set<String> = []
+        if let k = show.keyWords(short: true) { rows.append(.action(k, .signIn, e.id)) }
+        if d.split != nil, let code = e.listed(by: show.view).standby.first(where: {
+            show.view.isCodeRow(id: $0.seat?.account, email: $0.seat?.email ?? $0.email) }) {
+            let o = SwitchOffer(profile: e.id, standby: code)
+            rows.append(.action("Switch \(name) to \(o.short)…", .switchTo, o.key)); keys.insert(o.key)
+        }
+        if d.full(now: now) != nil,
+           let best = SwitchMenu.best(SwitchMenu.lines(e.listed(by: show.view), now: now, own: show.ownStandbyID)), !keys.contains(best.key) {
+            rows.append(.action(best.own ? SwitchOffer.moveBackTitle(best.short) : "Switch to \(best.short)…", .switchTo, best.key))
         }
         rows.append(.separator)
-        guard agentRuns else { rows.append(.info("cl_audit's agent isn't running: open cl_audit")); return rows }
-        rows.append(.action("Quick chat", .quickChat))
         if e.claudeWindow {
-            rows.append(.action(windowOpen ? "Show Claude window" : "Open Claude window", .openWindow))
-            if windowOpen { rows.append(.action("Quit Claude window", .quitWindow)) }
+            if windowOpen {
+                rows.append(.action("Show Claude window", .openWindow, e.id))
+                rows.append(.action("Quit Claude window", .quitWindow, e.id))
+            } else {
+                rows.append(.action("Open Claude window", .openWindow, e.id))
+            }
         }
-        rows.append(.action("Refresh now", .refresh))
+        rows.append(.action("Quick chat", .quickChat, e.id))
+        rows.append(.action("Refresh now", .refresh, e.id))
         rows.append(.separator)
-        rows.append(.action("Dashboard", .dashboard))
-        rows.append(.action("Profile settings…", .settings))
+        rows.append(.action("Dashboard", .dashboard, e.id))
+        rows.append(.action("Profile settings…", .settings, e.id))
         return rows
+    }
+
+    /// The rows as an NSMenu: each row short (MenuRows), the title with its lamp, a full limit in crimson, each action sent
+    /// to `target`'s `action` with "<action>:<target>" (DockTileMenu.object) as the item's representedObject.
+    static func menu(_ rows: [Row], target: AnyObject, action: Selector) -> NSMenu {
+        let m = NSMenu(); m.autoenablesItems = false
+        for row in rows {
+            switch row {
+            case .separator: m.addItem(.separator())
+            case .title(let s, let lamp):
+                let i = MenuRows.info(s)
+                if lamp { i.image = SwitchMenu.lamp() }
+                m.addItem(i)
+            case .info(let s): m.addItem(MenuRows.info(s))
+            case .full(let s):
+                let i = MenuRows.info(s)
+                i.attributedTitle = NSAttributedString(string: i.title, attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), .foregroundColor: Painter.crimson])
+                m.addItem(i)
+            case .action(let s, let act, let what):
+                let i = MenuRows.action(s, action, target: target)
+                i.representedObject = object(act, what)
+                m.addItem(i)
+            }
+        }
+        return m
     }
 
     static func ago(_ d: Date, now: Date) -> String {

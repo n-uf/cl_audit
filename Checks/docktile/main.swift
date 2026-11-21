@@ -97,14 +97,17 @@ if args.count >= 3, args[1] == "--child" {
         RunLoop.main.run(until: Date().addingTimeInterval(12))
         p.redraw("timer")
     }
-    if scenario == "menu" {
-        // the Dock asks for the menu, then a click on Open Claude window: a notice to the agent, nothing started here
+    if scenario == "menu" || scenario == "menu-signin" {
+        // the Dock asks for the menu, then a click on Open Claude window (or the way back, Sign in): a notice to the agent,
+        // nothing started here
         var heard: [String] = []
         let o = dn.addObserver(forName: DockTile.menuNote, object: nil, queue: .main) { heard.append($0.object as? String ?? "?") }
         guard let m = p.dockMenu() else { print("no menu"); exit(6) }
         let titles = m.items.map(\.title)
         print("menu: \(titles.joined(separator: " | "))")
-        if let open = m.items.first(where: { $0.title == "Open Claude window" }) { p.picked(open) }
+        let pick = scenario == "menu-signin" ? m.items.first { DockTileMenu.parse($0.representedObject)?.0 == .signIn }
+                                             : m.items.first { $0.title == "Open Claude window" }
+        if let pick { p.picked(pick) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         dn.removeObserver(o)
         print("heard: \(heard.joined(separator: ","))")
@@ -352,28 +355,58 @@ do {
 // 4. the Dock tile's own menu (DockTileMenu): the usage and the actions, no address; its actions are notices to the agent
 do {
     var win = e; win.claudeWindow = true
-    let show = ProfileShow.of(win, raw: record(), now: now)
-    let rows = DockTileMenu.rows(win, show, windowOpen: false, now: now)
-    let infos = rows.compactMap { if case .info(let s) = $0 { return s } else { return nil } }
-    let acts = rows.compactMap { if case .action(let s, let a) = $0 { return "\(s)=\(a.rawValue)" } else { return nil } }
-    check(infos.first == "Dock" && infos.contains { $0.hasPrefix("5-hour limit: 12% · resets ") } && infos.contains { $0.hasPrefix("Weekly limit: 40% · resets ") }
-          && infos.contains("Updated 1 min ago"),
-          "the menu: the profile's name, its limits with their resets and the reading's age (got \(infos))")
-    check(acts == ["Quick chat=quickChat", "Open Claude window=openWindow", "Refresh now=refresh", "Dashboard=dashboard", "Profile settings…=settings"],
-          "the menu's actions, in order (got \(acts))")
-    let open = DockTileMenu.rows(win, show, windowOpen: true, now: now).compactMap { if case .action(let s, _) = $0 { return s } else { return nil } }
-    check(open.contains("Show Claude window") && open.contains("Quit Claude window"), "its window open: Show and Quit Claude window")
-    var noWin = e; noWin.claudeWindow = false
-    let noWinActs = DockTileMenu.rows(noWin, show, windowOpen: false, now: now).compactMap { if case .action(_, let a) = $0 { return a } else { return nil } }
-    check(!noWinActs.contains(.openWindow) && !noWinActs.contains(.quitWindow), "no Claude window: no window actions")
-    let none = DockTileMenu.rows(win, ProfileShow.of(win, raw: nil, now: now), windowOpen: false, now: now)
-    check(none.contains(.info("No usage read yet")), "no reading yet: said so")
-    let full = DockTileMenu.rows(win, ProfileShow.of(win, raw: record(five: 100, week: 40), now: now), windowOpen: false, now: now)
-    check(full.contains { if case .full(let s) = $0 { return s.hasPrefix("5-hour full") } else { return false } }, "a full limit: its crimson line first")
-    let all = [rows, none, full].flatMap { $0 }.map { r -> String in
-        switch r { case .info(let s), .full(let s), .action(let s, _): return s; case .separator: return "" }
+    func words(_ rows: [DockTileMenu.Row]) -> [String] {
+        rows.map { r -> String in
+            switch r {
+            case .title(let s, _): return "T:" + s
+            case .info(let s): return "I:" + MenuRows.text(s)
+            case .full(let s): return "F:" + MenuRows.text(s)
+            case .action(let s, let a, let w): return "A:\(MenuRows.text(s))=\(a.rawValue)@\(w)"
+            case .separator: return "-"
+            }
+        }
     }
-    check(!all.contains { $0.contains("@") }, "the menu never shows an address")
+    func rowsFor(_ r: StatusRecord?, window: Bool = false, entry: AccountEntry? = nil) -> [String] {
+        let p = entry ?? win
+        return words(DockTileMenu.rows(p, ProfileShow.of(p, raw: r, now: now), windowOpen: window, now: now))
+    }
+    // the tail every menu ends with: the Claude window (Open while closed), Quick chat, Refresh now; Dashboard, settings
+    let tail = ["-", "A:Open Claude window=openWindow@\(id)", "A:Quick chat=quickChat@\(id)", "A:Refresh now=refresh@\(id)", "-",
+                "A:Dashboard=dashboard@\(id)", "A:Profile settings…=settings@\(id)"]
+    // fresh, the profile's own: the name, the limits and the reading's age, no way back needed
+    let fresh = rowsFor(record())
+    check(fresh.first?.hasPrefix("T:Claude Dock") == true && fresh.contains { $0.hasPrefix("I:5-hour limit: 12% · resets ") }
+          && fresh.contains { $0.hasPrefix("I:Weekly limit: 40% · resets ") } && fresh.contains("I:Updated 1 min ago · Anthropic")
+          && !fresh.contains { $0.contains("=signIn") || $0.contains("=switchTo") } && Array(fresh.suffix(7)) == tail,
+          "fresh: the name, the limits, the age; no way back; then the window, Quick chat, Refresh; Dashboard, settings (got \(fresh))")
+    // the window open: Show and Quit in Open's place
+    let open = rowsFor(record(), window: true)
+    check(open.contains("A:Show Claude window=openWindow@\(id)") && open.contains("A:Quit Claude window=quitWindow@\(id)")
+          && !open.contains { $0.hasPrefix("A:Open Claude window") }, "its window open: Show and Quit Claude window, no Open")
+    var noWin = e; noWin.claudeWindow = false
+    check(!rowsFor(record(), entry: noWin).contains { $0.contains("=openWindow") || $0.contains("=quitWindow") }, "no Claude window: no window actions")
+    // the split (Terminal on bob, the app on ann): the card's short reason, Sign in right under it, the switch to bob's account
+    var splitRecord = record(); splitRecord.loginEmail = "bob@example.com"; splitRecord.expectedEmail = "bob@example.com"
+    splitRecord.numbersOwner = "bob@example.com"; splitRecord.numbersAccount = nil
+    splitRecord.resolved = ResolvedAccount(account: ann.account, email: ann.email, fromApp: true, numbersFor: "bob@example.com", differs: true,
+                                           line: nil, lit: true, clash: nil, at: now, codeName: "bob@example.com")
+    let split = rowsFor(splitRecord)
+    let splitState = split.firstIndex { $0.hasPrefix("I:Can't read ") }, splitKey = split.firstIndex { $0.contains("=signIn@\(id)") }
+    check(splitState == 1 && splitKey == 2 && split.contains("A:Switch Dock to bob…=switchTo@\(id)~\(standbyID)")
+          && !split.contains { $0.hasPrefix("I:5-hour limit") || $0 == "I:No usage read yet" },
+          "the split: its short reason under the name, Sign in right under it, then the switch to Terminal's account (got \(split))")
+    // signed out, expired, no reading at all: each its own reason and Sign in where there's a sign-in to make
+    let out = rowsFor(record(state: "noLogin"))
+    check(out.contains("I:Signed out") && out.contains { $0.hasPrefix("A:Sign in") && $0.contains("=signIn@") }, "signed out: said so, Sign in under it (got \(out))")
+    let expired = rowsFor(record(state: "expired"))
+    check(expired.contains("I:Sign-in expired") && expired.contains { $0.contains("=signIn@") }, "expired: said so, Sign in under it (got \(expired))")
+    let none = rowsFor(nil)
+    check(none.contains("I:No usage read yet") && Array(none.suffix(7)) == tail, "no reading ever: \"No usage read yet\" (got \(none))")
+    let full = rowsFor(record(five: 100, week: 40))
+    check(full.contains { $0.hasPrefix("F:5-hour full") }, "a full limit: its crimson line")
+    let all = [fresh, open, split, out, expired, none, full].flatMap { $0 }
+    check(!all.contains { $0.contains("@example") } && all.allSatisfy { $0.count <= 2 + MenuRows.maxCharacters + 40 },
+          "the menu never shows an address, and every row is one short line")
     let noAgent = DockTileMenu.rows(win, show, windowOpen: false, agentRuns: false, now: now)
     check(noAgent.contains(.info("cl_audit's agent isn't running: open cl_audit"))
           && !noAgent.contains { if case .action = $0 { return true } else { return false } },
@@ -411,9 +444,15 @@ plugInfo(build: "b1")
 _ = Store.writeStatus(id, record())
 Agent.writeMark(AgentMark(pid: getpid(), started: Date(), beat: Date(), version: "check", build: "check", path: "/check"))
 let menu = child("menu")
-check(clean(menu, "menu") && menu.out.contains("menu: Dock | ") && menu.out.contains("Open Claude window")
-      && menu.out.contains("heard: openWindow:\(id)") && !menu.out.contains("@") && log().contains("menu: openWindow"),
+check(clean(menu, "menu") && menu.out.contains("menu: Claude Dock") && menu.out.contains("Open Claude window")
+      && menu.out.contains("heard: openWindow:\(id)") && !menu.out.contains("@example") && log().contains("menu: openWindow"),
       "the plug-in's menu in the Dock's place: built from the record, Open Claude window asks the agent, no tripwire (got \(menu.out))")
+_ = Store.writeStatus(id, record(state: "expired"))
+let signinMenu = child("menu-signin")
+check(clean(signinMenu, "menu-signin") && signinMenu.out.contains("Sign-in expired") && signinMenu.out.contains("heard: signIn:\(id)")
+      && log().contains("menu: signIn"),
+      "the way back from the plug-in's menu: Sign in under the expired line reaches the agent as a notice (got \(signinMenu.out))")
+_ = Store.writeStatus(id, record())
 
 // 5. an update: the copy is now another build, so the old code leaves and the Dock loads the new one; not mid-install
 plugInfo(build: "b1")

@@ -1586,14 +1586,14 @@ do {
     // lives in the launcher's window code, which a headless run can't build)
     MainActor.assumeIsolated {
     let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = ProfileShow.load(e)
-    let dockKey = dockApp.profileMenu().items.first { $0.action == #selector(AppDelegate.logIn) }
+    let dockKey = dockApp.profileMenu().items.first { DockTileMenu.parse($0.representedObject)?.0 == .signIn }
     let keyShow = ProfileShow.load(e)
-    check(dockKey?.title == keyShow.keyWords(short: true).map { MenuRows.text($0) } && dockKey?.toolTip == keyShow.keyWords(short: false)
-          && dockKey?.target === dockApp, "(the Dock menu has the Sign in key in the split, its short form, the full one its tooltip: \(dockKey?.title ?? "none"))")
+    check(dockKey?.title == keyShow.keyWords(short: true).map { MenuRows.text($0) } && dockKey?.target === dockApp,
+          "(the Dock menu has the Sign in key in the split, its short form, right under the state: \(dockKey?.title ?? "none"))")
     // a menu is as wide as its widest row: in the split no row of the Dock menu is over MenuRows' 48 characters or names an address
     let rows = dockApp.profileMenu().items.filter { !$0.isSeparatorItem }.map(\.title)
     check(rows.allSatisfy { $0.count <= MenuRows.maxCharacters && !$0.contains("@") }, "the Dock menu in the split: short rows, short names (\(rows))")
-    let dockPresses: [(String, () -> Void)] = [("the Dock menu's Sign in", { if let k = dockKey, let a = k.action { _ = dockApp.perform(a) } }),
+    let dockPresses: [(String, () -> Void)] = [("the Dock menu's Sign in", { if let k = dockKey { dockApp.menuRow(k) } }),
                                                ("the Dock panel's Sign in", { dockApp.detailsActions().logIn() })]
     for (what, press) in dockPresses {
         launches.removeAll(); scripts.removeAll()

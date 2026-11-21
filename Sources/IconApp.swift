@@ -475,94 +475,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return profileMenu()
     }
 
-    /// The Dock icon's own menu (right-click), all from the one value (ProfileShow): the account and its lamp, the line, the
-    /// full limit and the offer, the limits, the one key.
+    /// The Dock icon's own menu (right-click): the one menu of a profile's Dock icon (DockTileMenu, the Dock tile's own too),
+    /// from the one value (ProfileShow), with what only the running app has: Switch account › with every standby account
+    /// (each opens cl_audit's Switch page with that account picked) and Quit and keep Claude window.
     func profileMenu() -> NSMenu {
-        let d = display
-        let m = NSMenu(); m.autoenablesItems = false
-        // the active account, its lamp and the one line of state
-        let top = info(SwitchMenu.dockTitle(name: account.name, named, plan: plan.map(Account.planWords)))
-        if d.lamp, SwitchMenu.inUseShort(named) != nil { top.image = SwitchMenu.lamp() }
-        m.addItem(top)
-        // (the line's short form: a menu is as wide as its widest row; the full sentence is the row's tooltip)
-        if let n = show?.lineWords(short: true) {
-            let i = info(n)
-            if let full = show?.lineWords(short: false), full != i.title { i.toolTip = full }
-            m.addItem(i)
-        }
-        m.addItem(.separator())
-        // the profile's other accounts (Accounts.swift): Switch account › with every standby account; while a limit is full,
-        // the one offered first also right under the full line. Each opens cl_audit's Switch page with that account picked
-        let listed = entry.listed(by: view)                  // never the account in use on standby too
-        let lines = SwitchMenu.lines(listed, own: show?.ownStandbyID)    // (a clash: the own account's one ticked row)
-        // while a limit is full, both times first: "5-hour full · back at 15:28, in 1h 42m"
-        if let full = d.full(now: Date()) {
-            let i = info("\(full.title) · \(full.both())")
-            i.attributedTitle = NSAttributedString(string: i.title, attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), .foregroundColor: Painter.crimson])
-            m.addItem(i)
-            if let best = SwitchMenu.best(lines) {
-                m.addItem(SwitchMenu.bestItem(best, target: self, action: #selector(switchAccount(_:))))
-            }
-        }
-        func line(_ title: String, _ p: Double?, _ r: Date?) {
-            m.addItem(info("\(title): \(Painter.pct(p))" + (r.map { " · resets \(Self.when($0))" } ?? "")))
-        }
-        if usage?.noFiveHour != true { line("5-hour limit", usage?.fiveHour, usage?.fiveHourResets) }
-        line("Weekly limit", usage?.weekly, usage?.weeklyResets)
-        for s in entry.showFable ? usage?.scoped ?? [] : [] {
-            if AtLimit.isFull(s.percent), let r = s.resets {
-                m.addItem(info("\(s.name) weekly limit: full · \(TimeWords.back(r))"))
-            } else {
-                line("\(s.name) weekly limit", s.percent, s.resets)
-            }
-        }
-        if let c = usage?.credits, c.inUse(fiveHour: usage?.fiveHour, weekly: usage?.weekly) {
-            let i = info(c.line)
-            i.attributedTitle = NSAttributedString(string: i.title, attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), .foregroundColor: NSColor.systemOrange])
-            m.addItem(i)
-        }
-        if let usage { m.addItem(info("Updated \(Self.ago(usage.fetchedAt)) · \(usage.source)")) }
-        if let why = problem { m.addItem(info(why)) }
-        if let note = status?.renewNote { m.addItem(info(note)) }
-        if Privacy.shared.show || loginEmail == nil { m.addItem(info("Sign-in: \(loginEmail.map(AccountNames.short) ?? "checking…")")) }
-        if d.otherAccount, let want = expectedEmail {
-            m.addItem(info(Privacy.shared.show ? "⚠︎ This folder is set up for \(AccountNames.short(want))" : "⚠︎ This folder is set up for a different account"))
-        }
-        // the one key: Sign in…, or in the split Claude Code's own sign-in to the Claude app's account (the same Sign in,
-        // its address filled in; its short form, the full one its tooltip)
-        if let k = show?.keyWords(short: true) {
-            let login = MenuRows.action(k, #selector(logIn), target: self)
-            if let full = show?.keyWords(short: false), full != login.title { login.toolTip = full }
-            m.addItem(login)
-        }
-        m.addItem(.separator())
-
-        // Actions only; how the icon looks and behaves is set in its profile settings.
-        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
-            let i = NSMenuItem(title: title, action: action, keyEquivalent: ""); i.target = self; i.isEnabled = enabled; m.addItem(i)
-        }
+        let rows = DockTileMenu.rows(entry, show ?? ProfileShow.of(entry, raw: nil), windowOpen: claudeOpen)
+        let m = DockTileMenu.menu(rows, target: self, action: #selector(menuRow(_:)))
+        let lines = SwitchMenu.lines(entry.listed(by: view), own: show?.ownStandbyID)    // (never the account in use on standby too)
         let switches = SwitchMenu.group(named, lines: lines, inUseUsed: usage?.weekly ?? usage?.fiveHour,
                                         inUseWeek: usage?.weekly != nil, target: self, action: #selector(switchAccount(_:)))
-        if !switches.isEmpty {
-            switches.forEach(m.addItem)
-            m.addItem(.separator())
+        // why the numbers aren't fresh, when it's this app's word (the agent not running, say), not the record's
+        if let why = problem, why != show?.record?.problem, let at = m.items.firstIndex(where: \.isSeparatorItem) {
+            m.insertItem(MenuRows.info(why), at: at)
         }
-        add("Quick chat", #selector(quickChat))
-        if entry.claudeWindow {
-            add(claudeOpen ? "Show Claude window" : "Open Claude window", #selector(openClaude))
-            if claudeOpen { add("Quit Claude window", #selector(quitClaudeWindow)) }
+        // (before Dashboard: after Refresh now)
+        if !switches.isEmpty, let at = m.items.lastIndex(where: \.isSeparatorItem) {
+            for (n, i) in switches.enumerated() { m.insertItem(i, at: at + n) }
         }
-        add("Refresh now", #selector(refreshNow))
-        m.addItem(.separator())
-        add("Dashboard", #selector(showDashboard))
-        add("Profile settings…", #selector(showSettings))
         if entry.runs.windowFollowsDock {
             m.addItem(.separator())
-            add("Quit and keep Claude window", #selector(quitKeepingWindow))
+            let i = NSMenuItem(title: "Quit and keep Claude window", action: #selector(quitKeepingWindow), keyEquivalent: "")
+            i.target = self; m.addItem(i)
         }
         return m
+    }
+
+    /// A row of the one menu (DockTileMenu): done here, the app running.
+    @objc func menuRow(_ sender: NSMenuItem) {
+        guard let (act, target) = DockTileMenu.parse(sender.representedObject) else { return }
+        switch act {
+        case .signIn: logIn()
+        case .switchTo: Installer.openSwitch(target)
+        case .quickChat: quickChat()
+        case .openWindow: openClaude()
+        case .quitWindow: quitClaudeWindow()
+        case .refresh: refreshNow()
+        case .dashboard: showDashboard()
+        case .settings: showSettings()
+        }
     }
 
     /// Asks the agent to read this profile now; the panel says "Updating…" until it has.

@@ -8,6 +8,7 @@ the notes before updating.
 
 ## Unreleased
 
+- A Dock icon's right-click menu is one menu again, whether or not its app runs: the profile, why there are no numbers in one short line (as the card says it), the way back right under it (Sign in…, Switch to the account Terminal is on, the offer while a limit is full), then the Claude window (Open while it's closed, Show and Quit while it's open), Quick chat, Refresh now, Dashboard and Profile settings. "No usage read yet" only when nothing was ever read.
 - The Dock icon's and the menu bar icon's menus stay narrow: a notice or a Sign in key shows its short form, an address its short name (the part before the @), and a row is at most 48 characters, cut in the middle. Hold the pointer over a cut row for the full words; the windows and panels still say them in full.
 
 ## 26.11.82 — 2026-11-21

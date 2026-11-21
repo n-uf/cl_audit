@@ -72,35 +72,20 @@ class DockTilePlugIn: NSObject, NSDockTilePlugIn {
               let e = list.accounts.first(where: { $0.id == id }) else { return nil }
         let record = SafeRead.whole(Store.statusFolder.appendingPathComponent("\(id).json").path, max: SafeRead.recordMax)
             .flatMap(StatusCodec.decode)
-        let m = NSMenu(); m.autoenablesItems = false
-        for row in DockTileMenu.rows(e, ProfileShow.of(e, raw: record?.current()), windowOpen: DockTile.windowOpen(id),
-                                     agentRuns: DockTile.agentRuns()) {
-            switch row {
-            case .separator: m.addItem(.separator())
-            case .info(let s):
-                m.addItem(MenuRows.info(s))                 // (short rows: a menu is as wide as its widest)
-            case .full(let s):
-                let i = MenuRows.info(s)
-                i.attributedTitle = NSAttributedString(string: i.title, attributes: [
-                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold), .foregroundColor: Painter.crimson])
-                m.addItem(i)
-            case .action(let s, let act):
-                let i = MenuRows.action(s, #selector(picked(_:)), target: self)
-                i.representedObject = act.rawValue; m.addItem(i)
-            }
-        }
+        let rows = DockTileMenu.rows(e, ProfileShow.of(e, raw: record?.current()), windowOpen: DockTile.windowOpen(id),
+                                     agentRuns: DockTile.agentRuns())
         log("menu asked")
-        return m
+        return DockTileMenu.menu(rows, target: self, action: #selector(picked(_:)))
     }
 
     /// A menu action: Quick chat and Refresh now as the Dock icon app sends them; the rest to the agent.
     @objc func picked(_ sender: NSMenuItem) {
-        guard let id, let raw = sender.representedObject as? String, let act = DockTileMenu.Act(rawValue: raw) else { return }
+        guard let id, let (act, target) = DockTileMenu.parse(sender.representedObject) else { return }
         let center = DistributedNotificationCenter.default()
         switch act {
         case .quickChat: center.postNotificationName(QuickChat.openNote, object: id, userInfo: nil, deliverImmediately: true)
         case .refresh: center.postNotificationName(Installer.refreshAllNote, object: id, userInfo: nil, deliverImmediately: true)
-        default: center.postNotificationName(DockTile.menuNote, object: DockTileMenu.object(act, id), userInfo: nil, deliverImmediately: true)
+        default: center.postNotificationName(DockTile.menuNote, object: DockTileMenu.object(act, target), userInfo: nil, deliverImmediately: true)
         }
         log("menu: \(act.rawValue)")
     }
