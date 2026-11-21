@@ -26,6 +26,8 @@ class DockTilePlugIn: NSObject, NSDockTilePlugIn {
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var draws = 0
+    /// The menu last given to the Dock (dockMenu): kept, its items too, until the next one.
+    private var shownMenu: NSMenu?
     /// Another build seen in the copy, and when first: it must still be there 10 s later (an install is done by then).
     private var newBuild: (build: String, seen: Date)?
 
@@ -75,7 +77,11 @@ class DockTilePlugIn: NSObject, NSDockTilePlugIn {
         let rows = DockTileMenu.rows(e, ProfileShow.of(e, raw: record?.current()), windowOpen: DockTile.windowOpen(id),
                                      agentRuns: DockTile.agentRuns())
         log("menu asked")
-        return DockTileMenu.menu(rows, target: self, action: #selector(picked(_:)))
+        // kept until the next ask: a click comes back later, and the Dock's process looks its item up in this very menu
+        // (an unkept menu was freed by then, and the click crashed that process: seen live)
+        let m = DockTileMenu.menu(rows, target: self, action: #selector(picked(_:)))
+        shownMenu = m
+        return m
     }
 
     /// A menu action: Quick chat and Refresh now as the Dock icon app sends them; the rest to the agent.
