@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dock Menu Sketch</title>
+<style>
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --desk: #1d2230; --desk2: #2b3246;
+  --menu: rgba(44,44,48,.94); --menu-edge: rgba(255,255,255,.14); --menu-shadow: 0 10px 30px rgba(0,0,0,.55), 0 0 0 .5px rgba(0,0,0,.6);
+  --text: #f2f2f4; --dim: rgba(242,242,244,.45); --rule: rgba(255,255,255,.13); --hi: #2f6fe0;
+  --ours: rgba(217,119,87,.9); --theirs: rgba(150,150,160,.55);
+  --page: #14161d; --prose: #b9bcc6; --head: #eef0f5; --note: #8d91a0;
+  --green: #34c759; --crimson: #eb445b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--prose); font: 14px/1.5 var(--font); }
+main { max-width: 1180px; margin: 0 auto; padding: 28px 16px 48px; }
+h1 { color: var(--head); font-size: 22px; margin: 0 0 6px; }
+p.lede { margin: 0 0 22px; max-width: 760px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
+.case { background: linear-gradient(160deg, var(--desk2), var(--desk)); border-radius: 12px; padding: 16px 16px 14px; }
+.case h2 { color: var(--head); font-size: 14px; margin: 0 0 2px; }
+.case .sub { color: var(--note); font-size: 12px; margin: 0 0 12px; }
+
+/* a macOS menu, as the Dock shows it above the tile */
+.menu { width: 248px; background: var(--menu); border-radius: 7px; padding: 5px; box-shadow: var(--menu-shadow);
+        outline: .5px solid var(--menu-edge); outline-offset: -.5px; font: 13px/1 var(--font); color: var(--text); }
+.row { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 22px; border-radius: 4px; position: relative;
+       white-space: nowrap; overflow: hidden; }
+.row.dim { color: var(--dim); }
+.row.title { color: var(--dim); font-weight: 600; }
+.row.title .lamp { position: absolute; left: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+                   box-shadow: 0 0 0 2px rgba(52,199,89,.25); }
+.row.hi { background: var(--hi); color: #fff; }
+.row .more { margin-left: auto; opacity: .75; }
+.row.full { color: var(--crimson); font-weight: 600; }
+.sep { height: 1px; background: var(--rule); margin: 5px 9px; }
+/* the rows macOS adds, told apart for the sketch only */
+.mac { border-left: 2px solid var(--theirs); margin-left: -5px; padding-left: 3px; }
+.ours { border-left: 2px solid var(--ours); margin-left: -5px; padding-left: 3px; }
+.stack { position: relative; }
+.submenu { position: absolute; left: 186px; top: 61px; width: 140px; z-index: 2; }
+
+/* the Dock under it */
+.dock { margin-top: 12px; display: flex; gap: 8px; align-items: flex-end; padding: 7px 9px 9px; width: max-content;
+        background: rgba(255,255,255,.12); border-radius: 14px; outline: .5px solid rgba(255,255,255,.2); }
+.tile { width: 42px; height: 42px; border-radius: 10px; position: relative; background: #2a2a2e;
+        display: grid; place-items: center; color: #f3f3f3; font: 700 9px/1.1 var(--font); text-align: center; }
+.tile.main { background: linear-gradient(180deg, #3a3a3f, #222225); outline: 2px solid #d97757; outline-offset: -2px; }
+.tile.other { background: linear-gradient(180deg, #2f5bd3, #1f3d96); }
+.tile.other2 { background: linear-gradient(180deg, #6b6b70, #3f3f44); }
+.tile .num { font-size: 12px; }
+.tile .grey { opacity: .5; }
+.dot { position: absolute; left: 50%; bottom: -7px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: rgba(255,255,255,.85); }
+
+.legend { margin: 26px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+.legend div { background: #1b1e27; border-radius: 10px; padding: 14px 16px; }
+.legend h3 { color: var(--head); font-size: 13px; margin: 0 0 6px; }
+.legend ul { margin: 0; padding-left: 18px; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+code { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: #d8dbe4; }
+@media (max-width: 420px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Dock icon menu: one small menu, app running or not</h1>
+<p class="lede">One spec for the Dock icon app's own menu and the Dock tile's menu (and the menu bar icon's, where it lists a
+profile): the profile and its account, one status line, the way back (two in a split, else at most one), then the Claude window (a submenu), Quick
+chat, Refresh now, Dashboard and Profile settings. Rows are 40 characters at most, short names only (sample names: Main,
+ann, bob). The full sentences stay in the windows and panels.</p>
+
+<div class="grid">
+
+  <!-- 1. split, the tile's own menu (the app not running) -->
+  <section class="case">
+    <h2>Split · app not running</h2>
+    <p class="sub">The Dock tile's menu. Terminal is signed in to bob, the Claude app to ann.</p>
+    <div class="menu">
+      <div class="ours">
+        <div class="row title"><span class="lamp"></span>Claude Main · ann</div>
+        <div class="row dim">Usage hidden: Terminal on bob</div>
+        <div class="row">Sign Terminal in to ann…</div>
+        <div class="row">Switch Main to bob…</div>
+        <div class="sep"></div>
+        <div class="row">Claude window<span class="more">▸</span></div>
+        <div class="row">Quick chat</div>
+        <div class="row">Refresh now</div>
+        <div class="sep"></div>
+        <div class="row">Dashboard</div>
+        <div class="row">Profile settings…</div>
+      </div>
+      <div class="sep"></div>
+      <div class="mac">
+        <div class="row">Options<span class="more">▸</span></div>
+        <div class="row">Open</div>
+      </div>
+    </div>
+    <div class="dock"><div class="tile main"><span class="grey">MAIN<br>–</span></div><div class="tile other">W</div><div class="tile other2">F</div></div>
+  </section>
+
+  <!-- 2. split, the app's own menu (running): macOS adds its rows -->
+  <section class="case">
+    <h2>Split · app running</h2>
+    <p class="sub">The Dock icon app's menu: the same rows, then the ones macOS adds to a running app.</p>
+    <div class="menu">
+      <div class="ours">
+        <div class="row title"><span class="lamp"></span>Claude Main · ann</div>
+        <div class="row dim">Usage hidden: Terminal on bob</div>
+        <div class="row">Sign Terminal in to ann…</div>
+        <div class="row">Switch Main to bob…</div>
+        <div class="sep"></div>
+        <div class="row">Claude window<span class="more">▸</span></div>
+        <div class="row">Quick chat</div>
+        <div class="row">Refresh now</div>
+        <div class="sep"></div>
+        <div class="row">Dashboard</div>
+        <div class="row">Profile settings…</div>
+      </div>
+      <div class="sep"></div>
+      <div class="mac">
+        <div class="row">Options<span class="more">▸</span></div>
+        <div class="row">Show All Windows</div>
+        <div class="row">Hide</div>
+        <div class="row">Quit</div>
+      </div>
+    </div>
+    <div class="dock"><div class="tile main"><span class="grey">MAIN<br>–</span><span class="dot"></span></div><div class="tile other">W</div><div class="tile other2">F</div></div>
+  </section>
+
+  <!-- 3. fresh, the tile's own menu -->
+  <section class="case">
+    <h2>Fresh · app not running</h2>
+    <p class="sub">The profile's own numbers: one status line, no way back needed.</p>
+    <div class="menu">
+      <div class="ours">
+        <div class="row title"><span class="lamp"></span>Claude Main · ann</div>
+        <div class="row dim">5-hour 34% · Week 12%</div>
+        <div class="sep"></div>
+        <div class="row">Claude window<span class="more">▸</span></div>
+        <div class="row">Quick chat</div>
+        <div class="row">Refresh now</div>
+        <div class="sep"></div>
+        <div class="row">Dashboard</div>
+        <div class="row">Profile settings…</div>
+      </div>
+      <div class="sep"></div>
+      <div class="mac">
+        <div class="row">Options<span class="more">▸</span></div>
+        <div class="row">Open</div>
+      </div>
+    </div>
+    <div class="dock"><div class="tile main"><span>MAIN<br><span class="num">34</span></span></div><div class="tile other">W</div><div class="tile other2">F</div></div>
+  </section>
+
+  <!-- 4. fresh, the app running, the Claude window submenu open (window open) -->
+  <section class="case">
+    <h2>Fresh · app running · window open</h2>
+    <p class="sub">Claude window ▸ opened: Show, Quit and Quit and keep while it runs; only Open while it's closed.</p>
+    <div class="stack">
+      <div class="menu">
+        <div class="ours">
+          <div class="row title"><span class="lamp"></span>Claude Main · ann</div>
+          <div class="row dim">5-hour 34% · Week 12%</div>
+          <div class="sep"></div>
+          <div class="row hi">Claude window<span class="more">▸</span></div>
+          <div class="row">Quick chat</div>
+          <div class="row">Refresh now</div>
+          <div class="sep"></div>
+          <div class="row">Dashboard</div>
+          <div class="row">Profile settings…</div>
+        </div>
+        <div class="sep"></div>
+        <div class="mac">
+          <div class="row">Options<span class="more">▸</span></div>
+          <div class="row">Show All Windows</div>
+          <div class="row">Hide</div>
+          <div class="row">Quit</div>
+        </div>
+      </div>
+      <div class="menu submenu">
+        <div class="row">Show</div>
+        <div class="row">Quit</div>
+        <div class="row">Quit and keep</div>
+      </div>
+    </div>
+    <div class="dock"><div class="tile main"><span>MAIN<br><span class="num">34</span></span><span class="dot"></span></div><div class="tile other">W</div><div class="tile other2">F</div></div>
+  </section>
+
+  <!-- 5. a full limit: the crimson line is the status, the offer the way back -->
+  <section class="case">
+    <h2>A full limit · app not running</h2>
+    <p class="sub">The full line takes the status row; the way back is the account that has room.</p>
+    <div class="menu">
+      <div class="ours">
+        <div class="row title"><span class="lamp"></span>Claude Main · ann</div>
+        <div class="row full">5-hour full · in 1h 42m</div>
+        <div class="row">Switch Main to bob…</div>
+        <div class="sep"></div>
+        <div class="row">Claude window<span class="more">▸</span></div>
+        <div class="row">Quick chat</div>
+        <div class="row">Refresh now</div>
+        <div class="sep"></div>
+        <div class="row">Dashboard</div>
+        <div class="row">Profile settings…</div>
+      </div>
+      <div class="sep"></div>
+      <div class="mac">
+        <div class="row">Options<span class="more">▸</span></div>
+        <div class="row">Open</div>
+      </div>
+    </div>
+    <div class="dock"><div class="tile main" style="outline-color:#eb445b"><span>1h42<br><span style="font-size:7px">5H FULL</span></span></div><div class="tile other">W</div><div class="tile other2">F</div></div>
+  </section>
+
+  <!-- 6. signed out -->
+  <section class="case">
+    <h2>Signed out · app not running</h2>
+    <p class="sub">Other states, same shape: "The sign-in stopped working", "No usage yet" (only when nothing was ever read).</p>
+    <div class="menu">
+      <div class="ours">
+        <div class="row title">Claude Main</div>
+        <div class="row dim">Signed out</div>
+        <div class="row">Sign Terminal in to ann…</div>
+        <div class="sep"></div>
+        <div class="row">Claude window<span class="more">▸</span></div>
+        <div class="row">Quick chat</div>
+        <div class="row">Refresh now</div>
+        <div class="sep"></div>
+        <div class="row">Dashboard</div>
+        <div class="row">Profile settings…</div>
+      </div>
+      <div class="sep"></div>
+      <div class="mac">
+        <div class="row">Options<span class="more">▸</span></div>
+        <div class="row">Open</div>
+      </div>
+    </div>
+    <div class="dock"><div class="tile main"><span class="grey">MAIN<br>–</span></div><div class="tile other">W</div><div class="tile other2">F</div></div>
+  </section>
+
+</div>
+
+<div class="legend">
+  <div>
+    <h3>The spec, row by row</h3>
+    <ul>
+      <li><b>Claude Main · ann</b>: the profile and its account in use (short name), the lamp while in use.</li>
+      <li><b>One status line</b>: <code>5-hour 34% · Week 12%</code> with numbers, else the short reason; a full limit's
+        crimson line, <code>5-hour full · in 1h 42m</code>.</li>
+      <li><b>The way back</b>: in a split both, Sign Terminal in to ann… and Switch Main to bob… (the switch to Terminal's
+        account); otherwise at most one: Sign Terminal in to ann…, or Switch Main to bob… (the account with room while a
+        limit is full).</li>
+      <li><b>Claude window ▸</b>: Open while it's closed; Show, Quit and Quit and keep while it runs.</li>
+      <li>Quick chat, Refresh now; Dashboard, Profile settings….</li>
+    </ul>
+  </div>
+  <div>
+    <h3>Left out (they stay in the windows and panels)</h3>
+    <ul>
+      <li>The separate 5-hour and Weekly rows (folded into the status line), and "Updated … ago".</li>
+      <li>"Sign-in renewed at…", "Sign-in: address", any second address, the long sentence.</li>
+      <li>Switch account ▸ (the Switch page and the panel have every account).</li>
+    </ul>
+  </div>
+  <div>
+    <h3>The same words as cl_quick</h3>
+    <ul>
+      <li>The same: "Claude Main", "5-hour" and "Week", "5-hour full · in 1h 42m", "No usage yet", "Signed out",
+        "The sign-in stopped working", "Switch Main to …", "Quick chat".</li>
+      <li>Kept apart: the account in use as a short name in the title row (cl_quick shows the address on its own line,
+        blurred: a Dock menu can't blur, and holds no addresses); one status line instead of bars; the split and its two
+        ways back (cl_quick has no Terminal split); "Profile settings…" (this profile's page, not the app's Settings).</li>
+    </ul>
+    <p style="margin:10px 0 0"><span class="key" style="background:var(--ours)"></span>cl_audit's rows
+      <span class="key" style="background:var(--theirs);margin-left:12px"></span>rows macOS adds (it adds them to every Dock menu)</p>
+  </div>
+</div>
+</main>
+</body>
+</html>

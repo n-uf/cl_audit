@@ -109,7 +109,7 @@ final class AgentRules {
                 Installer.openSwitch(target)
             case .dashboard: Installer.openDashboard()
             case .settings: Installer.openSettings(account: id)
-            case .quickChat, .refresh: break        // (the plug-in posts their own notices)
+            case .quickChat, .refresh, .quitKeep: break  // (the plug-in posts the first two's own notices; the last is the app's)
             }
         })
         observers.append(dn.addObserver(forName: Installer.quietQuitNote, object: nil, queue: .main) { [weak self] note in

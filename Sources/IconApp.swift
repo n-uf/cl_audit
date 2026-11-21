@@ -475,29 +475,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return profileMenu()
     }
 
-    /// The Dock icon's own menu (right-click): the one menu of a profile's Dock icon (DockTileMenu, the Dock tile's own too),
-    /// from the one value (ProfileShow), with what only the running app has: Switch account › with every standby account
-    /// (each opens cl_audit's Switch page with that account picked) and Quit and keep Claude window.
+    /// The Dock icon's own menu (right-click): the one small menu of a profile's Dock icon (DockTileMenu, the Dock tile's own
+    /// too), from the one value (ProfileShow); the app running, its Claude window submenu also has Quit and keep.
     func profileMenu() -> NSMenu {
-        let rows = DockTileMenu.rows(entry, show ?? ProfileShow.of(entry, raw: nil), windowOpen: claudeOpen)
-        let m = DockTileMenu.menu(rows, target: self, action: #selector(menuRow(_:)))
-        let lines = SwitchMenu.lines(entry.listed(by: view), own: show?.ownStandbyID)    // (never the account in use on standby too)
-        let switches = SwitchMenu.group(named, lines: lines, inUseUsed: usage?.weekly ?? usage?.fiveHour,
-                                        inUseWeek: usage?.weekly != nil, target: self, action: #selector(switchAccount(_:)))
-        // why the numbers aren't fresh, when it's this app's word (the agent not running, say), not the record's
-        if let why = problem, why != show?.record?.problem, let at = m.items.firstIndex(where: \.isSeparatorItem) {
-            m.insertItem(MenuRows.info(why), at: at)
-        }
-        // (before Dashboard: after Refresh now)
-        if !switches.isEmpty, let at = m.items.lastIndex(where: \.isSeparatorItem) {
-            for (n, i) in switches.enumerated() { m.insertItem(i, at: at + n) }
-        }
-        if entry.runs.windowFollowsDock {
-            m.addItem(.separator())
-            let i = NSMenuItem(title: "Quit and keep Claude window", action: #selector(quitKeepingWindow), keyEquivalent: "")
-            i.target = self; m.addItem(i)
-        }
-        return m
+        let rows = DockTileMenu.rows(entry, show ?? ProfileShow.of(entry, raw: nil), windowOpen: claudeOpen, appRunning: true)
+        return DockTileMenu.menu(rows, target: self, action: #selector(menuRow(_:)))
     }
 
     /// A row of the one menu (DockTileMenu): done here, the app running.
@@ -509,6 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .quickChat: quickChat()
         case .openWindow: openClaude()
         case .quitWindow: quitClaudeWindow()
+        case .quitKeep: quitKeepingWindow()
         case .refresh: refreshNow()
         case .dashboard: showDashboard()
         case .settings: showSettings()
@@ -529,7 +512,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                                      deliverImmediately: true)
     }
     @objc func showSettings() { Installer.openSettings(account: accountID) }
-    @objc func switchAccount(_ sender: NSMenuItem) { if let k = sender.representedObject as? String { Installer.openSwitch(k) } }
     @objc func showDashboard() { details.close(); Installer.openDashboard() }
     @objc func logIn() {
         // the profile's one folder; a folder that is gone is said, never made again (ClaudeCLI.logIn)

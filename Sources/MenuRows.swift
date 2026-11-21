@@ -24,16 +24,16 @@ enum MenuRows {
     }
 
     /// A row of words only (not clickable): its title `text(words)`, the full words its tooltip when they differ.
-    static func info(_ words: String) -> NSMenuItem {
-        let i = NSMenuItem(title: text(words), action: nil, keyEquivalent: "")
+    static func info(_ words: String, max: Int = maxCharacters) -> NSMenuItem {
+        let i = NSMenuItem(title: text(words, max: max), action: nil, keyEquivalent: "")
         i.isEnabled = false
         if i.title != words { i.toolTip = words }
         return i
     }
 
     /// A clickable row: the same short title, the full words its tooltip.
-    static func action(_ words: String, _ action: Selector?, target: AnyObject?) -> NSMenuItem {
-        let i = NSMenuItem(title: text(words), action: action, keyEquivalent: "")
+    static func action(_ words: String, _ action: Selector?, target: AnyObject?, max: Int = maxCharacters) -> NSMenuItem {
+        let i = NSMenuItem(title: text(words, max: max), action: action, keyEquivalent: "")
         i.target = target
         if i.title != words { i.toolTip = words }
         return i
