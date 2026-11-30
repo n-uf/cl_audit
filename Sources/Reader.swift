@@ -7,7 +7,7 @@
 // passed); the account check from its profile endpoint.
 // What a reader sees is saved to status/<id>.json (no secrets) for the Dock icons and the cl_audit window.
 //
-// The reading's logic and state are ProfileCore's ReaderMachine (Core/ReaderMachine.swift): events in, actions out. This
+// The reading's logic and state are ReaderMachine's (Sources/ReaderMachine.swift): events in, actions out. This
 // class is its driver: it keeps the timers, looks at the folder's sign-in record (ClaudeAuth's watch), reads the Keychain
 // (the token stays here, never in the machine), asks the endpoints, reads the status line file, feeds what comes back to
 // the machine, and performs its actions in order (the alerts, the saved record, the read at a reset).
@@ -61,7 +61,7 @@ final class UsageReader {
         entry = e
         account = Account(e)
         self.defaults = defaults
-        machine = ReaderMachine(rules: .clAudit, timing: Self.timing(e), linked: e.seat, firstFetch: Date().addingTimeInterval(startIn))
+        machine = ReaderMachine(timing: Self.timing(e), linked: e.seat, firstFetch: Date().addingTimeInterval(startIn))
         // (the first short ask no sooner than the profile's first read: the profiles' asks are staggered as their reads are)
         lastAsk = Date().addingTimeInterval(startIn - ShortAsk.floor)
         adoptSaved()                             // the numbers don't blank while the agent restarts
@@ -285,7 +285,7 @@ final class UsageReader {
                                      folder: Account.signedInSeat(configDir: account.configDir), have: machine.usage?.fetchedAt,
                                      within: Self.timing(entry).poll, now: now) {
             agentLog.log("reader \(self.id, privacy: .public): another profile read this account just now; its numbers are taken, no second read")
-            send(.usageAnswer(UsageAnswer(source: .usageEndpoint, usage: u), key: req.key, asked: req.asked, generation: req.generation, now: now))
+            send(.usageAnswer(u, key: req.key, asked: req.asked, generation: req.generation, now: now))
             return
         }
         URLSession.shared.dataTask(with: Self.request("usage", token: token)) { [weak self] data, resp, err in
@@ -377,7 +377,7 @@ final class UsageReader {
             switch response?.statusCode ?? 0 {
             case 200:
                 guard let data, let u = UsageParser.fromAPI(data, source: Self.endpointSource) else { failure = .unexpectedReply; break }
-                send(.usageAnswer(UsageAnswer(source: .usageEndpoint, usage: u), key: key, asked: asked, generation: gen, now: now))
+                send(.usageAnswer(u, key: key, asked: asked, generation: gen, now: now))
                 return
             case 401, 403: failure = .signInRejected
             case 429: failure = .rateLimited
@@ -972,13 +972,15 @@ enum ShortAsk {
         var reading: String?
     }
 
-    /// A reading's seat as one text, only to tell one seat from another: its account id in normal form (else "email:" and
-    /// its address in lower case), then "|" and its organisation's id in normal form (else "name:" and its name in lower
-    /// case; empty while not named). Nil when it names nobody.
+    /// A reading's seat as one text, only to tell one seat from another (the text cl_kit's AccountKey once gave): its
+    /// account id in normal form (else "email:" and its address in lower case), then, when an organisation is named, "|"
+    /// and its id in normal form (else "name:" and its name in lower case). "%" and "|" inside either part are escaped
+    /// ("%25", "%7C"), so a name holding a "|" can't pass for another seat. Nil when it names nobody.
     static func seatText(_ a: SignedInAccount) -> String? {
+        func escape(_ s: String) -> String { s.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "|", with: "%7C") }
         guard let account = a.accountID.map(AccountID.normal) ?? a.email.map({ "email:" + $0.lowercased() }) else { return nil }
         let org = a.organizationID.map(AccountID.normal) ?? a.organizationName.map { "name:" + $0.lowercased() }
-        return account + "|" + (org ?? "")
+        return escape(account) + (org.map { "|" + escape($0) } ?? "")
     }
 
     /// Ask now? `last`: what the last ask, or the first look, was about (nil: nothing looked at yet); `now`: the state now;

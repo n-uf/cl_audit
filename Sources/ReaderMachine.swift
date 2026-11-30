@@ -1,6 +1,6 @@
 // The reader (cl_audit's; it came from cl_kit's ProfileCore): one profile's reading of its usage as a state machine. Events in (a tick, a refresh asked
 // for, the folder's sign-in looked at, a sign-in read, the usage endpoint's answer or failure, the account lookup's
-// answer, a renewal's start and end, and cl_quick's rate-limit events and limit messages), actions out (read the sign-in,
+// answer, a renewal's start and end), actions out (read the sign-in,
 // keep or drop it, look its account up, fetch the usage, consider a renewal, numbers taken, plan the read at a reset, save
 // the record, tick again). No clock, no sign-in store, no network and no files: `now` comes with every event, and the token
 // never comes in (a sign-in read is known by its key, a short hash the app makes). The app keeps the timers, does the
@@ -106,8 +106,9 @@ struct ReaderMachine: Equatable {
         case signInRead(SignInRead, generation: Int, now: Date)
         /// The folder's sign-in record changed while no sign-in could be read: read it now, at most every `floor`.
         case signInRecordChanged(now: Date, floor: TimeInterval)
-        /// The usage endpoint's answer (`key`: the kept sign-in's it was read with; nil when not known).
-        case usageAnswer(UsageAnswer, key: String?, asked: Date, generation: Int, now: Date)
+        /// The usage endpoint's answer: its numbers in percent (0–100), which replace the last ones; nil: it gave none, and
+        /// nothing changes (`key`: the kept sign-in's it was read with; nil when not known).
+        case usageAnswer(Usage?, key: String?, asked: Date, generation: Int, now: Date)
         case usageFailed(Failure, asked: Date, generation: Int, now: Date)
         /// The account lookup's answer for `key` (`email` nil: it failed); `expected` is the address the folder's record names;
         /// `account`: the account's id, when the reply gave one; `organization`: its organisation's id (organization.uuid),
@@ -178,7 +179,6 @@ struct ReaderMachine: Equatable {
         case address(String?)
     }
 
-    let rules: ReadingRules
     private(set) var timing: Timing
 
     // the profile
@@ -220,8 +220,6 @@ struct ReaderMachine: Equatable {
     private(set) var organizationByKey: [String: String] = [:]
     private(set) var lookupFails = 0
     private(set) var nextLookup = Date.distantPast
-    /// The account refused (cl_quick's rules; always nil with cl_audit's).
-    private(set) var refusal: Refusal?
 
     // the sign-in and the schedule
     private(set) var kept: SignInRead?
@@ -247,8 +245,8 @@ struct ReaderMachine: Equatable {
     private(set) var renewNote: String?
     private(set) var renewing = false
 
-    init(rules: ReadingRules = .clAudit, timing: Timing, linked: Seat?, firstFetch: Date) {
-        self.rules = rules; self.timing = timing; self.linked = linked; nextFetch = firstFetch
+    init(timing: Timing, linked: Seat?, firstFetch: Date) {
+        self.timing = timing; self.linked = linked; nextFetch = firstFetch
     }
 
     /// The endpoint didn't answer the last time (an error, or busy).
@@ -440,7 +438,7 @@ struct ReaderMachine: Equatable {
     private mutating func startOver(now: Date) -> [Action] {
         kept = nil; forceLoginRead = true; loginRejected = false
         loginEmail = nil; loginAccount = nil; loginOrganization = nil; profileFor = nil; plan = nil; renewNote = nil
-        usage = nil; state = .idle; backoff = 0; refusal = nil
+        usage = nil; state = .idle; backoff = 0
         numbersOwner = nil; numbersAccount = nil; numbersOrganization = nil; numbersKey = nil; held = nil; heldReads = 0; unconfirmed = false
         signInChangedAt = now; signInRetries = 0
         generation += 1                           // answers under way are the old account's
@@ -476,7 +474,7 @@ struct ReaderMachine: Equatable {
         return out
     }
 
-    private enum Outcome { case answer(UsageAnswer), failed(Failure) }
+    private enum Outcome { case answer(Usage?), failed(Failure) }
 
     private mutating func answered(_ result: Outcome, key: String?, asked: Date, generation gen: Int, now: Date) -> [Action] {
         inFlight = false
@@ -488,8 +486,7 @@ struct ReaderMachine: Equatable {
         var out: [Action] = []
         switch result {
         case .answer(let answer):
-            guard let u = rules.take(answer, last: usage) else { break }      // an empty answer: nothing changes
-            if let r = refusal, rules.lifts(r, with: answer, numbers: u, now: now) { refusal = nil }
+            guard let u = answer else { break }      // an empty answer: nothing changes; else it replaces the numbers
             out = reading(u, key: key, now: now)
         case .failed(let failure):
             switch failure {
