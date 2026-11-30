@@ -37,9 +37,8 @@ build_modules "$out" -O
 # links it; the widget and the Dock tile plug-in (which draw no address) don't
 echo "compiling AddressPrivacy…"
 build_privacy "$out" -O
-# and MenuRows (cl_kit's MenuRows/: the menu bar menu's account rows, over ProfileCore and AddressPrivacy). Its flags go
-# before AddressPrivacy's, as cl_kit says; ProfileCore stays earlier on the line, which Apple's linker takes (it searches
-# every static library given for what's still missing, not only the later ones)
+# and MenuRows (cl_kit's MenuRows/: the menu bar menu's account rows, over AddressPrivacy only). Its flags go before
+# AddressPrivacy's, as cl_kit says
 echo "compiling MenuRows…"
 build_menurows "$out" -O
 privacy=(); while IFS= read -r f; do privacy+=("$f"); done < <(menurows_link "$out"; privacy_link "$out")
@@ -67,11 +66,11 @@ swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-n
   "${plugin_sources[@]/#/$here/}" "$out/docktile_load.o" -I "$out" -L "$out" -lProfileCore -framework AppKit \
   -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
 # and it stays that way: the built plug-in links nothing but the system's own libraries, and carries no Keychain, process,
-# network, sign-in (ClaudeAuth) or runner (Runs) code. Anything else fails the build.
+# network, sign-in (ClaudeAuth), runner (Runs) or Keychain-read (cl_audit's KeychainSignIn) code. Anything else fails the build.
 plugin_id="$(otool -D "$out/DockTile" | tail -n 1)"
 plugin_libs="$(otool -L "$out/DockTile" | tail -n +2 | awk '{print $1}' | grep -vxF "$plugin_id" \
   | grep -vE '^(/System/Library/|/usr/lib/)' || true)"
-plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs' || true)"
+plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs|KeychainSignIn' || true)"
 if [ -n "$plugin_libs" ] || [ -n "$plugin_syms" ]; then
   echo "the Dock tile plug-in reaches more than it may:" >&2
   [ -n "$plugin_libs" ] && echo "  links: $plugin_libs" >&2
