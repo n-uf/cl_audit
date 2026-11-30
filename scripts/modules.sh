@@ -1,10 +1,11 @@
 # Sourced by build.sh and the check scripts (needs $repo): the shared modules cl_audit compiles from source, ProfileCore <- Runs
-# <- ClaudeAuth (with ClaudeSignIn and Auth/Keychain.swift), and AddressPrivacy (how an account address is hidden on screen:
-# Privacy/, standalone) with MenuRows over it and ProfileCore (MenuRows/: a menu's account row), from the tagged release of n-uf/cl_kit vendored in Vendor/cl_kit-<tag>/ (Vendor/CL_KIT names it;
+# <- ClaudeAuth (with ClaudeSignIn; the Keychain read is cl_audit's own, Sources/Keychain.swift), and AddressPrivacy (how an
+# account address is hidden on screen: Privacy/, standalone) with MenuRows over it (MenuRows/: a menu's account row), from the
+# tagged release of n-uf/cl_kit vendored in Vendor/cl_kit-<tag>/ (Vendor/CL_KIT names it;
 # scripts/vendor.sh copies a tag). The build recipe is cl_kit's own (its scripts/modules.sh); this file only points it at the
 # vendored copy.
 #
-#   build_modules OUT keychain|no-keychain [swiftc flags...]   builds the three into OUT
+#   build_modules OUT [swiftc flags...]                        builds the three into OUT
 #   build_privacy OUT [swiftc flags...]                        builds AddressPrivacy into OUT (the app links it)
 #   modules_link OUT                                           prints the flags that link the three
 #   privacy_link OUT                                           prints the flags that link AddressPrivacy (with its frameworks)

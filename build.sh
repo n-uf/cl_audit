@@ -25,14 +25,14 @@ rm -rf "$out"; mkdir -p "$out"
 # libraries in their layers by cl_kit's own recipe (scripts/modules.sh): ProfileCore (Core/: the rules, Foundation only,
 # built as an app extension may use it, so the widget and the Dock tile plug-in link it too), Runs (Run/: the one runner and
 # the cleaned environment of a `claude` run; the app only) and ClaudeAuth (Auth/: a profile's one folder's Claude Code
-# sign-in, with Auth/Keychain.swift, the read-only Keychain read; the app only: never the widget or the plug-in).
+# sign-in; the app only: never the widget or the plug-in). The read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
 repo="$here"
 . "$here/scripts/modules.sh"
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
 ent=(); while IFS= read -r f; do ent+=("$f"); done < <(dev_entitlements "$here")   # (none for an ad hoc build)
 echo "compiling the shared modules (cl_kit $modules_tag)…"
-build_modules "$out" keychain -O
+build_modules "$out" -O
 # and AddressPrivacy (cl_kit's Privacy/: how an account address is hidden on screen), a fourth, standalone one: the app
 # links it; the widget and the Dock tile plug-in (which draw no address) don't
 echo "compiling AddressPrivacy…"
@@ -59,8 +59,10 @@ swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
 # compile. The load-time function (docktile_load.c) registers each copy's class.
 echo "compiling the Dock tile plug-in…"
 clang -O2 -arch arm64 -mmacosx-version-min=13.0 -c -o "$out/docktile_load.o" "$here/DockTile/docktile_load.c"
+# (the status record, its codec and the face are cl_audit's own now: Sources/StatusRecord.swift, Sources/StatusFace.swift)
 plugin_sources=(DockTile/Plugin.swift Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
-  Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift)
+  Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
+  Sources/StatusRecord.swift Sources/StatusFace.swift)
 swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-name DockTile -o "$out/DockTile" \
   "${plugin_sources[@]/#/$here/}" "$out/docktile_load.o" -I "$out" -L "$out" -lProfileCore -framework AppKit \
   -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
@@ -162,6 +164,7 @@ mkdir -p "$wx/Contents/MacOS"
 echo "compiling the widget…"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Sources/TileCountdown.swift" \
+  "$here/Sources/StatusRecord.swift" \
   -I "$out" -L "$out" -lProfileCore \
   -framework WidgetKit -framework SwiftUI -Xlinker -e -Xlinker _NSExtensionMain
 cat > "$wx/Contents/Info.plist" <<PLIST
