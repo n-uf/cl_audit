@@ -290,20 +290,29 @@ body{padding:24px 16px 60px}
 .sk .tag{display:inline-block;font:600 9.5px var(--font);letter-spacing:.08em;text-transform:uppercase;padding:0 6px;line-height:15px;
   border-radius:9px;background:#ffffff12;color:#cfd3da;white-space:nowrap;vertical-align:1px;margin-left:4px}
 .sk .tag.open{background:#f59e0b24;color:#f5c97a}
+.sk .tag.prop{background:#7ff9ea26;color:#bff7ef}
 .sk .frame{background:#18181a;border-radius:12px;box-shadow:0 0 0 1px #000,0 0 0 2px #ffffff0d;padding:16px}
 .sk .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;align-items:start}
 .sk .grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .sk .grid>*{min-width:0}
 .sk .why{font-size:12px;color:var(--muted);line-height:1.45;margin:8px 2px 0;max-width:380px}
 .sk .why b{color:#ececef;font-weight:600}
+.sk .lnk2{color:#8ab4ff;cursor:pointer}
 
 /* the list, on the card and in the menu bar's menu */
-.sk .wy{display:grid;margin:12px 0 2px}
-.sk .wy-h{display:flex;align-items:center;gap:8px;font:600 9.5px/1.2 var(--font);letter-spacing:.16em;text-transform:uppercase;
-  color:#ffffff80;white-space:nowrap;margin:0 0 4px}
-.sk .wy-h:after{content:"";flex:1;min-width:12px;height:1px;background:#00000080;box-shadow:0 1px #ffffff0d}
-.sk .wy-n{order:2;font:600 10px/16px var(--font);letter-spacing:0;color:#1b1206;background:#f5b54a;border-radius:8px;
-  min-width:16px;padding:0 5px;text-align:center;box-shadow:0 0 6px #f59e0b66}
+.sk .wy{display:grid;grid-template-columns:minmax(0,1fr);margin:12px 0 2px;contain:inline-size}
+.sk .wy-pop .wy,.sk .wy-subm .wy{contain:none}
+.sk .wy-h{display:flex;align-items:center;gap:7px;min-height:22px;white-space:nowrap;margin:0 0 2px}
+.sk .wy-c .wy-h{margin:0;cursor:pointer}
+.sk .wy-t{font:600 9.5px/1.2 var(--font);letter-spacing:.16em;text-transform:uppercase;color:#ffffff80}
+.sk .wy-chev{font-style:normal;display:inline-block;width:9px;color:#ffffff80;font-size:13px;line-height:1;transition:transform .15s}
+.sk .wy-chev.open{transform:rotate(90deg)}
+.sk .wy-rule{flex:1;min-width:10px;height:1px;background:#00000080;box-shadow:0 1px #ffffff0d}
+.sk .wy-n{font:600 10px/16px var(--font);letter-spacing:0;color:#1b1206;background:#f5b54a;border-radius:8px;
+  min-width:16px;padding:0 5px;text-align:center;box-shadow:0 0 6px #f59e0b66;box-sizing:border-box}
+.sk .wy-top{font-size:11.5px;color:#f5c97a;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sk .wy-top b{font-weight:600;color:#ececee}
+.sk .wy-top.done{color:var(--muted)}
 .sk .wy-r{display:grid;grid-template-columns:7px minmax(0,1fr) auto auto;align-items:center;gap:8px;min-height:24px;
   font-size:12px;border-top:1px solid #00000059;box-shadow:inset 0 1px #ffffff08}
 .sk .wy-h+.wy-r{border-top:0;box-shadow:none}
@@ -314,12 +323,26 @@ body{padding:24px 16px 60px}
 .sk .wy-w{color:#f5c97a}
 .sk .wy-r.done .wy-w{color:var(--muted)}
 .sk .wy-a{color:var(--muted);font-variant-numeric:tabular-nums;min-width:40px;text-align:right}
-.sk .wy-more{font-size:11.5px;color:var(--muted);padding:4px 0 0 15px;border-top:1px solid #00000059;box-shadow:inset 0 1px #ffffff08}
+.sk .wy-more{position:relative;font-size:11.5px;padding:4px 0 0 15px;border-top:1px solid #00000059;box-shadow:inset 0 1px #ffffff08}
+.sk .wy-pop{position:absolute;z-index:6;left:-8px;top:calc(100% + 6px);width:290px;max-width:calc(100vw - 64px);box-sizing:border-box;
+  display:grid;padding:8px 12px 6px;border-radius:10px;background:#2a2a2df7;
+  box-shadow:0 0 0 1px #00000080,inset 0 0 0 1px #ffffff1a,0 12px 34px #000a}
+.sk .wy-pop:before{content:"";position:absolute;top:-6px;left:30px;width:10px;height:10px;background:#2a2a2d;transform:rotate(45deg);
+  box-shadow:-1px -1px 0 #ffffff1a}
+.sk .wy-pop .wy-r{border-top-color:#ffffff12;box-shadow:none}
+.sk .wy-pop .wy-rule{background:#ffffff1a;box-shadow:none}
+.sk .popcol{padding-bottom:110px}
 .sk .wy-menu{margin:8px 0 0}
 .sk .wy-menu .wy-r{border-top-color:#ffffff12;box-shadow:none}
 .sk .wy-menu .wy-more{border-top-color:#ffffff12;box-shadow:none}
-.sk .wy-menu .wy-h{color:#ffffff73}
-.sk .wy-menu .wy-h:after{background:#ffffff1a;box-shadow:none}
+.sk .wy-menu .wy-more.sub{display:flex;justify-content:space-between;color:#ececee;font-size:12.5px;padding:4px 0 0 15px}
+.sk .wy-menu .wy-more.sub b{font-weight:400;color:#cfd3da;font-size:15px;line-height:1}
+.sk .wy-menu .wy-t{color:#ffffff73}
+.sk .wy-menu .wy-rule{background:#ffffff1a;box-shadow:none}
+.sk .menus{display:flex;flex-wrap:wrap;gap:0;align-items:flex-start}
+.sk .wy-subm{width:250px;margin:182px 0 0 -4px;position:relative;z-index:2}
+.sk .wy-subm .xm-row{padding:2px 10px}
+.sk .wy-subm .wy-r:first-child{border-top:0}
 
 /* the menu bar and its menu */
 .sk .mb{display:flex;align-items:center;gap:14px;height:26px;padding:0 12px;border-radius:8px;
@@ -337,7 +360,7 @@ body{padding:24px 16px 60px}
 .sk .mbs{display:grid;gap:10px;max-width:420px}
 .sk .mbs .cap2{font-size:11.5px;color:var(--muted)}
 .sk .xmenu{display:block;background:#2a2a2df5;border-radius:10px;box-shadow:0 0 0 1px #00000080,inset 0 0 0 1px #ffffff1a,0 10px 30px #0008;
-  padding:5px;font-size:13px;color:#ececee;max-width:320px}
+  padding:5px;font-size:13px;color:#ececee;width:300px;max-width:100%;box-sizing:border-box}
 .sk .xmenu .xm-i{padding:3px 10px;border-radius:5px;white-space:nowrap}
 .sk .xmenu hr{border:0;border-top:1px solid #ffffff1a;margin:5px 8px}
 .sk .xmenu .xm-row{padding:6px 10px}
@@ -361,186 +384,185 @@ body{padding:24px 16px 60px}
 .sk .nt-tt{display:flex;gap:8px;align-items:baseline}
 .sk .nt-tt b{font-size:13px;font-weight:600;flex:1;min-width:0}
 .sk .nt-tt span{font-size:11px;color:#b5b5ba}
-.sk .nt-b{font-size:12.5px;color:#d6d6da;margin-top:1px}
 .sk .nts{display:grid;gap:10px;align-content:start}
 
 /* Settings ▸ the profile: labels in a 146 pt column, values at 156 pt, 34 pt rows */
-.sk .wy-set .card{width:440px;max-width:100%;box-sizing:border-box;padding:14px 16px 12px}
+.sk .wy-set .card{width:480px;max-width:100%;box-sizing:border-box;padding:14px 16px 12px}
 .sk .wy-set .srow{justify-content:flex-start;gap:10px;min-height:34px;font-size:13px}
-.sk .wy-set .srow>span:first-child{flex:none;width:146px;white-space:nowrap}
+.sk .wy-set.settings .srow:not(.stacked)>span:first-child{flex:none;width:146px;white-space:nowrap}
+.sk .wy-set .srow.fill>.wseg{flex:1}
 .sk .swv{display:inline-flex;align-items:center;gap:8px;min-width:0}
 .sk .sw-t{font-size:12.5px;color:var(--muted)}
+.sk .sw-t code,.sk .pm-v code,.sk .pm-conf code{font:11.5px var(--mono);color:#e6e6e8}
 .sk .mswitch[disabled]{opacity:.45;cursor:default}
 .sk .wy-u{margin:-5px 0 8px 156px;font-size:11.5px;line-height:1.4;color:var(--muted)}
-.sk .nw{white-space:nowrap}
 .sk .wy-u.amb{color:#f2c77a}
 .sk .wy-hint{margin:6px 0 0;padding-top:8px;font-size:11.5px;line-height:1.45;color:var(--faint);
   border-top:1px solid #00000073;box-shadow:inset 0 1px #ffffff09}
-.sk .pv-w{position:relative;display:inline-block}
-.sk .pv{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#ececee;background:#ffffff0d;border-radius:5px;
-  padding:2px 8px;box-shadow:inset 0 0 0 1px #ffffff1f;white-space:nowrap}
-.sk .pv b{font-weight:400;color:var(--muted);font-size:10px}
-.sk .wy-pop{position:absolute;left:-6px;top:-30px;z-index:5;display:grid;padding:5px;border-radius:8px;background:#2a2a2df7;
-  box-shadow:0 0 0 1px #00000080,inset 0 0 0 1px #ffffff1a,0 10px 30px #0008;font-size:12.5px;white-space:nowrap}
-.sk .wy-pop span{display:flex;gap:4px;padding:3px 12px 3px 4px;border-radius:4px}
-.sk .wy-pop span.on{background:#0a64d6}
-.sk .wy-pop i{font-style:normal;width:16px;text-align:center}
+.sk .wseg{display:flex;min-width:0;padding:3px;border-radius:6px;background:#00000066;box-shadow:var(--well)}
+.sk .wseg button{flex:1;min-width:0;height:22px;border:0;border-radius:4px;background:transparent;color:var(--muted);
+  font:600 10px/1 var(--font);letter-spacing:.1em;text-transform:uppercase;cursor:pointer;white-space:nowrap;padding:0 6px}
+.sk .wseg button.sel{background:var(--alu);color:#f4f4f2;box-shadow:var(--key-up);text-shadow:0 -1px #00000059}
+.sk .field2{flex:1;font:12.5px var(--mono);color:#ececee;background:#0000004d;border-radius:5px;padding:4px 8px;
+  box-shadow:inset 0 1px 2px #0008}
 
-/* the setup sheet */
-.sk .wy-sheet{max-width:560px;padding:18px 20px 16px;border-radius:12px;background:linear-gradient(#2c2c2f,#252527);
+/* the approval sheet */
+.sk .wy-sheet{max-width:460px;padding:18px 20px 16px;border-radius:12px;background:linear-gradient(#2c2c2f,#252527);
   box-shadow:0 0 0 1px #000,inset 0 1px #ffffff14,0 18px 50px #000a;font-size:13px;line-height:1.5;color:#d6d6da}
 .sk .wy-sheet h5{margin:0 0 8px;font-size:14px;color:#f2f2f4}
 .sk .wy-sheet p{margin:0 0 10px}
-.sk .wy-sheet p.dim{color:var(--muted);font-size:12px}
-.sk .wy-sheet code{font:11.5px var(--mono);color:#e6e6e8}
-.sk .wy-json{margin:0 0 12px;padding:10px 12px;border-radius:7px;background:#0000004d;box-shadow:inset 0 1px 3px #000000bf,0 1px #ffffff0d;
-  font:11px/1.5 var(--mono);color:#cfd3da;white-space:pre-wrap;overflow-wrap:anywhere}
-.sk .wy-json .jk{color:#9cc4ff}
-.sk .wy-json .js{color:#bfe3b0}
+.sk .wy-det{font-size:12px}
+.sk .wy-det b{font-weight:400;color:var(--muted)}
+.sk .wy-keys{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:4px}
 .sk .wy-keys .sw-acc{height:24px;padding:0 16px;font-size:10px}
-.sk .wy-keys{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:4px}
+
+/* proposal: Claude Code permissions */
+.sk .pm-i{margin:0 0 4px;font-size:12px;color:var(--muted)}
+.sk .wy-set .srow.pm .pm-v{flex:1;min-width:0;font-size:12.5px;color:#ececee}
+.sk .pill.small.rm{height:22px;padding:0 9px;font-size:9.5px}
+.sk .pm-foot{display:flex;align-items:center;gap:10px;padding-top:8px;border-top:1px solid #00000073;
+  box-shadow:inset 0 1px #ffffff09;font-size:11.5px;color:var(--faint)}
+.sk .pm-add{margin-top:6px;padding:4px 12px 12px;border-radius:8px;background:#0000002e;box-shadow:inset 0 0 0 1px #ffffff12}
+.sk .pm-add .srow:first-child{border-top:0;box-shadow:none}
+.sk .wy-set.settings .pm-add .srow:not(.stacked)>span:first-child{width:134px}
+.sk .pm-add .wseg button{letter-spacing:.05em;padding:0 4px}
+.sk .pm-conf{margin:8px 0 6px;font-size:12px;line-height:1.45;color:#d6d6da}
 
 @media (max-width:1000px){ .sk .grid,.sk .grid.two{grid-template-columns:minmax(0,1fr)} .sk .why{max-width:none} }
 @media (max-width:480px){
   body{padding:16px 16px 40px}
   .sk .frame{padding:10px}
+  .sk .appwin .content{padding:6px}
   .sk .wy-set .srow{flex-wrap:wrap;gap:4px 10px;padding:6px 0}
-  .sk .wy-set .srow>span:first-child{width:auto}
+  .sk .wy-set.settings .srow:not(.stacked)>span:first-child,.sk .wy-set.settings .pm-add .srow:not(.stacked)>span:first-child{width:auto}
+  .sk .wy-set .srow.fill>.wseg{flex:1 1 100%}
+  .sk .wy-set .srow.pm>span:first-child{flex:1 1 100%}
   .sk .wy-u{margin-left:0}
   .sk .mb .mb-sys:first-of-type{display:none}
   .sk .wy-sheet{padding:14px 14px 12px}
+  .sk .wy-subm{margin:6px 0 0 24px}
+  .sk .wy-pop{left:-4px;width:auto;right:-4px}
 }
 </style></head>
 <body><div class="sk">
-<h1>Waiting on you</h1>
+<h1>Waiting on you <span class="tag">round 2</span></h1>
 <p class="lede">A profile's Claude Code sessions that wait for you: a permission, a question, or a turn that has finished.
 On the card, in the menu bar, as a notification, and in Settings ▸ the profile. Sketch only; nothing here is built.</p>
 
-<div class="notes"><h3>What it is</h3><ol>
-<li><b>Per profile, the Claude Code sessions that need you</b>: one that asks for a permission or an answer, or one that
-has just finished. Terminal, the IDEs and the Claude app's Code tab all count, since they all run Claude Code on the
-profile's folder.</li>
-<li><b>Rows come from hooks</b> in the profile's <code>settings.json</code>. Claude Code sends a Notification about 6 s
-after an ask (<code>permission_prompt</code>, <code>elicitation_dialog</code>, <code>agent_needs_input</code>,
-<code>worker_permission_prompt</code>), and a Stop when a turn is done ("Finished").</li>
-<li><b>Rows go away</b> when Claude Code's own <code>$CLAUDE_CONFIG_DIR/sessions/&lt;pid&gt;.json</code> says the session is
-busy again or no longer waiting (<code>status</code>, <code>waitingFor</code>), on UserPromptSubmit, on SessionEnd, and
-after one hour at the latest.</li>
-<li><b>Stored per row</b>: the session, the folder, the reason and the time. Never message text or prompts: the script
-drops the hook input's <code>message</code> field unread.</li>
-<li><b>Not covered</b>: cloud, SSH and <code>--bare</code> sessions, and profiles with hooks turned off
-(<code>disableAllHooks</code>).</li>
-<li><b>Order</b>: those that need you come first, the longest waiting first, then Finished. The count (card header, menu
-bar) counts only those that need you; Finished never counts.</li>
-<li><b>A row's click does nothing yet</b> <span class="tag open">open</span>. What it should do (bring that session's
-Terminal window or the Claude app forward) is still open; so is whether "+2 more" opens a longer list.</li>
-<li>Sample names only (Claude Main, ann@example.com, my-app, docs-site…). Compact keys, none ending in "…", no stripe on
-any edge.</li>
+<div class="notes"><h3>Round 2: what changed</h3><ol>
+<li><b>No hooks, files or configuration in front of the user.</b> Settings and the sheet say in plain words what cl_audit
+will add and ask before adding it. How it works stays inside the app (and in the notes for the build).</li>
+<li><b>The card's list is collapsed by default</b>: one line under the bars with its count and the most urgent row. A click
+opens it. The card remembers it per profile.</li>
+<li><b>The card never grows past 3 rows.</b> The rest is behind "+N more", which opens a <b>popover</b> over the card with
+every row (proposed). The menu bar's menu shows the same 3 rows, then a "2 more" submenu.</li>
+<li><b>Settings</b>: a switch "tell me when Claude Code waits for me" and the line "Lists sessions that need your OK or an
+answer, under this profile's usage". Notifications become the app's segmented control: OFF | NEEDS YOU | ALL.</li>
+<li><b>The approval sheet</b> is two sentences, Cancel and Allow, and a collapsed Details link.</li>
+<li><b>New, a proposal</b>: a profile's Claude Code permissions, edited from cl_audit (section 6).</li>
+</ol>
+<h3 style="margin-top:12px">For the build (not shown to the user)</h3><ol>
+<li>Rows come from hooks in the profile's <code>settings.json</code>: Notification (<code>permission_prompt</code>,
+<code>elicitation_dialog</code>, <code>agent_needs_input</code>, <code>worker_permission_prompt</code>, about 6 s after an
+ask) and Stop for Finished. Claude Code's <code>sessions/&lt;pid&gt;.json</code>, UserPromptSubmit, SessionEnd and a
+one-hour expiry clear them. Stored per row: session, folder, reason, time; never message text or prompts.</li>
+<li>"Switched off helpers" is <code>disableAllHooks</code>. <code>--bare</code> sessions aren't covered either; the footer
+names only cloud and SSH, the cases a user would recognise.</li>
+<li>Details (collapsed) is the only place the exact lines may show, read only.</li>
+<li>Permissions (section 6) are the profile's <code>settings.json</code> <code>permissions.allow</code>: "Run a command"
+is <code>Bash(…)</code> (with "and what follows" <code>Bash(npm test:*)</code>), "Read websites"
+<code>WebFetch(domain:…)</code>, "Use a tool" an MCP server's <code>mcp__…</code>, "Edit files" <code>Edit</code>. Project
+files (<code>.claude/settings.json</code>, <code>settings.local.json</code>) are left alone. A copy of the file as it was
+is kept before each change.</li>
+<li>Sample names only; compact keys, none ending in "…"; no stripe on any edge.</li>
 </ol></div>
 
 
-<h2>1 · The card</h2>
-<p class="lede">The list sits under the usage bars, above the keys: up to 3 rows, then "+2 more". Each row is the project
-folder's last name, the reason and how long it has waited. With nothing waiting there is no list at all, and the card
-is as today.</p>
+<h2>1 · The card: collapsed, then open</h2>
+<p class="lede">Collapsed by default: one line under the bars with the count of sessions that need you and the most urgent
+one. A click on the line opens the rows; another closes them. With nothing waiting there's no line at all.</p>
 <div class="frame"><div class="grid">
-<div><h3>Nothing waiting</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
-<p class="why">No header, no empty line: the card is exactly today's.</p></div>
-<div><h3>2 waiting, 1 finished</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy"><div class="wy-h"><span>Waiting on you</span><span class="wy-n">2</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">2 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">now</span></div><div class="wy-r done"><i class="wy-l grn"></i><b class="wy-f">api-server</b><span class="wy-w">Finished</span><span class="wy-a">4 min</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
-<p class="why">The header's count is <b>2</b>: Finished doesn't count. Amber lamps need you; the green one has finished
-and waits only to be seen.</p></div>
-<div><h3>5 waiting</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy"><div class="wy-h"><span>Waiting on you</span><span class="wy-n">5</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">12 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">billing</b><span class="wy-w">Needs permission</span><span class="wy-a">5 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">1 min</span></div><div class="wy-more">+2 more</div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
-<p class="why">Three rows, the longest waiting first, then <b>+2 more</b>. The card grows by at most four short rows.</p></div>
-</div>
-<div class="grid" style="margin-top:22px">
-<div><h3>Only finished</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy"><div class="wy-h"><span>Waiting on you</span></div><div class="wy-r done"><i class="wy-l grn"></i><b class="wy-f">api-server</b><span class="wy-w">Finished</span><span class="wy-a">4 min</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
-<p class="why">No count: nothing needs you. The row stays until you type in that session, it ends, or an hour passes.</p></div>
+<div><h3>Collapsed</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy wy-c"><div class="wy-h"><i class="wy-chev">›</i><span class="wy-t">Waiting on you</span><span class="wy-n">2</span><span class="wy-rule"></span><span class="wy-top"><b>my-app</b> · Needs permission</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
+<p class="why"><b>2</b> need you (Finished doesn't count). The line shows the one that has waited longest.</p></div>
+<div><h3>Open</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy"><div class="wy-h"><i class="wy-chev open">›</i><span class="wy-t">Waiting on you</span><span class="wy-n">2</span><span class="wy-rule"></span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">2 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">now</span></div><div class="wy-r done"><i class="wy-l grn"></i><b class="wy-f">api-server</b><span class="wy-w">Finished</span><span class="wy-a">4 min</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
+<p class="why">The chevron turns; the rows show the folder's last name, the reason and how long it has waited.</p></div>
+<div><h3>Only finished, collapsed</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy wy-c"><div class="wy-h"><i class="wy-chev">›</i><span class="wy-t">Waiting on you</span><span class="wy-rule"></span><span class="wy-top done"><b>api-server</b> · Finished</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
+<p class="why">No count: nothing needs you. The line is grey.</p></div>
 </div></div>
 
-<h2>2 · The menu bar</h2>
-<p class="lede">A small count after the profile's icon while something needs you. Finished doesn't count, so a profile
-with only finished sessions shows its icon as today.</p>
+<h2>2 · Never grows past 3 rows</h2>
+<p class="lede">Open, the list holds at most 3 rows and "+N more". The rest goes somewhere that doesn't grow the card.</p>
+<div class="frame"><div class="grid">
+<div><h3>5 waiting, collapsed</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy wy-c"><div class="wy-h"><i class="wy-chev">›</i><span class="wy-t">Waiting on you</span><span class="wy-n">5</span><span class="wy-rule"></span><span class="wy-top"><b>my-app</b> · Needs permission</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div></div>
+<div><h3>5 waiting, open</h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy"><div class="wy-h"><i class="wy-chev open">›</i><span class="wy-t">Waiting on you</span><span class="wy-n">5</span><span class="wy-rule"></span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">12 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">billing</b><span class="wy-w">Needs permission</span><span class="wy-a">5 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">1 min</span></div><div class="wy-more"><span class="lnk2">+2 more</span></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div>
+<p class="why">Three rows, the longest waiting first, then <b>+2 more</b>.</p></div>
+<div class="popcol"><h3>+2 more clicked: a popover <span class="tag prop">proposed</span></h3><div class="appwin"><div class="content"><article class="card acc"><div class="acc-head"><span class="ico2"><span class="lb">MAIN</span><i class="g"></i><b>5h<span>34</span></b><i class="g"></i><b>wk<span>26</span></b></span><div style="display:grid;gap:2px;min-width:0"><div class="acc-name"><span class="dot" style="background:#e8845a"></span>Claude Main</div><div class="inuse"><i></i><span>ann@example.com</span></div></div><span class="plan plan2"><b>Ultra</b><small>1 min ago</small></span></div><div class="chips2"><div class="pchip chip-w"><span class="chip-glyph chip-glyph-w"></span><span class="pchip-text"><span class="pchip-title">Claude window</span><span class="pchip-sub"><b>open</b></span></span><button type="button" class="cswitch on"><i></i></button></div><div class="pchip chip-d"><span class="chip-glyph chip-glyph-d"></span><span class="pchip-text"><span class="pchip-title">Dock icon</span><span class="pchip-sub"><b>running</b></span></span><button type="button" class="cswitch on"><i></i></button></div></div><div class="pn-limits"><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">5-hour</span><span class="pn-sub">· in 2 h 45 min</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">34%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="pn-lim"><div class="pn-row"><span class="pn-name strong sm">Week</span><span class="pn-sub">· in 5 days</span><span class="spacer"></span><b class="pn-pct" style="color:#22c55e;font-size:13px">26%</b></div><div class="pn-segs" style="height:9px"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div><div class="wy"><div class="wy-h"><i class="wy-chev open">›</i><span class="wy-t">Waiting on you</span><span class="wy-n">5</span><span class="wy-rule"></span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">12 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">billing</b><span class="wy-w">Needs permission</span><span class="wy-a">5 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">1 min</span></div><div class="wy-more"><span class="lnk2">+2 more</span><div class="wy-pop"><div class="wy-h"><span class="wy-t">Waiting on you</span><span class="wy-n">5</span><span class="wy-rule"></span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">12 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">billing</b><span class="wy-w">Needs permission</span><span class="wy-a">5 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">1 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">infra</b><span class="wy-w">Needs permission</span><span class="wy-a">now</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">scripts</b><span class="wy-w">Question</span><span class="wy-a">now</span></div></div></div></div><div class="acc-actions"><button type="button" class="pill small tint t-orange">Show window</button><button type="button" class="pill small">Terminal</button><button type="button" class="pill small more-btn">⋯</button></div></article></div></div></div>
+</div>
+<p class="why" style="max-width:900px;margin-top:14px"><b>Proposed: a popover.</b> It opens from "+2 more" over the card, lists every
+waiting session in the same rows, and closes on a click elsewhere. The card keeps its size, and the popover is next to
+what was clicked. The menu bar's menu (section 3) is the other place, as a submenu; sending the card's click there would
+mean opening a menu from a window, which macOS doesn't do well.</p></div>
+
+<h2>3 · The menu bar</h2>
+<p class="lede">A small count after the profile's icon while something needs you. Finished doesn't count. The menu shows
+the rows under the Week line, at most 3, then a submenu.</p>
 <div class="frame"><div class="grid">
 <div class="mbs"><h3>Icons</h3>
-<span class="cap2">Nothing waiting</span><div class="mb"><span class="mb-sp"></span><span class="mb-g"><span class="mb-lb">MAIN</span><span class="mb-bars"><i><b style="width:34%"></b></i><i><b style="width:26%"></b></i></span></span><span class="mb-g"><span class="mb-lb">WORK</span><span class="mb-bars"><i><b style="width:61%"></b></i><i><b style="width:48%"></b></i></span></span><span class="mb-sys">◔</span><span class="mb-sys">Mon 9:41</span></div>
+<span class="cap2">Nothing waiting, or only finished</span><div class="mb"><span class="mb-sp"></span><span class="mb-g"><span class="mb-lb">MAIN</span><span class="mb-bars"><i><b style="width:34%"></b></i><i><b style="width:26%"></b></i></span></span><span class="mb-g"><span class="mb-lb">WORK</span><span class="mb-bars"><i><b style="width:61%"></b></i><i><b style="width:48%"></b></i></span></span><span class="mb-sys">◔</span><span class="mb-sys">Mon 9:41</span></div>
 <span class="cap2">Main: 2 waiting</span><div class="mb"><span class="mb-sp"></span><span class="mb-g"><span class="mb-lb">MAIN</span><span class="mb-bars"><i><b style="width:34%"></b></i><i><b style="width:26%"></b></i></span><span class="mb-c">2</span></span><span class="mb-g"><span class="mb-lb">WORK</span><span class="mb-bars"><i><b style="width:61%"></b></i><i><b style="width:48%"></b></i></span></span><span class="mb-sys">◔</span><span class="mb-sys">Mon 9:41</span></div>
 <span class="cap2">Main: 2 waiting · Work: 1</span><div class="mb"><span class="mb-sp"></span><span class="mb-g"><span class="mb-lb">MAIN</span><span class="mb-bars"><i><b style="width:34%"></b></i><i><b style="width:26%"></b></i></span><span class="mb-c">2</span></span><span class="mb-g"><span class="mb-lb">WORK</span><span class="mb-bars"><i><b style="width:61%"></b></i><i><b style="width:48%"></b></i></span><span class="mb-c">1</span></span><span class="mb-sys">◔</span><span class="mb-sys">Mon 9:41</span></div>
-<span class="cap2">Main: only finished (no count)</span><div class="mb"><span class="mb-sp"></span><span class="mb-g"><span class="mb-lb">MAIN</span><span class="mb-bars"><i><b style="width:34%"></b></i><i><b style="width:26%"></b></i></span></span><span class="mb-g"><span class="mb-lb">WORK</span><span class="mb-bars"><i><b style="width:61%"></b></i><i><b style="width:48%"></b></i></span></span><span class="mb-sys">◔</span><span class="mb-sys">Mon 9:41</span></div>
-<p class="why">The count sits on the icon's right edge, amber with dark figures, like a Dock badge but smaller. 9+ beyond
-nine.</p></div>
-<div><h3>Main's menu</h3><div class="xmenu wy-xm"><div class="xm-row"><div class="xm-head"><span class="dot" style="background:#e8845a"></span><b>Claude Main</b></div><div class="xm-sub"><i class="xm-lmp"></i>ann@example.com</div><div class="xm-l"><div class="xm-lr"><span>5-hour</span><span class="xm-ls">in 2 h 45 min</span><b style="color:#22c55e">34%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="xm-l"><div class="xm-lr"><span>Week</span><span class="xm-ls">in 5 days</span><b style="color:#22c55e">26%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="wy wy-menu"><div class="wy-h"><span>Waiting on you</span><span class="wy-n">2</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">2 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">now</span></div><div class="wy-r done"><i class="wy-l grn"></i><b class="wy-f">api-server</b><span class="wy-w">Finished</span><span class="wy-a">4 min</span></div></div></div><hr><div class="xm-i">Claude window</div><div class="xm-i">Quick chat</div><div class="xm-i">Refresh now</div><hr><div class="xm-i">Hide from the menu bar</div></div>
-<p class="why">The list goes under the Week line, inside the profile's row, the same rows as the card. The other items stay
-as today.</p></div>
-<div><h3>Main's menu, 5 waiting</h3><div class="xmenu wy-xm"><div class="xm-row"><div class="xm-head"><span class="dot" style="background:#e8845a"></span><b>Claude Main</b></div><div class="xm-sub"><i class="xm-lmp"></i>ann@example.com</div><div class="xm-l"><div class="xm-lr"><span>5-hour</span><span class="xm-ls">in 2 h 45 min</span><b style="color:#22c55e">34%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="xm-l"><div class="xm-lr"><span>Week</span><span class="xm-ls">in 5 days</span><b style="color:#22c55e">26%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="wy wy-menu"><div class="wy-h"><span>Waiting on you</span><span class="wy-n">5</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">12 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">billing</b><span class="wy-w">Needs permission</span><span class="wy-a">5 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">1 min</span></div><div class="wy-more">+2 more</div></div></div><hr><div class="xm-i">Claude window</div><div class="xm-i">Quick chat</div><div class="xm-i">Refresh now</div><hr><div class="xm-i">Hide from the menu bar</div></div></div>
-</div></div>
+<p class="why">The count sits right after the icon, amber with dark figures. 9+ beyond nine.</p></div>
+<div><h3>Main's menu</h3><div class="xmenu wy-xm"><div class="xm-row"><div class="xm-head"><span class="dot" style="background:#e8845a"></span><b>Claude Main</b></div><div class="xm-sub"><i class="xm-lmp"></i>ann@example.com</div><div class="xm-l"><div class="xm-lr"><span>5-hour</span><span class="xm-ls">in 2 h 45 min</span><b style="color:#22c55e">34%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="xm-l"><div class="xm-lr"><span>Week</span><span class="xm-ls">in 5 days</span><b style="color:#22c55e">26%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="wy wy-menu"><div class="wy-h"><span class="wy-t">Waiting on you</span><span class="wy-n">2</span><span class="wy-rule"></span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">2 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">now</span></div><div class="wy-r done"><i class="wy-l grn"></i><b class="wy-f">api-server</b><span class="wy-w">Finished</span><span class="wy-a">4 min</span></div></div></div><hr><div class="xm-i">Claude window</div><div class="xm-i">Quick chat</div><div class="xm-i">Refresh now</div><hr><div class="xm-i">Hide from the menu bar</div></div></div>
+</div>
+<div style="margin-top:22px"><h3>Main's menu, 5 waiting: "2 more" opens a submenu</h3>
+<div class="menus"><div class="xmenu wy-xm"><div class="xm-row"><div class="xm-head"><span class="dot" style="background:#e8845a"></span><b>Claude Main</b></div><div class="xm-sub"><i class="xm-lmp"></i>ann@example.com</div><div class="xm-l"><div class="xm-lr"><span>5-hour</span><span class="xm-ls">in 2 h 45 min</span><b style="color:#22c55e">34%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="xm-l"><div class="xm-lr"><span>Week</span><span class="xm-ls">in 5 days</span><b style="color:#22c55e">26%</b></div><div class="pn-segs"><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i style="background:#22c55e;box-shadow:0 0 5px #22c55e80"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="wy wy-menu"><div class="wy-h"><span class="wy-t">Waiting on you</span><span class="wy-n">5</span><span class="wy-rule"></span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">my-app</b><span class="wy-w">Needs permission</span><span class="wy-a">12 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">billing</b><span class="wy-w">Needs permission</span><span class="wy-a">5 min</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">docs-site</b><span class="wy-w">Question</span><span class="wy-a">1 min</span></div><div class="wy-more sub">2 more <b>›</b></div></div></div><hr><div class="xm-i">Claude window</div><div class="xm-i">Quick chat</div><div class="xm-i">Refresh now</div><hr><div class="xm-i">Hide from the menu bar</div></div><div class="xmenu wy-xm wy-subm"><div class="xm-row wy wy-menu"><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">infra</b><span class="wy-w">Needs permission</span><span class="wy-a">now</span></div><div class="wy-r"><i class="wy-l amb"></i><b class="wy-f">scripts</b><span class="wy-w">Question</span><span class="wy-a">now</span></div></div></div></div></div></div>
 
-<h2>3 · The notification</h2>
-<p class="lede">On by default for asks that need you, off for Finished unless Settings turns it on. One per ask: an ask
-that clears within the 6 s never shows.</p>
+<h2>4 · The notification</h2>
+<p class="lede">On by default for sessions that need you; Finished only with Notifications set to ALL.</p>
 <div class="frame"><div class="grid">
-<div class="nts"><h3>Needs you (on by default)</h3>
+<div class="nts"><h3>Needs you</h3>
 <div class="nt"><span class="nt-ic"><i style="height:62%"></i><i style="height:40%"></i></span><div class="nt-t"><div class="nt-tt"><b>Claude Main: needs permission · my-app</b><span>now</span></div></div></div>
 <div class="nt"><span class="nt-ic"><i style="height:62%"></i><i style="height:40%"></i></span><div class="nt-t"><div class="nt-tt"><b>Claude Main: has a question · docs-site</b><span>now</span></div></div></div></div>
-<div class="nts"><h3>Finished (off unless turned on)</h3>
-<div class="nt off"><span class="nt-ic"><i style="height:62%"></i><i style="height:40%"></i></span><div class="nt-t"><div class="nt-tt"><b>Claude Main: finished · api-server</b><span>now</span></div></div></div>
-<p class="why">Shown only with Notifications set to <b>Needs you and finished</b>.</p></div>
+<div class="nts"><h3>Finished (with ALL)</h3>
+<div class="nt off"><span class="nt-ic"><i style="height:62%"></i><i style="height:40%"></i></span><div class="nt-t"><div class="nt-tt"><b>Claude Main: finished · api-server</b><span>now</span></div></div></div></div>
 <div><h3>Sound</h3><p class="why" style="margin-top:0">With <b>Sound</b> on, the notification plays macOS's alert sound;
-off, it's silent. The notification's own settings in System Settings ▸ Notifications still apply.</p></div>
+off, it's silent.</p></div>
 </div></div>
 
-<h2>4 · Settings ▸ the profile: WAITING ON YOU</h2>
-<p class="lede">One card. Labels in the 146 pt column, values from 156 pt, 34 pt rows, the engraved header.</p>
+<h2>5 · Settings ▸ the profile, and the approval</h2>
+<p class="lede">One card, WAITING ON YOU. Labels in the 146 pt column, values from 156 pt, 34 pt rows, the engraved
+header. Turning the switch on asks first.</p>
 <div class="frame"><div class="grid two">
-<div><h3>Watched</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Watch this profile <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows its asks</span></span></div><p class="wy-u">Adds 4 hooks to <span class="nw">~/.claude-main/settings.json</span>, beside your own.</p><div class="srow"><span>Notifications</span><span class="pv-w"><span class="pv">Needs you <b>▾</b></span></span></div><div class="srow"><span>Sound</span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">with the alert sound</span></span></div><p class="wy-hint">Shows asks that wait 6 s or more. Not shown: cloud, SSH and --bare sessions.</p></div></div></div></div>
-<p class="why"><b>Watch this profile</b> installs or removes cl_audit's hooks; the grey line says what it adds. Its (i)
-says the same, plus which sessions it covers.</p></div>
-<div><h3>Notifications open</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Watch this profile <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows its asks</span></span></div><p class="wy-u">Adds 4 hooks to <span class="nw">~/.claude-main/settings.json</span>, beside your own.</p><div class="srow"><span>Notifications</span><span class="pv-w"><span class="pv">Needs you <b>▾</b></span><span class="wy-pop"><span class=""><i></i>Off</span><span class="on"><i>✓</i>Needs you</span><span class=""><i></i>Needs you and finished</span></span></span></div><div class="srow"><span>Sound</span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">with the alert sound</span></span></div><p class="wy-hint">Shows asks that wait 6 s or more. Not shown: cloud, SSH and --bare sessions.</p></div></div></div></div>
-<p class="why">Off · Needs you · Needs you and finished. Needs you is the default.</p></div>
+<div><h3>On</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Waiting sessions <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">tell me when Claude Code waits for me</span></span></div><p class="wy-u">Lists sessions that need your OK or an answer, under this profile's usage.</p><div class="srow fill"><span>Notifications</span><span class="wseg"><button type="button" class="">Off</button><button type="button" class="sel">Needs you</button><button type="button" class="">All</button></span></div><div class="srow"><span>Sound</span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">with the alert sound</span></span></div><p class="wy-hint">Sessions on this Mac that have waited 6 s or more. Cloud and SSH sessions aren't shown.</p></div></div></div></div>
+<p class="why"><b>Notifications</b> is the app's segmented control, filling from 156 pt as Menu bar ▸ When full: OFF,
+NEEDS YOU (the default), ALL (needs you and finished). Its (i) on <b>Waiting sessions</b> says the same as the grey line.</p></div>
+<div><h3>Off</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Waiting sessions <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">tell me when Claude Code waits for me</span></span></div><p class="wy-u">Lists sessions that need your OK or an answer, under this profile's usage.</p><p class="wy-hint">Sessions on this Mac that have waited 6 s or more. Cloud and SSH sessions aren't shown.</p></div></div></div></div>
+<p class="why">Off: the switch row alone; Notifications and Sound come back with it.</p></div>
 </div>
 <div class="grid two" style="margin-top:22px">
-<div><h3>Not watched</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Watch this profile <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">not watched</span></span></div><p class="wy-u">On adds 4 hooks to <span class="nw">~/.claude-main/settings.json</span>. You see them first.</p><p class="wy-hint">Shows asks that wait 6 s or more. Not shown: cloud, SSH and --bare sessions.</p></div></div></div></div>
-<p class="why">Off: the switch row alone, as other parts that are off. Notifications and Sound come back with it.</p></div>
-<div><h3>Hooks are off in this profile</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Watch this profile <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch" disabled></button><span class="sw-t">not watched</span></span></div><p class="wy-u amb">Hooks are off in this profile: its settings.json has disableAllHooks, so no hook runs, cl_audit's included.</p><p class="wy-hint">Shows asks that wait 6 s or more. Not shown: cloud, SSH and --bare sessions.</p></div></div></div></div>
-<p class="why">With <code>disableAllHooks</code> set, the switch can't be turned on and the amber line says why. cl_audit
-doesn't change that setting.</p></div>
+<div><h3>Turning it on: the approval</h3><div class="wy-sheet"><h5>Turn on Waiting on you for Claude Main?</h5><p>cl_audit adds a small helper to Claude Code for this profile so it can tell when a session waits for you. Your own settings stay as they are; turning this off removes it.</p><p class="wy-det"><span class="lnk2">Details</span> <b>›</b></p><div class="wy-keys"><button type="button" class="pill small">Cancel</button><button type="button" class="sw-acc disp xs trustlike"><em>Allow</em></button></div></div>
+<p class="why">Two sentences, then <b>Cancel</b> and <b>Allow</b>. <b>Details</b> stays collapsed; open, it shows the exact
+lines, read only.</p></div>
+<div><h3>Turning it on when Claude Code blocks it</h3><div class="wy-sheet"><h5>Claude Code has helpers switched off here</h5><p>Claude Code's settings for this profile switch off helpers like this one, so cl_audit can't see when a session waits.</p><p>cl_audit leaves that setting as it is.</p><div class="wy-keys"><button type="button" class="pill small">Close</button></div></div>
+<p class="why">Then the switch goes back off, with the same words in amber:</p>
+<div style="margin-top:10px"><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Waiting on you</h4><div class="srow"><span>Waiting sessions <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">tell me when Claude Code waits for me</span></span></div><p class="wy-u amb">Claude Code's settings for this profile switch off helpers like this one, so cl_audit can't see when a session waits.</p><p class="wy-hint">Sessions on this Mac that have waited 6 s or more. Cloud and SSH sessions aren't shown.</p></div></div></div></div></div></div>
 </div></div>
 
-<h2>5 · The setup sheet</h2>
-<p class="lede">Turning Watch on shows the exact hooks first. Nothing is written until Add.</p>
+<h2>6 · Claude Code permissions <span class="tag prop">proposal</span></h2>
+<p class="lede">A separate idea: edit what a profile's Claude Code sessions may do without asking, from cl_audit, instead of
+looking up the right lines. One card in Settings ▸ the profile: the allowed list in friendly names, with Add and Remove.
+cl_audit writes the change to that profile's Claude Code settings after a confirm.</p>
 <div class="frame"><div class="grid two">
-<div><h3>Watch turned on</h3><div class="wy-sheet"><h5>Watch Claude Main</h5><p>cl_audit adds these hooks to <code>~/.claude-main/settings.json</code>. Each one runs a small script that writes the session, its folder, the reason and the time to cl_audit's folder. Never the message or your prompts.</p><pre class="wy-json">{
-  <span class="jk">"hooks"</span>: {
-    <span class="jk">"Notification"</span>: [
-      {
-        <span class="jk">"matcher"</span>: <span class="js">"permission_prompt|elicitation_dialog|agent_needs_input|worker_permission_prompt"</span>,
-        <span class="jk">"hooks"</span>: [{ <span class="jk">"type"</span>: <span class="js">"command"</span>, <span class="jk">"command"</span>: <span class="js">"\"$HOME/Library/Application Support/usage-n-uf/hooks/waiting\" ask"</span> }]
-      }
-    ],
-    <span class="jk">"Stop"</span>: [
-      {
-        <span class="jk">"hooks"</span>: [{ <span class="jk">"type"</span>: <span class="js">"command"</span>, <span class="jk">"command"</span>: <span class="js">"\"$HOME/Library/Application Support/usage-n-uf/hooks/waiting\" finished"</span> }]
-      }
-    ],
-    <span class="jk">"UserPromptSubmit"</span>: [
-      {
-        <span class="jk">"hooks"</span>: [{ <span class="jk">"type"</span>: <span class="js">"command"</span>, <span class="jk">"command"</span>: <span class="js">"\"$HOME/Library/Application Support/usage-n-uf/hooks/waiting\" answered"</span> }]
-      }
-    ],
-    <span class="jk">"SessionEnd"</span>: [
-      {
-        <span class="jk">"hooks"</span>: [{ <span class="jk">"type"</span>: <span class="js">"command"</span>, <span class="jk">"command"</span>: <span class="js">"\"$HOME/Library/Application Support/usage-n-uf/hooks/waiting\" ended"</span> }]
-      }
-    ]
-  }
-}</pre><p>It never changes your own hooks: these go beside them, and cl_audit knows its own by the script's path. Turn Watch off to remove them, and only them.</p><p class="dim">Sessions already running pick the hooks up when they start again.</p><div class="wy-keys"><button type="button" class="pill small">Cancel</button><button type="button" class="sw-acc disp xs trustlike"><em>Add</em></button></div></div></div>
-<div><h3>Hooks are off in this profile</h3><div class="wy-sheet"><h5>Hooks are off in this profile</h5><p><code>~/.claude-main/settings.json</code> has <code>"disableAllHooks": true</code>, so Claude Code runs no hooks, and cl_audit's wouldn't run either.</p><p>cl_audit doesn't change that setting. Take it out of settings.json yourself, then turn Watch on again.</p><div class="wy-keys"><button type="button" class="pill small">Close</button></div></div>
-<p class="why">If <code>disableAllHooks</code> is set when Watch is turned on, the sheet says so instead of offering to
-add hooks that wouldn't run.</p></div>
+<div><h3>The list</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Claude Code permissions</h4><p class="pm-i">Claude Main's sessions do these without asking you first.</p><div class="srow pm"><span>Run a command</span><span class="pm-v"><code>npm test</code> and what follows</span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Run a command</span><span class="pm-v"><code>git status</code></span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Read websites</span><span class="pm-v">github.com</span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Use a tool</span><span class="pm-v">Playwright (browser)</span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Edit files</span><span class="pm-v">anywhere in the project</span><button type="button" class="pill small rm">Remove</button></div><div class="pm-foot"><button type="button" class="pill small">Add</button><span>Applies to sessions that start after a change.</span></div></div></div></div></div>
+<p class="why">Each line is one thing Claude Code may do without asking. <b>Remove</b> asks once in a line under the row.
+Something cl_audit can't name shows as Claude Code writes it, with Remove.</p></div>
+<div><h3>Adding one</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4>Claude Code permissions</h4><p class="pm-i">Claude Main's sessions do these without asking you first.</p><div class="srow pm"><span>Run a command</span><span class="pm-v"><code>npm test</code> and what follows</span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Run a command</span><span class="pm-v"><code>git status</code></span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Read websites</span><span class="pm-v">github.com</span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Use a tool</span><span class="pm-v">Playwright (browser)</span><button type="button" class="pill small rm">Remove</button></div><div class="srow pm"><span>Edit files</span><span class="pm-v">anywhere in the project</span><button type="button" class="pill small rm">Remove</button></div><div class="pm-add"><div class="srow fill"><span>Allow</span><span class="wseg"><button type="button" class="sel">Command</button><button type="button" class="">Website</button><button type="button" class="">Tool</button><button type="button" class="">Files</button></span></div><div class="srow"><span>Command</span><span class="field2">npm run build</span></div><div class="srow"><span>And what follows</span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t"><code>npm run build -- --watch</code> too</span></span></div><p class="pm-conf">Claude Main's sessions will run <code>npm run build</code> without asking you first, from the next session they start.</p><div class="wy-keys"><button type="button" class="pill small">Cancel</button><button type="button" class="sw-acc disp xs trustlike"><em>Allow</em></button></div></div></div></div></div></div>
+<p class="why">Pick what kind, type it, and the line above the keys says what will happen. <b>Allow</b> is the confirm;
+nothing changes before it.</p></div>
 </div></div>
 
-<h2>6 · A row's click <span class="tag open">open</span></h2>
-<p class="lede">No action yet, on the card or in the menu. What a click should do is still open: bring that session
-forward in Terminal, the IDE or the Claude app. The hook knows the session and its folder but not which window holds
-it, so the rows stay plain until that's settled.</p>
+<h2>7 · A row's click <span class="tag open">open</span></h2>
+<p class="lede">No action yet, on the card, in the popover or in the menu. What a click should do is still open: bring that
+session forward in Terminal, the IDE or the Claude app.</p>
 </div>
 </body></html>
