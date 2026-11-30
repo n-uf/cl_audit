@@ -4488,11 +4488,15 @@ do {
     try? fm.createDirectory(atPath: expand(e.configDir), withIntermediateDirectories: true)
     var usageOnly = profile("wru", "~/.claude-wru", u2); usageOnly.claudeWindow = false; usageOnly.iconHidden = true
     try! Store.save([e, usageOnly])
-    /// The folder's .claude.json: its account, and Claude Code's cached features (`f`: the object's inside; nil: none at all).
-    func record(_ p: AccountEntry, _ s: Seat, features f: String?) {
-        let feats = f.map { ",\"cachedGrowthBookFeatures\":{\($0)}" } ?? ""
+    /// The folder's .claude.json: its account, and Claude Code's cached features (`f`: the object's inside; nil: none at all)
+    /// under `key`, stamped `stampIn` seconds from the moment it is written (nil: no stamp) under `stampKey` (default: the
+    /// object's own); `extra`: more top-level text.
+    func record(_ p: AccountEntry, _ s: Seat, features f: String?, key: String = "cachedGrowthBookFeatures", stampIn: TimeInterval? = 30,
+                stampKey: String? = nil, extra: String = "") {
+        let feats = f.map { ",\"\(key)\":{\($0)}" } ?? ""
+        let stamp = stampIn.map { ",\"\(stampKey ?? key + "At")\":\(Int64((Date().timeIntervalSince1970 + $0) * 1000))" } ?? ""
         put(expand(p.configDir) + "/.claude.json",
-            "{\"numStartups\":3,\"oauthAccount\":{\"accountUuid\":\"\(s.account)\",\"organizationUuid\":\"\(s.organization ?? "")\",\"emailAddress\":\"\(s.email ?? "")\"}\(feats)}")
+            "{\"numStartups\":3,\"oauthAccount\":{\"accountUuid\":\"\(s.account)\",\"organizationUuid\":\"\(s.organization ?? "")\",\"emailAddress\":\"\(s.email ?? "")\"}\(feats)\(stamp)\(extra)}")
     }
     let cedarOn = "\"tengu_cedar_ember\":{\"enabled\":true},\"tengu_nifty_lemur\":{\"enabled\":false}"
     record(e, u1, features: cedarOn); record(usageOnly, u2, features: cedarOn)
@@ -4530,23 +4534,52 @@ do {
     let uo = shows(rec(usageOnly, week: 100, seat: u2), usageOnly)
     check(uo.menu && uo.card, "a usage-only profile gets it too (it's per Claude Code folder)")
 
-    // the gate: only while Claude Code's cached feature tengu_cedar_ember is enabled in the folder's .claude.json (with only
-    // tengu_nifty_lemur on, /limit-reset uses a 5-hour reset without asking: never offered then)
-    let gates: [(String?, Bool, String)] = [
-        (cedarOn, true, "cedar_ember enabled"),
-        ("\"tengu_cedar_ember\":true", true, "cedar_ember as a plain true"),
-        ("\"tengu_cedar_ember\":{\"enabled\":false}", false, "cedar_ember not enabled"),
-        ("\"tengu_nifty_lemur\":{\"enabled\":false}", false, "today's folders: nifty_lemur off, no cedar_ember"),
-        ("\"tengu_nifty_lemur\":{\"enabled\":true}", false, "only nifty_lemur on (the 5-hour reset, no confirm)"),
-        ("\"tengu_cedar_ember\":\"true\"", false, "cedar_ember in another shape (a string)"),
-        ("\"tengu_cedar_ember\":{\"enabled\":1}", false, "cedar_ember enabled as a number, not a bool"),
-        (nil, false, "no cached features at all")]
-    for (f, on, what) in gates {
-        record(e, u1, features: f)
+    // the gate, as cl_quick's (QCResetGate): the CLI's own object (cachedGrowthBookFeatures, else cachedFeatureFlags), cedar_ember's
+    // `enabled` the boolean true and nifty_lemur's not (with it, /limit-reset may use a 5-hour reset without asking: never offered
+    // then, cedar_ember or not), the object's own stamp under 24 h old, at most 5 minutes ahead, and newer than a sign-in seen
+    func gate(_ on: Bool, _ what: String) {
         let full = shows(rec(e, week: 100)), red = shows(rec(e, week: 85))
         check(on ? (full.menu && full.card && !full.panel && red.menu && !red.card) : (none(full) && none(red)),
-              "\(what): \(on ? "offered (the menu item from 80%, the keys while full)" : "hidden everywhere, even with the week full")")
+              "\(what): \(on ? "offered (the menu item from 80%, the card's key while full)" : "hidden everywhere, even with the week full")")
     }
+    let cedar = "\"tengu_cedar_ember\":{\"enabled\":true}"
+    let flags: [(String?, Bool, String)] = [
+        (cedarOn, true, "cedar_ember enabled, nifty_lemur off"),
+        (cedar, true, "cedar_ember enabled, no nifty_lemur"),
+        (cedar + ",\"tengu_nifty_lemur\":{\"enabled\":true}", false, "cedar_ember AND nifty_lemur on (the silent 5-hour claim stays out)"),
+        ("\"tengu_nifty_lemur\":{\"enabled\":true}", false, "only nifty_lemur on (the 5-hour reset, no confirm)"),
+        ("\"tengu_cedar_ember\":{\"enabled\":false}", false, "cedar_ember not enabled"),
+        ("\"tengu_nifty_lemur\":{\"enabled\":false}", false, "today's folders: nifty_lemur off, no cedar_ember"),
+        ("\"tengu_cedar_ember\":true", false, "cedar_ember as a bare true (not an object with enabled)"),
+        ("\"tengu_cedar_ember\":{\"enabled\":\"true\"}", false, "cedar_ember's enabled as a string"),
+        ("\"tengu_cedar_ember\":{\"enabled\":1}", false, "cedar_ember's enabled as a number, not a bool"),
+        (nil, false, "no cached features at all")]
+    for (f, on, what) in flags { record(e, u1, features: f); gate(on, what) }
+    // the fallback object and its own stamp
+    record(e, u1, features: cedar, key: "cachedFeatureFlags")
+    gate(true, "no cachedGrowthBookFeatures: cachedFeatureFlags with its cachedFeatureFlagsAt")
+    record(e, u1, features: cedar, key: "cachedFeatureFlags", extra: ",\"cachedGrowthBookFeatures\":null")
+    gate(true, "cachedGrowthBookFeatures null: cachedFeatureFlags")
+    record(e, u1, features: "\"tengu_other\":{\"enabled\":true}", extra: ",\"cachedFeatureFlags\":{\(cedar)},\"cachedFeatureFlagsAt\":\(Int64(Date().timeIntervalSince1970 * 1000))")
+    gate(false, "cachedGrowthBookFeatures there without cedar_ember: cachedFeatureFlags' cedar_ember isn't the CLI's")
+    record(e, u1, features: cedar, stampKey: "cachedFeatureFlagsAt")
+    gate(false, "cachedGrowthBookFeatures with only cachedFeatureFlagsAt: the chosen object has no stamp of its own")
+    // the stamp's age
+    record(e, u1, features: cedar, stampIn: nil); gate(false, "no stamp")
+    record(e, u1, features: cedar, stampIn: -25 * 3600); gate(false, "a stamp 25 hours old (a cache Claude Code stopped refreshing)")
+    record(e, u1, features: cedar, stampIn: -23 * 3600); gate(true, "a stamp 23 hours old")
+    record(e, u1, features: cedar, stampIn: 6 * 60); gate(false, "a stamp 6 minutes in the future")
+    record(e, u1, features: cedar, stampIn: 4 * 60); gate(true, "a stamp 4 minutes ahead (within the 5)")
+    check(WeekReset.on(ClaudeFiles.ResetFlags(cedar: true, lemur: false, stampMs: 1_000_000), now: Date(timeIntervalSince1970: 1_000 + 60),
+                       notBefore: Date(timeIntervalSince1970: 1_000)) == false
+          && WeekReset.on(ClaudeFiles.ResetFlags(cedar: true, lemur: false, stampMs: 1_001_000), now: Date(timeIntervalSince1970: 1_000 + 60),
+                          notBefore: Date(timeIntervalSince1970: 1_000)) == true,
+          "the rule: a stamp at or before the sign-in seen is the account's from before; after it, its own")
+    // a sign-in seen on the folder: the cache from before it says nothing until Claude Code fetches again
+    record(e, u1, features: cedar, stampIn: -120); gate(true, "u1 signed in, a stamp 2 minutes old")
+    record(e, u3, features: cedar, stampIn: -120); gate(false, "another account signed in (u3) with the same old cache: hidden")
+    record(e, u3, features: cedar, stampIn: 60); gate(true, "u3's Claude Code fetched again (a stamp newer than the sign-in): offered")
+    record(e, u1, features: cedarOn)
     // the Dock icon app never reads .claude.json: its panel doesn't ask WeekReset for the folder's flag (it waits for the record's)
     let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     let iconAsks = ["Details.swift", "IconApp.swift"].filter { f in
