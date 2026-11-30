@@ -2802,7 +2802,7 @@ MainActor.assumeIsolated {
     _ = try? SwitchEngine.undo(r.id, windowClosed: { true })
     check(fm.fileExists(atPath: "\(src)/local_\(sid(911)).json") && signIns() == before, "…and its Undo neither: the sessions back, the sign-ins as they were")
 
-    // the Keychain: written, copied or deleted nowhere; read only by ClaudeAuth's KeychainSignIn
+    // the Keychain: written, copied or deleted nowhere; read only by cl_audit's KeychainSignIn (Sources/Keychain.swift)
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     var sources: [String: String] = [:]
     // Core, Run and Auth are the vendored cl_kit tag's (Vendor/CL_KIT names it)
@@ -2815,13 +2815,14 @@ MainActor.assumeIsolated {
             sources["\(dir)/\(f)"] = (try? String(contentsOf: d.appendingPathComponent(f), encoding: .utf8)) ?? ""
         }
     }
-    check(sources.count > 50 && sources["Auth/Keychain.swift"] != nil, "stage F: the app's sources found (\(sources.count))")
+    check(sources.count > 50 && sources["Sources/Keychain.swift"] != nil && sources["Auth/Keychain.swift"] == nil,
+          "stage F: the app's sources found (\(sources.count)), the Keychain read cl_audit's own (none left in the kit)")
     let writes = ["add-generic-password", "delete-generic-password", "add-internet-password", "delete-internet-password",
                   "SecItemAdd", "SecItemUpdate", "SecItemDelete", "SecKeychainItemCreate", "SecKeychainItemModify", "SecKeychainItemDelete", "export -k", "import -k"]
     let writers = sources.filter { _, t in writes.contains { t.contains($0) } }.keys.sorted()
     check(writers.isEmpty, "nothing in the app writes, copies or deletes a Keychain item: \(writers)")
     let callers = sources.filter { _, t in t.contains("\"/usr/bin/security\"") || t.contains("find-generic-password") }.keys.sorted()
-    check(callers == ["Auth/Keychain.swift"], "the Keychain tool is run in one place, ClaudeAuth's read: \(callers)")
+    check(callers == ["Sources/Keychain.swift"], "the Keychain tool is run in one place, cl_audit's read: \(callers)")
 }
 #endif
 

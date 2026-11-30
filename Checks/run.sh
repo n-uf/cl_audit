@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|all] [--volume] [--no-build]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|all] [--volume] [--no-build]
 #
-#   kit       the shared modules' own suites (ProfileCore, Runs, ClaudeAuth, ClaudeSignIn, ClaudeAuth without the Keychain, and
-#             AddressPrivacy: how a hidden address is drawn, spoken and put in a sentence): the vendored cl_kit tag's
-#             Checks/run.sh, on Vendor/cl_kit-<tag>/ itself (Vendor/CL_KIT names the tag)
+#   kit       the shared modules' own suites (ProfileCore, Runs, ClaudeAuth, ClaudeSignIn, AddressPrivacy: how a hidden address is
+#             drawn, spoken and put in a sentence, and MenuRows): the vendored cl_kit tag's Checks/run.sh, on Vendor/cl_kit-<tag>/
+#             itself (Vendor/CL_KIT names the tag)
+#   reader    what cl_audit took back from cl_kit (26.11.10): the reader as a state machine, the status record, its codec and the
+#             small picture, the usage replies, the account book and the tidy standby lists, finding accounts on this Mac and
+#             the Keychain item read with a fake `security`
 #   signin    the model, rules and page logic checks (the sign-in watch, New profile, the switch's move, menus, Restore/Export/Import pages)
 #   surfaces  the one account answer (AccountResolver) and every screen reading it alike; the Claude app's account from its log;
 #             no screen reading the sign-in files itself
@@ -31,7 +34,7 @@
 #             images; a second fresh home (Checks/.work/sidefiles/b/home), projects in Checks/.work/sidefiles/code
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
-#   all       kit, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, render, scan (the default)
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, render, scan (the default)
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -56,15 +59,15 @@ LOCK=/private/tmp/cl_audit-build.lock
 suites=(); volume=0; build=1
 for a in "$@"; do
   case "$a" in
-    kit|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan) suites+=("$a") ;;
-    all) suites+=(kit signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan) ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan) suites+=("$a") ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,50p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
-[[ ${#suites[@]} -gt 0 ]] || suites=(kit signin backup surfaces docktile accounts firstrun retention setup window move render scan)
+[[ ${#suites[@]} -gt 0 ]] || suites=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move render scan)
 
 # the app's sources without its own main.swift, plus the widget views the app compiles in
 srcs=()
@@ -87,7 +90,7 @@ addr_lib=(); while IFS= read -r f; do addr_lib+=("$f"); done < <(menurows_link "
 build_kit() {
   [[ $build -eq 1 ]] || { [[ -f "$MODS/libClaudeAuth.a" && -f "$MODS/libAddressPrivacy.a" && -f "$MODS/libMenuRows.a" ]] || { echo "no modules at $MODS (run without --no-build)" >&2; return 1; }; return 0; }
   rm -rf "$MODS"
-  /usr/bin/lockf -k "$LOCK" bash -c '. "$1/scripts/modules.sh"; kit_build "$2" keychain -Onone -enable-testing' _ "$modules_kit" "$MODS" 2>&1 \
+  /usr/bin/lockf -k "$LOCK" bash -c '. "$1/scripts/modules.sh"; kit_build "$2" -Onone -enable-testing' _ "$modules_kit" "$MODS" 2>&1 \
     | grep -E "error" || true
   [[ -f "$MODS/libProfileCore.a" && -f "$MODS/libRuns.a" && -f "$MODS/libClaudeAuth.a" ]] || { echo "compile failed: the shared modules" >&2; return 1; }
   /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh"; build_privacy "$2" -Onone -enable-testing' _ "$APP" "$MODS" 2>&1 \
@@ -233,6 +236,13 @@ run_docktile() {
   local dir="$WORK/docktile"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-docktile" "$HERE/docktile/main.swift" "$APP/DockTile/Plugin.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-docktile"
+}
+
+# what cl_audit took back from cl_kit (Checks/reader/main.swift): the app's sources and the kit's modules, as the other suites
+run_reader() {
+  local dir="$WORK/reader"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-reader" "$HERE/reader/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-reader"
 }
 
 run_accounts() {
