@@ -20,30 +20,37 @@ extension Credits {
     var line: String { "Using usage credits" + (spentWords.map { " · \($0)" } ?? "") }
 
     /// The Credits bar, the third under the 5-hour and the week: shown while credits are on (or have run out), never while
-    /// they're off. With a cap, "$6.40 of $10" and the bar filled to the share spent, amber from 80% of the cap, crimson
-    /// once the cap is reached or the credits ran out; without a cap, no bar, just "$6.40 this month". The reply names no
-    /// period end, so the period is "this month".
+    /// they're off. With a cap and the amount spent, "$6.40 of $10" and the bar filled to the share spent, amber from 80% of
+    /// the cap, crimson once it is reached (or passed) or the credits ran out; a cap without the amount spent, "Cap $10" and
+    /// no bar; no cap, "$6.40 this month" and no bar; no amount or no known currency, "On". Never a number made up: an
+    /// amount below zero or not finite counts as absent, and with no currency code no amount is said (no "$" guessed).
+    /// Amounts are rounded to the currency's own minor digits first, so the words, the bar and its colour agree ($9.996 is
+    /// "$10 of $10", full). The reply names no period end, so the period is "this month".
     var bar: CreditsBar? {
         guard enabled || out else { return nil }
-        if let cap, cap > 0 {
-            let p = (used ?? 0) / cap * 100
-            let level: CreditsBar.Level = out || p >= 100 ? .crimson : p >= 80 ? .amber : .green
-            return CreditsBar(value: "\(amount(used ?? 0)) of \(amount(cap))", percent: min(max(p, 0), 100), level: level,
-                              period: CreditsBar.period)
+        let level: CreditsBar.Level = out ? .crimson : .green
+        let bare = CreditsBar(value: out ? "Out of credits" : "On", percent: nil, level: level, period: nil)
+        guard let f = CreditsBar.formatter(currency) else { return bare }
+        func valid(_ v: Double?) -> Double? {
+            guard let v, v.isFinite, v >= 0 else { return nil }
+            let k = pow(10, Double(f.digits))
+            return (v * k).rounded() / k
         }
-        if let used {
-            return CreditsBar(value: "\(amount(used)) \(CreditsBar.period)", percent: nil, level: out ? .crimson : .green, period: nil)
+        let used = valid(used), cap = valid(cap)
+        func say(_ v: Double) -> String { CreditsBar.say(v, f) }
+        switch (used, cap) {
+        case let (u?, c?) where c > 0:
+            let p = u / c * 100
+            let lv: CreditsBar.Level = out || p >= 100 ? .crimson : p >= 80 ? .amber : .green
+            return CreditsBar(value: "\(say(u)) of \(say(c))", percent: min(p, 100), level: lv, period: CreditsBar.period)
+        case let (_, c?):
+            // a cap without the amount spent, or a cap of nothing: the cap alone, no bar
+            return CreditsBar(value: "Cap \(say(c))", percent: nil, level: c == 0 ? .crimson : level, period: nil)
+        case let (u?, nil):
+            return CreditsBar(value: "\(say(u)) \(CreditsBar.period)", percent: nil, level: level, period: nil)
+        case (nil, nil):
+            return bare
         }
-        // on, with no amount in the reply: says so, no number made up
-        return CreditsBar(value: out ? "Out of credits" : "On", percent: nil, level: out ? .crimson : .green, period: nil)
-    }
-
-    /// An amount as the bar says it: whole dollars without cents ("$10"), else with them ("$6.40").
-    func amount(_ v: Double) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .currency; f.locale = Locale(identifier: "en_US"); f.currencyCode = currency ?? "USD"
-        if v == v.rounded() { f.minimumFractionDigits = 0; f.maximumFractionDigits = 0 }
-        return f.string(from: v as NSNumber) ?? money(v)
     }
 }
 
@@ -58,7 +65,7 @@ struct CreditsBar: Equatable {
     var level: Level
     var period: String?
 
-    /// The bar's colour, from the panels' own (grey for old numbers, as the other bars).
+    /// The bar's fill, from the panels' own colours (grey for old numbers, as the other bars).
     func color(stale: Bool) -> NSColor {
         if stale { return Painter.grey }
         switch level {
@@ -67,23 +74,65 @@ struct CreditsBar: Equatable {
         case .crimson: return Painter.crimson
         }
     }
+
+    /// The value's text colour, as a limit's percent is drawn: the face's level colours (darker on the light plate), grey for
+    /// old numbers.
+    func textColor(_ face: FaceTheme, stale: Bool) -> Color {
+        if stale { return Color(nsColor: Painter.grey) }
+        guard face.active && face.light else { return Color(nsColor: color(stale: false)) }
+        switch level {
+        case .green: return face.levelGreen
+        case .amber: return face.levelAmber
+        case .crimson: return face.levelCrimson
+        }
+    }
+
+    /// A currency's two formatters (en_US words, the currency's own sign and minor digits; and the same with none, for a
+    /// whole amount), made once per code and never changed after; nil without a three-letter code: no amount is said in an
+    /// unknown currency.
+    struct Money {
+        let full: NumberFormatter, whole: NumberFormatter
+        /// The currency's minor digits (2 for USD, 0 for JPY).
+        var digits: Int { full.maximumFractionDigits }
+    }
+    static func formatter(_ code: String?) -> Money? {
+        guard let code = code?.uppercased(), code.count == 3, code.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if let m = formatters[code] { return m }
+        func make(whole: Bool) -> NumberFormatter {
+            let f = NumberFormatter()
+            f.numberStyle = .currency; f.locale = Locale(identifier: "en_US"); f.currencyCode = code
+            if whole { f.minimumFractionDigits = 0; f.maximumFractionDigits = 0 }
+            return f
+        }
+        let m = Money(full: make(whole: false), whole: make(whole: true))
+        formatters[code] = m
+        return m
+    }
+    nonisolated(unsafe) private static var formatters: [String: Money] = [:]
+    private static let lock = NSLock()
+
+    /// An amount already rounded to the currency's minor digits: whole without them ("$10", "¥1,000"), else with them.
+    static func say(_ v: Double, _ m: Money) -> String {
+        (v == v.rounded() ? m.whole : m.full).string(from: v as NSNumber) ?? String(v)
+    }
 }
 
 /// The Credits bar on the card and the Dock panel, under the two limits, as the glow bars draw a limit: the title and the
-/// value on one line, the bar, the period under it.
+/// value on one line (the percent's size and colours), the bar, the period under it.
 struct CreditsBarView: View {
     let bar: CreditsBar
     var large = false
     var stale = false
+    @Environment(\.face) private var face
 
     var body: some View {
-        let c = Color(nsColor: bar.color(stale: stale))
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(CreditsBar.title).font(large ? .body : .callout.weight(.medium))
-                Spacer()
-                Text(bar.value).font(.system(size: large ? 14 : 12.5, weight: .bold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(bar.level == .green || stale ? Color.primary : c).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 6)
+                Text(bar.value).font(.system(size: large ? 15 : 13, weight: .bold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(bar.textColor(face, stale: stale)).lineLimit(1).minimumScaleFactor(0.75)
             }
             if let p = bar.percent {
                 LevelBar(p: p, height: large ? 9 : 7, tint: bar.color(stale: stale))

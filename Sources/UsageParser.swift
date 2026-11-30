@@ -49,21 +49,31 @@ enum UsageParser {
         return u
     }
 
-    /// The amounts from extra_usage when spend gave none (spend's money fields, read by the kit's Credits.parse, come first):
-    /// used_credits and monthly_limit, numbers in units of 10^-decimal_places. That unit is a reading of the field's name
-    /// only, not seen with credits on (the probe of 2026-11-29 had them off), so the amounts are taken only where
-    /// decimal_places is given, a whole number from 0 to 6, and each amount is a plain number of 0 or more.
+    /// What extra_usage adds where spend (read first, by the kit's Credits.parse) gave nothing:
+    /// - on or off: extra_usage's is_enabled when spend is there without its own `enabled` boolean (an empty spend);
+    /// - each amount on its own, the amount spent (used_credits) only where spend gave none and the cap (monthly_limit) the
+    ///   same, numbers in units of 10^-decimal_places. That unit is a reading of the field's name only, not seen with
+    ///   credits on (the probe of 2026-11-29 had them off), so they are taken only where decimal_places is a whole number
+    ///   from 0 to 6, each amount a plain number of 0 or more, and extra_usage names a currency that agrees with spend's
+    ///   (or spend named none): amounts in two currencies are never put side by side.
     static func creditAmounts(_ c: Credits, _ j: [String: Any]) -> Credits {
-        guard c.used == nil, c.cap == nil, let e = j["extra_usage"] as? [String: Any],
+        guard let e = j["extra_usage"] as? [String: Any] else { return c }
+        func flag(_ v: Any?) -> Bool? { (v as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil } }
+        var out = c
+        if let s = j["spend"] as? [String: Any], flag(s["enabled"]) == nil, let on = flag(e["is_enabled"]) { out.enabled = on }
+        guard c.used == nil || c.cap == nil,
               let d = e["decimal_places"] as? NSNumber, CFGetTypeID(d) != CFBooleanGetTypeID(),
-              d.doubleValue == d.doubleValue.rounded(), (0...6).contains(d.intValue) else { return c }
+              d.doubleValue == d.doubleValue.rounded(), (0...6).contains(d.intValue),
+              let code = (e["currency"] as? String)?.uppercased(), !code.isEmpty,
+              c.currency.map({ $0.uppercased() == code }) ?? true else { return out }
         func amount(_ key: String) -> Double? {
             guard let n = e[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue >= 0
             else { return nil }
             return n.doubleValue / pow(10, Double(d.intValue))
         }
-        var out = c
-        out.used = amount("used_credits"); out.cap = amount("monthly_limit")
+        if out.used == nil { out.used = amount("used_credits") }
+        if out.cap == nil { out.cap = amount("monthly_limit") }
+        if out.currency == nil, out.used != nil || out.cap != nil { out.currency = code }
         return out
     }
 
