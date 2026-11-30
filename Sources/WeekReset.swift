@@ -2,25 +2,23 @@
 // own folder running `claude "/limit-reset weekly"`: Claude Code shows the resets left, asks, and uses one. cl_audit never
 // reads, counts or claims a reset itself (Claude offers them to Claude Code's own surface only), so there is no count
 // anywhere, nothing on the menu bar icon or the Dock icon, and the alerts are as they were.
-// Where: the menu bar menu's item after the week line, from the week's red level (80%) up and while it is full; the card's
-// USE RESET key while the week is full (the Dock panel's once the status record carries the flag: the icon never reads
+// Where: the menu bar menu's item after the week line, from the week at 95% and while it is full; the card's and the Dock
+// panel's USE RESET key while the week is full (the panel by the status record's weekResets: the icon never reads
 // .claude.json). Only with a Claude Code sign-in on the folder that reads, and Claude Code offering week resets there.
+// The gate, the threshold, the command and the script are cl_kit's (ClaudeAuth's WeekReset, shared with cl_quick); the
+// words, the item and keys, the Terminal launch and the read after it are cl_audit's, here.
 
+import ClaudeAuth
 import Foundation
 import ProfileCore
 
-enum WeekReset {
+extension WeekReset {
     /// The menu item (a menu item keeps its "…").
     static let menuWords = "Use a week reset…"
     /// The key (never an ellipsis on a key).
     static let keyWords = "Use reset"
     /// The key's and the item's help.
     static let help = "Opens Terminal: Claude Code shows the resets left and asks before using one."
-    /// Claude Code's command, as its first prompt.
-    static let arguments = ["/limit-reset weekly"]
-
-    /// The folder has a Claude Code sign-in that reads (not signed out, expired or unreadable, no Sign in waiting).
-    static func signedIn(_ d: ProfileDisplay) -> Bool { d.sign == .ok && !d.needsLogin }
 
     /// The week is full at `now` (on its own, or with the 5-hour).
     static func weekFull(_ d: ProfileDisplay, now: Date) -> Bool {
@@ -28,46 +26,42 @@ enum WeekReset {
         return f.kind == .week || f.alsoFull == .week
     }
 
-    /// How old the features' stamp may be, and how far ahead of the clock (a stamp from the future says nothing).
-    static let maxAge: TimeInterval = 24 * 3600
-    static let maxAhead: TimeInterval = 5 * 60
+    /// The kit's gate, one per process: the folder's record read again only when it changes.
+    static let gate = Gate()
 
-    /// Claude Code offers week resets on the folder, as cl_quick decides it (QCResetGate): in its .claude.json's cached
-    /// features (ClaudeFiles' one read of the record, bounded, parsed again only when the file changes) `tengu_cedar_ember`
-    /// is on and `tengu_nifty_lemur` is not (with it, `/limit-reset` may use a 5-hour reset without asking), and the stamp
-    /// of those features is under 24 hours old, at most 5 minutes ahead, and newer than the last sign-in cl_audit saw land
-    /// on the folder (until Claude Code fetches again, the cache is the account's from before).
-    static func offered(configDir: String, now: Date = Date()) -> Bool {
-        let path = Account.claudeJSON(configDir: configDir)
-        guard let r = ClaudeFiles.record(at: path) else { return false }
-        return on(r.resetFlags, now: now, notBefore: ClaudeFiles.signInSeen(path))
+    /// The last sign-in this process saw land on the record at `path` (AuthFolder.recordPath): ClaudeFiles' one read of the
+    /// record notes the account it names changing. The kit keeps none; until Claude Code fetches its features again, the
+    /// cache is the account's from before.
+    static func lastSignIn(_ path: String) -> Date? {
+        _ = ClaudeFiles.record(at: path)                     // (memoised by the file's stamp: parsed only when it changed)
+        return ClaudeFiles.signInSeen(path)
     }
 
-    /// The rule on its own.
-    static func on(_ f: ClaudeFiles.ResetFlags, now: Date, notBefore: Date?) -> Bool {
-        guard f.cedar, !f.lemur, let ms = f.stampMs else { return false }
-        let at = ms / 1000, age = now.timeIntervalSince1970 - at
-        if let notBefore, at <= notBefore.timeIntervalSince1970 { return false }
-        return age <= maxAge && age >= -maxAhead
+    /// Claude Code offers week resets on the profile's folder now: the kit's gate, with cl_audit's last sign-in seen.
+    static func offered(_ account: Account, now: Date = Date()) -> Bool {
+        let folder = account.authFolder
+        return gate.offered(folder, now: now, notBefore: lastSignIn(folder.recordPath))
     }
 
-    /// The menu bar menu's item: from the week's red level (80%, numbers not old) up, or while it is full.
+    /// The menu bar menu's item: the kit's threshold (the week at 95% as shown, or the week holding the profile back; a
+    /// sign-in that reads), and the folder offering resets.
     static func inMenu(_ s: ProfileShow, now: Date) -> Bool {
-        let d = s.display
-        guard signedIn(d) else { return false }
-        let level = d.level(d.usage?.weekly)
-        guard weekFull(d, now: now) || level == .red || level == .crimson else { return false }
-        return offered(configDir: s.entry.configDir)
+        wanted(s.display, now: now) && offered(Account(s.entry), now: now)
     }
 
-    /// The card's and the Dock panel's key: while the week is full.
+    /// The card's key: while the week is full, the folder offering resets.
     static func asKey(_ s: ProfileShow, now: Date) -> Bool {
-        signedIn(s.display) && weekFull(s.display, now: now) && offered(configDir: s.entry.configDir)
+        asKey(s, offered: offered(Account(s.entry), now: now), now: now)
     }
 
-    /// The run in Terminal for a folder: Claude Code with the command, and an end mark the opener waits for.
-    static func run(_ account: Account) -> Launcher.TerminalRun {
-        Launcher.TerminalRun(what: "limit-reset", arguments: arguments, endMark: endMark(account), scriptName: "limit-reset")
+    /// The key's rule with the gate's answer given (the Dock panel's: the status record's weekResets).
+    static func asKey(_ s: ProfileShow, offered: @autoclosure () -> Bool, now: Date) -> Bool {
+        wanted(s.display, now: now) && weekFull(s.display, now: now) && offered()
+    }
+
+    /// The script's file for a folder (TMPDIR, the folder's short hash).
+    static func script(_ account: Account) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("usage-n-uf-limit-reset-\(Account.sha8(account.configDir)).command")
     }
 
     /// Made by the script when Claude Code ends (TMPDIR, the folder's short hash).
@@ -86,11 +80,14 @@ enum WeekReset {
     static let lookFor: TimeInterval = 30 * 60
 
     /// Opens it for the profile, from any of cl_audit's processes (the app, a Dock icon app, the agent): Terminal on the
-    /// profile's folder (Launcher.openTerminal), and once Claude Code ends there, the profile's usage read at once.
+    /// profile's folder (Launcher.openTerminal) with the kit's script, and once Claude Code ends there, the profile's usage
+    /// read at once.
     static func open(_ e: AccountEntry) {
         let account = Account(e), mark = endMark(account)
         try? FileManager.default.removeItem(at: mark)          // (a mark left from an earlier run never counts)
-        Launcher.openTerminal(account, run(account))
+        Launcher.openTerminal(account, what: "limit-reset", script: script(account)) { claude, file in
+            writeScript(claude: claude, folder: account.authFolder, to: file, endMark: mark, shown: tilde(account.configDir))
+        }
         watch(e.id, mark: mark)
     }
 

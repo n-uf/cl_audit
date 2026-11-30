@@ -1,5 +1,6 @@
 import AddressPrivacy
 import AppKit
+import ClaudeAuth
 import Combine
 import ProfileCore
 import ServiceManagement

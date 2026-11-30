@@ -93,59 +93,39 @@ enum Launcher {
         return result
     }
 
-    /// A run of Claude Code in Terminal on a profile's folder: plain `claude` (the Terminal key), or Claude Code with a
-    /// command (Use a week reset…: WeekReset). The one way cl_audit opens Terminal on a folder for Claude Code itself.
-    struct TerminalRun: Equatable {
-        /// What the folder guard logs it as ("terminal", "limit-reset").
-        var what = "terminal"
-        /// Claude Code's arguments; none: plain `claude`, run in the shell's place.
-        var arguments: [String] = []
-        /// Made when Claude Code ends there (the script goes on after it): the app that opened it reads the usage then.
-        var endMark: URL? = nil
-        /// The script's name in TMPDIR, after the folder's short hash ("usage-n-uf-claude-<hash>.command").
-        var scriptName = "claude"
-    }
-
     /// Opens Terminal running Claude Code with the account's settings folder.
-    static func openTerminal(_ account: Account, _ run: TerminalRun = TerminalRun()) {
-        // its folder gone: the alert says why, as the sign-in keys do (openTerminal's own guard stays)
-        if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeCLI.tellGone(why); return }
-        // the look for claude can take a few seconds (login shell): off the main thread
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard let claude = ClaudeCLI.find() else { ClaudeInstall.showAlert(); return }
-            openTerminal(account, claude: claude, run)
+    static func openTerminal(_ account: Account) {
+        openTerminal(account, what: "terminal", script: terminalScript(account)) { claude, file in
+            SignInScript.write(Data((terminalLines(account, claude: claude).joined(separator: "\n") + "\n").utf8), to: file)
         }
     }
 
-    /// The script, line by line. With arguments, a key, another provider, a base URL or extra headers from the login shell's
-    /// own settings are unset first (as the sign-in's script does), so Claude Code runs on the folder's claude.ai sign-in.
-    static func terminalLines(_ account: Account, claude: String, _ run: TerminalRun = TerminalRun()) -> [String] {
+    /// The one way cl_audit opens Terminal on a profile's folder for Claude Code itself (the Terminal key, Use a week reset…:
+    /// WeekReset): the folder gone, the alert says why (as the sign-in keys do); `claude` looked for off the main thread (a
+    /// login shell can take seconds); the folder guard asked as `what`; then `write` makes the script at `file` (made new,
+    /// owner only, never through a link; false: nothing opens) and Terminal opens it.
+    static func openTerminal(_ account: Account, what: String, script file: URL, write: @escaping (_ claude: String, _ file: URL) -> Bool) {
+        if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeCLI.tellGone(why); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let claude = ClaudeCLI.find() else { ClaudeInstall.showAlert(); return }
+            guard FolderGuard.mayLaunch(what, account.configDir), write(claude, file) else { return }
+            _ = ClaudeCLI.openTerminal(file)
+        }
+    }
+
+    /// The Terminal key's script, line by line: plain `claude` in the shell's place, on the folder.
+    static func terminalLines(_ account: Account, claude: String) -> [String] {
         let q = SignInScript.q
         // the script runs when Terminal opens it (a stale one may stay in TMPDIR): it checks the folder again itself
         let recheck = "[ -d \"$CLAUDE_CONFIG_DIR\" ] && [ ! -L \"$CLAUDE_CONFIG_DIR\" ] || { echo \(q("\(tilde(account.configDir)) isn't there any more; nothing started.")); exit 1; }"
-        var lines = ["#!/bin/zsh -l", "cd ~"]
-        if !run.arguments.isEmpty { lines.append("unset " + AuthFolder.providerVariables.joined(separator: " ")) }
-        lines += account.isDefaultDir ? ["unset CLAUDE_CONFIG_DIR"] : ["export CLAUDE_CONFIG_DIR=\(q(account.configDir))", recheck]
-        let command = ([claude] + run.arguments).map(q).joined(separator: " ")
-        if let mark = run.endMark {
-            lines += [command, ": > \(q(mark.path))"]
-        } else {
-            lines.append("exec \(command)")
-        }
-        return lines
+        return ["#!/bin/zsh -l", "cd ~"]
+            + (account.isDefaultDir ? ["unset CLAUDE_CONFIG_DIR"] : ["export CLAUDE_CONFIG_DIR=\(q(account.configDir))", recheck])
+            + ["exec \(q(claude))"]
     }
 
-    /// The script's file for a folder: TMPDIR, the run's name and the folder's short hash.
-    static func terminalScript(_ account: Account, _ run: TerminalRun) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("usage-n-uf-\(run.scriptName)-\(Account.sha8(account.configDir)).command")
-    }
-
-    private static func openTerminal(_ account: Account, claude: String, _ run: TerminalRun) {
-        guard FolderGuard.mayLaunch(run.what, account.configDir) else { return }
-        let file = terminalScript(account, run)
-        // made new, owner only from the start, never through a link (ClaudeAuth's writer)
-        guard SignInScript.write(Data((terminalLines(account, claude: claude, run).joined(separator: "\n") + "\n").utf8), to: file) else { return }
-        _ = ClaudeCLI.openTerminal(file)
+    /// The Terminal key's script file for a folder: TMPDIR and the folder's short hash.
+    static func terminalScript(_ account: Account) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("usage-n-uf-claude-\(Account.sha8(account.configDir)).command")
     }
 }
 

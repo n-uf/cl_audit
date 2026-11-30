@@ -8,6 +8,7 @@
 // colour or the profile's colour, with its label if asked; while a limit holds it back, the countdown or just red.
 
 import AppKit
+import ClaudeAuth
 import ProfileCore
 import SwiftUI
 
@@ -336,7 +337,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         view.frame.size = view.fittingSize
         let row = NSMenuItem(); row.view = view
         menu.addItem(row)
-        // the week from 80% up or full: Use a week reset… right after the week line (Claude Code's own, in Terminal: WeekReset)
+        // the week at 95% or full (cl_kit's threshold): Use a week reset… right after the week line (Claude Code's own, in Terminal: WeekReset)
         if WeekReset.inMenu(p.show, now: now) {
             let reset = NSMenuItem(title: WeekReset.menuWords, action: #selector(weekReset(_:)), keyEquivalent: "")
             reset.target = self; reset.representedObject = id; reset.toolTip = WeekReset.help
