@@ -103,13 +103,15 @@ enum Launcher {
     /// The one way cl_audit opens Terminal on a profile's folder for Claude Code itself (the Terminal key, Use a week reset…:
     /// WeekReset): the folder gone, the alert says why (as the sign-in keys do); `claude` looked for off the main thread (a
     /// login shell can take seconds); the folder guard asked as `what`; then `write` makes the script at `file` (made new,
-    /// owner only, never through a link; false: nothing opens) and Terminal opens it.
-    static func openTerminal(_ account: Account, what: String, script file: URL, write: @escaping (_ claude: String, _ file: URL) -> Bool) {
+    /// owner only, never through a link; false: nothing opens) and Terminal opens it. `launched` runs (off the main thread)
+    /// only once Terminal was opened.
+    static func openTerminal(_ account: Account, what: String, script file: URL, write: @escaping (_ claude: String, _ file: URL) -> Bool,
+                             launched: (() -> Void)? = nil) {
         if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeCLI.tellGone(why); return }
         DispatchQueue.global(qos: .userInitiated).async {
             guard let claude = ClaudeCLI.find() else { ClaudeInstall.showAlert(); return }
             guard FolderGuard.mayLaunch(what, account.configDir), write(claude, file) else { return }
-            _ = ClaudeCLI.openTerminal(file)
+            if ClaudeCLI.openTerminal(file) { launched?() }
         }
     }
 
