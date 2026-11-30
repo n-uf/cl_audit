@@ -161,6 +161,52 @@ do {
           && u?.source == "test source" && u?.noFiveHour == false, "the usage reply: both limits, a numeric reset, the caller's source name")
     check(u?.scoped == [ScopedLimit(name: "Fable", percent: 40, resets: UsageParser.date("2099-01-02T00:00:00Z"))], "a model's own weekly limit")
     check(u?.credits?.used == 4.2 && u?.credits?.cap == 50 && u?.credits?.enabled == true, "usage credits (spend)")
+
+    // the Credits bar from sample replies (the probe's shapes, 2026-11-29): off, on with a cap at 64% / 85% / reached, on
+    // without a cap, and extra_usage alone
+    func credits(_ tail: String) -> Credits? {
+        UsageParser.fromAPI(Data((#"{"seven_day":{"utilization":10},"# + tail + "}").utf8), now: t0, source: "t")?.credits
+    }
+    func money(_ minor: Int) -> String { #"{"amount_minor":\#(minor),"currency":"USD","exponent":2}"# }
+    let offReply = credits(#""spend":{"enabled":false,"limit":null,"cap":null,"used":null,"percent":null,"severity":null,"balance":null,"auto_reload":null,"disabled_reason":null,"can_toggle":true},"#
+                           + #""extra_usage":{"is_enabled":false,"monthly_limit":null,"used_credits":null,"utilization":null,"currency":null,"decimal_places":null,"spend_limit_reached":false,"disabled_reason":null}"#)
+    check(offReply != nil && offReply?.enabled == false && offReply?.bar == nil, "credits off (today's reply): no Credits bar")
+    let b64 = credits(#""spend":{"enabled":true,"used":\#(money(640)),"limit":\#(money(1000))}"#)?.bar
+    check(b64 == CreditsBar(value: "$6.40 of $10", percent: 64, level: .green, period: "this month"), "on, a cap, 64%: $6.40 of $10, the bar at 64: \(String(describing: b64))")
+    let b85 = credits(#""spend":{"enabled":true,"used":\#(money(850)),"limit":\#(money(1000))}"#)?.bar
+    check(b85?.value == "$8.50 of $10" && b85?.percent == 85 && b85?.level == .amber, "on, a cap, 85%: amber")
+    let b80 = credits(#""spend":{"enabled":true,"used":\#(money(800)),"cap":\#(money(1000))}"#)?.bar
+    check(b80?.level == .amber && b80?.value == "$8 of $10", "80% of the cap (the cap under `cap`): amber from there; whole dollars without cents")
+    let reached = credits(#""spend":{"enabled":true,"used":\#(money(1000)),"limit":\#(money(1000))},"extra_usage":{"is_enabled":true,"spend_limit_reached":true}"#)
+    check(reached?.out == true && reached?.bar?.level == .crimson && reached?.bar?.percent == 100 && reached?.bar?.value == "$10 of $10",
+          "on, the cap reached (spend_limit_reached): crimson, the bar full")
+    let outLow = credits(#""spend":{"enabled":false,"disabled_reason":"out_of_credits","used":\#(money(300)),"limit":\#(money(1000))}"#)?.bar
+    check(outLow?.level == .crimson && outLow?.percent == 30, "out of credits under the cap: still shown, crimson")
+    let noCap = credits(#""spend":{"enabled":true,"used":\#(money(640)),"limit":null}"#)?.bar
+    check(noCap == CreditsBar(value: "$6.40 this month", percent: nil, level: .green, period: nil), "on, no cap: no bar, \"$6.40 this month\"")
+    let bare = credits(#""spend":{"enabled":true}"#)?.bar
+    check(bare?.value == "On" && bare?.percent == nil, "on with no amounts at all: \"On\", no number made up")
+    // extra_usage alone (no spend): its amounts in units of 10^-decimal_places, only where that is given
+    let extra = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":640,"decimal_places":2,"currency":"USD","spend_limit_reached":false}"#)
+    check(extra?.used == 6.4 && extra?.cap == 10 && extra?.bar?.value == "$6.40 of $10" && extra?.bar?.level == .green,
+          "extra_usage alone: used_credits and monthly_limit by decimal_places")
+    let extraNoUnit = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":640}"#)
+    check(extraNoUnit?.used == nil && extraNoUnit?.cap == nil && extraNoUnit?.bar?.value == "On", "extra_usage without decimal_places: no amounts taken")
+    let extraOdd = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":true,"used_credits":-5,"decimal_places":2.5}"#)
+    check(extraOdd?.used == nil && extraOdd?.cap == nil, "extra_usage with a fractional decimal_places: no amounts")
+    let extraBool = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":true,"used_credits":-5,"decimal_places":2}"#)
+    check(extraBool?.used == nil && extraBool?.cap == nil, "extra_usage's amounts as a boolean or below zero: none")
+    let both = credits(#""spend":{"enabled":true,"used":\#(money(200)),"limit":\#(money(500))},"extra_usage":{"is_enabled":true,"monthly_limit":9999,"used_credits":9999,"decimal_places":2}"#)
+    check(both?.used == 2 && both?.cap == 5, "spend's money first: extra_usage's amounts only when spend gives none")
+    var euro = Credits(enabled: true, used: 3.5, cap: 20, currency: "EUR", out: false)
+    check(euro.bar?.value == "€3.50 of €20", "another currency: its own sign: \(euro.bar?.value ?? "")")
+    euro.enabled = false
+    check(euro.bar == nil, "credits turned off: hidden")
+    // the status record carries the credits for the Dock panel (decoded tolerantly: an older record has none)
+    var rec = StatusRecord(state: "ok"); rec.credits = Credits(enabled: true, used: 6.4, cap: 10, currency: "USD", out: false)
+    check(StatusCodec.encode(rec).flatMap(StatusCodec.decode)?.credits?.bar?.value == "$6.40 of $10"
+          && StatusCodec.decode(Data(#"{"state":"ok"}"#.utf8)).map { $0.credits == nil } == true,
+          "the record's credits round-trip for the Dock panel; an older record has none")
     let ultra = #"{"limits":[{"type":"seven_day","percent":12,"resets_at":"2099-01-01T00:00:00Z","kind":"weekly"}]}"#
     let v = UsageParser.fromAPI(Data(ultra.utf8), source: "test source")
     check(v?.weekly == 12 && v?.fiveHour == nil && v?.noFiveHour == true, "the limits[] variant, a plan with no 5-hour limit (Ultra)")
