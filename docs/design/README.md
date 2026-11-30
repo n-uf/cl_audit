@@ -21,6 +21,12 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   goes), one line per section header. Also the after states, today vs proposed, the Dock icon's panel (one window key with
   the card) and its six-item menu, the dashboard card and the menu bar row.
 
+- [waiting-on-you-sketch.html](waiting-on-you-sketch.html): "Waiting on you", per profile the Claude Code sessions that
+  need a permission or an answer, or have just finished (from hooks in the profile's settings.json). The list on the card
+  under the usage bars (3 rows, then "+N more"; none when empty), the menu bar's count and its menu's list, the
+  notification, Settings ▸ the profile's WAITING ON YOU card, and the setup sheet with the exact hooks. Sketched
+  2026-11-30; what a row's click does is still open.
+
 - [at-limit-sketch.html](at-limit-sketch.html): what a card shows while a limit is full.
 - [inuse-look-sketch.html](inuse-look-sketch.html): how the account in use is marked.
 - [switch-ux-sketch.html](switch-ux-sketch.html): the Switch page.
