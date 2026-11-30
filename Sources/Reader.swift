@@ -836,7 +836,7 @@ final class UsageReader {
         guard !machine.stopped else { return }
         let look = Account.codeRecord(configDir: account.configDir)
         let reading = readingVerified(look) ? readingAccount : nil
-        let state = ShortAsk.State(generation: look.generation, reading: reading.flatMap { AccountKey($0)?.text })
+        let state = ShortAsk.State(generation: look.generation, reading: reading.flatMap(ShortAsk.seatText))
         let differs = reading != nil && FolderSignIn.answer(record: look.account, verified: reading).verdict == .differs
         // the record left alone for a moment (a switch or a sign-in may still be writing it: the ask waits for the next save)
         let quiet = Account.recordStamp(Account.claudeJSON(configDir: account.configDir)).modified
@@ -952,7 +952,7 @@ final class UsageReader {
     static func askClaude(_ folder: AuthFolder) -> SignedInAccount? {
         guard let claude = ClaudeCLI.find() else { return nil }
         let env = folder.environment(ProcessInfo.processInfo.environment, claude: claude, traceless: true)
-        let a = ClaudeAsk.ask(claude: claude, environment: env, folder: folder.path, usage: false, timeout: 20)
+        let a = ClaudeAsk.ask(claude: claude, environment: env, folder: folder.path, timeout: 20)
         return SignedInAccount.process(a.account.map { $0 as [String: Any] })
     }
 
@@ -966,10 +966,19 @@ enum ShortAsk {
     static let floor: TimeInterval = 10 * 60
 
     /// What an ask is about: the record's generation (the one folder reader's count of who it named) and the reading's
-    /// account (its saved key's text; nil: no verified reading).
+    /// seat (`seatText`; nil: no verified reading).
     struct State: Equatable {
         var generation: Int
         var reading: String?
+    }
+
+    /// A reading's seat as one text, only to tell one seat from another: its account id in normal form (else "email:" and
+    /// its address in lower case), then "|" and its organisation's id in normal form (else "name:" and its name in lower
+    /// case; empty while not named). Nil when it names nobody.
+    static func seatText(_ a: SignedInAccount) -> String? {
+        guard let account = a.accountID.map(AccountID.normal) ?? a.email.map({ "email:" + $0.lowercased() }) else { return nil }
+        let org = a.organizationID.map(AccountID.normal) ?? a.organizationName.map { "name:" + $0.lowercased() }
+        return account + "|" + (org ?? "")
     }
 
     /// Ask now? `last`: what the last ask, or the first look, was about (nil: nothing looked at yet); `now`: the state now;
