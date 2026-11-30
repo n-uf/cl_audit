@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+Nothing pending.
+
+## 26.11.89 — 2026-11-29
+
 - **Finding accounts on this Mac** now uses cl_kit's sources (26.11.9), the same as cl_quick's. The accounts found are the same.
   - Fixed: New profile's Folder pop-up no longer offers ~/.claude-switch, claude-transplant's store of accounts, as a Claude Code folder, nor names like ~/.claudeX or ~/.claude.old: only ~/.claude and ~/.claude-* folders. ~/.claude stays first.
   - An export still scrubs the addresses and ids in every ~/.claude* record, those folders included.
