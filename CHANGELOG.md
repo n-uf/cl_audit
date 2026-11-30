@@ -10,13 +10,14 @@ the notes before updating.
 
 - **Use a week reset**: when your week runs low, cl_audit offers Claude's week resets through Claude Code itself.
   - It opens Terminal in the profile's own Claude Code folder running `claude "/limit-reset weekly"`. Claude Code shows the resets left and asks before using one. cl_audit doesn't count or use resets itself.
-  - The menu bar menu has "Use a week reset…" after the week line, from 80% of the week and while it's full.
-  - While the week is full, the card has a green USE RESET key above Switch account.
+  - The menu bar menu has "Use a week reset…" after the week line, from 95% of the week and while it's full. cl_quick uses the same rule (cl_kit 26.11.11).
+  - While the week is full, the card has a green USE RESET key above Switch account, and the Dock panel has one in its keys row.
   - It shows only when Claude Code offers week resets on that folder, and the folder has a Claude Code sign-in that reads. Usage-only profiles get it too.
   - Claude Code offers them only once Claude turns the feature on for the account, so for most accounts it doesn't show yet.
   - When Claude Code ends there, cl_audit reads that profile's usage again at once.
   - Nothing changes on the menu bar icon, the Dock icon or the alerts.
   - A key or another provider set in your login shell is left out of that run, as with Sign in.
+- **cl_kit 26.11.11**: the week reset's rule and its Terminal script come from the kit, shared with cl_quick. Reading a sign-in's stored text is now cl_audit's own code; it works as before.
 
 ## 26.11.89 — 2026-11-29
 
