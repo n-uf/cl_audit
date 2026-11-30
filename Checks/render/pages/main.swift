@@ -760,6 +760,70 @@ if ProcessInfo.processInfo.environment["SPLIT_ONLY"] != nil {
 MainActor.assumeIsolated { twoNamesRenders() }
 if ProcessInfo.processInfo.environment["TWONAMES_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== usage credits (RENDER_ONLY=credits-)
+// The Credits bar under the two limits: a cap at 64%, 85% and reached, and no cap; the dashboard card (340), both Dock panels
+// (the large one and the 234 pt compact one), the menu bar row (330), in each of the five designs, and the limits alone at the
+// narrow widths the Switch page and Settings' account boxes give them (180, 234). Files credits-<surface>-<design>-<case>.png.
+// Sample addresses only.
+@MainActor func creditsRenders() {
+    let mo = Seat(account: uuid(41), organization: uuid(81), email: "mo@example.com")
+    var e = AccountEntry(id: "cr", name: "Main", label: "MAIN", configDir: "~/.claude-credits"); e.seat = mo
+    sign(e.configDir, mo)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
+    try! Store.save([e])
+    let now = Date(), face = FaceTheme.of(.std)
+    let cases: [(String, Credits)] = [
+        ("cap64", Credits(enabled: true, used: 6.4, cap: 10, currency: "USD", out: false)),
+        ("cap85", Credits(enabled: true, used: 85, cap: 100, currency: "USD", out: false)),
+        ("reached", Credits(enabled: true, used: 1000, cap: 1000, currency: "USD", out: true)),
+        ("nocap", Credits(enabled: true, used: 6.4, cap: nil, currency: "USD", out: false))]
+    func framed(_ v: some View, _ w: CGFloat) -> some View {
+        v.frame(width: w, alignment: .leading).padding(16).background(Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, .dark)
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    let dockActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
+    for (name, credits) in cases {
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = mo.email; rec.numbersOwner = mo.email; rec.expectedEmail = mo.email
+        rec.fiveHour = 42; rec.fiveHourResets = now.addingTimeInterval(2 * 3600); rec.weekly = 71; rec.weeklyResets = now.addingTimeInterval(4 * 86400)
+        rec.plan = "Max"; rec.updatedAt = now; rec.source = "Anthropic"; rec.credits = credits; rec.creditsAt = now
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
+        _ = Store.writeStatus(e.id, rec)
+        let show = ProfileShow.load(e, now: now)
+        snapshot(framed(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 330),
+                 "credits-menubar-\(name)", 362, 260)
+        for d in PanelDesign.allCases {
+            DashboardPrefs.shared.cardStyle = d
+            snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+                     "credits-card-\(d.rawValue)-\(name)", 372, 560)
+            let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+            var panel = dockApp.detailsInfo(); panel.design = d
+            snapshot(framed(DetailsView(info: panel, actions: dockActs).fixedSize(), 460), "credits-dock-\(d.rawValue)-\(name)", 492, 640)
+            snapshot(framed(CompactView(info: panel).fixedSize(), 290), "credits-compact-\(d.rawValue)-\(name)", 322, 420)
+            for w in [CGFloat(180), 234] {
+                snapshot(framed(CardLimits(limits: panel.limits, design: d, credits: credits, fullBox: false), w),
+                         "credits-narrow\(Int(w))-\(d.rawValue)-\(name)", w + 32, 360)
+            }
+        }
+    }
+    // old credits under fresh numbers: grey (glow, the card and the menu)
+    var old = StatusRecord(state: "ok"); old.loginEmail = mo.email; old.numbersOwner = mo.email; old.expectedEmail = mo.email
+    old.fiveHour = 42; old.weekly = 71; old.updatedAt = now; old.source = "Anthropic"
+    old.credits = cases[1].1; old.creditsAt = now.addingTimeInterval(-3 * 3600)
+    old.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
+    _ = Store.writeStatus(e.id, old)
+    DashboardPrefs.shared.cardStyle = .glow
+    print("credits: old credits", ProfileShow.load(e, now: now).creditsOld(now: now) ? "greyed" : "NOT GREYED")
+    snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+             "credits-card-glow-old", 372, 560)
+    snapshot(framed(MenuBarRow(profile: MenuBarItems.Profile(show: ProfileShow.load(e, now: now)), now: now).frame(width: 330), 330),
+             "credits-menubar-old", 362, 260)
+}
+MainActor.assumeIsolated { creditsRenders() }
+if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== New profile (NEWPROFILE_ONLY=1)
 // New profile's page in each state of its sign-in: unnamed (every Sign in off, one grey line), named, signing in (waiting
 // for the browser, amber), signed in without a Claude window (Create green), the Claude window step held by the desktop

@@ -192,16 +192,62 @@ do {
           "extra_usage alone: used_credits and monthly_limit by decimal_places")
     let extraNoUnit = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":640}"#)
     check(extraNoUnit?.used == nil && extraNoUnit?.cap == nil && extraNoUnit?.bar?.value == "On", "extra_usage without decimal_places: no amounts taken")
-    let extraOdd = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":true,"used_credits":-5,"decimal_places":2.5}"#)
+    let extraOdd = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":640,"decimal_places":2.5,"currency":"USD"}"#)
     check(extraOdd?.used == nil && extraOdd?.cap == nil, "extra_usage with a fractional decimal_places: no amounts")
-    let extraBool = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":true,"used_credits":-5,"decimal_places":2}"#)
+    let extraBool = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":true,"used_credits":-5,"decimal_places":2,"currency":"USD"}"#)
     check(extraBool?.used == nil && extraBool?.cap == nil, "extra_usage's amounts as a boolean or below zero: none")
-    let both = credits(#""spend":{"enabled":true,"used":\#(money(200)),"limit":\#(money(500))},"extra_usage":{"is_enabled":true,"monthly_limit":9999,"used_credits":9999,"decimal_places":2}"#)
+    let extraNoCode = credits(#""extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":640,"decimal_places":2}"#)
+    check(extraNoCode?.used == nil && extraNoCode?.bar?.value == "On", "extra_usage without a currency: no amounts, \"On\" (no $ guessed)")
+    let both = credits(#""spend":{"enabled":true,"used":\#(money(200)),"limit":\#(money(500))},"extra_usage":{"is_enabled":true,"monthly_limit":9999,"used_credits":9999,"decimal_places":2,"currency":"USD"}"#)
     check(both?.used == 2 && both?.cap == 5, "spend's money first: extra_usage's amounts only when spend gives none")
+    // each amount on its own: spend's cap with no amount spent takes extra_usage's used_credits, in the same currency only
+    let half = credits(#""spend":{"enabled":true,"used":null,"limit":\#(money(1000))},"extra_usage":{"is_enabled":true,"used_credits":640,"decimal_places":2,"currency":"USD"}"#)
+    check(half?.used == 6.4 && half?.cap == 10 && half?.bar?.value == "$6.40 of $10", "spend.limit, spend.used null, extra_usage.used_credits: $6.40 of $10")
+    let halfEuro = credits(#""spend":{"enabled":true,"used":null,"limit":\#(money(1000))},"extra_usage":{"is_enabled":true,"used_credits":640,"decimal_places":2,"currency":"EUR"}"#)
+    check(halfEuro?.used == nil && halfEuro?.bar?.value == "Cap $10" && halfEuro?.bar?.percent == nil,
+          "the same with extra_usage in another currency: never mixed, the cap alone")
+    let emptySpend = credits(#""spend":{},"extra_usage":{"is_enabled":true,"monthly_limit":1000,"used_credits":640,"decimal_places":2,"currency":"USD"}"#)
+    check(emptySpend?.enabled == true && emptySpend?.bar?.value == "$6.40 of $10", "spend there but empty: extra_usage's on and amounts")
+    let emptyOff = credits(#""spend":{},"extra_usage":{"is_enabled":false}"#)
+    check(emptyOff?.bar == nil, "spend empty, extra_usage off: hidden")
+    // JPY (no minor digits) and an exponent of 3
+    let yen = credits(#""spend":{"enabled":true,"used":{"amount_minor":640,"currency":"JPY","exponent":0},"limit":{"amount_minor":1000,"currency":"JPY","exponent":0}}"#)?.bar
+    check(yen?.value == "¥640 of ¥1,000" && yen?.percent == 64, "JPY, exponent 0: ¥640 of ¥1,000: \(yen?.value ?? "")")
+    let milli = credits(#""spend":{"enabled":true,"used":{"amount_minor":6400,"currency":"USD","exponent":3},"limit":\#(money(1000))}"#)?.bar
+    check(milli?.value == "$6.40 of $10" && milli?.percent == 64, "an exponent of 3: $6.40 of $10")
     var euro = Credits(enabled: true, used: 3.5, cap: 20, currency: "EUR", out: false)
     check(euro.bar?.value == "€3.50 of €20", "another currency: its own sign: \(euro.bar?.value ?? "")")
     euro.enabled = false
     check(euro.bar == nil, "credits turned off: hidden")
+    // the edges, from the value alone
+    func bar(_ used: Double?, _ cap: Double?, currency: String? = "USD", out: Bool = false) -> CreditsBar? {
+        Credits(enabled: true, used: used, cap: cap, currency: currency, out: out).bar
+    }
+    check(bar(7.99, 10)?.level == .green && bar(8, 10)?.level == .amber, "79.9% green, 80% amber")
+    check(bar(9.99, 10)?.level == .amber && bar(10, 10)?.level == .crimson && bar(10, 10)?.percent == 100, "99.9% amber, 100% crimson and full")
+    check(bar(12, 10) == CreditsBar(value: "$12 of $10", percent: 100, level: .crimson, period: "this month"), "spent past the cap: crimson, the bar full")
+    check(bar(9.996, 10)?.value == "$10 of $10" && bar(9.996, 10)?.level == .crimson,
+          "rounded to cents first: $9.996 is $10 of $10, full and crimson (never \"$10.00\" in amber)")
+    check(bar(nil, 10) == CreditsBar(value: "Cap $10", percent: nil, level: .green, period: nil), "a cap without the amount spent: \"Cap $10\", no bar, nothing made up")
+    check(bar(3, 0) == CreditsBar(value: "Cap $0", percent: nil, level: .crimson, period: nil), "a cap of 0: \"Cap $0\", no bar, no period")
+    check(bar(-5, 10)?.value == "Cap $10" && bar(4, -1)?.value == "$4 this month" && bar(-1, -1)?.value == "On" && bar(.nan, .infinity)?.value == "On",
+          "a negative or non-finite amount counts as absent")
+    check(bar(5, 10, currency: nil)?.value == "On" && bar(5, 10, currency: "dollars")?.value == "On", "no currency code: \"On\", never a guessed $")
+    check(bar(nil, nil, out: true) == CreditsBar(value: "Out of credits", percent: nil, level: .crimson, period: nil), "out with no amounts: \"Out of credits\"")
+    // old credits: grey (the bar and the value), past the bars' own grey threshold for the read interval
+    let grey = bar(6.4, 10)!
+    check(grey.color(stale: true) == Painter.grey && grey.color(stale: false) == Painter.green, "old credits: the bar in grey")
+    var aged = StatusRecord(state: "ok"); aged.credits = Credits(enabled: true, used: 6.4, cap: 10, currency: "USD", out: false)
+    let greyAfter = StatusAges.greyAfter(pollMinutes: 5)
+    aged.creditsAt = t0.addingTimeInterval(-greyAfter - 1)
+    let oldNow = aged.creditsOld(pollMinutes: 5, now: t0)
+    aged.creditsAt = t0.addingTimeInterval(-greyAfter + 60)
+    let freshNow = aged.creditsOld(pollMinutes: 5, now: t0)
+    aged.creditsAt = nil
+    check(oldNow && !freshNow && !aged.creditsOld(pollMinutes: 5, now: t0),
+          "credits read past greyAfter are old, within it not, a record without the time not judged")
+    var droppedAt = aged; droppedAt.creditsAt = t0; droppedAt.dropNumbers()
+    check(droppedAt.credits == nil && droppedAt.creditsAt == nil, "dropping the numbers drops the credits' time too")
     // the status record carries the credits for the Dock panel (decoded tolerantly: an older record has none)
     var rec = StatusRecord(state: "ok"); rec.credits = Credits(enabled: true, used: 6.4, cap: 10, currency: "USD", out: false)
     check(StatusCodec.encode(rec).flatMap(StatusCodec.decode)?.credits?.bar?.value == "$6.40 of $10"
@@ -284,6 +330,25 @@ do {
     check(out == [.fetchUsage(req("k1", 0, t0.addingTimeInterval(301))), .save], "the next read asks with the kept sign-in, no lookup again: \(out)")
     _ = m.handle(.written)
     check(!m.rewriteDue, "written: no rewrite due")
+
+    // the credits' read time: an endpoint reading that gives them stamps it, a status line carries them on with it kept, an
+    // endpoint reading without them drops both
+    do {
+        var cm = machine()
+        _ = tick(&cm, t0); _ = cm.handle(.signInRead(token, generation: 0, now: t0))
+        var paid = use(week: 30, at: t0); paid.credits = Credits(enabled: true, used: 6.4, cap: 10, currency: "USD", out: false)
+        _ = cm.handle(.usageAnswer(endpoint(paid), key: "k1", asked: t0, generation: 0, now: t0))
+        _ = cm.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: "mo@example.com", now: t0))
+        check(cm.usage?.credits?.used == 6.4 && cm.creditsAt == t0, "an endpoint reading with credits: their time is the reading's")
+        let t1 = t0.addingTimeInterval(60)
+        _ = tick(&cm, t1, line: use(week: 35, at: t1, source: "status line"))
+        check(cm.usage?.weekly == 35 && cm.usage?.credits?.used == 6.4 && cm.creditsAt == t0,
+              "a status line (fresh numbers): the credits carried on with their own, older time")
+        let t2 = t0.addingTimeInterval(301)
+        _ = tick(&cm, t2)
+        _ = cm.handle(.usageAnswer(endpoint(use(week: 36, at: t2)), key: "k1", asked: t2, generation: 0, now: t2))
+        check(cm.usage?.weekly == 36 && cm.usage?.credits == nil && cm.creditsAt == nil, "an endpoint reading without credits: none, and no time")
+    }
 
     // no sign-in: noLogin, looked for again in a minute; the folder's record watched (at most every 30 s)
     var none = machine()

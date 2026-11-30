@@ -18,9 +18,11 @@ the notes before updating.
   - Nothing changes on the menu bar icon, the Dock icon or the alerts.
   - A key or another provider set in your login shell is left out of that run, as with Sign in.
 - **cl_kit 26.11.11**: the week reset's rule and its Terminal script come from the kit, shared with cl_quick. Reading a sign-in's stored text is now cl_audit's own code; it works as before.
-- **Usage credits as a third bar**: while usage credits are on for an account, a Credits bar shows under the 5-hour and week bars on the card, in the menu bar menu and in the Dock panel.
+- **Usage credits as a third bar**: while usage credits are on for an account, a Credits bar shows under the 5-hour and week bars on the card and in the Dock panel, and as a third row in the menu bar menu.
   - With a spending cap: "$6.40 of $10", the bar filled to the share spent, and "this month" under it. Amber from 80% of the cap, crimson once the cap is reached or the credits run out.
-  - Without a cap: no bar, just "$6.40 this month".
+  - In the menu bar menu the row lines up with the 5-hour and week rows: the bar in their bar column, then "$6.40 of $10 this month" (the "this month" left out when it doesn't fit).
+  - Without a cap: no bar, just "$6.40 this month". With a cap but no amount spent in the reply: "Cap $10". With no amounts or no currency: "On". No amount is ever made up.
+  - Credits read a while ago (the usual three missed reads) are drawn grey, as old numbers are, even under fresh numbers from Claude Code's status line.
   - Hidden while credits are off. Nothing changes on the menu bar icon or the Dock icon, and the "Using usage credits" line stays as it was.
 
 ## 26.11.89 — 2026-11-29
