@@ -28,12 +28,28 @@ enum WeekReset {
         return f.kind == .week || f.alsoFull == .week
     }
 
-    /// Claude Code offers week resets on the folder: its .claude.json's cached feature `tengu_cedar_ember` is enabled
-    /// (ClaudeFiles' one read of the record, bounded, parsed again only when the file changes). Off, `/limit-reset` isn't
-    /// the week's (with only `tengu_nifty_lemur` on it uses a 5-hour reset without asking), so nothing is offered.
-    static func offered(configDir: String) -> Bool { offeredSeam?(configDir) ?? ClaudeFiles.record(at: Account.claudeJSON(configDir: configDir))?.weekResets == true }
-    /// The check's seam (nil: the folder's record).
-    nonisolated(unsafe) static var offeredSeam: ((String) -> Bool)?
+    /// How old the features' stamp may be, and how far ahead of the clock (a stamp from the future says nothing).
+    static let maxAge: TimeInterval = 24 * 3600
+    static let maxAhead: TimeInterval = 5 * 60
+
+    /// Claude Code offers week resets on the folder, as cl_quick decides it (QCResetGate): in its .claude.json's cached
+    /// features (ClaudeFiles' one read of the record, bounded, parsed again only when the file changes) `tengu_cedar_ember`
+    /// is on and `tengu_nifty_lemur` is not (with it, `/limit-reset` may use a 5-hour reset without asking), and the stamp
+    /// of those features is under 24 hours old, at most 5 minutes ahead, and newer than the last sign-in cl_audit saw land
+    /// on the folder (until Claude Code fetches again, the cache is the account's from before).
+    static func offered(configDir: String, now: Date = Date()) -> Bool {
+        let path = Account.claudeJSON(configDir: configDir)
+        guard let r = ClaudeFiles.record(at: path) else { return false }
+        return on(r.resetFlags, now: now, notBefore: ClaudeFiles.signInSeen(path))
+    }
+
+    /// The rule on its own.
+    static func on(_ f: ClaudeFiles.ResetFlags, now: Date, notBefore: Date?) -> Bool {
+        guard f.cedar, !f.lemur, let ms = f.stampMs else { return false }
+        let at = ms / 1000, age = now.timeIntervalSince1970 - at
+        if let notBefore, at <= notBefore.timeIntervalSince1970 { return false }
+        return age <= maxAge && age >= -maxAhead
+    }
 
     /// The menu bar menu's item: from the week's red level (80%, numbers not old) up, or while it is full.
     static func inMenu(_ s: ProfileShow, now: Date) -> Bool {

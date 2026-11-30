@@ -39,10 +39,9 @@ enum ClaudeFiles {
         var organizationType: String?
         var organizationName: String?
         var planDisplayName: String?
-        /// Claude Code's week resets are on for this sign-in: its cached feature `tengu_cedar_ember` is enabled (WeekReset).
-        /// Read from the same file at the same read, that one key only. (`tengu_nifty_lemur`, the old 5-hour reset whose
-        /// /limit-reset asks nothing, never counts.)
-        var weekResets = false
+        /// What the file says about Claude Code's week resets (WeekReset decides): read from the same file at the same read,
+        /// those keys only.
+        var resetFlags = ResetFlags()
 
         init(_ o: [String: Any]) {
             accountUuid = o["accountUuid"] as? String
@@ -77,22 +76,51 @@ enum ClaudeFiles {
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         let r = (root?["oauthAccount"] as? [String: Any]).map { block -> Record in
             var r = Record(block)
-            r.weekResets = featureOn(root?["cachedGrowthBookFeatures"], "tengu_cedar_ember")
+            r.resetFlags = root.map(ResetFlags.of) ?? ResetFlags()
             return r
         }
-        lock.lock(); memo[path] = (key, r); if memo.count > 256 { memo.removeAll() }; lock.unlock()
+        lock.lock()
+        memo[path] = (key, r); if memo.count > 256 { memo.removeAll() }
+        // a sign-in seen: the account the file names changed since this process last read it (signed in, switched, signed
+        // in to another; not the first read)
+        let account = r?.accountUuid.map { $0.lowercased() }
+        if let before = accounts[path], before != account, account != nil { signIns[path] = Date() }
+        accounts[path] = .some(account)
+        lock.unlock()
         return r
     }
 
-    /// A feature in Claude Code's cached features is on: `true`, or an object whose `enabled` is true. Anything else (absent,
-    /// false, another shape) is off.
-    static func featureOn(_ features: Any?, _ name: String) -> Bool {
-        guard let all = features as? [String: Any], let v = all[name] else { return false }
-        func yes(_ x: Any?) -> Bool {
-            guard let n = x as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
-            return n.boolValue
+    /// When this process last saw a sign-in land on the record at `path` (its account changing), or nil: none since it started.
+    static func signInSeen(_ path: String) -> Date? {
+        lock.lock(); defer { lock.unlock() }
+        return signIns[path]
+    }
+
+    /// Claude Code's cached features as its CLI reads them: `cachedGrowthBookFeatures` when it is there (not null), else
+    /// `cachedFeatureFlags`; and the stamp beside the object chosen (`…At`, milliseconds since 1970). Only the two features
+    /// cl_audit looks at are kept: a feature is on when its value is an object whose `enabled` is the boolean true (not 1, not
+    /// "true", not a bare true). cl_quick's gate reads them the same way (QCResetGate).
+    struct ResetFlags: Equatable {
+        /// `tengu_cedar_ember`: Claude Code's week resets (`/limit-reset weekly` asks first).
+        var cedar = false
+        /// `tengu_nifty_lemur`: the old 5-hour reset, whose `/limit-reset` uses one without asking.
+        var lemur = false
+        /// The chosen object's stamp, in milliseconds; nil: none (or not a number).
+        var stampMs: Double?
+
+        static func of(_ top: [String: Any]) -> ResetFlags {
+            let (features, stampKey): (Any?, String) = {
+                if let g = top["cachedGrowthBookFeatures"], !(g is NSNull) { return (g, "cachedGrowthBookFeaturesAt") }
+                return (top["cachedFeatureFlags"], "cachedFeatureFlagsAt")
+            }()
+            func isOn(_ name: String) -> Bool {
+                guard let v = (features as? [String: Any])?[name] as? [String: Any], let on = v["enabled"] as? NSNumber else { return false }
+                return CFGetTypeID(on) == CFBooleanGetTypeID() && on.boolValue
+            }
+            var f = ResetFlags(cedar: isOn("tengu_cedar_ember"), lemur: isOn("tengu_nifty_lemur"))
+            if let n = top[stampKey] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { f.stampMs = n.doubleValue }
+            return f
         }
-        return yes(v) || yes((v as? [String: Any])?["enabled"])
     }
 
     /// The record in one file as ClaudeAuth's one folder reader parses it (FolderRecordReader's `parse`: the oauthAccount
@@ -115,6 +143,9 @@ enum ClaudeFiles {
 
     private struct Stamp: Equatable { var size: Int64; var sec: Int; var nsec: Int; var inode: UInt64; var csec: Int; var cnsec: Int }
     nonisolated(unsafe) private static var memo: [String: (stamp: Stamp, record: Record?)] = [:]
+    /// The account each record named at this process's last read of it (nil inside: none named), and when one changed.
+    nonisolated(unsafe) private static var accounts: [String: String?] = [:]
+    nonisolated(unsafe) private static var signIns: [String: Date] = [:]
     private static let lock = NSLock()
 
     // MARK: the Claude app's sessions (claude-code-sessions/<account>/<organisation>/local_<id>.json)
