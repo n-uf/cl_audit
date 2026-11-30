@@ -224,7 +224,7 @@ MainActor.assumeIsolated {
           && NewAccountSetup.addressNote("", among: accounts) == nil && NewAccountSetup.freeFolder(for: "", among: accounts, folders: folders) == nil,
           "address route: the address is optional (empty signs in with none; no note, no free folder for it)")
     check(NewAccountSetup.addressPlaceholder == "name@example.com (optional)"
-          && NewAccountSetup.addressHelp == "Terminal signs in through your browser. The claude.ai account open there is the one it uses.",
+          && NewAccountSetup.addressHelp == "Leave it empty to choose the account in your browser.",
           "address route: the field says optional, the line says the browser's account decides")
     check(NewAccountSetup.addressProblem(" WORK@example.com ") == nil && NewAccountSetup.addressNote(" WORK@example.com ", among: accounts)?.contains("“Work”") == true,
           "address route: another profile's address goes (shared seats), with the note naming that profile")
