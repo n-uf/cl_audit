@@ -67,7 +67,7 @@ The hardened runtime blocks a few things unless an entitlement allows them. What
 |---|---|---|
 | Sends the profile's Claude window one "open location" Apple Event after a restore (`WindowLink`, `SwitchSidebar.swift`) | Blocked without the entitlement | `com.apple.security.automation.apple-events` in `Signing/cl_audit.entitlements`, for the app and the agent (the same program). macOS still asks the Automation question first (`NSAppleEventsUsageDescription`) |
 | Runs `claude`, `git`, `codesign`, `iconutil`, `lsregister` and other tools | Allowed: they are separate programs with their own signatures | None |
-| Reads Claude Code's Keychain item | Done by `/usr/bin/security find-generic-password` (cl_kit `Auth/Keychain.swift`), not in cl_audit's own process | None |
+| Reads Claude Code's Keychain item | Done by `/usr/bin/security find-generic-password` (`Sources/Keychain.swift`), not in cl_audit's own process | None |
 | The agent as a login item (`SMAppService`), notifications, the widget's reloads | Allowed | None |
 | Loads code | Only Apple's frameworks; cl_kit's modules are linked in statically. No `dlopen`, no plug-ins loaded by cl_audit itself (the Dock loads the Dock tile plug-in) | None (library validation stays on) |
 | JIT, unsigned memory, DYLD variables, debugging | Not used | None |

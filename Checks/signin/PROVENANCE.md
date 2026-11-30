@@ -117,8 +117,9 @@ The four rules the hub named, and where each is checked:
   profile's offer sign in with creating: […]" (a source lint, one line per call);
 - never copy or move a sign-in or Keychain item between folders: added here, stage F, as no suite checked it for the app as a
   whole: the switch's move and its Undo leave every sign-in file where it was, byte for byte, and make none; "nothing in the
-  app writes, copies or deletes a Keychain item: []" and "the Keychain tool is run in one place, ClaudeAuth's read:
-  [Auth/Keychain.swift]" (a lint over Sources, Core, Run, Auth, Launcher and Widget; auth's own lint covers Auth only).
+  app writes, copies or deletes a Keychain item: []" and "the Keychain tool is run in one place, cl_audit's read:
+  [Sources/Keychain.swift]" (a lint over Sources, Core, Run, Auth, Launcher and Widget; since cl_kit 26.11.10 the Keychain
+  read is cl_audit's own, and none is left in the kit's Auth).
 
 ## Added since
 

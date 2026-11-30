@@ -26,7 +26,7 @@ import ClaudeAuth
 import Foundation
 import ProfileCore
 
-// (ResolvedAccount, what the resolver decided as the status record keeps it: cl_kit's ProfileCore, Core/StatusRecord.swift)
+// (ResolvedAccount, what the resolver decided as the status record keeps it: Sources/StatusRecord.swift)
 
 /// Claude Code's record as the resolver takes it: the one folder reader's account (Account.codeRecord: an account id or an
 /// address, A1), or a saved seat (a check's, a profile's: always with its id).

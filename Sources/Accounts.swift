@@ -11,7 +11,8 @@
 import Foundation
 import ProfileCore
 
-// (StandbyAccount, AccountBook, AccountNote and StandbyTidy are ProfileCore's: Core/Standby.swift)
+// (StandbyAccount and StandbyTidy are cl_kit's ProfileCore: Core/Standby.swift; AccountBook, AccountNote and the tidy's
+// apply are cl_audit's: Sources/AccountBook.swift)
 
 extension AccountEntry: StandbyHolder {}
 

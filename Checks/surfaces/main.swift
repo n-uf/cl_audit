@@ -4367,7 +4367,7 @@ do {
           "the line and Move to Trash…'s words")
 }
 
-// ============ the status record and the Dock face are cl_kit's (ProfileCore: StatusRecord, StatusCodec, StatusFace) ============
+// ============ the status record and the Dock face (Sources/StatusRecord.swift, StatusFace.swift: StatusRecord, StatusCodec, StatusFace) ============
 do {
     let now = Date()
     var e = profile("kitface", "~/.claude-kitface", seat(81, "kit@example.com"))

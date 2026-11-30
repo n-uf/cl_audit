@@ -76,7 +76,7 @@ srcs+=("$APP/Widget/WidgetViews.swift")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
             -framework UserNotifications -framework WidgetKit)
 
-# The shared modules (ProfileCore, Runs, ClaudeAuth with Auth/Keychain.swift), AddressPrivacy and MenuRows from the vendored cl_kit tag
+# The shared modules (ProfileCore, Runs, ClaudeAuth), AddressPrivacy and MenuRows from the vendored cl_kit tag
 # (scripts/modules.sh), built once per run like build.sh does, but with testing on, into one folder every app suite links
 repo="$APP"
 . "$APP/scripts/modules.sh" || exit 1

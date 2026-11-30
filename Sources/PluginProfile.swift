@@ -122,7 +122,7 @@ extension TileModel {
     /// warning for a sign-in on another account, the countdown for the full limit that holds the profile back (none once
     /// its reset has passed).
     static func face(_ p: PluginProfile, _ display: ProfileDisplay, windowOpen: Bool, now: Date = Date()) -> TileModel {
-        // what the face shows is cl_kit's (StatusFace); how it looks (style, colours, frame, countdown) is cl_audit's
+        // what the face shows is StatusFace's (Sources/StatusFace.swift); how it looks (style, colours, frame, countdown) is the tile's own
         let f = StatusFace.of(display, look: p.look, windowOpen: windowOpen, now: now)
         return TileModel(label: f.label, fiveHour: f.fiveHour, weekly: f.weekly,
                          stale: f.grey, style: p.style, warn: f.otherAccount,

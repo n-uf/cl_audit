@@ -243,7 +243,7 @@ extension ScopedLimit {
     }
 }
 
-// (FetchState's cases are ProfileCore's: Core/Reading.swift. Its words are here.)
+// (FetchState's cases are in Sources/Reading.swift. Its words are here.)
 extension FetchState {
     /// Said when a refused read is the problem (the Settings row, the menus, the saved status).
     static let deniedWords = "Signed in, but cl_audit can't read this sign-in yet: allow cl_audit Agent when macOS asks (Always Allow), then Refresh now."
@@ -263,8 +263,8 @@ extension FetchState {
     }
 }
 
-// (Login's cases and Login.parse are ProfileCore's: Core/Parsing.swift. Reading the Keychain item is ClaudeAuth's:
-// Auth/Keychain.swift.)
+// (Login's cases and Login.parse are cl_kit's ProfileCore: Core/Login.swift. Reading the Keychain item is cl_audit's own:
+// Sources/Keychain.swift.)
 extension Login {
     /// Reads the login with Apple's `security` tool, the same way Claude Code reads it (KeychainSignIn.read): a token;
     /// no item at all (`.notFound`); an item that was refused or timed out (`.denied`); an item whose text isn't the
@@ -277,7 +277,7 @@ extension Login {
     nonisolated(unsafe) static var runSecurity: ([String]) -> (Int32, Data) = { let r = KeychainSignIn.system($0); return (r.status, r.output) }
 }
 
-// (UsageParser's replies are ProfileCore's: Core/Parsing.swift. The status line file is read here.)
+// (UsageParser's replies are in Sources/UsageParser.swift. The status line file is read here.)
 extension UsageParser {
     /// The file the status line script writes: {five_hour:{used_percentage,resets_at}, seven_day:{…}, updated_at}.
     /// Used only while it is fresh: written in the last 15 minutes (Freshness); otherwise it is ignored as if it weren't
