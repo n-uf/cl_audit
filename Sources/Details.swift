@@ -308,10 +308,12 @@ struct LevelBar: View {
     var marker: Double? = nil
     /// Old numbers (ProfileDisplay's grey tier): the fill in grey.
     var stale = false
+    /// A colour of its own in place of the level's (the Credits bar: amber from 80% of the cap, crimson once it's reached).
+    var tint: NSColor? = nil
     @Environment(\.face) private var face
 
     var body: some View {
-        let level = Painter.color(p, stale: stale)
+        let level = tint ?? Painter.color(p, stale: stale)
         let c = Color(nsColor: level)
         // the fill fades in from 70 % at its left end; crimson (95 and up) is drawn whole, so it shows as its own colour
         let fadeIn = level == Painter.crimson ? 1.0 : 0.7

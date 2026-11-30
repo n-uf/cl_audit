@@ -153,6 +153,10 @@ struct CardLimits: View {
                 } else {
                     LimitsView(limits: limits, design: design, large: large)
                 }
+                // the third bar while credits are on (the line under it, while they're being spent, stays as it was)
+                if let bar = credits?.bar {
+                    CreditsBarView(bar: bar, large: large, stale: limits.contains { $0.stale })
+                }
                 if let c = credits, c.inUse(fiveHour: limits.first { $0.id == "5h" }?.p,
                                             weekly: limits.first { $0.id == "wk" }?.p, now: ctx.date) {
                     CreditsLine(credits: c)

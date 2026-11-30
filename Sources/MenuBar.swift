@@ -447,6 +447,20 @@ struct MenuBarRow: View {
                         .frame(width: 92, alignment: .leading)
                 }
             }
+            // the third row while credits are on: "$6.40 of $10" beside its bar and "this month", or "$6.40 this month" alone
+            if u != nil, let bar = u?.credits?.bar {
+                HStack(spacing: 8) {
+                    Text(CreditsBar.title).font(.system(size: 11)).frame(width: 46, alignment: .leading).lineLimit(1)
+                    if let p = bar.percent {
+                        LevelBar(p: p, height: 5, glow: false, tint: bar.color(stale: stale)).frame(width: 110)
+                    }
+                    Text(bar.value).font(.system(size: 11, weight: .semibold)).monospacedDigit().lineLimit(1)
+                        .foregroundStyle(bar.level == .green || stale ? Color.primary : Color(nsColor: bar.color(stale: stale)))
+                    if let period = bar.period {
+                        Text(period).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
             if let c = u?.credits, c.inUse(fiveHour: u?.fiveHour, weekly: u?.weekly, now: now) {
                 CreditsLine(credits: c)
             }
