@@ -5,7 +5,8 @@
 // signed in to another account mid-read, the one other-account rule, renewals), the status record with its codec and the
 // small picture (StatusFace), finding accounts on this Mac (each source on a throwaway home with sample records; an
 // organisation's name and type each from its own first record), the Keychain item read with a fake `security` and its
-// runner's timeout with harmless stand-ins, a partial answer's merge (ReadingRules' keepLast), and the "Blur addresses"
+// runner's timeout with harmless stand-ins, cl_audit's reading rule (the endpoint's percents replace the numbers), the short
+// ask's seat text (AccountKey's, as it was), AccountBook.sane against the kit's decoder, and the "Blur addresses"
 // setting in a prefs domain (AddressDefaultsStore over a dictionary, from cl_kit's Checks/addressprivacy).
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/reader/home (Checks/run.sh sets and guards it). Fake data
@@ -200,14 +201,14 @@ do {
 do {
     let mo = Seat(account: uuid(61), organization: uuid(71), email: "mo@example.com")
     let pat = Seat(account: uuid(62), organization: uuid(71), email: "pat@example.com")
-    func machine(_ linked: Seat? = mo, rules: ReadingRules = .clAudit) -> ReaderMachine {
-        ReaderMachine(rules: rules, timing: ReaderMachine.Timing(poll: 300, endpointSource: "endpoint"), linked: linked, firstFetch: t0)
+    func machine(_ linked: Seat? = mo) -> ReaderMachine {
+        ReaderMachine(timing: ReaderMachine.Timing(poll: 300, endpointSource: "endpoint"), linked: linked, firstFetch: t0)
     }
     func use(five: Double? = nil, week: Double? = nil, at: Date, resets: Date? = nil, source: String = "endpoint") -> Usage {
         Usage(fiveHour: five, fiveHourResets: five == nil ? nil : resets ?? at.addingTimeInterval(3600), weekly: week,
               weeklyResets: week == nil ? nil : resets ?? at.addingTimeInterval(86400), fetchedAt: at, source: source)
     }
-    func endpoint(_ u: Usage) -> UsageAnswer { UsageAnswer(source: .usageEndpoint, usage: u) }
+    func endpoint(_ u: Usage) -> Usage? { u }      // the usage endpoint's answer: its numbers in percent
     func tick(_ m: inout ReaderMachine, _ now: Date, line: Usage? = nil) -> [ReaderMachine.Action] {
         m.handle(.tick(now: now, statusLine: line, folderThere: true))
     }
@@ -914,16 +915,66 @@ do {
 }
 
 
-// ============ the reader's merge (cl_kit's core §3b): a partial answer under keepLast ============
+// ============ cl_audit's reading rule: the usage endpoint's answer, in percent, replaces the numbers ============
 do {
-    let now = t0, later = t0.addingTimeInterval(3600), past = t0.addingTimeInterval(-60)
-    let idle = Usage(fiveHour: 12, fiveHourResets: past, weekly: 40, weeklyResets: later, fetchedAt: past, source: "test")
-    let keepLast = ReadingRules(partial: .keepLast, week: .sevenDayOnly, refusals: nil, messageText: .never)
-    // an answer naming only the week keeps the idle 5-hour number, so the row stays
-    let weekOnly = UsageAnswer(source: .usageEndpoint, usage: Usage(weekly: 45, weeklyResets: later, fetchedAt: now, source: "test"), given: [.week])
-    let merged = keepLast.take(weekOnly, last: idle)
-    check(merged?.fiveHour == 12 && merged?.weekly == 45 && merged?.hasFiveHour(now: now) == true,
-          "the merge keeps the idle 5-hour number: the 5-hour row stays")
+    let mo = Seat(account: uuid(61), organization: uuid(71), email: "mo@example.com")
+    var m = ReaderMachine(timing: ReaderMachine.Timing(poll: 300, endpointSource: "endpoint"), linked: mo, firstFetch: t0)
+    _ = m.handle(.tick(now: t0, statusLine: nil, folderThere: true))
+    _ = m.handle(.signInRead(.token(key: "k1", expiresAt: t0.addingTimeInterval(8 * 3600), plan: "max"), generation: 0, now: t0))
+    _ = m.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: "mo@example.com", now: t0))
+    // the endpoint gives 0–100: 30 is 30% (never scaled as a 0–1 fraction)
+    let both = UsageParser.fromAPI(Data(#"{"five_hour":{"utilization":30,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":{"utilization":45,"resets_at":"2099-01-02T00:00:00Z"}}"#.utf8),
+                                   now: t0, source: "endpoint")
+    _ = m.handle(.usageAnswer(both, key: "k1", asked: t0, generation: 0, now: t0))
+    check(m.usage?.fiveHour == 30 && m.usage?.weekly == 45, "the endpoint's numbers are percents (0–100), taken as they are (\(String(describing: m.usage?.fiveHour)))")
+    // an answer replaces the numbers: one naming only the week leaves no 5-hour number behind
+    let weekOnly = Usage(weekly: 50, weeklyResets: t0.addingTimeInterval(86400), fetchedAt: t0.addingTimeInterval(60), source: "endpoint")
+    _ = m.handle(.usageAnswer(weekOnly, key: "k1", asked: t0.addingTimeInterval(60), generation: 0, now: t0.addingTimeInterval(60)))
+    check(m.usage?.weekly == 50 && m.usage?.fiveHour == nil && m.usage?.fetchedAt == t0.addingTimeInterval(60),
+          "an answer replaces the numbers: a week-only answer keeps no old 5-hour number, and its read time is the answer's")
+    // an empty answer (no numbers) changes nothing
+    _ = m.handle(.usageAnswer(nil, key: "k1", asked: t0.addingTimeInterval(120), generation: 0, now: t0.addingTimeInterval(120)))
+    check(m.usage?.weekly == 50 && m.usage?.fetchedAt == t0.addingTimeInterval(60), "an empty answer: the numbers stay as they were")
+}
+
+// ============ the short ask's seat text (ShortAsk.seatText): cl_kit's AccountKey text, as it was ============
+do {
+    func acct(id: String? = uuid(81), email: String? = "sam@example.com", org: String? = uuid(91), orgName: String? = nil) -> SignedInAccount {
+        SignedInAccount(accountID: id, email: email, organizationID: org, organizationName: orgName, origin: .record)
+    }
+    check(ShortAsk.seatText(acct()) == ShortAsk.seatText(acct(id: uuid(81).uppercased(), email: "SAM@example.com", org: uuid(91).uppercased())),
+          "the same seat in any case: the same text")
+    check(ShortAsk.seatText(acct()) == uuid(81) + "|" + uuid(91), "an id and an organisation: \"<id>|<org>\", AccountKey's text")
+    check(ShortAsk.seatText(acct()) != ShortAsk.seatText(acct(org: uuid(92))), "another organisation: another text")
+    check(ShortAsk.seatText(acct(org: nil)) == uuid(81) && ShortAsk.seatText(acct(org: nil)) != ShortAsk.seatText(acct()),
+          "no organisation named: the account alone (no trailing \"|\"), unlike one with an organisation")
+    check(ShortAsk.seatText(acct(id: nil, org: nil, orgName: "Acme")) == "email:sam@example.com|name:acme",
+          "no ids: the address and the organisation's name stand in")
+    check(ShortAsk.seatText(acct(id: nil, org: nil, orgName: "a|b%")) == "email:sam@example.com|name:a%7Cb%25"
+          && ShortAsk.seatText(acct(id: nil, org: nil, orgName: "a|b%")) != ShortAsk.seatText(acct(id: nil, org: nil, orgName: "a")),
+          "\"|\" and \"%\" in a part are escaped (%7C, %25): a name can't pass for another seat")
+    check(ShortAsk.seatText(acct(id: nil, email: nil)) == nil && ShortAsk.seatText(acct(id: nil, email: nil, org: nil)) == nil,
+          "naming nobody (no id, no address): nil")
+}
+
+// ============ AccountBook.sane: the same range as the kit's StandbyAccount decoder ============
+do {
+    // dates well away from the edges (the decoder reads with its own clock): before 2000, ordinary, a week ahead, a reset
+    // a month ahead, a reset three months ahead
+    let now = Date()
+    let dates = [Date(timeIntervalSince1970: 900_000_000), now.addingTimeInterval(-3 * 86400), now.addingTimeInterval(7 * 86400),
+                 now.addingTimeInterval(30 * 86400), now.addingTimeInterval(90 * 86400)]
+    var alike = true
+    for d in dates {
+        let json = #"{"id":"s1","email":"sam@example.com","addedAt":\#(d.timeIntervalSinceReferenceDate),"lastInUse":\#(d.timeIntervalSinceReferenceDate),"lastWeekResets":\#(d.timeIntervalSinceReferenceDate)}"#
+        guard let s = try? JSONDecoder().decode(StandbyAccount.self, from: Data(json.utf8)) else { alike = false; continue }
+        if s.addedAt != AccountBook.sane(d, now: now) || s.lastInUse != AccountBook.sane(d, now: now)
+            || s.lastWeekResets != AccountBook.sane(d, now: now, ahead: 60 * 86400) { alike = false }
+    }
+    check(alike, "a crafted date is kept or dropped alike by StandbyAccount's decoder and AccountBook.sane (a day ahead; a reset two months)")
+    check(AccountBook.sane(Date(timeIntervalSince1970: 900_000_000), now: now) == nil && AccountBook.sane(now.addingTimeInterval(7 * 86400), now: now) == nil
+          && AccountBook.sane(now.addingTimeInterval(30 * 86400), now: now, ahead: 60 * 86400) != nil,
+          "…and the range itself: before 2000 dropped, a week ahead dropped, a reset a month ahead kept")
 }
 
 // ============ the Keychain runner's timeout (cl_kit's auth §8b), with harmless stand-ins (sleep, true) ============
