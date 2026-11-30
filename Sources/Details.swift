@@ -30,6 +30,8 @@ struct DetailsInfo {
     var refreshing = false
     var scoped: [ScopedLimit] = []
     var credits: Credits? = nil
+    /// The credits read past the bars' grey threshold (ProfileShow.creditsOld): their bar in grey.
+    var creditsOld = false
     var noFiveHour = false              // the plan has no 5-hour limit (Ultra): no 5-hour row
     /// Why there are no numbers when the sign-in is the reason ("Sign-in expired", "Signed out"): the age line says it.
     var noNumbers: String? = nil
@@ -88,6 +90,7 @@ extension DetailsInfo {
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
         // the week full: Use reset, by the card's rule with the gate's answer from the record (the icon never reads .claude.json)
         info.weekReset = WeekReset.asKey(s, offered: s.record?.offersWeekResets == true, now: Date())
+        info.creditsOld = s.creditsOld()
         return info
     }
 }
@@ -213,7 +216,7 @@ struct DetailsView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             // the card's layout while a limit is full (AtLimit.swift)
-            CardLimits(limits: info.limits, design: info.design, large: true, credits: info.credits)
+            CardLimits(limits: info.limits, design: info.design, large: true, credits: info.credits, creditsOld: info.creditsOld)
             // the split by hand: the card's amber line under the numbers (they are the named Terminal account's), a link
             // to the profile's Settings ▸ Accounts at the band
             if let link = info.splitLink {
@@ -286,7 +289,7 @@ struct CompactView: View {
                 if let plan = info.plan { Text(Account.planWords(plan)).font(.caption).foregroundStyle(.secondary) }
                 if let onClose { CloseButton(action: onClose) }
             }
-            CardLimits(limits: info.limits, design: info.design, credits: info.credits)
+            CardLimits(limits: info.limits, design: info.design, credits: info.credits, creditsOld: info.creditsOld)
             if info.mismatch || info.problem != nil {
                 Text(info.mismatch ? "Sign-in is a different account" : info.problem ?? "")
                     .font(.caption2).foregroundStyle(.orange).lineLimit(1)

@@ -27,6 +27,9 @@ struct StatusRecord: Codable, Equatable {
     var renewing: Bool? = nil          // renewing the sign-in now
     var scoped: [ScopedLimit]? = nil   // a model's own weekly limit
     var credits: Credits? = nil        // usage credits
+    /// When the credits were read from the endpoint (a status line carries them on with this kept): past the bars' grey
+    /// threshold they are drawn grey (`creditsOld`). nil: no credits, or a record from before the field.
+    var creditsAt: Date? = nil
     var noFiveHour: Bool? = nil        // the plan has no 5-hour limit: its 5-hour row is left out
     /// The folder's Claude Code offers week resets (cl_kit's WeekReset gate, judged by the agent's reader as it writes the
     /// record): what the Dock panel's Use reset key goes by, since a Dock icon never reads .claude.json. Not the week's
@@ -72,14 +75,21 @@ struct StatusRecord: Codable, Equatable {
         guard readForAnother(than: email) else { return self }
         var s = self
         s.fiveHour = nil; s.weekly = nil; s.fiveHourResets = nil; s.weeklyResets = nil
-        s.scoped = nil; s.credits = nil; s.plan = nil; s.updatedAt = nil
+        s.scoped = nil; s.credits = nil; s.creditsAt = nil; s.plan = nil; s.updatedAt = nil
         return s
     }
 
     /// No numbers at all (the state, the problem and the account answer stay).
     mutating func dropNumbers() {
         fiveHour = nil; weekly = nil; fiveHourResets = nil; weeklyResets = nil
-        scoped = nil; credits = nil
+        scoped = nil; credits = nil; creditsAt = nil
+    }
+
+    /// The credits were read longer ago than the bars' grey threshold (StatusAges.greyAfter for the profile's read
+    /// interval): drawn grey, even under fresh numbers from the status line. A record without the time: not judged here.
+    func creditsOld(pollMinutes: Int, now: Date = Date()) -> Bool {
+        guard credits != nil, let at = creditsAt else { return false }
+        return now.timeIntervalSince(at) > StatusAges.greyAfter(pollMinutes: pollMinutes)
     }
 
     /// The record without the numbers, the plan or the 5-hour flag, `line` saying why: for a writer that still decides a

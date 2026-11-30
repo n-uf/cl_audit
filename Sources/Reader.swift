@@ -697,6 +697,7 @@ final class UsageReader {
         status.renewNote = m.renewNote; status.fiveHourResets = usage?.fiveHourResets; status.weeklyResets = usage?.weeklyResets
         status.plan = planName ?? m.plan; status.source = usage?.source; status.problem = state.menuText; status.renewing = m.renewing
         status.scoped = usage.map { $0.scoped.isEmpty ? nil : $0.scoped } ?? nil; status.credits = usage?.credits
+        status.creditsAt = usage?.credits == nil ? nil : m.creditsAt
         status.noFiveHour = usage?.noFiveHour == true ? true : nil
         // (whether the folder's Claude Code offers week resets, for the Dock panel's key: the icon never reads .claude.json)
         status.offersWeekResets = WeekReset.offered(account, now: Date()) ? true : nil

@@ -43,6 +43,10 @@ struct ProfileShow {
     static func load(_ e: AccountEntry, now: Date = Date()) -> ProfileShow { of(e, raw: Store.status(e.id), now: now) }
 
     var usage: Usage? { display.usage }
+
+    /// The credits were read longer ago than the bars' grey threshold for this profile's read interval: the Credits bar
+    /// drawn grey, even under fresh numbers (StatusRecord.creditsOld).
+    func creditsOld(now: Date = Date()) -> Bool { record?.creditsOld(pollMinutes: entry.pollMinutes, now: now) ?? false }
     var needsLogin: Bool { display.needsLogin }
 
     /// The one line of state; `short` where room is short (the menu bar row, the Dock panel: the split's two short lines).

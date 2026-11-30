@@ -144,6 +144,8 @@ struct CardLimits: View {
     var credits: Credits? = nil
     /// Off: the usual bars even while a limit is full (the Switch page, which shows two accounts side by side).
     var fullBox = true
+    /// The credits were read longer ago than the bars' grey threshold (ProfileShow.creditsOld): their bar in grey.
+    var creditsOld = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
@@ -155,7 +157,7 @@ struct CardLimits: View {
                 }
                 // the third bar while credits are on (the line under it, while they're being spent, stays as it was)
                 if let bar = credits?.bar {
-                    CreditsBarView(bar: bar, large: large, stale: limits.contains { $0.stale })
+                    CreditsBarView(bar: bar, large: large, stale: creditsOld || limits.contains { $0.stale })
                 }
                 if let c = credits, c.inUse(fiveHour: limits.first { $0.id == "5h" }?.p,
                                             weekly: limits.first { $0.id == "wk" }?.p, now: ctx.date) {

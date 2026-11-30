@@ -1044,7 +1044,7 @@ struct AccountCard: View {
             if let notice, notice.link != nil {
                 // the split by hand: the numbers stay (they are the named Terminal account's), the amber link under them
                 VStack(alignment: .leading, spacing: 8) {
-                    CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits)
+                    CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld())
                     UsageNoticeView(notice: notice, open: actions.settingsLink)
                 }
             } else if let notice {
@@ -1053,7 +1053,7 @@ struct AccountCard: View {
                     UsageNoticeView(notice: notice, open: actions.settingsLink)
                 }
             } else {
-                CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits)
+                CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld())
                     .onPreferenceChange(FullBoxWidth.self) { fullBox = $0 }
             }
           }

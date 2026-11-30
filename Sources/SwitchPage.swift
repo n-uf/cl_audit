@@ -278,7 +278,8 @@ struct SwitchPage: View {
         } content: {
             if let n = row.line { BoxText(text: n, role: .note) }
             if limits.contains(where: { $0.p != nil }) {
-                CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: row.usage?.credits, fullBox: false)
+                CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: row.usage?.credits, fullBox: false,
+                           creditsOld: row.show.creditsOld())
             } else {
                 // (in the split the line above says why: here, what gives the numbers; numbers not read yet say so instead)
                 let notRead = row.show.display.none == .notRead

@@ -188,6 +188,9 @@ struct ReaderMachine: Equatable {
 
     // the numbers and whose they are
     private(set) var usage: Usage?
+    /// When `usage`'s credits were read from the endpoint (a status line carries the last ones on, with this time kept):
+    /// past the bars' grey threshold they are drawn grey even under fresh numbers. nil with no credits.
+    private(set) var creditsAt: Date?
     private(set) var state: FetchState = .idle
     private(set) var plan: String?
     private(set) var loginEmail: String?
@@ -438,7 +441,7 @@ struct ReaderMachine: Equatable {
     private mutating func startOver(now: Date) -> [Action] {
         kept = nil; forceLoginRead = true; loginRejected = false
         loginEmail = nil; loginAccount = nil; loginOrganization = nil; profileFor = nil; plan = nil; renewNote = nil
-        usage = nil; state = .idle; backoff = 0
+        usage = nil; creditsAt = nil; state = .idle; backoff = 0
         numbersOwner = nil; numbersAccount = nil; numbersOrganization = nil; numbersKey = nil; held = nil; heldReads = 0; unconfirmed = false
         signInChangedAt = now; signInRetries = 0
         generation += 1                           // answers under way are the old account's
@@ -536,9 +539,11 @@ struct ReaderMachine: Equatable {
     /// A good reading kept: its credits carried on, the state ok, no backoff; the app's alerts, then the read at its reset.
     private mutating func take(_ u: Usage, now: Date) -> [Action] {
         var u = u
-        let before = usage?.credits
+        let before = usage?.credits, readNow = u.credits != nil
         // a status line file has no credits: keep the last ones the endpoint gave
         u.credits = Credits.carry(u.credits, from: before, now: now) ?? (u.source == timing.endpointSource ? nil : before)
+        // (when they were read: this reading's time when it gave them, else the carried ones' own)
+        creditsAt = u.credits == nil ? nil : readNow ? u.fetchedAt : creditsAt
         usage = u; state = .ok; backoff = 0
         return [.numbersTaken(u, creditsBefore: before, now: now), .planResetRead(resetReadAt(now: now))]
     }

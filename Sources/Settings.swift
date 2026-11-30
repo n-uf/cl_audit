@@ -1847,7 +1847,8 @@ struct AccountSettings: View {
             } else {
                 // signed out or expired: that one line, in the box only, with Log in… (never "no numbers yet")
                 limitsOrWhy(row.limits, credits: row.usage?.credits, status, none: status?.state == "noLogin" ? noSignInWords
-                                                       : status?.state == "expired" ? "The sign-in ran out: Sign in…, or turn on Renew sign-in." : nil)
+                                                       : status?.state == "expired" ? "The sign-in ran out: Sign in…, or turn on Renew sign-in." : nil,
+                            creditsOld: row.show.creditsOld())
                 // signed out or expired: that line alone says it (no "Claude Code's account shows" beside it)
                 if let n = row.line, !["noLogin", "expired"].contains(status?.state) {
                     BoxNote(text: n, size: 10.5).fixedSize(horizontal: false, vertical: true)
@@ -2154,14 +2155,15 @@ struct AccountSettings: View {
 
     /// The limits as the dashboard draws them, or one line why there are none yet.
     @ViewBuilder func limitsOrWhy(_ st: StatusRecord?, entry e: AccountEntry, none: String?) -> some View {
-        limitsOrWhy(Limit.card(st, entry: e), credits: st?.credits, st, none: none)
+        limitsOrWhy(Limit.card(st, entry: e), credits: st?.credits, st, none: none,
+                    creditsOld: st?.creditsOld(pollMinutes: e.pollMinutes) ?? false)
     }
 
     /// The same for limits already decided (the in-use box: the one value's, AccountRow.limits); `st`: the record, for its
-    /// problem's words.
-    @ViewBuilder func limitsOrWhy(_ limits: [Limit], credits: Credits?, _ st: StatusRecord?, none: String?) -> some View {
+    /// problem's words; `creditsOld`: the credits read past the bars' grey threshold (their bar in grey).
+    @ViewBuilder func limitsOrWhy(_ limits: [Limit], credits: Credits?, _ st: StatusRecord?, none: String?, creditsOld: Bool = false) -> some View {
         if limits.contains(where: { $0.p != nil }) {
-            CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: credits)
+            CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: credits, creditsOld: creditsOld)
         } else {
             BoxNote(text: none ?? st?.problem ?? "No numbers yet: the agent reads them within a few minutes.")
                 .fixedSize(horizontal: false, vertical: true)
