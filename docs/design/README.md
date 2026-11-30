@@ -21,12 +21,13 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   goes), one line per section header. Also the after states, today vs proposed, the Dock icon's panel (one window key with
   the card) and its six-item menu, the dashboard card and the menu bar row.
 
-- [waiting-on-you-sketch.html](waiting-on-you-sketch.html): "Waiting on you", round 2 (2026-11-30): per profile the
+- [waiting-on-you-sketch.html](waiting-on-you-sketch.html): "Waiting on you", round 3 (2026-11-30): per profile the
   Claude Code sessions that need a permission or an answer, or have just finished, in plain words (no hooks or files shown
-  to the user). The card's list collapsed by default to one line, open at most 3 rows with "+N more" in a popover; the
-  menu bar's count and its menu (3 rows, then a submenu); the notification; Settings ▸ the profile's WAITING ON YOU card
-  (OFF | NEEDS YOU | ALL segments); a two-sentence approval with Cancel and Allow. Also a proposal: a profile's Claude
-  Code permissions card. What a row's click does is still open.
+  to the user). The card's list collapsed by default to "› WAITING ON YOU" and its count; open, a fixed window of 3 rows
+  moved by small up and down keys or a scroll. The menu bar's count and its menu (3 rows, then a submenu); the
+  notification; Settings ▸ the profile's WAITING ON YOU card (OFF | NEEDS YOU | + FINISHED) and the Claude Code
+  permissions card (accepted in concept), both folded to one line by default; a two-sentence approval with Cancel and
+  Allow. What a row's click does is still open.
 
 - [at-limit-sketch.html](at-limit-sketch.html): what a card shows while a limit is full.
 - [inuse-look-sketch.html](inuse-look-sketch.html): how the account in use is marked.
