@@ -4483,7 +4483,7 @@ do {
 
 // ============ Use a week reset (WeekReset): Claude Code's /limit-reset weekly in Terminal, from 95% / while the week is full ============
 // (the gate, the threshold and the script themselves are cl_kit's, checked in its auth suite; here, cl_audit's wiring: where it
-// shows, the last sign-in it passes, the Dock panel by the record's weekResets, the launch and the read after it)
+// shows, the last sign-in it passes, the Dock panel by the record's offersWeekResets, the launch and the read after it)
 do {
     let now = Date(), fm = FileManager.default
     var e = profile("wr", "~/.claude-wr", u1); e.claudeWindow = false
@@ -4502,10 +4502,10 @@ do {
     }
     let cedarOn = "\"tengu_cedar_ember\":{\"enabled\":true},\"tengu_nifty_lemur\":{\"enabled\":false}"
     record(e, u1, features: cedarOn); record(usageOnly, u2, features: cedarOn)
-    /// `resets`: the record's weekResets, as the agent's reader writes it (the Dock panel's only source).
+    /// `resets`: the record's offersWeekResets, as the agent's reader writes it (the Dock panel's only source).
     func rec(_ p: AccountEntry, _ state: String = "ok", week: Double?, five: Double? = 12, seat: Seat = u1, resets: Bool = true) -> StatusRecord {
         var s = StatusRecord(state: state); s.loginEmail = state == "noLogin" ? nil : seat.email; s.expectedEmail = seat.email
-        s.weekResets = resets ? true : nil
+        s.offersWeekResets = resets ? true : nil
         s.weekly = week; s.fiveHour = five; s.weeklyResets = now.addingTimeInterval(3 * 86400); s.fiveHourResets = now.addingTimeInterval(3600)
         s.updatedAt = now.addingTimeInterval(-60); s.source = "Anthropic"; s.plan = "Max"
         s.resolved = AccountResolver.resolve(p, among: [e, usageOnly], app: .unknown, code: seat, loginEmail: s.loginEmail, names: [:], now: now)
@@ -4533,10 +4533,10 @@ do {
     check(none(shows(rec(e, week: 40, five: 100))), "only the 5-hour full (the week at 40%): nothing")
     let both = shows(rec(e, week: 100, five: 100))
     check(both.menu && both.card && both.panel, "both full (the week as the second full limit): the item and both keys")
-    // the Dock panel goes by the record's weekResets alone (the icon never reads .claude.json): the folder's record says yes
+    // the Dock panel goes by the record's offersWeekResets alone (the icon never reads .claude.json): the folder's record says yes
     // here, the status record no; and further down, the folder's record no and the status record yes
     let noFlag = shows(rec(e, week: 100, resets: false))
-    check(noFlag.menu && noFlag.card && !noFlag.panel, "the week full, the record without weekResets (an older agent's): no key on the Dock panel")
+    check(noFlag.menu && noFlag.card && !noFlag.panel, "the week full, the record without offersWeekResets (an older agent's): no key on the Dock panel")
     check(none(shows(rec(e, "noLogin", week: 100))) && none(shows(rec(e, "expired", week: 100))) && none(shows(rec(e, "unreadable", week: 100))),
           "no sign-in that reads (signed out, expired, unreadable): hidden everywhere, the week full or not")
     let uo = shows(rec(usageOnly, week: 100, seat: u2), usageOnly)
@@ -4547,7 +4547,7 @@ do {
         let full = shows(rec(e, week: 100)), high = shows(rec(e, week: 97))
         check(on ? (full.menu && full.card && high.menu && !high.card) : (!full.menu && !full.card && !high.menu),
               "\(what): \(on ? "offered (the menu item from 95%, the card's key while full)" : "no item and no card key, even with the week full")")
-        check(full.panel, "\(what): the Dock panel goes by the status record's weekResets, never the folder's record")
+        check(full.panel, "\(what): the Dock panel goes by the status record's offersWeekResets, never the folder's record")
     }
     let cedar = "\"tengu_cedar_ember\":{\"enabled\":true}"
     record(e, u1, features: cedarOn); gate(true, "cedar_ember enabled, nifty_lemur off")
@@ -4562,7 +4562,7 @@ do {
     check(WeekReset.lastSignIn(Account(e).authFolder.recordPath) != nil, "that sign-in is the one kept, by the folder's record path")
     record(e, u3, features: cedar, stampIn: 60); gate(true, "u3's Claude Code fetched again (a stamp newer than the sign-in): offered")
     record(e, u1, features: cedarOn)
-    // the Dock icon app never reads .claude.json: its panel only passes the record's weekResets to the key's rule, and never
+    // the Dock icon app never reads .claude.json: its panel only passes the record's offersWeekResets to the key's rule, and never
     // asks the gate, the menu's rule or the card's (which read the folder's record)
     let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     let iconAsks = ["Details.swift", "IconApp.swift"].flatMap { f in
@@ -4570,21 +4570,65 @@ do {
             .filter { l in
                 guard !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { return false }
                 return ["WeekReset.offered", "WeekReset.inMenu", "WeekReset.gate", "WeekReset.lastSignIn", "WeekReset.flags", "Gate("].contains { l.contains($0) }
-                    || l.contains("WeekReset.asKey(") && !l.contains("offered: s.record?.weekResets == true")
+                    || l.contains("WeekReset.asKey(") && !l.contains("offered: s.record?.offersWeekResets == true")
             }.map { "\(f): \($0.trimmingCharacters(in: .whitespaces))" }
     }
     check(iconAsks.isEmpty, "the Dock icon app (its panel) never asks for the folder's week-reset flag itself: \(iconAsks)")
     let readerSrc = (try? String(contentsOf: srcDir.appendingPathComponent("Reader.swift"), encoding: .utf8)) ?? ""
-    check(readerSrc.contains("status.weekResets = WeekReset.offered(account, now: Date()) ? true : nil"),
-          "the agent's reader writes weekResets from the gate as it saves the record")
+    check(readerSrc.contains("status.offersWeekResets = WeekReset.offered(account, now: Date()) ? true : nil"),
+          "the agent's reader writes offersWeekResets from the gate as it saves the record")
     // the field in the record: left out when off, true when on, a record from before it decoded with it off
-    var withFlag = StatusRecord(state: "ok"); withFlag.weekResets = true
+    var withFlag = StatusRecord(state: "ok"); withFlag.offersWeekResets = true
     let enc = StatusCodec.encode(withFlag).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     let off = StatusCodec.encode(StatusRecord(state: "ok")).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-    check(enc.contains("\"weekResets\":true") && !off.contains("weekResets")
-          && StatusCodec.decode(Data("{\"state\":\"ok\"}".utf8)).map { $0.weekResets == nil } == true
-          && StatusCodec.decode(Data(enc.utf8))?.weekResets == true,
-          "weekResets: written when on, left out when off, an older record decoded with it off: \(enc)")
+    check(enc.contains("\"offersWeekResets\":true") && !off.contains("offersWeekResets")
+          && StatusCodec.decode(Data("{\"state\":\"ok\"}".utf8)).map { $0.offersWeekResets == nil } == true
+          && StatusCodec.decode(Data(enc.utf8))?.offersWeekResets == true,
+          "offersWeekResets: written when on, left out when off, an older record decoded with it off: \(enc)")
+
+    // the sign-in baseline (ClaudeFiles): a read that didn't parse (a file caught mid-write) says nothing about who is signed
+    // in, so u1 → a blip → u1 is no sign-in; another organisation of the same account is one; and the menu's and card's look
+    // reads the record whatever the week, so the baseline starts at the first look, not when the week first calls for a reset
+    do {
+        let bp = profile("wrb", "~/.claude-wrb", u1)
+        try? fm.createDirectory(atPath: expand(bp.configDir), withIntermediateDirectories: true)
+        let path = Account(bp).authFolder.recordPath
+        func putSeat(_ s: Seat, org: String? = nil) {
+            put(path, "{\"oauthAccount\":{\"accountUuid\":\"\(s.account)\",\"organizationUuid\":\"\(org ?? s.organization ?? "")\",\"emailAddress\":\"\(s.email ?? "")\"}}")
+            _ = ClaudeFiles.record(at: path)
+        }
+        putSeat(u1)
+        let first = ClaudeFiles.signInSeen(path)
+        put(path, "{\"oauthAccount\":{\"accountUu"); _ = ClaudeFiles.record(at: path)    // cut off mid-write
+        putSeat(u1)
+        check(first == nil && ClaudeFiles.signInSeen(path) == nil, "u1, a cut-off read, u1 again: no sign-in seen (a blip isn't one)")
+        put(path, "{\"numStartups\":1}"); _ = ClaudeFiles.record(at: path)                // signed out: parsed, no account
+        putSeat(u1)
+        let back = ClaudeFiles.signInSeen(path)
+        check(back != nil, "u1, signed out (a record that parsed with no account), u1 again: a sign-in seen")
+        putSeat(u1, org: uuid(977))
+        check(ClaudeFiles.signInSeen(path).map { $0 > back! } == true, "the same account in another organisation: a sign-in seen")
+        // the baseline from the first look: a profile whose week is low (no reset wanted) still has its record looked at
+        let lp = profile("wrl", "~/.claude-wrl", u1)
+        try? fm.createDirectory(atPath: expand(lp.configDir), withIntermediateDirectories: true)
+        let lpath = Account(lp).authFolder.recordPath
+        put(lpath, "{\"oauthAccount\":{\"accountUuid\":\"\(u1.account)\",\"organizationUuid\":\"\(u1.organization ?? "")\"}}")
+        try! Store.save([e, usageOnly, lp])
+        _ = Store.writeStatus(lp.id, rec(lp, week: 30))
+        let lowShow = ProfileShow.load(lp, now: now)
+        check(!WeekReset.inMenu(lowShow, now: now) && !WeekReset.asKey(lowShow, now: now), "the week at 30%: no item, no key")
+        put(lpath, "{\"oauthAccount\":{\"accountUuid\":\"\(u3.account)\",\"organizationUuid\":\"\(u3.organization ?? "")\"}}")
+        _ = WeekReset.inMenu(ProfileShow.load(lp, now: now), now: now)
+        check(ClaudeFiles.signInSeen(lpath) != nil,
+              "a sign-in while the week is low is seen at the next look (the record looked at before the threshold)")
+        Store.removeStatus(lp.id); try! Store.save([e, usageOnly])
+        try? fm.removeItem(atPath: expand(bp.configDir)); try? fm.removeItem(atPath: expand(lp.configDir))
+    }
+    // AuthFolder.recordPath (the gate's key) and Account.claudeJSON (ClaudeFiles' readers' path) spell one key for every folder
+    let hp = NSHomeDirectory()
+    let spellings = ["~/.claude", hp + "/.claude", "~/.claude/", "~/.claude-wr", hp + "/.claude-wr", "~/.claude-wr/", hp + "/.claude-wr//"]
+    let keyMismatch = spellings.filter { d in Account.claudeJSON(configDir: d) != Account(profile("wrk", d, u1)).authFolder.recordPath }
+    check(keyMismatch.isEmpty, "the default, a custom folder, ~ and a trailing slash: one record path for the gate and ClaudeFiles: \(keyMismatch)")
     check(WeekReset.menuWords == "Use a week reset…" && WeekReset.keyWords == "Use reset" && !WeekReset.keyWords.contains("…")
           && WeekReset.help == "Opens Terminal: Claude Code shows the resets left and asks before using one.",
           "the words: the menu item keeps its …, the key has none; the help")
@@ -4626,8 +4670,17 @@ do {
     launches.removeAll(); scripts.removeAll()
     WeekReset.open(gone)
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    check(launches.isEmpty && scripts.isEmpty && alerts == ["Its Claude Code folder is gone (~/.claude-wr-gone): nothing was started."],
-          "Use a week reset on a deleted folder: the alert says why, no Terminal: \(alerts)")
+    check(launches.isEmpty && scripts.isEmpty && alerts == ["Its Claude Code folder is gone (~/.claude-wr-gone): nothing was started."]
+          && !WeekReset.waiting(gone.id),
+          "Use a week reset on a deleted folder: the alert says why, no Terminal, no end waited for: \(alerts)")
+    // the guard refusing: nothing opens and no end is waited for either (the wait starts only once Terminal opened)
+    FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return false }
+    launches.removeAll(); scripts.removeAll()
+    var refused = e; refused.id = "wrr"
+    WeekReset.open(refused)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    check(launches == ["limit-reset \(a.configDir)"] && scripts.isEmpty && !WeekReset.waiting(refused.id),
+          "Use a week reset with the guard refusing: no Terminal, no end waited for: \(launches)")
     for s in scripts { try? fm.removeItem(atPath: s.path) }
     try? fm.removeItem(at: WeekReset.script(a))
     ClaudeLocator.current = keepLocator; ClaudeCLI.openTerminal = keepTerminal; FolderGuard.launchSeam = nil
