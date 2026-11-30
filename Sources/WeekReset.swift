@@ -27,16 +27,26 @@ enum WeekReset {
         return f.kind == .week || f.alsoFull == .week
     }
 
+    /// Claude Code offers week resets on the folder: its .claude.json's cached feature `tengu_cedar_ember` is enabled
+    /// (ClaudeFiles' one read of the record, bounded, parsed again only when the file changes). Off, `/limit-reset` isn't
+    /// the week's (with only `tengu_nifty_lemur` on it uses a 5-hour reset without asking), so nothing is offered.
+    static func offered(configDir: String) -> Bool { offeredSeam?(configDir) ?? ClaudeFiles.record(at: Account.claudeJSON(configDir: configDir))?.weekResets == true }
+    /// The check's seam (nil: the folder's record).
+    nonisolated(unsafe) static var offeredSeam: ((String) -> Bool)?
+
     /// The menu bar menu's item: from the week's red level (80%, numbers not old) up, or while it is full.
-    static func inMenu(_ d: ProfileDisplay, now: Date) -> Bool {
+    static func inMenu(_ s: ProfileShow, now: Date) -> Bool {
+        let d = s.display
         guard signedIn(d) else { return false }
-        if weekFull(d, now: now) { return true }
         let level = d.level(d.usage?.weekly)
-        return level == .red || level == .crimson
+        guard weekFull(d, now: now) || level == .red || level == .crimson else { return false }
+        return offered(configDir: s.entry.configDir)
     }
 
     /// The card's and the Dock panel's key: while the week is full.
-    static func asKey(_ d: ProfileDisplay, now: Date) -> Bool { signedIn(d) && weekFull(d, now: now) }
+    static func asKey(_ s: ProfileShow, now: Date) -> Bool {
+        signedIn(s.display) && weekFull(s.display, now: now) && offered(configDir: s.entry.configDir)
+    }
 
     /// The run in Terminal for a folder: Claude Code with the command, and an end mark the opener waits for.
     static func run(_ account: Account) -> Launcher.TerminalRun {

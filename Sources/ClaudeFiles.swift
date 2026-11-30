@@ -39,6 +39,10 @@ enum ClaudeFiles {
         var organizationType: String?
         var organizationName: String?
         var planDisplayName: String?
+        /// Claude Code's week resets are on for this sign-in: its cached feature `tengu_cedar_ember` is enabled (WeekReset).
+        /// Read from the same file at the same read, that one key only. (`tengu_nifty_lemur`, the old 5-hour reset whose
+        /// /limit-reset asks nothing, never counts.)
+        var weekResets = false
 
         init(_ o: [String: Any]) {
             accountUuid = o["accountUuid"] as? String
@@ -69,11 +73,26 @@ enum ClaudeFiles {
         lock.lock()
         if let c = memo[path], c.stamp == key { lock.unlock(); return c.record }
         lock.unlock()
-        let block = SafeFiles.readPlain(path, max: recordMax, followsLink: true)
-            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["oauthAccount"] as? [String: Any]
-        let r = block.map(Record.init)
+        let root = SafeFiles.readPlain(path, max: recordMax, followsLink: true)
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        let r = (root?["oauthAccount"] as? [String: Any]).map { block -> Record in
+            var r = Record(block)
+            r.weekResets = featureOn(root?["cachedGrowthBookFeatures"], "tengu_cedar_ember")
+            return r
+        }
         lock.lock(); memo[path] = (key, r); if memo.count > 256 { memo.removeAll() }; lock.unlock()
         return r
+    }
+
+    /// A feature in Claude Code's cached features is on: `true`, or an object whose `enabled` is true. Anything else (absent,
+    /// false, another shape) is off.
+    static func featureOn(_ features: Any?, _ name: String) -> Bool {
+        guard let all = features as? [String: Any], let v = all[name] else { return false }
+        func yes(_ x: Any?) -> Bool {
+            guard let n = x as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
+            return n.boolValue
+        }
+        return yes(v) || yes((v as? [String: Any])?["enabled"])
     }
 
     /// The record in one file as ClaudeAuth's one folder reader parses it (FolderRecordReader's `parse`: the oauthAccount

@@ -1125,7 +1125,7 @@ struct AccountCard: View {
     private var showsSwitch: Bool { notice == nil && row.full != nil }
     /// The week full, with the numbers read and a sign-in that reads: Use reset, right before Switch account. (Not private:
     /// the surfaces checks.)
-    var showsReset: Bool { notice == nil && WeekReset.asKey(row.show.display, now: Date()) }
+    var showsReset: Bool { notice == nil && WeekReset.asKey(row.show, now: Date()) }
     /// Signed out or expired: no window key in the row (it waits in ⋯ with Terminal).
     private var windowInRow: Bool { row.entry.claudeWindow && notice?.signedOut != true }
     /// The window key is the amber face key while the window is on another account than Terminal (the split by hand: the

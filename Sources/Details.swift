@@ -84,7 +84,7 @@ extension DetailsInfo {
             if case .logInCode = d.key { info.splitKey = SplitUsage.panelSignInKey }
         }
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
-        info.weekReset = WeekReset.asKey(d, now: Date())
+        info.weekReset = WeekReset.asKey(s, now: Date())
         return info
     }
 }

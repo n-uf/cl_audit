@@ -337,7 +337,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         let row = NSMenuItem(); row.view = view
         menu.addItem(row)
         // the week from 80% up or full: Use a week reset… right after the week line (Claude Code's own, in Terminal: WeekReset)
-        if WeekReset.inMenu(p.display, now: now) {
+        if WeekReset.inMenu(p.show, now: now) {
             let reset = NSMenuItem(title: WeekReset.menuWords, action: #selector(weekReset(_:)), keyEquivalent: "")
             reset.target = self; reset.representedObject = id; reset.toolTip = WeekReset.help
             menu.addItem(reset)
