@@ -74,17 +74,23 @@ enum ClaudeFiles {
         let r = (root?["oauthAccount"] as? [String: Any]).map(Record.init)
         lock.lock()
         memo[path] = (key, r); if memo.count > 256 { memo.removeAll() }
-        // a sign-in seen: the account the file names changed since this process last read it (signed in, switched, signed
-        // in to another; not the first read)
-        let account = r?.accountUuid.map { $0.lowercased() }
-        if let before = accounts[path], before != account, account != nil { signIns[path] = Date() }
-        accounts[path] = .some(account)
+        // a sign-in seen: the seat the file names (its account and organisation) changed since this process last read it
+        // (signed in, switched, signed in to another account or another organisation of it; not the first read). Only a read
+        // that parsed counts: a file caught mid-write, cut off or unreadable says nothing about who is signed in, so a blip
+        // never passes for a sign-out and a sign-in back
+        if root != nil {
+            let seat = r?.accountUuid.flatMap { $0.isEmpty ? nil : ($0 + "|" + (r?.organizationUuid ?? "")).lowercased() }
+            if let before = seats[path], before != seat, seat != nil { signIns[path] = Date() }
+            seats[path] = .some(seat)
+        }
         lock.unlock()
         return r
     }
 
-    /// When this process last saw a sign-in land on the record at `path` (its account changing), or nil: none since it
-    /// started. The week reset's gate takes it as `notBefore` (WeekReset.lastSignIn).
+    /// When this process last saw a sign-in land on the record at `path` (its seat changing), or nil: none since it started.
+    /// It is when cl_audit saw the change (at a read of the record, which may come after Claude Code wrote it), and it is kept
+    /// in memory only: a relaunched process starts with none. The week reset's gate takes it as `notBefore`
+    /// (WeekReset.lastSignIn).
     static func signInSeen(_ path: String) -> Date? {
         lock.lock(); defer { lock.unlock() }
         return signIns[path]
@@ -110,8 +116,9 @@ enum ClaudeFiles {
 
     private struct Stamp: Equatable { var size: Int64; var sec: Int; var nsec: Int; var inode: UInt64; var csec: Int; var cnsec: Int }
     nonisolated(unsafe) private static var memo: [String: (stamp: Stamp, record: Record?)] = [:]
-    /// The account each record named at this process's last read of it (nil inside: none named), and when one changed.
-    nonisolated(unsafe) private static var accounts: [String: String?] = [:]
+    /// The seat ("account|organisation", lower-cased) each record named at this process's last good read of it (nil inside:
+    /// none named), and when one changed.
+    nonisolated(unsafe) private static var seats: [String: String?] = [:]
     nonisolated(unsafe) private static var signIns: [String: Date] = [:]
     private static let lock = NSLock()
 
