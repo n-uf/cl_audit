@@ -263,8 +263,8 @@ extension FetchState {
     }
 }
 
-// (Login's cases and Login.parse are cl_kit's ProfileCore: Core/Login.swift. Reading the Keychain item is cl_audit's own:
-// Sources/Keychain.swift.)
+// (Login's cases are cl_kit's ClaudeAuth: Auth/StoredSignIn.swift. Reading the Keychain item and parsing its text
+// (Login.parse) are cl_audit's own: Sources/Keychain.swift.)
 extension Login {
     /// Reads the login with Apple's `security` tool, the same way Claude Code reads it (KeychainSignIn.read): a token;
     /// no item at all (`.notFound`); an item that was refused or timed out (`.denied`); an item whose text isn't the

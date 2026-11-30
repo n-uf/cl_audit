@@ -3,7 +3,7 @@
 // Claude Code stores the item through that tool, so the item already trusts it: no prompt, and no new Keychain
 // permission for the app (reading it through the Keychain API needs "Always Allow", which is lost every time Claude Code
 // saves a renewed sign-in). Read only: never written, copied, moved or deleted here (sign-out is Claude Code's own
-// `claude auth logout`). The text read stays in memory: only Login's named fields come out (ProfileCore's Login.parse),
+// `claude auth logout`). The text read stays in memory: only Login's named fields come out (Login.parse, below),
 // and nothing of it is printed or logged.
 //
 // The one file that touches the Keychain: cl_kit's ClaudeAuth reaches the store only through StoredSignInReader, which
@@ -13,6 +13,38 @@ import ClaudeAuth
 import Foundation
 import ProfileCore
 import Runs
+
+// The item's text, parsed (cl_audit's own since cl_kit 26.11.11, as it was in the kit's Core/Login.swift; Login the type is
+// ClaudeAuth's, Auth/StoredSignIn.swift). Never logs or keeps the text.
+extension Login {
+    /// What `security -w` printed for an item that was read: the token, or `.unreadable`. Never logs or keeps the text.
+    static func parse(_ out: Data) -> Login {
+        guard let data = decode(out),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let oauth = json["claudeAiOauth"] as? [String: Any],
+              let token = oauth["accessToken"] as? String, !token.isEmpty
+        else { return .unreadable }
+        let expires = (oauth["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
+        return .token(token, expiresAt: expires, plan: oauth["subscriptionType"] as? String)
+    }
+
+    /// `security -w` prints the stored text, or hex when it isn't plain text.
+    static func decode(_ raw: Data) -> Data? {
+        guard let text = String(data: raw, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        if text.hasPrefix("{") { return Data(text.utf8) }
+        guard text.count % 2 == 0, text.allSatisfy(\.isHexDigit) else { return nil }
+        var bytes = [UInt8]()
+        var i = text.startIndex
+        while i < text.endIndex {
+            let j = text.index(i, offsetBy: 2)
+            guard let b = UInt8(text[i..<j], radix: 16) else { return nil }
+            bytes.append(b)
+            i = j
+        }
+        return Data(bytes)
+    }
+}
 
 /// The Keychain as the stored sign-in (StoredSignIn.swift): `security` run by `tool` (the checks pass a fake).
 struct KeychainSignInReader: StoredSignInReader {

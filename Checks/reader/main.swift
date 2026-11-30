@@ -914,6 +914,27 @@ do {
     check(AuthTools.systemWithKeychain.stored is KeychainSignInReader, "systemWithKeychain: the Keychain reader")
 }
 
+// ============ 5b. parsing: a sign-in item (Login.parse, cl_audit's since cl_kit 26.11.11), usage credits ============
+// (moved from cl_kit v26.11.10's Checks/core section 5, as they were)
+do {
+    let item = #"{"claudeAiOauth":{"accessToken":"sk-test-token","expiresAt":1800000000000,"subscriptionType":"max"}}"#
+    if case let .token(t, exp, plan) = Login.parse(Data(item.utf8)) {
+        check(t == "sk-test-token" && exp == Date(timeIntervalSince1970: 1_800_000_000) && plan == "max", "a sign-in item: its token, expiry and plan")
+    } else { check(false, "a sign-in item is read") }
+    let hex = item.utf8.map { String(format: "%02x", $0) }.joined()
+    if case .token(let t, _, _) = Login.parse(Data((hex + "\n").utf8)) { check(t == "sk-test-token", "hex output (security -w prints hex for non-text)") }
+    else { check(false, "hex output is read") }
+    for (what, out) in [("empty", ""), ("not JSON", "hello"), ("no token", #"{"claudeAiOauth":{}}"#), ("an empty token", #"{"claudeAiOauth":{"accessToken":""}}"#),
+                        ("odd hex", "abc")] {
+        if case .unreadable = Login.parse(Data(out.utf8)) { check(true, what) } else { check(false, "\(what): unreadable") }
+    }
+    check(Login.decode(Data("7b7d".utf8)) == Data("{}".utf8), "hex decodes")
+    check(Credits.parse(["spend": ["enabled": true, "used": ["amount_minor": 420, "currency": "USD", "exponent": 2], "limit": ["amount_minor": 5000]]])
+            .map { $0.used == 4.2 && $0.cap == 50 && $0.enabled } == true, "usage credits (spend) from a reply already parsed")
+    let keys = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Credits(enabled: true, used: 1, cap: nil, currency: "USD", out: false))) as? [String: Any])?.keys.sorted()
+    check(keys == ["currency", "enabled", "out", "used"], "Credits' JSON keys: \(keys ?? [])")
+}
+
 
 // ============ cl_audit's reading rule: the usage endpoint's answer, in percent, replaces the numbers ============
 do {
