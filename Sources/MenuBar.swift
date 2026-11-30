@@ -389,6 +389,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
 struct MenuBarRow: View {
     let profile: MenuBarItems.Profile
     let now: Date
+    @Environment(\.face) private var face
 
     /// The row's one line of state: in the split its short form ("Can't read P's usage" over "Terminal: M": the row is about
     /// 300 pt of text, two lines), else the record's line.
@@ -447,18 +448,22 @@ struct MenuBarRow: View {
                         .frame(width: 92, alignment: .leading)
                 }
             }
-            // the third row while credits are on: "$6.40 of $10" beside its bar and "this month", or "$6.40 this month" alone
+            // the third row while credits are on, in the limits' own columns: the name, the bar (an empty column without a cap),
+            // then the value across the percent and reset columns ("$6.40 of $10 this month", the period dropped when it
+            // doesn't fit; "$6.40 this month" or "Cap $10" alone)
             if u != nil, let bar = u?.credits?.bar {
+                let old = stale || profile.show.creditsOld(now: now)
                 HStack(spacing: 8) {
                     Text(CreditsBar.title).font(.system(size: 11)).frame(width: 46, alignment: .leading).lineLimit(1)
-                    if let p = bar.percent {
-                        LevelBar(p: p, height: 5, glow: false, tint: bar.color(stale: stale)).frame(width: 110)
+                    Group {
+                        if let p = bar.percent { LevelBar(p: p, height: 5, glow: false, tint: bar.color(stale: old)) } else { Color.clear }
                     }
-                    Text(bar.value).font(.system(size: 11, weight: .semibold)).monospacedDigit().lineLimit(1)
-                        .foregroundStyle(bar.level == .green || stale ? Color.primary : Color(nsColor: bar.color(stale: stale)))
-                    if let period = bar.period {
-                        Text(period).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                    .frame(width: 110, height: 5)
+                    ViewThatFits(in: .horizontal) {
+                        if let period = bar.period { menuCredits(bar, old: old, period: period) }
+                        menuCredits(bar, old: old, period: nil)
                     }
+                    .frame(width: 36 + 8 + 92, alignment: .leading)
                 }
             }
             if let c = u?.credits, c.inUse(fiveHour: u?.fiveHour, weekly: u?.weekly, now: now) {
@@ -474,6 +479,16 @@ struct MenuBarRow: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
         .frame(width: 330, alignment: .leading)
+    }
+
+    /// The Credits row's value: in the percent's weight and the level's colour, the period after it in the reset words' grey.
+    private func menuCredits(_ bar: CreditsBar, old: Bool, period: String?) -> some View {
+        HStack(spacing: 5) {
+            Text(bar.value).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(bar.textColor(face, stale: old))
+            if let period { Text(period).font(.system(size: 10.5)).foregroundStyle(.secondary) }
+        }
+        .lineLimit(1).minimumScaleFactor(0.8).fixedSize(horizontal: period != nil, vertical: false)
     }
 
     private func resetWords(_ l: Limit) -> String {
