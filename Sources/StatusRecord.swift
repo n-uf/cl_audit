@@ -28,6 +28,10 @@ struct StatusRecord: Codable, Equatable {
     var scoped: [ScopedLimit]? = nil   // a model's own weekly limit
     var credits: Credits? = nil        // usage credits
     var noFiveHour: Bool? = nil        // the plan has no 5-hour limit: its 5-hour row is left out
+    /// The folder's Claude Code offers week resets (cl_kit's WeekReset gate, judged by the agent's reader as it writes the
+    /// record): what the Dock panel's Use reset key goes by, since a Dock icon never reads .claude.json. Not the week's
+    /// reset time (that is `weeklyResets`). nil: not offered, or a record from before the field.
+    var weekResets: Bool? = nil
     /// The one answer about the profile's account, written by the reader: every view of the profile shows this.
     var resolved: ResolvedAccount? = nil
     /// The account these numbers were read for, from that very reading (the token's own profile, looked up for the token

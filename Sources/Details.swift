@@ -4,6 +4,7 @@
 
 import AddressPrivacy
 import AppKit
+import ClaudeAuth
 import ProfileCore
 import SwiftUI
 
@@ -50,8 +51,8 @@ struct DetailsInfo {
     var windowOpen = false
     /// After the account line's address, muted: "· Terminal" in the split (the address is Terminal's account).
     var activeWho: String? = nil
-    /// The week full and a sign-in that reads: the green Use reset key in the keys row. Off until the status record carries
-    /// the folder's weekResets (the agent's reader writes it; the icon never reads .claude.json).
+    /// The week full, a sign-in that reads, and the folder's Claude Code offering week resets as the status record says
+    /// (weekResets, written by the agent's reader; the icon never reads .claude.json): the green Use reset key.
     var weekReset = false
 }
 
@@ -85,7 +86,8 @@ extension DetailsInfo {
             if case .logInCode = d.key { info.splitKey = SplitUsage.panelSignInKey }
         }
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
-        // (info.weekReset waits for the status record's weekResets: the icon never reads .claude.json, so no key until then)
+        // the week full: Use reset, by the card's rule with the gate's answer from the record (the icon never reads .claude.json)
+        info.weekReset = WeekReset.asKey(s, offered: s.record?.weekResets == true, now: Date())
         return info
     }
 }
