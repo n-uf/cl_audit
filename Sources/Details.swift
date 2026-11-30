@@ -52,7 +52,7 @@ struct DetailsInfo {
     /// After the account line's address, muted: "· Terminal" in the split (the address is Terminal's account).
     var activeWho: String? = nil
     /// The week full, a sign-in that reads, and the folder's Claude Code offering week resets as the status record says
-    /// (weekResets, written by the agent's reader; the icon never reads .claude.json): the green Use reset key.
+    /// (offersWeekResets, written by the agent's reader; the icon never reads .claude.json): the green Use reset key.
     var weekReset = false
 }
 
@@ -87,7 +87,7 @@ extension DetailsInfo {
         }
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
         // the week full: Use reset, by the card's rule with the gate's answer from the record (the icon never reads .claude.json)
-        info.weekReset = WeekReset.asKey(s, offered: s.record?.weekResets == true, now: Date())
+        info.weekReset = WeekReset.asKey(s, offered: s.record?.offersWeekResets == true, now: Date())
         return info
     }
 }

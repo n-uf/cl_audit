@@ -699,7 +699,7 @@ final class UsageReader {
         status.scoped = usage.map { $0.scoped.isEmpty ? nil : $0.scoped } ?? nil; status.credits = usage?.credits
         status.noFiveHour = usage?.noFiveHour == true ? true : nil
         // (whether the folder's Claude Code offers week resets, for the Dock panel's key: the icon never reads .claude.json)
-        status.weekResets = WeekReset.offered(account, now: Date()) ? true : nil
+        status.offersWeekResets = WeekReset.offered(account, now: Date()) ? true : nil
         // decided here, for every surface: no percent past its limit's reset, and an expired sign-in with no fresh numbers
         // has none at all (no bars, "login expired", Log in…). The reader keeps its own copy, to read again at a reset
         status = status.current()
