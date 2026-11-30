@@ -336,6 +336,12 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         view.frame.size = view.fittingSize
         let row = NSMenuItem(); row.view = view
         menu.addItem(row)
+        // the week from 80% up or full: Use a week reset… right after the week line (Claude Code's own, in Terminal: WeekReset)
+        if WeekReset.inMenu(p.display, now: now) {
+            let reset = NSMenuItem(title: WeekReset.menuWords, action: #selector(weekReset(_:)), keyEquivalent: "")
+            reset.target = self; reset.representedObject = id; reset.toolTip = WeekReset.help
+            menu.addItem(reset)
+        }
         menu.addItem(.separator())
         // under the row, DockTileMenu's rows without the profile row (the row says it): the accounts with the problem line,
         // the Claude window and the actions; this process draws the menu, so a hidden address is the kit's account row (MenuRows)
@@ -365,6 +371,11 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         case .dashboard: Installer.openDashboard()
         case .settings: Installer.openSettings(account: e.id)
         }
+    }
+    /// Use a week reset…: Claude Code's /limit-reset weekly in Terminal on the profile's folder.
+    @objc private func weekReset(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let e = profiles().first(where: { $0.entry.id == id })?.entry else { return }
+        WeekReset.open(e)
     }
     /// Its switch off, as in the profile's settings (saved to the profiles file; the agent then removes the icon).
     @objc private func hide(_ sender: NSMenuItem) {

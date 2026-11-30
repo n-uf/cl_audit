@@ -6,6 +6,7 @@
 
 import AddressPrivacy
 import AppKit
+import ClaudeAuth
 import Combine
 import ProfileCore
 import SwiftUI
@@ -92,32 +93,59 @@ enum Launcher {
         return result
     }
 
+    /// A run of Claude Code in Terminal on a profile's folder: plain `claude` (the Terminal key), or Claude Code with a
+    /// command (Use a week reset…: WeekReset). The one way cl_audit opens Terminal on a folder for Claude Code itself.
+    struct TerminalRun: Equatable {
+        /// What the folder guard logs it as ("terminal", "limit-reset").
+        var what = "terminal"
+        /// Claude Code's arguments; none: plain `claude`, run in the shell's place.
+        var arguments: [String] = []
+        /// Made when Claude Code ends there (the script goes on after it): the app that opened it reads the usage then.
+        var endMark: URL? = nil
+        /// The script's name in TMPDIR, after the folder's short hash ("usage-n-uf-claude-<hash>.command").
+        var scriptName = "claude"
+    }
+
     /// Opens Terminal running Claude Code with the account's settings folder.
-    static func openTerminal(_ account: Account) {
+    static func openTerminal(_ account: Account, _ run: TerminalRun = TerminalRun()) {
         // its folder gone: the alert says why, as the sign-in keys do (openTerminal's own guard stays)
         if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeCLI.tellGone(why); return }
         // the look for claude can take a few seconds (login shell): off the main thread
         DispatchQueue.global(qos: .userInitiated).async {
             guard let claude = ClaudeCLI.find() else { ClaudeInstall.showAlert(); return }
-            openTerminal(account, claude: claude)
+            openTerminal(account, claude: claude, run)
         }
     }
 
-    private static func openTerminal(_ account: Account, claude: String) {
-        guard FolderGuard.mayLaunch("terminal", account.configDir) else { return }
-        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    /// The script, line by line. With arguments, a key, another provider, a base URL or extra headers from the login shell's
+    /// own settings are unset first (as the sign-in's script does), so Claude Code runs on the folder's claude.ai sign-in.
+    static func terminalLines(_ account: Account, claude: String, _ run: TerminalRun = TerminalRun()) -> [String] {
+        let q = SignInScript.q
         // the script runs when Terminal opens it (a stale one may stay in TMPDIR): it checks the folder again itself
         let recheck = "[ -d \"$CLAUDE_CONFIG_DIR\" ] && [ ! -L \"$CLAUDE_CONFIG_DIR\" ] || { echo \(q("\(tilde(account.configDir)) isn't there any more; nothing started.")); exit 1; }"
-        let lines = ["#!/bin/zsh -l", "cd ~"]
-            + (account.isDefaultDir ? ["unset CLAUDE_CONFIG_DIR"] : ["export CLAUDE_CONFIG_DIR=\(q(account.configDir))", recheck])
-            + ["exec \(q(claude))"]
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("usage-n-uf-claude-\(Account.sha8(account.configDir)).command")
-        do {
-            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        } catch { return }
-        Installer.run("/usr/bin/open", ["-a", "Terminal", file.path])
+        var lines = ["#!/bin/zsh -l", "cd ~"]
+        if !run.arguments.isEmpty { lines.append("unset " + AuthFolder.providerVariables.joined(separator: " ")) }
+        lines += account.isDefaultDir ? ["unset CLAUDE_CONFIG_DIR"] : ["export CLAUDE_CONFIG_DIR=\(q(account.configDir))", recheck]
+        let command = ([claude] + run.arguments).map(q).joined(separator: " ")
+        if let mark = run.endMark {
+            lines += [command, ": > \(q(mark.path))"]
+        } else {
+            lines.append("exec \(command)")
+        }
+        return lines
+    }
+
+    /// The script's file for a folder: TMPDIR, the run's name and the folder's short hash.
+    static func terminalScript(_ account: Account, _ run: TerminalRun) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("usage-n-uf-\(run.scriptName)-\(Account.sha8(account.configDir)).command")
+    }
+
+    private static func openTerminal(_ account: Account, claude: String, _ run: TerminalRun) {
+        guard FolderGuard.mayLaunch(run.what, account.configDir) else { return }
+        let file = terminalScript(account, run)
+        // made new, owner only from the start, never through a link (ClaudeAuth's writer)
+        guard SignInScript.write(Data((terminalLines(account, claude: claude, run).joined(separator: "\n") + "\n").utf8), to: file) else { return }
+        _ = ClaudeCLI.openTerminal(file)
     }
 }
 
@@ -391,6 +419,7 @@ struct LauncherActions {
     var moveProfile: ([String]) -> Void = { _ in }         // a card dropped: the profiles in this order (saved)
     var switchAccount: (String) -> Void = { _ in }         // the Switch page for "<profile>~<standby account>" (Switch.swift)
     var newAccount: (AccountRow) -> Void = { _ in }        // Claude Code's sign-in on the profile's folder, no address filled in
+    var weekReset: (AccountRow) -> Void = { _ in }         // Use reset: Claude Code's /limit-reset weekly in Terminal (WeekReset)
 }
 
 /// Starts the cl_audit agent from the cl_audit window: when the window opens, and whenever the agent's mark has been
@@ -1047,7 +1076,7 @@ struct AccountCard: View {
             }
           }
             Spacer(minLength: 12)         // cards in a row share one height; the buttons stay at the bottom
-            HStack(spacing: 7) {
+            HStack(alignment: .bottom, spacing: 7) {
                 // the first key fixes what the notice says: Sign in… (red face key; the same sign-in as every surface)
                 // or Refresh now. A profile without a Claude window has no window key; usage only has just the menu
                 if notice?.key == .signIn {
@@ -1071,8 +1100,17 @@ struct AccountCard: View {
                 if terminalInRow { Button("Terminal") { actions.terminal(row) }.buttonStyle(.pill) }
                 moreMenu
                 Spacer(minLength: 0)
-                // a limit full: Switch account, right under the full box and as wide as it
-                if showsSwitch { switchMenu }
+                // a limit full: Switch account, right under the full box and as wide as it; the week full, Use reset right
+                // before it, the same width (the two stack: side by side they'd pass the 340 pt row)
+                if showsReset || showsSwitch {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if showsReset {
+                            Button(WeekReset.keyWords) { actions.weekReset(row) }
+                                .buttonStyle(FaceKeyStyle(tint: .green, width: fullBox)).help(WeekReset.help)
+                        }
+                        if showsSwitch { switchMenu }
+                    }
+                }
             }
             .controlSize(.small)
         }
@@ -1085,6 +1123,9 @@ struct AccountCard: View {
     private var notice: UsageNotice? { UsageNotice.of(row) }
     /// A limit full, with the numbers read: the Switch account key under the full box.
     private var showsSwitch: Bool { notice == nil && row.full != nil }
+    /// The week full, with the numbers read and a sign-in that reads: Use reset, right before Switch account. (Not private:
+    /// the surfaces checks.)
+    var showsReset: Bool { notice == nil && WeekReset.asKey(row.show.display, now: Date()) }
     /// Signed out or expired: no window key in the row (it waits in ⋯ with Terminal).
     private var windowInRow: Bool { row.entry.claudeWindow && notice?.signedOut != true }
     /// The window key is the amber face key while the window is on another account than Terminal (the split by hand: the
@@ -1263,7 +1304,8 @@ final class ManagerUI {
             self?.closePalette()
             // as Settings ▸ Accounts' Sign in with another account…: the profile's one folder, no address filled in
             ClaudeCLI.logIn(Account(r.entry), email: nil)
-        })
+        },
+        weekReset: { [weak self] r in self?.closePalette(); WeekReset.open(r.entry) })
 
     var paletteShown: Bool { palette?.isVisible == true }
     var dashboardShown: Bool { mainWindow?.isVisible == true && mainWindow?.isMiniaturized == false }

@@ -383,7 +383,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refresh: { [weak self] in self?.refreshNow() },
             settings: { [accountID] in Installer.openSettings(account: accountID) },
             logIn: { [weak self] in self?.logIn() },
-            dashboard: { Installer.openDashboard() })
+            dashboard: { Installer.openDashboard() },
+            weekReset: { [weak self] in if let e = self?.entry { WeekReset.open(e) } })
     }
 
     // MARK: data

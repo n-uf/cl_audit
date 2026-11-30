@@ -50,6 +50,8 @@ struct DetailsInfo {
     var windowOpen = false
     /// After the account line's address, muted: "· Terminal" in the split (the address is Terminal's account).
     var activeWho: String? = nil
+    /// The week full and a sign-in that reads: the green Use reset key in the keys row (WeekReset.asKey).
+    var weekReset = false
 }
 
 extension DetailsInfo {
@@ -82,6 +84,7 @@ extension DetailsInfo {
             if case .logInCode = d.key { info.splitKey = SplitUsage.panelSignInKey }
         }
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
+        info.weekReset = WeekReset.asKey(d, now: Date())
         return info
     }
 }
@@ -95,6 +98,8 @@ struct DetailsActions {
     var dashboard: () -> Void = {}
     /// The amber line's link (the split): the profile's Settings ▸ Accounts at the band, through cl_audit's open-settings.
     var openLink: (SettingsLink) -> Void = { Installer.openSettings($0) }
+    /// Use reset: Claude Code's /limit-reset weekly in Terminal on the profile's folder (WeekReset).
+    var weekReset: () -> Void = {}
 }
 
 /// "Updated 4 min ago": the age of the numbers; a click fetches them again. In a row that's short of room it gives way
@@ -240,6 +245,11 @@ struct DetailsView: View {
                 }
                 Button("Dashboard", action: actions.dashboard).buttonStyle(PillButtonStyle(tint: nil, compact: true))
                 if info.needsLogin { Button("Sign in", action: actions.logIn).buttonStyle(.pill(.red, compact: true)) }
+                // the week full: Use reset, Claude Code's /limit-reset weekly in Terminal
+                if info.weekReset {
+                    Button(WeekReset.keyWords, action: actions.weekReset)
+                        .buttonStyle(FaceKeyStyle(tint: .green, compact: true)).fixedSize().help(WeekReset.help)
+                }
                 Spacer(minLength: 4)
                 Button(action: actions.settings) { Image(systemName: "gearshape") }
                     .buttonStyle(PillButtonStyle(tint: nil, compact: true)).help("Settings…")
@@ -512,7 +522,8 @@ final class DetailsController {
             settings: { [weak self] in self?.close(); actions.settings() },
             logIn: { [weak self] in self?.close(); actions.logIn() },
             close: { [weak self] in self?.close() },
-            dashboard: { [weak self] in self?.close(); actions.dashboard() })
+            dashboard: { [weak self] in self?.close(); actions.dashboard() },
+            weekReset: { [weak self] in self?.close(); actions.weekReset() })
     }
 
     /// New numbers for a panel that's open (after a refresh), without closing it. A panel that changes width (a limit

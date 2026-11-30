@@ -185,8 +185,9 @@ struct PlanBadge: View {
 /// A face key in the cl-quick Download key's build: a coloured gradient with fine pinstripes, a light top edge, a dark rim,
 /// dark printing. Red: Sign in… (the sign-in is wrong or gone). Orange: Switch account (a limit is full).
 struct FaceKeyStyle: ButtonStyle {
-    /// Amber: the window key while the window is on another account than Terminal (the split).
-    enum Tint { case red, orange, amber }
+    /// Amber: the window key while the window is on another account than Terminal (the split). Green: Use reset (the week
+    /// full, a week reset through Claude Code: WeekReset).
+    enum Tint { case red, orange, amber, green }
     var tint: Tint
     var width: CGFloat? = nil
     /// The key keeps a lamp before its label (the window key: its window open).
@@ -214,6 +215,7 @@ struct FaceKeyLabel<L: View>: View {
         case .red: (0xf4907f, 0xdc5a4b, 0x5e170d, 0x1f0705)
         case .orange: (0xf4a075, 0xe47b4c, 0x5e240d, 0x1d0b04)
         case .amber: (0xf8cf7a, 0xe3a03a, 0x7a4a0a, 0x2a1a02)
+        case .green: (0x8fe3ad, 0x3fbf6e, 0x0f4d26, 0x04210f)
         }
         let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         // under the full box (`width`): tighter print, and at least the box's width, never narrower than its label
@@ -237,7 +239,8 @@ struct FaceKeyLabel<L: View>: View {
                         LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .center)))
                     .overlay(shape.stroke(Color.hex(rim), lineWidth: 1))
                     .shadow(color: .black.opacity(0.45), radius: 3.5, y: 2)
-                    .shadow(color: tint == .orange && hover ? Color.hex(0xff7a3d).opacity(0.6) : .clear, radius: 8)
+                    .shadow(color: !hover ? .clear : tint == .orange ? Color.hex(0xff7a3d).opacity(0.6)
+                            : tint == .green ? Color.hex(0x3fbf6e).opacity(0.6) : .clear, radius: 8)
             )
             .brightness(pressed ? -0.06 : (hover ? 0.02 : 0))
             .contentShape(shape)
