@@ -44,9 +44,27 @@ enum UsageParser {
         }
         guard u.fiveHour != nil || u.weekly != nil else { return nil }
         u.scoped = scoped(j)
-        u.credits = Credits.parse(j)
+        u.credits = Credits.parse(j).map { creditAmounts($0, j) }
         u.noFiveHour = noFiveHour(j)
         return u
+    }
+
+    /// The amounts from extra_usage when spend gave none (spend's money fields, read by the kit's Credits.parse, come first):
+    /// used_credits and monthly_limit, numbers in units of 10^-decimal_places. That unit is a reading of the field's name
+    /// only, not seen with credits on (the probe of 2026-11-29 had them off), so the amounts are taken only where
+    /// decimal_places is given, a whole number from 0 to 6, and each amount is a plain number of 0 or more.
+    static func creditAmounts(_ c: Credits, _ j: [String: Any]) -> Credits {
+        guard c.used == nil, c.cap == nil, let e = j["extra_usage"] as? [String: Any],
+              let d = e["decimal_places"] as? NSNumber, CFGetTypeID(d) != CFBooleanGetTypeID(),
+              d.doubleValue == d.doubleValue.rounded(), (0...6).contains(d.intValue) else { return c }
+        func amount(_ key: String) -> Double? {
+            guard let n = e[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue >= 0
+            else { return nil }
+            return n.doubleValue / pow(10, Double(d.intValue))
+        }
+        var out = c
+        out.used = amount("used_credits"); out.cap = amount("monthly_limit")
+        return out
     }
 
     /// The plan has no 5-hour limit at all (Ultra): no five_hour window and no "session" kind in limits[]. A plan
