@@ -50,7 +50,8 @@ struct DetailsInfo {
     var windowOpen = false
     /// After the account line's address, muted: "· Terminal" in the split (the address is Terminal's account).
     var activeWho: String? = nil
-    /// The week full and a sign-in that reads: the green Use reset key in the keys row (WeekReset.asKey).
+    /// The week full and a sign-in that reads: the green Use reset key in the keys row. Off until the status record carries
+    /// the folder's weekResets (the agent's reader writes it; the icon never reads .claude.json).
     var weekReset = false
 }
 
@@ -84,7 +85,7 @@ extension DetailsInfo {
             if case .logInCode = d.key { info.splitKey = SplitUsage.panelSignInKey }
         }
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
-        info.weekReset = WeekReset.asKey(s, now: Date())
+        // (info.weekReset waits for the status record's weekResets: the icon never reads .claude.json, so no key until then)
         return info
     }
 }

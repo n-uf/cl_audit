@@ -3,7 +3,8 @@
 // reads, counts or claims a reset itself (Claude offers them to Claude Code's own surface only), so there is no count
 // anywhere, nothing on the menu bar icon or the Dock icon, and the alerts are as they were.
 // Where: the menu bar menu's item after the week line, from the week's red level (80%) up and while it is full; the card's
-// and the Dock panel's USE RESET key while the week is full. Only with a Claude Code sign-in on the folder that reads.
+// USE RESET key while the week is full (the Dock panel's once the status record carries the flag: the icon never reads
+// .claude.json). Only with a Claude Code sign-in on the folder that reads, and Claude Code offering week resets there.
 
 import Foundation
 import ProfileCore
