@@ -24,6 +24,15 @@ the notes before updating.
   - Without a cap: no bar, just "$6.40 this month". With a cap but no amount spent in the reply: "Cap $10". With no amounts or no currency: "On". No amount is ever made up.
   - Credits read a while ago (the usual three missed reads) are drawn grey, as old numbers are, even under fresh numbers from Claude Code's status line.
   - Hidden while credits are off. Nothing changes on the menu bar icon or the Dock icon, and the "Using usage credits" line stays as it was.
+- **Waiting on you**: a profile's Claude Code sessions that need your OK or an answer, or have finished a turn, listed under its usage. Off until you turn it on in Settings ▸ the profile.
+  - On the card: one line under the bars, "› WAITING ON YOU" and the count of sessions that need you (a finished turn doesn't count). A click opens it, and the card remembers that per profile. Open, it shows at most 3 rows (the folder, the reason, how long it has waited), the longest waiting first. With more, the up and down keys move the rows one at a time and "1–3 of 5" says where you are. The card never grows past 3 rows. With nothing waiting there's no line at all.
+  - In the menu bar: a small amber count after the profile's icon while something needs you, and the rows in its menu under the Week line (3, then "2 more").
+  - A turn that ended shows as Finished, Paused (its background tasks still running) or Stopped (it ended on an error). These don't count as needing you.
+  - Notifications, per profile: Off, Needs you (the default), or + Finished, which adds a turn that finished, paused or stopped. A repeat replaces the earlier notification instead of stacking, and it goes away when the session moves on. Claude app sessions get no Finished notification, since the app sends its own. Sessions found waiting when cl_audit starts show without a notification, except ones under 2 minutes old. The sound can be turned off.
+  - It needs Claude Code 2.1.326 or later. Turning it on checks the version first and says so if it's older.
+  - In Settings ▸ the profile, WAITING ON YOU is folded to one line with its state ("on · needs you") and opens in place. Turning it on asks first: cl_audit adds a small helper to that profile's Claude Code settings, and turning it off removes it. A copy of the settings file is kept before each change. Your own settings stay as they are.
+  - Only sessions on this Mac that have waited 6 s or more are listed. Cloud and SSH sessions aren't. When Claude Code's settings for the profile switch such helpers off, Settings says so and leaves that setting alone.
+  - Nothing a session says is kept: only its folder's name, why it waits and since when.
 
 ## 26.11.89 — 2026-11-29
 
