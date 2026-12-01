@@ -15,6 +15,9 @@ the notes before updating.
   - One row per setting, each with its ⓘ: the switch, then while it's on "Notify when" (Off, Needs you, Finished too) and, while it notifies, Sound. The explanations moved into the ⓘ.
   - When turning it on or off, Details now shows the change to the profile's Claude Code settings file like a diff: the file's path, then exactly what cl_audit adds (green) or removes (red) under hooks. Nothing else from your file shows, so a token or key of yours never appears there. If the change can't be made, Details says why.
   - A click anywhere on the Details line opens it, and anywhere on the card's "WAITING ON YOU" line opens the list, not only on the arrow.
+- **Calmer account notes**: amber is now only for things that need you.
+  - After Sign in again, the in-use box says "Signed in." in grey, whichever account signed in, and the line goes after a few seconds. It used to say "Signed in as …: that's the account in use now." in amber, and it stayed.
+  - An account two profiles share is one grey line: "Same account as “Work”, so both show the same numbers." It used to be two amber lines. The same goes for the Switch page and New profile. It is still never a block.
 
 ## 26.12.0 — 2026-12-01
 
