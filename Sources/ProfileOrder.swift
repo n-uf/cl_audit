@@ -1,7 +1,8 @@
 // Profile order: the order of the profiles in accounts.json is the one order every list of profiles follows: the
 // dashboard's cards and its profile keys, the launcher and its ⌘1, ⌘2…, the menu bar icons, the widget, the usage
 // history (charts, legend, CSV), cl_audit's Dock menu and the agent. It changes by dragging a profile's tile in the
-// Settings tile bar (General stays first, ＋ last) and is saved as the tile is dropped. No separate setting: a
+// Settings tile bar (General stays first, ＋ last), or its card or its key on the dashboard, and is saved as it's dropped.
+// No separate setting: a
 // profile file from before keeps its order. The Dock icons stay where they are in the Dock; the Dock is macOS's, and
 // they're moved there by hand.
 
@@ -359,13 +360,24 @@ struct ProfileCards: View {
         .animation(.easeOut(duration: 0.16), value: d)
     }
 
-    /// `to`: the card's place among the shown cards. The cards take the new order at once (no wait for the file).
+    /// `to`: the card's place among the shown cards.
     private func move(_ id: String, to: Int, shown: [String]) {
-        let all = model.rows.map(\.id)
+        model.move(id, to: to, among: shown, save: actions.moveProfile)
+    }
+}
+
+extension LauncherModel {
+    /// A profile dropped on the dashboard (a card among the shown cards, a key among the strip's keys): `to` is its place
+    /// among `shown`, and the others, hidden ones included, keep their places. The rows take the new order at once (no
+    /// wait for the file) and `save` saves it with the tile bar's own save. The new order, or nil when nothing moved.
+    @discardableResult
+    func move(_ id: String, to: Int, among shown: [String], save: ([String]) -> Void) -> [String]? {
+        let all = rows.map(\.id)
         let ids = ProfileOrder.moving(id, to: to, among: shown, in: all)
-        guard ids != all else { return }
-        model.rows = ProfileOrder.apply(ids, to: model.rows, id: \.id)
-        actions.moveProfile(ids)
+        guard ids != all else { return nil }
+        rows = ProfileOrder.apply(ids, to: rows, id: \.id)
+        save(ids)
+        return ids
     }
 }
 
@@ -466,6 +478,6 @@ struct ProfileDragPlan {
 /// The tile bar's ⓘ: what the order does, and what it leaves alone.
 struct ProfileOrderInfo: View {
     var body: some View {
-        InfoDot(text: "Drag a profile's tile left or right to change the order. On the dashboard, drag a profile's card: it's the same order. The dashboard, the launcher (⌘1, ⌘2…), the menu bar icons, the widget, the usage history and the Dock menu follow it. It's saved when you let go.\nThe menu bar icons line up in the new order; ⌘-drag still moves them after.\nThe Dock icons stay where they are: the Dock is macOS's, so move them there. (With General ▸ Dock ▸ Keep in order on, cl_audit puts them in this order the next time it arranges the Dock: Arrange Dock, or adding, renaming or removing a profile.)")
+        InfoDot(text: "Drag a profile's tile left or right to change the order. On the dashboard, drag a profile's card, or its key in the top strip: it's the same order. The dashboard, the launcher (⌘1, ⌘2…), the menu bar icons, the widget, the usage history and the Dock menu follow it. It's saved when you let go.\nThe menu bar icons line up in the new order; ⌘-drag still moves them after.\nThe Dock icons stay where they are: the Dock is macOS's, so move them there. (With General ▸ Dock ▸ Keep in order on, cl_audit puts them in this order the next time it arranges the Dock: Arrange Dock, or adding, renaming or removing a profile.)")
     }
 }
