@@ -77,6 +77,7 @@ struct WaitingCardList: View {
 
     private var header: some View {
         HStack(spacing: 6) {
+            // the whole line toggles, up to the keys at its end (its empty middle too)
             Button { if forcedOpen == nil { remembered.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(face.print)
@@ -84,12 +85,12 @@ struct WaitingCardList: View {
                     Printed(text: "Waiting on you")
                     let n = lines.filter(\.needsYou).count
                     if n > 0 { WaitingBadge(count: n) }
+                    Spacer(minLength: 4)
                 }
-                .contentShape(Rectangle())
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(open ? "Hide the sessions" : "Show the sessions waiting on you")
-            Spacer(minLength: 4)
             if open && more {
                 Text("\(first + 1)–\(first + Self.window) of \(lines.count)").font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(face.muted).lineLimit(1).fixedSize()
