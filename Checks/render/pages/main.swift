@@ -824,6 +824,122 @@ if ProcessInfo.processInfo.environment["TWONAMES_ONLY"] != nil { print("done"); 
 MainActor.assumeIsolated { creditsRenders() }
 if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== Waiting on you (RENDER_ONLY=waiting-)
+// The card's list: collapsed (2 need you, 1 finished), open, only finished (no count), 5 waiting collapsed, open at the top
+// and moved to the end (3–5 of 5); the menu bar icons with the count (bars, number, the system's colours, 9+) and the menu's
+// rows (3, and 5 with "2 more"); Settings ▸ the profile's WAITING ON YOU folded and open, on, off and with Claude Code's
+// helpers switched off; the approval with Details closed and open, turning off, and the blocked one. Files
+// waiting-<surface>-<case>.png. Sample names and folders only.
+@MainActor func waitingRenders() {
+    let mo = Seat(account: uuid(42), organization: uuid(82), email: "ann@example.com")
+    var e = AccountEntry(id: "wt", name: "Main", label: "MAIN", configDir: "~/.claude-waiting"); e.seat = mo
+    e.waiting = WaitingChoice()
+    sign(e.configDir, mo)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
+    try! Store.save([e])
+    DashboardPrefs.shared.cardStyle = .glow
+    let now = Date(), face = FaceTheme.of(.std)
+    func framed(_ v: some View, _ w: CGFloat) -> some View {
+        v.frame(width: w, alignment: .leading).padding(16).background(Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, .dark)
+    }
+    func line(_ folder: String, _ reason: String, ago: TimeInterval) -> WaitingLine {
+        WaitingLine(session: "s-\(folder)", folder: folder, reason: reason, since: now.addingTimeInterval(-ago))
+    }
+    let three = [line("my-app", "needsPermission", ago: 150), line("docs-site", "question", ago: 20), line("api-server", "finished", ago: 245)]
+        .sorted { $0.since < $1.since }
+    let five = [line("my-app", "needsPermission", ago: 720), line("billing", "needsPermission", ago: 300), line("docs-site", "question", ago: 70),
+                line("infra", "needsPermission", ago: 30), line("scripts", "question", ago: 10)]
+    let ended = [line("deploy", "failed", ago: 400), line("tests", "paused", ago: 200), line("api-server", "finished", ago: 60)]
+    let finished = [line("api-server", "finished", ago: 245)]
+    func record(_ lines: [WaitingLine]) {
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = mo.email; rec.numbersOwner = mo.email; rec.expectedEmail = mo.email
+        rec.fiveHour = 34; rec.fiveHourResets = now.addingTimeInterval(2 * 3600 + 45 * 60); rec.weekly = 26; rec.weeklyResets = now.addingTimeInterval(5 * 86400)
+        rec.plan = "Ultra"; rec.updatedAt = now.addingTimeInterval(-60); rec.source = "Anthropic"
+        rec.waiting = WaitingLines(lines)
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
+        _ = Store.writeStatus(e.id, rec)
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    // the card: the whole card collapsed (as remembered: off), then the list alone in each state at the card's width
+    for (name, lines) in [("three", three), ("finished", finished), ("five", five), ("none", [WaitingLine]())] {
+        record(lines)
+        UserDefaults.standard.removeObject(forKey: "waitingOpen.\(e.id)")
+        snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+                 "waiting-card-collapsed-\(name)", 372, 460)
+    }
+    record(three)
+    UserDefaults.standard.set(true, forKey: "waitingOpen.\(e.id)")
+    snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+             "waiting-card-open-three", 372, 520)
+    record(five)
+    snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+             "waiting-card-open-five-top", 372, 520)
+    UserDefaults.standard.removeObject(forKey: "waitingOpen.\(e.id)")
+    for (name, top) in [("top", 0), ("middle", 1), ("end", 2), ("past", 9)] {
+        snapshot(framed(WaitingCardList(lines: five, profile: e.id, now: now, forcedOpen: true, top: top), 310),
+                 "waiting-list-five-\(name)", 342, 140)
+    }
+    snapshot(framed(WaitingCardList(lines: three, profile: e.id, now: now, forcedOpen: true), 310), "waiting-list-three-open", 342, 140)
+    snapshot(framed(WaitingCardList(lines: ended, profile: e.id, now: now, forcedOpen: true), 310), "waiting-list-ended-open", 342, 140)
+    snapshot(framed(WaitingCardList(lines: three, profile: e.id, now: now, forcedOpen: false), 310), "waiting-list-three-collapsed", 342, 80)
+    let long = [line("a-folder-with-a-very-long-name-that-goes-on", "needsPermission", ago: 3 * 3600 + 300)] + Array(repeating: line("x", "question", ago: 5), count: 11).enumerated()
+        .map { var l = $0.element; l.session += "\($0.offset)"; return l }
+    snapshot(framed(WaitingCardList(lines: long, profile: e.id, now: now, forcedOpen: true), 310), "waiting-list-long-open", 342, 140)
+    // the menu bar icons with the count, on a dark and a light bar
+    for (name, look) in [("bars", { var l = MenuBarLook(); l.label = true; return l }()),
+                         ("number", { var l = MenuBarLook(); l.style = .number; return l }()),
+                         ("system", { var l = MenuBarLook(); l.colours = .system; l.label = true; return l }())] {
+        for n in [0, 2, 12] {
+            let item = MenuBarGlyph.Item(label: "MAIN", accent: .systemOrange, five: 34, week: 26, waiting: n)
+            for dark in [true, false] {
+                let img = MenuBarGlyph(look: look, item: item).image(dark: dark)
+                snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                         "waiting-menubar-icon-\(name)-\(n)-\(dark ? "dark" : "light")", img.size.width + 16, 34)
+            }
+        }
+    }
+    // the menu's rows as the menu shows them: the profile's row, the header, at most 3 rows, then "2 more"
+    for (name, lines) in [("three", three), ("five", five)] {
+        record(lines)
+        let show = ProfileShow.load(e, now: now)
+        let menu = VStack(alignment: .leading, spacing: 0) {
+            MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: WaitingMenu.width)
+            Divider().padding(.vertical, 4)
+            WaitingMenuHeader(count: lines.filter(\.needsYou).count)
+            ForEach(lines.prefix(3), id: \.key) { WaitingMenuRow(line: $0, now: now) }
+            if lines.count > 3 {
+                HStack { Text("\(lines.count - 3) more"); Spacer(); Image(systemName: "chevron.right") }
+                    .font(.system(size: 13)).padding(.horizontal, 14).frame(width: WaitingMenu.width, height: 22)
+            }
+        }
+        snapshot(framed(menu, WaitingMenu.width), "waiting-menu-\(name)", WaitingMenu.width + 32, 340)
+    }
+    // Settings ▸ the profile ▸ WAITING ON YOU: folded and open, on and off, and with the helpers switched off
+    var offEntry = e; offEntry.waiting = nil
+    var finishedEntry = e; finishedEntry.waiting = WaitingChoice(notify: .finished, sound: false)
+    let cases: [(String, AccountEntry, Bool, WaitingOnYou.State)] = [
+        ("folded-on", e, false, .on), ("folded-off", offEntry, false, .off), ("folded-blocked", offEntry, false, .blocked),
+        ("open-on", e, true, .on), ("open-finished", finishedEntry, true, .on), ("open-off", offEntry, true, .off),
+        ("open-blocked", offEntry, true, .blocked), ("open-missing", e, true, .off)]
+    for (name, entry, open, state) in cases {
+        for w in [CGFloat(340), 460] {
+            snapshot(framed(WaitingCard(entry: .constant(entry), startOpen: open, renderState: state, width: w), w),
+                     "waiting-settings-\(name)-w\(Int(w))", w + 32, open ? 320 : 80)
+        }
+    }
+    let details = WaitingOnYou.details(e.id, app: "/Applications/cl_audit.app")
+    for (name, ask, open) in [("on", WaitingApproval.Ask.turnOn, false), ("on-details", .turnOn, true), ("off", .turnOff, false), ("blocked", .blocked, false)] {
+        snapshot(WaitingApproval(ask: ask, profile: "Main", details: details, answer: { _ in }, detailsOpen: open)
+                    .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
+                 "waiting-sheet-\(name)", 420, open ? 380 : 200)
+    }
+}
+MainActor.assumeIsolated { waitingRenders() }
+if ProcessInfo.processInfo.environment["WAITING_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== New profile (NEWPROFILE_ONLY=1)
 // New profile's page in each state of its sign-in: unnamed (every Sign in off, one grey line), named, signing in (waiting
 // for the browser, amber), signed in without a Claude window (Create green), the Claude window step held by the desktop

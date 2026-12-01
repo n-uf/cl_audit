@@ -1153,5 +1153,156 @@ do {
     check(reader.blur, "prefs: the change note reloads it (a distributed notification, as from another process)")
 }
 
+// ============ Waiting on you: cl_audit's side over cl_kit's Waiting (26.11.12) ============
+// the words, who is notified, the watch over a real Board on a throwaway log, the record's lines, turning it on and off in a
+// throwaway Claude Code folder in this home (never a real one), the Claude app's sessions. The kit's own suite checks the rest.
+do {
+    let now = t0.addingTimeInterval(300)
+    func line(_ s: String, _ reason: String, ago: TimeInterval, desktop: Bool? = nil) -> WaitingLine {
+        WaitingLine(session: s, folder: "my-app", reason: reason, since: now.addingTimeInterval(-ago), desktop: desktop)
+    }
+    func parsed(_ d: Data?) -> [String: Any] { d.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:] }
+
+    // the words and the count
+    let byReason = Dictionary(uniqueKeysWithValues: Waiting.Reason.allCases.map { ($0, line("s", $0.rawValue, ago: 1)) })
+    check(byReason.mapValues(\.words) == [.needsPermission: "Needs permission", .question: "Question", .finished: "Finished", .paused: "Paused", .failed: "Stopped"],
+          "waiting: each reason's words (a failed turn: Stopped)")
+    check(byReason.filter { $0.value.needsYou }.keys.sorted { $0.rawValue < $1.rawValue } == [.needsPermission, .question]
+          && Waiting.Reason.allCases.allSatisfy { byReason[$0]!.needsYou == $0.needsYou },
+          "waiting: only a permission or a question needs you (as the kit says)")
+    check(byReason.filter { $0.value.ended }.count == 3 && !byReason[.question]!.ended, "waiting: finished, paused and failed are a turn that ended")
+    let odd = line("s", "someday", ago: 1)
+    check(odd.words == "Waiting" && !odd.needsYou && !odd.ended, "waiting: a newer agent's reason: 'Waiting', not counted, never a Finished notification")
+    check(line("s", "question", ago: 30).age(now: now) == "now" && line("s", "question", ago: 4 * 60 + 5).age(now: now) == "4 min"
+          && line("s", "question", ago: 65 * 60).age(now: now) == "1 h 5 min" && line("s", "question", ago: 120 * 60).age(now: now) == "2 h",
+          "waiting: ages: now, 4 min, 1 h 5 min, 2 h")
+    check(WaitingOnYou.badge(3) == "3" && WaitingOnYou.badge(10) == "9+", "waiting: the badge says 9+ beyond nine")
+    check(WaitingWatch.title("Main", line("s", "needsPermission", ago: 1)) == "Claude Main: needs permission · my-app"
+          && WaitingWatch.title("Main", line("s", "failed", ago: 1)) == "Claude Main: stopped · my-app",
+          "waiting: the notification's line")
+    check(WaitingWatch.id("main", key: line("s", "question", ago: 1).key) == "waiting.main.s.question", "waiting: the id is the profile, the session and the reason")
+
+    // who is notified
+    let ask = line("a", "needsPermission", ago: 5), q = line("b", "question", ago: 5), fin = line("c", "finished", ago: 5)
+    let failed = line("d", "failed", ago: 5), paused = line("e", "paused", ago: 5), app = line("f", "finished", ago: 5, desktop: true)
+    check([ask, q, fin, failed, paused, app].filter(WaitingNotify.needsYou.notifies).map(\.session) == ["a", "b"], "waiting: Needs you: a permission or a question only")
+    check([ask, q, fin, failed, paused, app].filter(WaitingNotify.finished.notifies).map(\.session) == ["a", "b", "c", "d", "e"],
+          "waiting: + Finished: also a turn that ended (Stopped included), never a Claude app session's")
+    check([ask, q, fin].filter(WaitingNotify.off.notifies).isEmpty, "waiting: Off: none")
+
+    // the watch's step: the arrived rows the choice notifies, once; a cleared row's notification taken back
+    var w = WaitingWatch()
+    var s = w.step([ask, q, fin], arrived: [ask, fin], choice: WaitingChoice())
+    check(s.changed && s.post.map(\.session) == ["a"] && s.clear.isEmpty, "waiting: arrived and needing you: notified; a finished one under Needs you: not")
+    s = w.step([ask, q, fin], arrived: [ask], choice: WaitingChoice())
+    check(!s.changed && s.post.isEmpty, "waiting: told again by the board: never notified twice")
+    s = w.step([q, fin], arrived: [], choice: WaitingChoice())
+    check(s.changed && s.clear == ["a.needsPermission"] && w.notified.isEmpty, "waiting: its row cleared: the notification taken back")
+    s = w.step([q], arrived: [line("z", "question", ago: 1)], choice: WaitingChoice())
+    check(s.post.isEmpty, "waiting: an arrived row the board no longer lists: nothing")
+    s = w.step([q, ask], arrived: [ask], choice: WaitingChoice())
+    let folderW = AuthFolder(path: home + "/.claude-waiting", isDefault: false, home: home)
+    s = w.look(log: home + "/none.log", folder: folderW, choice: nil)
+    check(s.changed && s.clear == ["a.needsPermission"] && w.lines.isEmpty && w.notified.isEmpty, "waiting: switched off: no rows, its notifications taken back")
+
+    // the watch over a real Board: a log line in the kit's own format becomes a row and, fresh, a notification
+    let dir = home + "/.claude-waiting"
+    mkdir(dir + "/sessions")
+    let logPath = home + "/waiting-check.log"
+    let fresh = Waiting.Event(time: now.addingTimeInterval(-20), hook: "Notification", kind: .wait(.needsPermission), session: "s1", pid: 4242, cwd: "/Users/ann/code/my-app")
+    let stale = Waiting.Event(time: now.addingTimeInterval(-600), hook: "Stop", kind: .wait(.finished), session: "s2", pid: 4343, cwd: "/Users/ann/code/api-server")
+    write(logPath, stale.line + "\n" + fresh.line + "\n")
+    write(dir + "/sessions/4343.json", #"{"pid": 4343, "sessionId": "s2", "entrypoint": "claude-desktop", "status": "idle"}"#)
+    var watch = WaitingWatch()
+    s = watch.look(log: logPath, folder: folderW, choice: WaitingChoice(notify: .finished),
+                   makeBoard: { Waiting.Board(log: $0, folder: $1, now: { now }, alive: { _ in true }) })
+    check(watch.lines.map(\.session) == ["s2", "s1"] && watch.lines.map(\.folder) == ["api-server", "my-app"], "waiting: the board's rows, the longest waiting first, the folder's last name")
+    check(s.post.map(\.session) == ["s1"], "waiting: at launch only the fresh one notifies (the older shows silently)")
+    check(watch.lines.first?.desktop == true && watch.lines.last?.desktop == nil,
+          "waiting: a session whose status file says entrypoint claude-desktop is a Claude app session (the kit's row); no file: not")
+    s = watch.look(log: logPath, folder: folderW, choice: WaitingChoice(notify: .finished), makeBoard: { _, _ in fatalError("a second board") })
+    check(!s.changed && s.post.isEmpty, "waiting: the next look: the same board, nothing new")
+    // the kit's row to the record's line: only claude-desktop is the Claude app
+    for (ep, want) in [("claude-desktop", true as Bool?), ("cli", nil), (nil, nil)] as [(String?, Bool?)] {
+        let r = Waiting.Row(session: "x", reason: .finished, since: now, cwd: "/w/app", entrypoint: ep)
+        check(WaitingLine(r).desktop == want && WaitingLine(r).folder == "app", "waiting: entrypoint \(ep ?? "none"): desktop \(String(describing: want))")
+    }
+
+    // the record: the rows round trip; a line that can't be read is left out and the rest of the record stays
+    var rec = StatusRecord(state: "ok"); rec.fiveHour = 34
+    rec.waiting = WaitingLines([ask, app])
+    let back = StatusCodec.encode(rec).flatMap(StatusCodec.decode)
+    check(back?.waitingLines.map(\.session) == ["a", "f"] && back?.waitingLines.last?.desktop == true && back?.waiting?.needsYou == 1,
+          "waiting: the record keeps the rows (the count: needs you only)")
+    var raw = parsed(StatusCodec.encode(rec))
+    var lines = raw["waiting"] as! [[String: Any]]
+    lines.append(["session": "broken"]); lines.append(["session": "c", "folder": "x", "reason": "someday", "since": t0.timeIntervalSince1970])
+    raw["waiting"] = lines
+    let tolerant = StatusCodec.decode(try! JSONSerialization.data(withJSONObject: raw))
+    check(tolerant?.fiveHour == 34 && tolerant?.waitingLines.map(\.session) == ["a", "f", "c"], "waiting: a broken line left out, an unknown reason kept, the numbers stay")
+    raw["waiting"] = "nonsense"
+    let junk = StatusCodec.decode(try! JSONSerialization.data(withJSONObject: raw))
+    check(junk?.fiveHour == 34 && junk?.waitingLines.isEmpty == true, "waiting: rows that aren't a list: none, the record stays")
+    raw["waiting"] = [["session": "d", "folder": "x", "reason": "question", "since": 1e15]]
+    check(StatusCodec.decode(try! JSONSerialization.data(withJSONObject: raw))?.waiting == nil, "waiting: an absurd time: the line left out")
+    raw.removeValue(forKey: "waiting")
+    check(StatusCodec.decode(try! JSONSerialization.data(withJSONObject: raw))?.waiting == nil, "waiting: a record from before the field: no rows")
+    check(StatusCodec.decode(StatusCodec.encode(StatusRecord(state: "ok"))!).flatMap { parsed(StatusCodec.encode($0))["waiting"] } == nil,
+          "waiting: none: the field left out of the bytes")
+
+    // turning it on and off in the throwaway folder: the version first, a copy kept, the log made and removed
+    let settings = dir + "/settings.json"
+    let theirs = "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"say done\"}]}]\n  }\n}\n"
+    write(settings, theirs)
+    let cl = "/Applications/cl_audit.app"
+    func failure(_ r: Result<Void, WaitingOnYou.Problem>) -> WaitingOnYou.Problem? { if case .failure(let p) = r { return p }; return nil }
+    check(WaitingOnYou.state("wt", folder: folderW, app: cl) == .off, "waiting: a folder without it: off")
+    check(failure(WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: nil)) == .claudeTooOld(found: nil)
+          && failure(WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.100 (Claude Code)")) == .claudeTooOld(found: "2.1.100 (Claude Code)")
+          && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == theirs,
+          "waiting: Claude Code's version not known, or too old: refused, nothing written")
+    check(WaitingOnYou.Problem.claudeTooOld(found: "2.1.100 (Claude Code)").words.contains("this profile's is 2.1.100."), "waiting: the version said plainly")
+    let on = WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400 (Claude Code)", now: t0)
+    check(failure(on) == nil && WaitingOnYou.state("wt", folder: folderW, app: cl) == .on, "waiting: on: its entries in the profile's settings")
+    check(fm.isExecutableFile(atPath: WaitingOnYou.helper.path) && fm.fileExists(atPath: WaitingOnYou.logURL("wt").path), "waiting: on: the helper written, the log made")
+    var isDir: ObjCBool = false
+    check(fm.fileExists(atPath: Waiting.pending(WaitingOnYou.logURL("wt").path), isDirectory: &isDir) && isDir.boolValue,
+          "waiting: on: the log's pending folder made (the kit's install)")
+    check(parsed(fm.contents(atPath: settings))["model"] as? String == "opus"
+          && ((parsed(fm.contents(atPath: settings))["hooks"] as? [String: Any])?["Stop"] as? [Any])?.count == 2, "waiting: on: the person's settings and hook stay")
+    check(WaitingOnYou.state("wt", folder: folderW, app: "/Applications/Other.app") == .off, "waiting: entries naming another app's bundle aren't these")
+    let copies = ((try? fm.contentsOfDirectory(atPath: WaitingOnYou.copies.path)) ?? []).filter { $0.hasPrefix("wt-") }
+    check(copies.count == 1 && String(decoding: fm.contents(atPath: WaitingOnYou.copies.appendingPathComponent(copies[0]).path) ?? Data(), as: UTF8.self) == theirs,
+          "waiting: a copy of the file as it was kept first")
+    check(WaitingOnYou.details("wt", app: cl).contains(WaitingOnYou.helper.path), "waiting: Details shows the exact entries")
+    mkdir(Waiting.pending(WaitingOnYou.logURL("wt").path)); write(WaitingOnYou.logURL("wt").path + ".1", "")
+    check(failure(WaitingOnYou.turnOff("wt", folder: folderW, now: t0.addingTimeInterval(1))) == nil
+          && WaitingOnYou.state("wt", folder: folderW, app: cl) == .off, "waiting: off: its entries gone")
+    check(String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == theirs, "waiting: on then off: the file back byte for byte")
+    check(!fm.fileExists(atPath: WaitingOnYou.logURL("wt").path) && !fm.fileExists(atPath: WaitingOnYou.logURL("wt").path + ".1")
+          && !fm.fileExists(atPath: Waiting.pending(WaitingOnYou.logURL("wt").path)), "waiting: off: the log, its older part and its pending marks removed")
+    check(((try? fm.contentsOfDirectory(atPath: WaitingOnYou.copies.path)) ?? []).filter { $0.hasPrefix("wt-") }.count == 2,
+          "waiting: on and off each keep their own copy")
+    for i in 0..<7 { _ = WaitingOnYou.copy("wt", "on", now: t0.addingTimeInterval(Double(10 + i))); write(WaitingOnYou.copy("wt", "on", now: t0.addingTimeInterval(Double(10 + i))).path, "{}") }
+    WaitingOnYou.prune("wt")
+    check(((try? fm.contentsOfDirectory(atPath: WaitingOnYou.copies.path)) ?? []).filter { $0.hasPrefix("wt-") }.count == 5, "waiting: the newest 5 copies kept")
+    write(settings, #"{"disableAllHooks": true}"#)
+    check(WaitingOnYou.state("wt", folder: folderW, app: cl) == .blocked
+          && failure(WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400")) == .blocked
+          && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == #"{"disableAllHooks": true}"#,
+          "waiting: Claude Code's helpers switched off: said so, refused, the file left as it is")
+    write(settings, "[1]")
+    check(failure(WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400")) == .settings(.notObject), "waiting: a settings file that isn't an object: refused")
+    let problems: [WaitingOnYou.Problem] = [.blocked, .claudeTooOld(found: nil), .claudeTooOld(found: "2.0.1"), .helper] +
+        [ClaudeSettings.Refusal.noFolder, .link, .hardLink, .notOwned, .notRegular, .readOnly, .tooLarge, .unreadable, .notJSON, .notObject,
+         .wrongShape(["hooks"]), .unsafeEdit, .changedMeanwhile, .backupFailed, .writeFailed].map { .settings($0) }
+    check(problems.allSatisfy { !$0.words.lowercased().contains("hook") && !$0.words.contains("settings.json") && !$0.words.contains("/") },
+          "waiting: no refusal says 'hook' or names a file")
+    // the profile's choice in the profiles file: read tolerantly, nil when off
+    let entry = try? JSONDecoder().decode(AccountEntry.self, from: Data(#"{"id": "w", "waiting": {"notify": "bogus"}}"#.utf8))
+    check(entry?.waiting == WaitingChoice(notify: .needsYou, sound: true), "waiting: a choice with an unknown word: the defaults")
+    check((try? JSONDecoder().decode(AccountEntry.self, from: Data(#"{"id": "w"}"#.utf8)))?.waiting == nil, "waiting: an older profiles file: off")
+}
+
 print("reader checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
