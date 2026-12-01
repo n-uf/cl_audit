@@ -4688,5 +4688,53 @@ do {
     Store.removeStatus(e.id); Store.removeStatus(usageOnly.id)
 }
 
+// ============ the dashboard's profile keys: drag one to change the order (AccountChips, LauncherModel.move) ============
+// The keys and the cards drop through one move: the rows take the new order at once and the save gets it (the tile bar's
+// own save behind LauncherActions.moveProfile). Fake profiles; nothing is written (the save is a closure here).
+MainActor.assumeIsolated {
+    func p(_ id: String) -> AccountEntry { AccountEntry(id: id, name: id.capitalized, label: id.uppercased(), configDir: "~/.claude-kd-\(id)") }
+    let lm = LauncherModel()
+    let all = ["ann", "ben", "cleo", "dan"]
+    func reset() { lm.rows = all.map { cardRow(p($0)) } }
+    var saved: [[String]] = []
+    reset()
+    // a key: every profile has one, so its place is among all of them
+    let moved = lm.move("dan", to: 0, among: all) { saved.append($0) }
+    check(moved == ["dan", "ann", "ben", "cleo"] && saved == [["dan", "ann", "ben", "cleo"]]
+          && lm.rows.map(\.id) == ["dan", "ann", "ben", "cleo"],
+          "a key dropped first: that order saved once, and the keys and cards take it at once: \(saved)")
+    reset(); saved.removeAll()
+    check(lm.move("ann", to: 2, among: all) { saved.append($0) } == ["ben", "cleo", "ann", "dan"] && saved.count == 1,
+          "a key dropped two places right lands after the second key it passed: \(saved)")
+    // dropped where it was, or stepped past either end (VoiceOver's Move left on the first key): nothing saved
+    reset(); saved.removeAll()
+    let same = lm.move("ben", to: 1, among: all) { saved.append($0) }
+    let pastStart = lm.move("ann", to: -1, among: all) { saved.append($0) }
+    let pastEnd = lm.move("dan", to: 4, among: all) { saved.append($0) }
+    check(same == nil && pastStart == nil && pastEnd == nil && saved.isEmpty && lm.rows.map(\.id) == all,
+          "a key put back where it was, or stepped past either end: no save, the order as it was: \(saved)")
+    // the cards' drop (the same move) with Ben hidden: he keeps his place
+    reset(); saved.removeAll()
+    check(lm.move("dan", to: 1, among: ["ann", "cleo", "dan"]) { saved.append($0) } == ["ann", "ben", "dan", "cleo"],
+          "a card dropped between the shown Ann and Cleo: hidden Ben keeps his place: \(saved)")
+    // the layout's arithmetic on a row of keys (the strip's widths): the dragged key lands where its middle is nearest
+    let widths: [CGFloat] = [60, 48, 72, 52]
+    let row = ProfileTilesLayout.row(widths, spacing: 6, in: CGRect(x: 0, y: 0, width: 400, height: 26))
+    let short = ProfileDragPlan(count: 4, dragged: 0, offset: CGSize(width: 20, height: 0), arrange: row)
+    let far = ProfileDragPlan(count: 4, dragged: 0, offset: CGSize(width: 900, height: 40), arrange: row)
+    let left = ProfileDragPlan(count: 4, dragged: 2, offset: CGSize(width: -200, height: 0), arrange: row)
+    check(short.target == 0 && far.target == 3 && left.target == 0,
+          "a key moved less than half a neighbour stays; dragged past the end it lands last; far left, first: \(String(describing: short.target)), \(String(describing: far.target)), \(String(describing: left.target))")
+    let rowWidth = widths.reduce(0, +) + 6 * 3                       // 250: the four keys and three gaps
+    check(far.frames[0].maxX == rowWidth && far.frames[0].minY == 0,
+          "the dragged key stays inside the row of keys, never above or past it: \(far.frames[0])")
+    check(far.socket == CGRect(x: rowWidth - widths[0], y: 0, width: widths[0], height: 26)
+          && far.frames[1].minX == 0 && far.frames[3].maxX == rowWidth - widths[0] - 6,
+          "the others close up to the left, the socket the dragged key's width at the end: \(String(describing: far.socket))")
+    // one profile: no drag at all (and the strip shows no keys then: TopStrip's rows.count > 1)
+    let one = ProfileDragPlan(count: 1, dragged: 0, offset: CGSize(width: 50, height: 0), arrange: ProfileTilesLayout.row([60], spacing: 6, in: .zero))
+    check(one.target == nil && one.socket == nil, "one profile: nothing to drag")
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

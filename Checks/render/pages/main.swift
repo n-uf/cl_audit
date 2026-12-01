@@ -598,6 +598,10 @@ MainActor.assumeIsolated {
         let lm = LauncherModel()                    // (its hidden set: none in the throwaway home's preferences)
         lm.rows = strip.map { cardRow($0) }
         snapshot(framedL(AccountChips(model: lm), 620), "pl-chips-\(f.rawValue)", 652, 70)
+        // a key mid-drag: Work picked up and moved right past Studio (lifted, the others aside, the lit socket where it lands)
+        AccountChips.renderDrag = ProfileDrag(id: workP.id, offset: CGSize(width: 70, height: 2))
+        snapshot(framedL(AccountChips(model: lm), 620), "pl-chips-drag-\(f.rawValue)", 652, 70)
+        AccountChips.renderDrag = nil
         let greys = ProfileLED.seriesColors(strip, among: strip)
         snapshot(framedL(StatsLegend(entries: strip, color: { greys[$0] ?? .gray }), 620), "pl-legend-\(f.rawValue)", 652, 60)
     }
