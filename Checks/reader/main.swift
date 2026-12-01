@@ -1209,8 +1209,8 @@ do {
     let dir = home + "/.claude-waiting"
     mkdir(dir + "/sessions")
     let logPath = home + "/waiting-check.log"
-    let fresh = Waiting.Event(time: now.addingTimeInterval(-20), hook: "Notification", kind: .wait(.needsPermission), session: "s1", pid: 4242, cwd: "/Users/ann/code/my-app")
-    let stale = Waiting.Event(time: now.addingTimeInterval(-600), hook: "Stop", kind: .wait(.finished), session: "s2", pid: 4343, cwd: "/Users/ann/code/api-server")
+    let fresh = Waiting.Event(time: now.addingTimeInterval(-20), hook: "Notification", kind: .wait(.needsPermission), session: "s1", pid: 4242, cwd: "/Volumes/Work/code/my-app")
+    let stale = Waiting.Event(time: now.addingTimeInterval(-600), hook: "Stop", kind: .wait(.finished), session: "s2", pid: 4343, cwd: "/Volumes/Work/code/api-server")
     write(logPath, stale.line + "\n" + fresh.line + "\n")
     write(dir + "/sessions/4343.json", #"{"pid": 4343, "sessionId": "s2", "entrypoint": "claude-desktop", "status": "idle"}"#)
     var watch = WaitingWatch()

@@ -3425,7 +3425,7 @@ do {
     try? Data("junk".utf8).write(to: WaitingOnYou.helper)                     // an older helper: written again once
     let log = WaitingOnYou.logURL(e.id).path
     let now = Date()
-    let ask = Waiting.Event(time: now.addingTimeInterval(-10), hook: "Notification", kind: .wait(.needsPermission), session: "s9", cwd: "/Users/ann/code/my-app")
+    let ask = Waiting.Event(time: now.addingTimeInterval(-10), hook: "Notification", kind: .wait(.needsPermission), session: "s9", cwd: "/Volumes/Work/code/my-app")
     try? Data((ask.line + "\n").utf8).write(to: URL(fileURLWithPath: log))
     let board = { (l: String, f: AuthFolder) in Waiting.Board(log: l, folder: f, alive: { _ in true }) }
     let r = UsageReader(e, defaults: d, startIn: 3600)
