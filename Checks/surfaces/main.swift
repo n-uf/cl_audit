@@ -2240,15 +2240,17 @@ MainActor.assumeIsolated {
                  DockTile.className("a-b", build: "0011"), DockTile.className("a_b", build: "0011")]
     check(Set(names).count == names.count && names.allSatisfy { NSClassFromString($0) == nil && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") } }
           && !names.contains(DockTile.baseClass), "Dock tile classes: one per profile and build, plain names, none the base class")
-    // Settings ▸ Dock icon ▸ Runs: while the Dock draws the icon (a fresh heartbeat) no app needs to run, whatever Runs says;
-    // otherwise Runs applies, in each choice's own words
+    // Settings ▸ Dock icon ▸ Runs: shown only while the Dock isn't drawing the icon (no fresh heartbeat: Dock Tiles off),
+    // then in each choice's own words (while the Dock draws it, no app needs to run and the row is hidden)
     var runs = e
     func words(_ r: DockRuns, window: Bool, drawn: Bool) -> String {
-        runs.dockRuns = r; runs.claudeWindow = window; return AccountSettings.runsWords(runs, dockDraws: drawn)
+        runs.dockRuns = r; runs.claudeWindow = window; return AccountSettings.runsWords(runs)
     }
-    let drawnLine = "The Dock draws the icon itself, so its app needn't run: a click starts it."
-    check(DockRuns.allCases.allSatisfy { r in [true, false].allSatisfy { words(r, window: $0, drawn: true) == drawnLine } },
-          "Runs while the Dock draws the icon: no app needs to run, for every choice, with or without a Claude window")
+    let settingsSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Sources/Settings.swift"), encoding: .utf8)) ?? ""
+    check(settingsSource.contains("if !DockTile.drawn(entry.id) {\n                VStack(spacing: 0) {\n                    SRow(label: \"Runs\"")
+          && !settingsSource.contains("The Dock draws the icon itself"),
+          "Runs while the Dock draws the icon: hidden (no row, no line), its saved choice kept")
     let notYet = "The Dock isn't drawing the icon (yet), so Runs applies: "
     check(words(.atLogin, window: true, drawn: false) == notYet + "always there, from when you sign in."
           && words(.atLogin, window: false, drawn: false) == notYet + "always there, from when you sign in."

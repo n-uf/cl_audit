@@ -808,6 +808,40 @@ if ProcessInfo.processInfo.environment["SPLIT_ONLY"] != nil {
 MainActor.assumeIsolated { twoNamesRenders() }
 if ProcessInfo.processInfo.environment["TWONAMES_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== Dock icon ▸ Open Claude (RENDER_ONLY=dockclick-)
+// The sketch's four states (docs/design/dock-open-claude-sketch.html, round 7): Open Claude on, off, the Claude window
+// off, the Dock icon off; each the Claude window card over the Dock icon card, while the Dock draws the tile (Runs
+// hidden); then Dock Tiles off (no heartbeat: Runs and its line show). Std and Silver, 340 and 460. Sample names only.
+@MainActor func dockClickRenders() {
+    var on = AccountEntry(id: "dockclick", name: "Main", label: "MAIN", configDir: "~/.claude-dockclick")
+    on.peekSeconds = 0.75
+    var off = on; off.dockOpensClaude = false
+    var noWindow = on; noWindow.claudeWindow = false
+    var noDock = on; noDock.iconHidden = true
+    let model = SettingsModel(); model.accounts = [on]
+    let beat = DockTile.beatURL(on.id)
+    try? FileManager.default.createDirectory(at: beat.deletingLastPathComponent(), withIntermediateDirectories: true)
+    for f in [Face.std, .silver] {
+        let face = FaceTheme.of(f)
+        func framedF(_ v: some View, _ w: CGFloat) -> some View {
+            v.environment(\.settingsColumnWidth, w).frame(width: w, alignment: .leading).padding(16)
+                .background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+        }
+        for w in [CGFloat(340), 460] {
+            for (name, e, drawn) in [("on", on, true), ("off", off, true), ("nowindow", noWindow, true), ("nodock", noDock, true), ("tilesoff", on, false)] {
+                if drawn { FileManager.default.createFile(atPath: beat.path, contents: Data()) } else { try? FileManager.default.removeItem(at: beat) }
+                let s = AccountSettings(entry: .constant(e), model: model, width: w)
+                snapshot(framedF(VStack(spacing: 12) { s.windowCard; s.dockIconCard }.fixedSize(horizontal: false, vertical: true), w),
+                         "dockclick-\(name)-\(f.rawValue)-w\(Int(w))", w + 32, 2400)
+            }
+        }
+    }
+    try? FileManager.default.removeItem(at: beat)
+}
+MainActor.assumeIsolated { dockClickRenders() }
+
 // ==================================================================== usage credits (RENDER_ONLY=credits-)
 // The Credits bar under the two limits: a cap at 64%, 85% and reached, and no cap; the dashboard card (340), both Dock panels
 // (the large one and the 234 pt compact one), the menu bar row (330), in each of the five designs, and the limits alone at the

@@ -490,10 +490,27 @@ do {
     }
     var looks = e
     looks.style = .twinRings; looks.color = .teal; looks.frame = .pink; looks.accent = .blue; looks.windowDot = false
-    looks.pollMinutes = 15; looks.windowFollowsDock = true
+    looks.pollMinutes = 15; looks.dockOpensClaude = true
     try! Store.save([looks])
-    check(PluginProfile.load(id) == PluginProfile(looks) && PluginProfile.load("nobody") == nil,
-          "the plug-in's profile from accounts.json is the app's entry's (style, colours, frame, poll, window dot, window)")
+    check(PluginProfile.load(id) == PluginProfile(looks) && PluginProfile.load(id)?.windowFollowsDock == true && PluginProfile.load("nobody") == nil,
+          "the plug-in's profile from accounts.json is the app's entry's (style, colours, frame, poll, window dot, window, Open Claude)")
+    looks.dockOpensClaude = false
+    try! Store.save([looks])
+    check(PluginProfile.load(id) == PluginProfile(looks) && PluginProfile.load(id)?.windowFollowsDock == false,
+          "…Open Claude off: the window follows no Dock icon, in the plug-in as in the app")
+    // a profiles file from before Open Claude: the plug-in reads the old click and Opens from by the app's own rule
+    for (extra, want) in [(#""clickAction":"peekThenOpen","windowFollowsDock":false"#, true), (#""clickAction":"open""#, true),
+                          (#""clickAction":"details","windowFollowsDock":true"#, false), (#""clickAction":"open","opensFromDock":false"#, false),
+                          (#""clickShowsDetails":true"#, false), ("", true)] {
+        let old = #"{"accounts":[{"id":"\#(id)","name":"Dock""# + (extra.isEmpty ? "" : "," + extra) + "}]}"
+        try! Data(old.utf8).write(to: Store.configURL)
+        let app = (try? JSONDecoder().decode(ConfigFile.self, from: Data(old.utf8)))?.accounts.first
+        check(PluginProfile.load(id)?.windowFollowsDock == want && app?.runs.windowFollowsDock == want && app.map { PluginProfile($0) } == PluginProfile.load(id),
+              "an older profiles file (\(extra.isEmpty ? "nothing stored" : extra)): the plug-in and the app agree, Open Claude \(want ? "on" : "off")")
+    }
+    try? fm.removeItem(at: Store.configURL)
+    looks.dockOpensClaude = true
+    try! Store.save([looks])
     var hidden = looks; hidden.iconHidden = true
     try! Store.save([hidden])
     check(PluginProfile.load(id) == PluginProfile(hidden) && PluginProfile.load(id)?.windowFollowsDock == false,

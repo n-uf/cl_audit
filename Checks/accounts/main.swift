@@ -3512,5 +3512,54 @@ do {
     SignInFiles.retryEvery = 5
 }
 
+// ── Dock icon ▸ Open Claude: the Click, Opens from and With Dock icon of 26.12.x and earlier, read once ──
+do {
+    func entry(_ extra: String) -> AccountEntry? {
+        let json = #"{"id":"oc","name":"OC","label":"OC","configDir":"~/.claude-oc""# + (extra.isEmpty ? "" : "," + extra) + "}"
+        return try? JSONDecoder().decode(AccountEntry.self, from: Data(json.utf8))
+    }
+    let cases: [(String, Bool, String)] = [
+        ("", true, "nothing stored: on (the default)"),
+        (#""clickAction":"peekThenOpen""#, true, "Click ▸ Usage, then Claude: on"),
+        (#""clickAction":"open","peekSeconds":0.5"#, true, "Click ▸ Open Claude: on"),
+        (#""clickAction":"details""#, false, "Click ▸ Details panel: off"),
+        (#""clickAction":"peekThenOpen","opensFromDock":false"#, false, "Opens from ▸ Only when asked with Usage, then Claude: off"),
+        (#""clickAction":"open","opensFromDock":false"#, false, "Only when asked with Open Claude: off"),
+        (#""clickAction":"details","opensFromDock":true"#, false, "Dock click too with Details panel: off"),
+        (#""opensFromDock":false"#, false, "Only when asked, no click stored: off"),
+        (#""clickAction":"peekThenOpen","windowFollowsDock":false"#, true, "With Dock icon off while Click opened Claude: on (it now quits with the icon)"),
+        (#""clickAction":"details","windowFollowsDock":true"#, false, "With Dock icon on with Details panel: off (Click decides)"),
+        (#""clickShowsDetails":true"#, false, "older still, the click showed details: off"),
+        (#""clickShowsDetails":false"#, true, "older still, the click opened Claude: on"),
+        (#""clickAction":"someday""#, true, "a click this version doesn't know: on (the default), the profile still read"),
+        (#""dockOpensClaude":false,"clickAction":"peekThenOpen""#, false, "Open Claude stored: it wins over an old click"),
+        (#""dockOpensClaude":true,"opensFromDock":false"#, true, "…and over an old Opens from"),
+    ]
+    for (extra, want, what) in cases {
+        let e = entry(extra)
+        check(e?.dockOpensClaude == want && e?.runs.windowFollowsDock == want,
+              "Open Claude from an older file: \(what) (got \(String(describing: e?.dockOpensClaude)))")
+    }
+    check(entry(#""clickAction":"open","peekSeconds":0.5"#)?.peekSeconds == 0.5 && entry(#""dockRuns":"whenStarted","clickAction":"details""#)?.dockRuns == .whenStarted,
+          "Usage shows for and Runs unchanged")
+    // Open Claude on: a click opens the window after the usage, and the window opens and quits with the Dock icon; only
+    // with a Dock icon and a Claude window
+    check(entry("")?.dockClickOpensWindow == true && entry(#""claudeWindow":false"#)?.dockClickOpensWindow == false
+          && entry(#""clickAction":"details""#)?.dockClickOpensWindow == false,
+          "a Dock click opens the window only with Open Claude on and a Claude window")
+    check(entry(#""iconHidden":true"#)?.runs.windowFollowsDock == false && entry(#""claudeWindow":false"#)?.runs.windowFollowsDock == false,
+          "the window opens and quits with the Dock icon only with a Dock icon and a Claude window")
+    // written: Open Claude only, never the old keys; read back the same
+    if let e = entry(#""clickAction":"details","opensFromDock":true,"windowFollowsDock":true"#), let d = try? JSONEncoder().encode(e),
+       let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+        check(o["dockOpensClaude"] as? Bool == false && o["clickAction"] == nil && o["opensFromDock"] == nil && o["windowFollowsDock"] == nil
+              && o["clickShowsDetails"] == nil && (try? JSONDecoder().decode(AccountEntry.self, from: d))?.dockOpensClaude == false,
+              "the profiles file is written with Open Claude alone, and read back the same")
+    } else { check(false, "Open Claude: an entry encoded") }
+    check(SessionsMove.carried.contains("dockOpensClaude") && !SessionsMove.carried.contains("clickAction") && !SessionsMove.carried.contains("opensFromDock")
+          && !SessionsMove.carried.contains("windowFollowsDock") && SessionsMove.carriedBefore == ["clickAction", "opensFromDock"],
+          "a move carries Open Claude, and reads an older move's Click and Opens from (never writes them)")
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
