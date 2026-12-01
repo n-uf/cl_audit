@@ -1802,17 +1802,18 @@ do {
     DefaultProfile.forgetCache()
     func bytes(_ u: URL) -> Data? { fm.contents(atPath: u.path) }
     func mode(_ u: URL) -> Int { ((try? fm.attributesOfItem(atPath: u.path))?[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
-    /// Every receipt of a store: read, encoded and saved again, the same bytes as the file 26.11.29 wrote.
-    func roundTrip<R: StoredReceipt>(_ store: ReceiptStore<R>, _ what: String, count: Int, mode want: Int? = nil) {
+    /// Every receipt of a store: read, encoded and saved again, the same bytes as the file 26.11.29 wrote (`as`: what this
+    /// cl_audit writes for those bytes, where it differs on purpose).
+    func roundTrip<R: StoredReceipt>(_ store: ReceiptStore<R>, _ what: String, count: Int, mode want: Int? = nil, as now: (Data?) -> Data? = { $0 }) {
         let ids = store.ids()
         check(ids.count == count, "\(what): \(count) old receipts found (\(ids.count))")
         for id in ids {
-            let u = store.url(id), old = bytes(u)
+            let u = store.url(id), old = bytes(u), expected = now(old)
             guard let r = store.load(id) else { check(false, "\(what) \(id): reads"); continue }
-            check(r.id == id && (try? store.encoded(r)) == old, "\(what) \(id): encoded as 26.11.29 encoded it")
+            check(r.id == id && (try? store.encoded(r)) == expected, "\(what) \(id): encoded as 26.11.29 encoded it")
             check(mode(u) == 0o644, "\(what) \(id): 0644 before the save")
             try? store.save(r)
-            check(bytes(u) == old && old != nil, "\(what) \(id): saved again byte for byte")
+            check(bytes(u) == expected && old != nil, "\(what) \(id): saved again byte for byte")
             if let want { check(mode(u) == want, "\(what) \(id): mode \(String(want, radix: 8)) (\(String(mode(u), radix: 8)))") }
         }
     }
@@ -1820,7 +1821,30 @@ do {
     roundTrip(SessionsRestore.store, "restore", count: 1)
     roundTrip(SessionsRepoint.store, "re-point", count: 1)
     roundTrip(SideFiles.store, "side files", count: 1, mode: 0o600)
-    roundTrip(SessionsMove.store, "move import", count: 1, mode: 0o600)
+    /// A move receipt's made profiles are profile records: since Open Claude they carry it instead of Click, Opens from and
+    /// With Dock icon (read once from them: Usage, then Claude with Opens from on is Open Claude on, its 3 s kept). Every
+    /// other byte stays, and the keys left out are ones 26.11.29 reads as missing (its defaults), so it still reads the file.
+    func openClaudeInstead(_ old: Data?) -> Data? {
+        guard let old, let s = String(data: old, encoding: .utf8) else { return nil }
+        var out: [String] = []
+        for line in s.components(separatedBy: "\n") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if ["\"clickAction\" :", "\"opensFromDock\" :", "\"windowFollowsDock\" :"].contains(where: { t.hasPrefix($0) }) { continue }
+            if t.hasPrefix("\"dockRuns\" :") { out.append(String(line.prefix(while: { $0 == " " })) + "\"dockOpensClaude\" : true,") }
+            // a member left out last: the one before it loses its comma
+            if t.hasPrefix("}") || t.hasPrefix("]"), let last = out.last, last.hasSuffix(",") { out[out.count - 1] = String(last.dropLast()) }
+            out.append(line)
+        }
+        return out.joined(separator: "\n").data(using: .utf8)
+    }
+    check(openClaudeInstead(bytes(SessionsMove.store.url("20261114-165545-d800"))).map { String(decoding: $0, as: UTF8.self) }.map {
+        !$0.contains("clickAction") && !$0.contains("opensFromDock") && !$0.contains("windowFollowsDock")
+            && $0.components(separatedBy: "\"dockOpensClaude\" : true,").count == 3
+            && (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil } == true,
+          "move import: the expected file is JSON with Open Claude in both made profiles and no Click, Opens from or With Dock icon")
+    roundTrip(SessionsMove.store, "move import", count: 1, mode: 0o600, as: openClaudeInstead)
+    check(SessionsMove.store.load("20261114-165545-d800")?.made.allSatisfy { $0.entry.dockOpensClaude && $0.entry.peekSeconds == 3 && $0.entry.dockRuns == .atLogin } == true,
+          "move import: its made profiles read back with Open Claude on, 3 s and At login")
     roundTrip(DefaultProfile.store, "default-profile move", count: 1)
 
     // the flows read them as before
