@@ -271,7 +271,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         signInTimer?.invalidate()
         signInTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.readers.values.forEach { $0.watchSignIn(); $0.save() }      // save: the account answer (AccountResolver) kept current
+            // save: the account answer (AccountResolver) kept current, and the sessions waiting on you (Waiting.swift)
+            self.readers.values.forEach { $0.watchSignIn(); $0.watchWaiting(); $0.save() }
             self.noteAccounts()
         }
         // the accounts found on this Mac: at the start and every minute

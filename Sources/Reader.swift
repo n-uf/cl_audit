@@ -297,6 +297,46 @@ final class UsageReader {
 
     /// While a profile waits for a sign-in to show up, it looks again this often.
     static let signInRetry: TimeInterval = 60
+    // MARK: waiting on you
+
+    private var waitWatch = WaitingWatch()
+    private var waitAlerts = WaitingAlerts()
+    /// The profile's sessions waiting on the person, as the last look worked them out (written into the record by save()).
+    var waitingRows: [WaitingRow] { waitWatch.rows }
+
+    /// Every 3 s (the agent's sign-in look): the profile's log and Claude Code's status files, when Waiting on you is on
+    /// (WaitingWatch); new rows notified and cleared ones taken back as the profile's choice says (WaitingAlerts). The
+    /// record follows with the save() after it.
+    func watchWaiting(now: Date = Date(), sessions: ((String) -> [WaitingSession])? = nil) {
+        guard !machine.stopped else { return }
+        let changed = sessions.map { waitWatch.look(id: id, configDir: account.configDir, on: entry.waiting != nil, now: now, sessions: $0) }
+            ?? waitWatch.look(id: id, configDir: account.configDir, on: entry.waiting != nil, now: now)
+        guard changed else { return }
+        let step = waitAlerts.step(waitWatch.rows, choice: entry.waiting, now: now)
+        guard !step.post.isEmpty || !step.clear.isEmpty else { return }
+        let me = id, name = account.name, sound = entry.waiting?.sound ?? false
+        let posts = step.post.map { (WaitingAlerts.id(me, $0), WaitingAlerts.title(name, $0)) }
+        let clears = step.clear.map { WaitingAlerts.id(me, key: $0) }
+        if let t = Self.testWaiting { t(posts, clears); return }
+        DispatchQueue.global(qos: .utility).async {
+            if !clears.isEmpty { _ = Self.runApp(["--waiting-clear"] + clears) }
+            for (alert, title) in posts {
+                let code = Self.runApp(["--waiting-alert", alert, title, "waiting.\(me)", sound ? "sound" : "silent"])
+                if code != 0 { agentLog.log("\(me, privacy: .public): waiting alert not sent (\(code))") }
+            }
+        }
+    }
+
+    /// Checks only: takes the waiting notifications (posted: id and title; cleared: ids) instead of macOS.
+    nonisolated(unsafe) static var testWaiting: (([(String, String)], [String]) -> Void)?
+
+    /// cl_audit's own program with `args` (main.swift's modes), 20 s at most: its exit code, 1 when it couldn't run.
+    private static func runApp(_ args: [String]) -> Int32 {
+        guard let app = LegacyCleanup.agentParentApp() else { return 1 }
+        return Runs.Runner.run(Runs.Program(app.appendingPathComponent("Contents/MacOS/UsageDock").path, args, folder: .inherited,
+                                            timeout: 20, grace: 0, killAfterGrace: false))?.status ?? 1
+    }
+
     /// The sign-in watch reads the Keychain no more often than this per profile.
     nonisolated(unsafe) static var watchFloor: TimeInterval = 30
 
@@ -708,6 +748,8 @@ final class UsageReader {
         status.numbersAccount = m.numbersAccount
         status.numbersOrganization = m.numbersOrganization
         status.ownerUnconfirmed = m.unconfirmed ? true : nil
+        // the sessions waiting on the person (Waiting on you): every surface draws them from here, none reads Claude Code's files
+        status.waiting = WaitingLines.of(waitWatch.rows)
         // the one answer about the account (AccountResolver), written here once for every surface to read: the numbers
         // stay, labelled with the account they were read for (no "otherAccount" state for the profile's own folder)
         var r = answer()

@@ -49,8 +49,14 @@ struct StatusRecord: Codable, Equatable {
     /// The numbers' account couldn't be confirmed (the token's lookup keeps failing): shown as read, with their age, but
     /// never full, alerted, offering a switch or deciding the split.
     var ownerUnconfirmed: Bool? = nil
+    /// Waiting on you (Waiting.swift): the profile's Claude Code sessions waiting for the person or finished, the longest
+    /// waiting first, as the agent's reader last worked them out. nil: none, off, or a record from before the field.
+    var waiting: WaitingLines? = nil
 
     init(state: String) { self.state = state }
+
+    /// The waiting rows (none when off or from before the field).
+    var waitingLines: [WaitingLine] { waiting?.lines ?? [] }
 
     /// The reading's own account: `numbersOwner`, else the sign-in's own address (a record from before `numbersOwner`, or a
     /// status line's numbers, which name none).
@@ -262,6 +268,45 @@ enum StatusAges {
     }
 }
 
+/// One Claude Code session waiting on the person, as the record keeps it: the folder's last name, why, since when. Never
+/// a message, a prompt or a whole path.
+struct WaitingLine: Codable, Equatable, Hashable {
+    var session: String
+    var folder: String
+    /// "permission", "question" or "finished"; another word (a newer agent's) is kept and drawn as a wait that needs you.
+    var reason: String
+    var since: Date
+    /// The session runs in the Claude app. nil: not, or not known.
+    var desktop: Bool? = nil
+
+    /// Needs the person: anything but a finished turn (finished doesn't count).
+    var needsYou: Bool { reason != "finished" }
+    /// Session and reason: the row's one id.
+    var key: String { "\(session).\(reason)" }
+}
+
+/// The record's waiting rows: an array, read line by line, so one line that can't be read is left out and the others
+/// and the rest of the record stay.
+struct WaitingLines: Codable, Equatable {
+    var lines: [WaitingLine]
+    /// At most this many are kept.
+    static let cap = 50
+
+    init(_ lines: [WaitingLine]) { self.lines = lines }
+    init(from decoder: Decoder) throws {
+        lines = ((try? decoder.singleValueContainer().decode([OneLine].self)) ?? []).compactMap(\.line)
+    }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(lines) }
+
+    private struct OneLine: Decodable {
+        let line: WaitingLine?
+        init(from decoder: Decoder) throws { line = try? WaitingLine(from: decoder) }
+    }
+
+    /// The count a badge shows: the lines that need the person.
+    var needsYou: Int { lines.filter(\.needsYou).count }
+}
+
 /// The one reader and writer of a status record's bytes.
 enum StatusCodec {
     /// The record in a file's bytes, or nil when they aren't one. Keys it doesn't know are skipped; keys it knows but the
@@ -282,6 +327,10 @@ enum StatusCodec {
         s.fiveHourResets = time(s.fiveHourResets); s.weeklyResets = time(s.weeklyResets); s.updatedAt = time(s.updatedAt)
         s.scoped = s.scoped?.map { ScopedLimit(name: $0.name, percent: percent($0.percent), resets: time($0.resets)) }
         s.resolved = s.resolved.map(migrated)
+        s.waiting = s.waiting.flatMap { w in
+            let ok = w.lines.filter { time($0.since) != nil && $0.session.count <= 200 && $0.folder.count <= 255 }.prefix(WaitingLines.cap)
+            return ok.isEmpty ? nil : WaitingLines(Array(ok))
+        }
         return s
     }
 
