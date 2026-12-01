@@ -127,6 +127,16 @@ extension PluginProfile: Decodable {
         if let details = clickShowsDetails { return !details }
         return true
     }
+
+    /// The old click opened Claude straight away, with no usage first: Open Claude ("open"); older still, "click shows
+    /// details" off. With Open Claude on that is Usage shows for ▸ none (the app's decoding: AccountEntry).
+    static func opensAtOnceBefore(click: String?, clickShowsDetails: Bool?) -> Bool {
+        switch click {
+        case "open"?: return true
+        case "peekThenOpen"?, "details"?: return false
+        default: return clickShowsDetails == false
+        }
+    }
 }
 
 extension ResolvedAccount {

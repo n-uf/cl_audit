@@ -13,19 +13,20 @@ import CryptoKit
 import ProfileCore
 import Runs
 
-/// What a plain click on the Dock icon does. Double-click or ⌥-click always shows the full details.
-
-/// When a profile's Dock icon runs (Opening and closing). The agent starts and quits it by this.
+/// When a profile's Dock icon app runs (Dock icon ▸ Dock app runs): the Dock icon's own app, not Claude. The agent starts
+/// and quits it by this. The raw values are the agent's and the files': never renamed.
 enum DockRuns: String, Codable, CaseIterable, Identifiable {
     case atLogin, withWindow, whenStarted
     var id: String { rawValue }
     var title: String {
         switch self {
         case .atLogin: return "At login"
-        case .withWindow: return "With its window"
-        case .whenStarted: return "When started"
+        case .withWindow: return "With Claude"
+        case .whenStarted: return "When you start it"
         }
     }
+    /// The choices offered: With Claude only while the profile's Claude window is on.
+    static func offered(claudeWindow: Bool) -> [DockRuns] { claudeWindow ? allCases : [.atLogin, .whenStarted] }
 }
 
 /// The opening settings before "Dock icon runs" (decoded once to migrate them; never written).
@@ -184,16 +185,26 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         panelDesign = try c.decodeIfPresent(PanelDesign.self, forKey: .panelDesign) ?? .glow
         windowDot = try c.decodeIfPresent(Bool.self, forKey: .windowDot) ?? true
         iconHidden = try c.decodeIfPresent(Bool.self, forKey: .iconHidden) ?? false
-        // Before "Dock icon runs": Open at login on → At login; "start or quit the Dock icon too" → With its window;
-        // both off → When started. ("open or quit the Claude window too", later With Dock icon, is part of Open Claude.)
+        // Before "Dock icon runs": Open at login on → At login; "start or quit the Dock icon too" → With Claude
+        // (withWindow); both off → When you start it (whenStarted). ("open or quit the Claude window too", later With Dock icon, is part of Open Claude.)
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         let oldLogin = try legacy.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? true
         let oldLife = (try? legacy.decodeIfPresent(LegacyLifecycle.self, forKey: .lifecycle)) ?? .independent
         dockRuns = try c.decodeIfPresent(DockRuns.self, forKey: .dockRuns)
             ?? (oldLogin ? .atLogin : oldLife.dockFollowsWindow ? .withWindow : .whenStarted)
-        dockOpensClaude = (try? c.decodeIfPresent(Bool.self, forKey: .dockOpensClaude)).flatMap { $0 } ?? Self.oldOpensClaude(legacy)
         seat = try c.decodeIfPresent(Seat.self, forKey: .seat)
         claudeWindow = try c.decodeIfPresent(Bool.self, forKey: .claudeWindow) ?? true
+        if let opens = (try? c.decodeIfPresent(Bool.self, forKey: .dockOpensClaude)).flatMap({ $0 }) {
+            dockOpensClaude = opens
+        } else {
+            // a file before Open Claude: the old click and Opens from decide it; Click ▸ Open Claude (straight away) is
+            // Open Claude with Usage shows for ▸ none
+            dockOpensClaude = Self.oldOpensClaude(legacy)
+            if dockOpensClaude, Self.oldOpensAtOnce(legacy) { peekSeconds = PeekDuration.none }
+        }
+        // Dock app runs ▸ With Claude isn't offered without a Claude window: a saved one is When you start it, which is what
+        // it did there
+        if !claudeWindow, dockRuns == .withWindow { dockRuns = .whenStarted }
         showFable = try c.decodeIfPresent(Bool.self, forKey: .showFable) ?? true
         menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? false
         menuBarLook = (try? c.decodeIfPresent(MenuBarLook.self, forKey: .menuBarLook)) ?? MenuBarLook()
@@ -226,6 +237,12 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         return PluginProfile.opensClaudeBefore(opensFrom: get(.opensFromDock), click: get(.clickAction), clickShowsDetails: get(.clickShowsDetails))
     }
 
+    /// The old click opened Claude straight away (Click ▸ Open Claude; older still, "click shows details" off).
+    private static func oldOpensAtOnce(_ legacy: KeyedDecodingContainer<LegacyKeys>) -> Bool {
+        func get<T: Decodable>(_ k: LegacyKeys) -> T? { (try? legacy.decodeIfPresent(T.self, forKey: k)).flatMap { $0 } }
+        return PluginProfile.opensAtOnceBefore(click: get(.clickAction), clickShowsDetails: get(.clickShowsDetails))
+    }
+
     /// What runs for this profile: the one place that works it out from its switches (see ProfileRuns). The agent
     /// reads its usage whatever this says. Saved choices stay stored while a switch makes them not apply.
     var runs: ProfileRuns {
@@ -237,6 +254,13 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
 
     /// A click on the Dock icon opens the Claude window after the usage: it has one and Dock icon ▸ Open Claude is on.
     var dockClickOpensWindow: Bool { claudeWindow && dockOpensClaude }
+    /// Usage shows for as a click uses it: none (Claude at once) only while a click opens Claude, else at least the shortest
+    /// step (the stored none comes back with Open Claude).
+    var peekShown: Double { PeekDuration.shown(peekSeconds, none: dockClickOpensWindow) }
+    /// A click opens Claude with no usage first (Usage shows for ▸ none).
+    var dockClickOpensAtOnce: Bool { dockClickOpensWindow && peekShown == PeekDuration.none }
+    /// Open Claude's words while on: "at once" with Usage shows for ▸ none, else "after the usage".
+    var openClaudeOnWords: String { PeekDuration.shown(peekSeconds, none: true) == PeekDuration.none ? "at once" : "after the usage" }
     /// Usage in the Dock off and no Claude window: its usage shows on the dashboard, in the launcher and in alerts.
     var usageOnly: Bool { runs.usageOnly }
 
@@ -274,16 +298,27 @@ struct ProfileRuns: Equatable {
 /// The compact panel's duration: quarter seconds up to 3 s, whole seconds above.
 enum PeekDuration {
     static let range: ClosedRange<Double> = 0.25...15
-    static func up(_ v: Double) -> Double { min(range.upperBound, v < 3 ? v + 0.25 : v.rounded(.down) + 1) }
-    static func down(_ v: Double) -> Double { max(range.lowerBound, v > 3 ? v.rounded(.up) - 1 : v - 0.25) }
-    /// Every duration the stepper steps through, shortest first.
-    static var all: [Double] {
+    /// Usage shows for ▸ none: no usage first, Claude at once. Offered only while a click opens Claude (`none`).
+    static let none: Double = 0
+    /// A stored value as it applies: none only where offered, else within the range.
+    static func shown(_ v: Double, none offered: Bool) -> Double {
+        offered && v < range.lowerBound ? none : min(range.upperBound, max(range.lowerBound, v))
+    }
+    static func up(_ v: Double) -> Double {
+        v < range.lowerBound ? range.lowerBound : min(range.upperBound, v < 3 ? v + 0.25 : v.rounded(.down) + 1)
+    }
+    static func down(_ v: Double, none offered: Bool) -> Double {
+        v <= range.lowerBound ? (offered ? none : range.lowerBound) : max(range.lowerBound, v > 3 ? v.rounded(.up) - 1 : v - 0.25)
+    }
+    /// Every duration the stepper steps through, shortest first (none before them where offered).
+    static func all(none offered: Bool) -> [Double] {
         var out = [range.lowerBound]
         while let v = out.last, v < range.upperBound { out.append(up(v)) }
-        return out
+        return offered ? [none] + out : out
     }
-    /// "0.75 s", "2 s", "1.5 s".
+    /// "0.75 s", "2 s", "1.5 s"; "none".
     static func text(_ v: Double) -> String {
+        if v < range.lowerBound { return "none" }
         let s = v == v.rounded() ? "\(Int(v))" : String(format: "%g", v)
         return s + " s"
     }

@@ -2441,18 +2441,19 @@ struct AccountSettings: View {
                     .allowsHitTesting(model.dockRestarting == nil || model.dockRestarting == entry.id)
             }
             if !entry.iconHidden {
-                // the rows follow a click: Runs only when the Dock can't draw the icon itself, how long the usage shows,
-                // whether Claude opens after it; Press and hold, the other gesture, last
-                runsRows
-                SRow(label: "Usage shows for", info: "How long the usage panel stays up after a click" + (entry.dockClickOpensWindow ? ", before the Claude window opens." : ".")) {
-                    ValueStepper(text: PeekDuration.text(entry.peekSeconds), values: PeekDuration.all.map(PeekDuration.text),
-                                 down: { entry.peekSeconds = PeekDuration.down(entry.peekSeconds) },
-                                 up: { entry.peekSeconds = PeekDuration.up(entry.peekSeconds) })
+                // when the Dock icon's own app runs, then the rows in a click's order: how long the usage shows, whether
+                // Claude opens after it; Press and hold, the other gesture, last
+                runsRows(name: name)
+                let opens = entry.dockClickOpensWindow          // none (Claude at once) is a step only then
+                SRow(label: "Usage shows for", info: "How long the usage panel stays up after a click" + (opens ? ", before the Claude window opens. None: the Claude window at once, with no usage first." : ".")) {
+                    ValueStepper(text: PeekDuration.text(entry.peekShown), values: PeekDuration.all(none: opens).map(PeekDuration.text),
+                                 down: { entry.peekSeconds = PeekDuration.down(entry.peekShown, none: opens) },
+                                 up: { entry.peekSeconds = PeekDuration.up(entry.peekShown) })
                 }
                 // only with a Claude window set up and on: nothing about the window shows otherwise
                 if entry.claudeWindow {
                     SRow(label: "Open Claude", info: Self.openClaudeInfo(name: name)) {
-                        SSwitch(isOn: $entry.dockOpensClaude, on: "after the usage", off: "usage only")
+                        SSwitch(isOn: $entry.dockOpensClaude, on: entry.openClaudeOnWords, off: "usage only")
                     }
                 }
                 SRow(label: "Press and hold", info: "Press and hold the icon for its details panel and a short menu. Double-click or ⌥-click also opens the panel; right-click shows the full menu.") {
@@ -2489,47 +2490,52 @@ struct AccountSettings: View {
         }
     }
 
-    /// Runs' help: it applies only when the Dock can't draw the icon itself (the agent starts no Dock icon app while the
-    /// Dock draws its tile: TileTracker, Rules.swift).
-    static func runsInfo(name: String) -> String {
-        "Normally the Dock draws \(name)'s icon itself, so no app needs to run and Runs has no effect. If it can't (Dock Tiles turned off in System Settings ▸ General ▸ Login Items & Extensions), the Dock icon app draws it, and Runs says when that app runs. At login: always, from when you sign in to the Mac. With its window: while \(name)'s Claude window is open, quitting 10 s after it closes (a Claude update restarts the window). When started: only when you start it (a click on its Dock tile, or its switch on the dashboard)."
+    /// Dock app runs' help: the Dock icon's own app, not Claude. It applies only when the Dock can't draw the icon itself
+    /// (the agent starts no Dock icon app while the Dock draws its tile: TileTracker, Rules.swift). With Claude is named
+    /// only while the profile has a Claude window, as it's offered only then.
+    static func runsInfo(name: String, claudeWindow: Bool) -> String {
+        "When \(name)'s Dock icon app runs: the Dock icon's own app, not Claude. Normally the Dock draws the icon itself, so the app needn't run: a click starts it. If the Dock can't (Dock Tiles turned off in System Settings ▸ General ▸ Login Items & Extensions), the app draws it, and this says when it runs. At login: all the time, from when you sign in to the Mac. "
+            + (claudeWindow ? "With Claude: while \(name)'s Claude is open, quitting 10 s after it closes. " : "")
+            + "When you start it: a click on its Dock tile, or its switch on the dashboard."
     }
 
-    /// Runs and its grey line, only while the Dock can't draw the icon itself (its tile's heartbeat isn't fresh: Dock Tiles
-    /// off): then the Dock icon app draws it and Runs says when that app runs. While the Dock draws the icon no app needs
-    /// to run, so Runs is hidden (its saved choice kept). Looked at again every 15 s, so it follows the heartbeat.
-    private var runsRows: some View {
-        TimelineView(.periodic(from: .now, by: 15)) { _ in
-            if !DockTile.drawn(entry.id) {
-                VStack(spacing: 0) {
-                    SRow(label: "Runs", info: Self.runsInfo(name: entry.name.isEmpty ? "this profile" : entry.name)) {
-                        Menu {
-                            Picker("", selection: $entry.dockRuns) { ForEach(DockRuns.allCases) { Text($0.title).tag($0) } }
-                                .pickerStyle(.inline).labelsHidden()
-                        } label: { MenuWell(text: entry.dockRuns.title, fill: true) }
-                        .faceMenuFill()
+    /// The choice as it applies: With Claude, saved, is When you start it while the Claude window is off (not offered then).
+    static func runsShown(_ e: AccountEntry) -> DockRuns { !e.claudeWindow && e.dockRuns == .withWindow ? .whenStarted : e.dockRuns }
+
+    /// Dock app runs and the grey line under it: what runs now. While the Dock draws the icon (its tile's heartbeat is fresh)
+    /// no app needs to run, whatever the choice; otherwise the choice applies, in its own words. Read again every 15 s, so
+    /// the line follows the heartbeat.
+    private func runsRows(name: String) -> some View {
+        VStack(spacing: 0) {
+            SRow(label: "Dock app runs", info: Self.runsInfo(name: name, claudeWindow: entry.claudeWindow)) {
+                Menu {
+                    Picker("", selection: Binding(get: { Self.runsShown(entry) }, set: { entry.dockRuns = $0 })) {
+                        ForEach(DockRuns.offered(claudeWindow: entry.claudeWindow)) { Text($0.title).tag($0) }
                     }
-                    SRowLine(text: Self.runsWords(entry))
-                }
+                    .pickerStyle(.inline).labelsHidden()
+                } label: { MenuWell(text: Self.runsShown(entry).title, fill: true) }
+                .faceMenuFill()
+            }
+            TimelineView(.periodic(from: .now, by: 15)) { _ in
+                SRowLine(text: Self.runsWords(entry, dockDraws: DockTile.drawn(entry.id)))
             }
         }
     }
 
-    /// Runs' grey line (shown only while the Dock isn't drawing the icon): the choice's own words.
-    static func runsWords(_ e: AccountEntry) -> String {
+    static func runsWords(_ e: AccountEntry, dockDraws: Bool) -> String {
+        if dockDraws { return "The Dock draws the icon itself, so its app needn't run: a click starts it." }
         let rule: String
-        switch e.dockRuns {
-        case .atLogin: rule = "always there, from when you sign in."
-        case .withWindow:
-            rule = e.claudeWindow ? "it starts with the Claude window and quits 10 s after it." : "no Claude window, so only when you start it."
+        switch runsShown(e) {
+        case .atLogin: rule = "all the time, from when you sign in."
+        case .withWindow: rule = "while Claude is open, quitting 10 s after it closes."
         case .whenStarted: rule = "only when you start it: its Dock tile, or its switch on the dashboard."
         }
-        return "The Dock isn't drawing the icon (yet), so Runs applies: " + rule
+        return "The Dock isn't drawing the icon (yet), so its app runs " + rule
     }
 
     /// Open Claude's (i): a click, and what used to be With Dock icon (starting and quitting together), in one switch.
     static func openClaudeInfo(name: String) -> String {
-        "On: a click on \(name)'s Dock icon shows the usage for Usage shows for, then opens its Claude window; starting the Dock icon (a click on its stopped tile, or its switch on the dashboard; not at login) opens the window, and quitting the Dock icon quits it too (Claude can ask about unsent work; the Dock icon's menu then has Claude window ▸ Quit and keep). Off: a click shows the usage only; the dashboard and the menus open the window. The details panel: Press and hold, a double-click or ⌥-click."
+        "On: a click on \(name)'s Dock icon shows the usage for Usage shows for, then opens its Claude window (with Usage shows for ▸ none, at once); starting the Dock icon (a click on its stopped tile, or its switch on the dashboard; not at login) opens the window, and quitting the Dock icon quits it too (Claude can ask about unsent work; the Dock icon's menu then has Claude window ▸ Quit and keep). Off: a click shows the usage only; the dashboard and the menus open the window. The details panel: Press and hold, a double-click or ⌥-click."
     }
 
     /// The Dock icon in a style, at the profile's numbers (samples when there are none yet).

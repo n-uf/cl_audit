@@ -1,11 +1,11 @@
 // Rules: Opening and closing and Usage in the Dock, run only by the cl_audit agent (Agent.swift), whether or not
 // cl_audit is open. What applies to a profile comes from AccountEntry.runs.
 //
-//   Dock icon runs · At login         started when you log in (its Claude window left as it is)
-//   Dock icon runs · With its window  started when its Claude window opens, quit 10 s after the window quits
-//                                      (a Claude update restarts the window)
-//   Dock icon runs · When started     only when you start it
-//   Claude window opens and quits with the Dock icon
+//   Dock app runs · At login          started when you log in (its Claude window left as it is)
+//   Dock app runs · With Claude       started when its Claude window opens, quit 10 s after the window quits
+//                                      (a Claude update restarts the window; not offered without a Claude window)
+//   Dock app runs · When you start it only when you start it
+//   Open Claude (Dock icon card)      the Claude window opens and quits with the Dock icon:
 //                                      a Dock icon you start opens its window (not at login); one that quits normally
 //                                      quits it too (Claude can ask about unsent work)
 //   Usage in the Dock off              its Dock icon quits (the window left alone), is unpinned and its app removed,

@@ -343,8 +343,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             details.open(detailsInfo(), detailsActions())
             return false
         }
-        // Open Claude off, or no Claude window: the usage alone
-        details.peek(detailsInfo(), seconds: entry.peekSeconds)
+        // Usage shows for ▸ none: Claude at once, no usage first. Open Claude off, or no Claude window: the usage alone
+        if entry.dockClickOpensAtOnce { openClaude(); return false }
+        details.peek(detailsInfo(), seconds: entry.peekShown)
         if entry.dockClickOpensWindow { openClaude() }
         return false
     }

@@ -55,13 +55,14 @@ enum SettingNotes {
                 : "No notification when \(p)'s full limit resets.")
         }
         if a.dockOpensClaude != b.dockOpensClaude {
-            return SettingNote(title: "Open Claude · \(b.dockOpensClaude ? "after the usage" : "usage only")", text: b.dockOpensClaude
-                ? "A click on \(p)'s Dock icon shows the usage, then opens its Claude window. Starting the Dock icon opens the window and quitting it quits the window (not at login; Claude can ask about unsent work)."
+            return SettingNote(title: "Open Claude · \(b.dockOpensClaude ? b.openClaudeOnWords : "usage only")", text: b.dockOpensClaude
+                ? "A click on \(p)'s Dock icon " + (b.dockClickOpensAtOnce ? "opens its Claude window at once" : "shows the usage, then opens its Claude window") + ". Starting the Dock icon opens the window and quitting it quits the window (not at login; Claude can ask about unsent work)."
                 : "A click on \(p)'s Dock icon shows the usage only. The dashboard and the menus open the Claude window.")
         }
-        if a.peekSeconds != b.peekSeconds {
-            let t = PeekDuration.text(b.peekSeconds)
-            return SettingNote(title: "Usage shows for · \(t)", text: "After a click the usage stays up for \(t)" + (b.dockClickOpensWindow ? ", then the Claude window comes forward." : "."))
+        if a.peekShown != b.peekShown {
+            let t = PeekDuration.text(b.peekShown)
+            return SettingNote(title: "Usage shows for · \(t)", text: b.dockClickOpensAtOnce ? "A click opens the Claude window at once, with no usage first."
+                : "After a click the usage stays up for \(t)" + (b.dockClickOpensWindow ? ", then the Claude window comes forward." : "."))
         }
         if a.longPressDetails != b.longPressDetails {
             return SettingNote(title: "Press and hold · \(b.longPressDetails ? "on" : "off")", text: b.longPressDetails
@@ -81,12 +82,12 @@ enum SettingNotes {
         if a.dockRuns != b.dockRuns {
             let text: String
             switch b.dockRuns {
-            case .atLogin: text = "\(p)'s Dock icon starts when you sign in to your Mac and stays until you quit it."
-            case .withWindow: text = b.claudeWindow ? "\(p)'s Dock icon starts when its Claude window opens and quits 10 s after the window quits."
-                                                    : "\(p) has no Claude window, so its Dock icon runs only when you start it."
-            case .whenStarted: text = "\(p)'s Dock icon runs only when you start it. Its usage is read either way."
+            case .atLogin: text = "\(p)'s Dock icon app starts when you sign in to your Mac and stays until you quit it."
+            case .withWindow: text = b.claudeWindow ? "\(p)'s Dock icon app runs while its Claude is open and quits 10 s after Claude closes."
+                                                    : "\(p) has no Claude window, so its Dock icon app runs only when you start it."
+            case .whenStarted: text = "\(p)'s Dock icon app runs only when you start it. Its usage is read either way."
             }
-            return SettingNote(title: "Dock icon runs · \(b.dockRuns.title)", text: text)
+            return SettingNote(title: "Dock app runs · \(b.dockRuns.title)", text: text)
         }
         return nil
     }

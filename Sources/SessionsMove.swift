@@ -180,7 +180,7 @@ enum SessionsMove {
         case "dockRuns": return (v as? String).flatMap(DockRuns.init(rawValue:)) != nil
         case "pollMinutes": return int(v).map { (1...60).contains($0) } ?? false
         case "notifyPercent": return int(v).map { (1...100).contains($0) } ?? false
-        case "peekSeconds": return !isBool(v) && ((v as? NSNumber)?.doubleValue).map { $0.isFinite && PeekDuration.range.contains($0) } ?? false
+        case "peekSeconds": return !isBool(v) && ((v as? NSNumber)?.doubleValue).map { $0 == PeekDuration.none || ($0.isFinite && PeekDuration.range.contains($0)) } ?? false
         case "menuBarLook":
             guard let o = v as? [String: Any], o.count <= 8, let d = try? JSONSerialization.data(withJSONObject: o) else { return false }
             return (try? JSONDecoder().decode(MenuBarLook.self, from: d)) != nil
