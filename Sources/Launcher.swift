@@ -617,8 +617,8 @@ struct RefreshKey: View {
 /// still shows or hides the profile: the drag starts only after the pointer has moved 4 pt.
 struct AccountChips: View {
     @ObservedObject var model: LauncherModel
-    /// A key dropped: the profiles in this order (saved; LauncherActions.moveProfile).
-    var moveProfile: ([String]) -> Void = { _ in }
+    /// A key dropped: the profiles in this order (saved; LauncherActions.moveProfile). No default, so every strip saves.
+    let moveProfile: ([String]) -> Void
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
     /// Offscreen renders only: a key shown mid-drag (never saved).
@@ -673,7 +673,7 @@ struct TopStrip: View {
     var fill = false              // narrow window: the strip spans its own row, the display at its right end
     let refresh: () -> Void
     var openGeneral: (() -> Void)? = nil
-    var moveProfile: ([String]) -> Void = { _ in }     // a profile key dropped: the profiles in this order (saved)
+    let moveProfile: ([String]) -> Void     // a profile key dropped: the profiles in this order (saved); no default, so every strip saves
     @ObservedObject private var starter = AgentStarter.shared
     @Environment(\.face) private var face
 
