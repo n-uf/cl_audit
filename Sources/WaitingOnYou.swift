@@ -269,9 +269,14 @@ enum WaitingOnYou {
 
     // MARK: notifications
 
+    /// macOS's notification center exists only for an app bundle; a bare binary (the render tool, a check) that asks it is
+    /// stopped by macOS. Such a run has nothing to notify and nothing turned off.
+    static var inAppBundle: Bool { Bundle.main.bundleIdentifier != nil }
+
     /// macOS asked once whether cl_audit may notify (only while it hasn't been answered): at launch when a profile has
     /// Waiting on you's notifications on, right after Allow, and when they're set from Off. The agent posts them as cl_audit.
     static func askNotifications() {
+        guard inAppBundle else { return }
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { s in
             guard s.authorizationStatus == .notDetermined else { return }
@@ -283,7 +288,8 @@ enum WaitingOnYou {
 
     /// Notifications for cl_audit are turned off in System Settings (answered no, or switched off since).
     static func notificationsDenied() async -> Bool {
-        await withCheckedContinuation { c in
+        guard inAppBundle else { return false }
+        return await withCheckedContinuation { c in
             UNUserNotificationCenter.current().getNotificationSettings { c.resume(returning: $0.authorizationStatus == .denied) }
         }
     }
