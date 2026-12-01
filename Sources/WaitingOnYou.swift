@@ -24,9 +24,6 @@ struct WaitingChoice: Codable, Hashable {
         sound = (try? c.decodeIfPresent(Bool.self, forKey: .sound)) ?? true
     }
     private enum CodingKeys: String, CodingKey { case notify, sound }
-
-    /// Settings' folded line: "on · needs you".
-    var summary: String { "on · \(notify.summary)" }
 }
 
 /// Which rows notify: none, those that need the person (the default), or those and a turn that ended.
@@ -38,13 +35,6 @@ enum WaitingNotify: String, Codable, CaseIterable {
         case .off: return "Off"
         case .needsYou: return "Needs you"
         case .finished: return "+ Finished"
-        }
-    }
-    var summary: String {
-        switch self {
-        case .off: return "no notifications"
-        case .needsYou: return "needs you"
-        case .finished: return "needs you + finished"
         }
     }
 

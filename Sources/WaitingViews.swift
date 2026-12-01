@@ -1,5 +1,5 @@
 // Waiting on you's views (WaitingOnYou.swift has the logic, over cl_kit's Waiting): the card's list under the bars, the menu bar's rows, and Settings ▸
-// the profile's folded card with its approval. Everything here draws the record's lines (StatusRecord.waiting) and the
+// the profile's card (open, like the other cards) with its approval. Everything here draws the record's lines (StatusRecord.waiting) and the
 // profile's choice; none of it reads Claude Code's files. A row's click does nothing yet.
 
 import AppKit
@@ -189,49 +189,13 @@ enum WaitingMenu {
 
 // MARK: Settings ▸ the profile
 
-/// A settings card folded to one line by default (chevron, header, a short state) that opens in place.
-struct SFoldCard<Content: View>: View {
-    let title: String
-    let state: String
-    var stateTint: Color? = nil
-    @Binding var open: Bool
-    @ViewBuilder let content: Content
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { open.toggle() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(face.print)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                    Printed(text: title)
-                    if open { EngravedRule(dark: face.light ? .black(0.28) : nil).frame(minWidth: 12) } else { Spacer(minLength: 8) }
-                    if !open {
-                        Text(state).font(.system(size: 11.5)).foregroundStyle(stateTint ?? face.muted).lineLimit(1).truncationMode(.tail)
-                    }
-                }
-                .frame(minHeight: 18).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.bottom, open ? 4 : 0)
-            if open { VStack(spacing: 0) { content } }
-        }
-        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, open ? 10 : 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RaisedShape(finish: face.module, radius: face.moduleRadius))
-    }
-}
-
-/// Settings ▸ the profile ▸ WAITING ON YOU: folded to its state ("on · needs you", "off"); open, the switch, the
-/// notifications, the sound and what isn't covered. Turning it on asks first (WaitingApproval); turning it off too.
+/// Settings ▸ the profile ▸ WAITING ON YOU, built like the Claude window card (SCard, always open): its switch first, the
+/// lines under it, and while it's on the Notifications and Sound rows. Turning it on asks first (WaitingApproval);
+/// turning it off too.
 struct WaitingCard: View {
     @Binding var entry: AccountEntry
-    /// Renders only: open from the start, and the settings' state as given (never read from a folder).
-    var startOpen = false
+    /// Renders only: the settings' state as given (never read from a folder).
     var renderState: WaitingOnYou.State? = nil
-    /// Renders only: the column's width (the page's own column says it otherwise).
-    var width: CGFloat? = nil
-    @State private var open: Bool
     @State private var asking: WaitingApproval.Ask?
     @State private var problem: String?
     @State private var working = false           // turning it on or off (Claude Code's version is asked first)
@@ -243,10 +207,8 @@ struct WaitingCard: View {
     @State private var denied: Bool              // notifications for cl_audit are off in System Settings
     @Environment(\.face) private var face
 
-    init(entry: Binding<AccountEntry>, startOpen: Bool = false, renderState: WaitingOnYou.State? = nil, width: CGFloat? = nil,
-         renderDenied: Bool = false) {
-        _entry = entry; self.startOpen = startOpen; self.renderState = renderState; self.width = width
-        _open = State(initialValue: startOpen)
+    init(entry: Binding<AccountEntry>, renderState: WaitingOnYou.State? = nil, renderDenied: Bool = false) {
+        _entry = entry; self.renderState = renderState
         _denied = State(initialValue: renderDenied)
     }
 
@@ -256,16 +218,8 @@ struct WaitingCard: View {
     static let blockedWords = WaitingOnYou.Problem.blocked.words
     static let coverWords = "Sessions on this Mac that have waited 6 s or more. Cloud and SSH sessions aren't shown."
 
-    /// The folded line's state.
-    var state: String {
-        if helper == .blocked { return "off in Claude Code" }
-        return entry.waiting?.summary ?? "off"
-    }
-
     var body: some View {
-        // rows stack (the label above, the control the card's width) in a column narrower than SRow.stackBelow, as the
-        // Claude Code card's do
-        InSettingsColumn { column in card(narrow: (width ?? column) < SRow<EmptyView>.stackBelow) }
+        card
         .sheet(item: $asking) { ask in
             WaitingApproval(ask: ask, profile: entry.name, details: WaitingOnYou.details(entry.id),
                             answer: { yes in answer(ask, yes) })
@@ -278,55 +232,49 @@ struct WaitingCard: View {
         }
     }
 
-    private func card(narrow: Bool) -> some View {
-        SFoldCard(title: "Waiting on you", state: state, stateTint: helper == .blocked ? face.levelAmber : nil, open: $open) {
-            SRow(label: "Waiting sessions", info: "Lists this profile's Claude Code sessions that need your OK or an answer, under its usage on the card and in the menu bar menu.", first: true, stacked: narrow) {
+    /// The card as Settings ▸ CLAUDE WINDOW is built (windowCard): SCard, the switch's row first, SRowLine notes under it,
+    /// the rows a setting has while it's on; the rows' own narrow rule, nothing of its own.
+    private var card: some View {
+        SCard(title: "Waiting on you", info: "This profile's Claude Code sessions that wait for you, listed under its usage on the card and in the menu bar menu, with a Mac notification if you want one. Turning it on adds a small helper to this profile's Claude Code settings; turning it off takes it out.") {
+            SRow(label: "Waiting on you", info: "Lists this profile's Claude Code sessions that need your OK or an answer, under its usage on the card and in the menu bar menu.", first: true) {
                 HStack(spacing: 8) {
-                    SSwitch(isOn: Binding(get: { on }, set: { want in flip(want) }),
-                            on: "tell me when Claude Code waits for me", off: "tell me when Claude Code waits for me")
+                    SSwitch(isOn: Binding(get: { on }, set: { want in flip(want) }), on: "on", off: "off")
                         .disabled(working)
                     if working { ProgressView().controlSize(.small) }
                 }
             }
-            note("Lists sessions that need your OK or an answer, under this profile's usage.", narrow: narrow)
+            SRowLine(text: "Lists sessions that need your OK or an answer, under this profile's usage.")
             if helper == .blocked {
-                note(Self.blockedWords, tint: face.levelAmber, narrow: narrow)
+                SRowLine(text: Self.blockedWords, color: face.levelAmber)
             } else if on, helper != .on {
-                note("cl_audit's helper isn't in this profile's Claude Code settings any more. Turn this off and on to add it again.",
-                     tint: face.levelAmber, narrow: narrow)
+                SRowLine(text: "cl_audit's helper isn't in this profile's Claude Code settings any more. Turn this off and on to add it again.",
+                         color: face.levelAmber)
             }
-            if let problem { note(problem, tint: face.danger, narrow: narrow) }
+            if let problem { SRowLine(text: problem, color: face.danger) }
             if offFailed {
                 Button("Turn off anyway") { turnOffAnyway() }
-                    .buttonStyle(.pill(.red, compact: true)).controlSize(.small)
+                    .buttonStyle(.pill(.red, compact: true)).fixedSize()
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, narrow ? 0 : SRow<EmptyView>.labelWidth + 10).padding(.bottom, 6)
+                    .padding(.vertical, 3)
             }
-            if let left { note(left, narrow: narrow) }
+            if let left { SRowLine(text: left) }
             if let choice = entry.waiting, helper != .blocked {
-                SRow(label: "Notifications", stacked: narrow) {
+                SRow(label: "Notifications", info: "Needs you: a Mac notification when a session needs your OK or an answer. + Finished: also when a session is done. Off: listed only.") {
                     SSegments(options: WaitingNotify.allCases, selection: Binding(get: { choice.notify }, set: { n in
                         // set from Off: macOS asks whether cl_audit may notify, if it hasn't been answered
                         if choice.notify == .off, n != .off { WaitingOnYou.askNotifications() }
                         entry.waiting?.notify = n
                     }), title: { $0.title })
                 }
-                note("Needs you: a permission or a question. + Finished: also when a session is done.", narrow: narrow)
-                if denied, choice.notify != .off { note(WaitingOnYou.deniedWords, tint: face.levelAmber, narrow: narrow) }
-                SRow(label: "Sound", stacked: narrow) {
+                SRowLine(text: "Needs you: a permission or a question. + Finished: also when a session is done.")
+                if denied, choice.notify != .off { SRowLine(text: WaitingOnYou.deniedWords, color: face.levelAmber) }
+                SRow(label: "Sound", info: "The notifications' alert sound, or none.") {
                     SSwitch(isOn: Binding(get: { choice.sound }, set: { s in entry.waiting?.sound = s }),
                             on: "with the alert sound", off: "silent")
                 }
             }
-            note(Self.coverWords, narrow: narrow).padding(.top, 2)
+            SRowLine(text: Self.coverWords)
         }
-    }
-
-    private func note(_ s: String, tint: Color? = nil, narrow: Bool) -> some View {
-        Text(s).font(.system(size: 11)).foregroundStyle(tint ?? face.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, narrow ? 0 : SRow<EmptyView>.labelWidth + 10).padding(.bottom, 6)
     }
 
     private func flip(_ want: Bool) {
