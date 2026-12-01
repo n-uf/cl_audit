@@ -214,6 +214,7 @@ struct RemoveAccountSheet: View {
                 bullet("Its Dock icon “cl_audit \(entry.name)”, and its pin in the Dock")
                 bullet("Its saved usage, the alert marks cl_audit keeps for it, preferences and caches")
                 bullet("Its place on the dashboard")
+                if entry.waiting != nil { bullet("Waiting on you: cl_audit's helper in its Claude Code settings, and its list") }
             }
 
             VStack(spacing: 1) {

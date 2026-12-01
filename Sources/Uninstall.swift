@@ -19,8 +19,9 @@ enum Uninstall {
                     "\(apps.count) Dock icon app\(apps.count == 1 ? "" : "s") and \(apps.count == 1 ? "its pin" : "their pins"): " + apps.joined(separator: ", "),
                 "The cl_audit agent and its background item",
                 "Saved usage, settings, caches and preferences (\(tilde(Store.folder.path)) and the rest)",
-                "Terminal scripts cl_audit wrote",
-                "cl_audit itself, to the Trash"]
+                "Terminal scripts cl_audit wrote"]
+            + (Store.load().contains { $0.waiting != nil } ? ["Waiting on you's helper in your profiles' Claude Code settings"] : [])
+            + ["cl_audit itself, to the Trash"]
     }
 
     /// Claude still using a folder that's about to go (`config`: profiles whose Claude Code folder goes, `window`: whose window
@@ -87,6 +88,13 @@ enum Uninstall {
             AccountRemoval.purgeFiles(id)
         }
         for id in AccountRemoval.orphanIDs(keeping: []) { AccountRemoval.purgeFiles(id) }
+        // 5a. Waiting on you: cl_audit's helper taken out of each profile's Claude Code settings (before its folder may go,
+        // and before cl_audit's own folder with the helper and the logs)
+        let waiting = accounts.filter { $0.waiting != nil }
+        if !waiting.isEmpty {
+            log("Taking Waiting on you's helper out of \(waiting.count) profile\(waiting.count == 1 ? "'s" : "s'") Claude Code settings")
+            for e in waiting { WaitingOnYou.cleanUp(e.id, folder: WaitingOnYou.folder(e)) }
+        }
         // 5. the folders asked for: signed out first, their Claude windows quit normally
         var kept: [String] = []
         for e in accounts {

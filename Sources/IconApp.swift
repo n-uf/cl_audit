@@ -145,8 +145,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 AgentStarter.shared.start(reason: "cl_audit opened")
                 AgentStarter.shared.watch()
             }
-            // alerts come from cl_audit: macOS asks once, here, while the window is open (when a profile has them on)
-            if Store.load().contains(where: \.notify) {
+            // alerts come from cl_audit: macOS asks once, here, while the window is open (when a profile has them on, its
+            // usage alerts or Waiting on you's notifications)
+            if Store.load().contains(where: { $0.notify || ($0.waiting.map { $0.notify != .off } ?? false) }) {
                 let center = UNUserNotificationCenter.current()
                 center.getNotificationSettings { s in
                     guard s.authorizationStatus == .notDetermined else {

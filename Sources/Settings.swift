@@ -661,6 +661,15 @@ final class SettingsModel: ObservableObject {
             set: { new in
                 guard let i = self.accounts.firstIndex(where: { $0.id == id }) else { return }
                 let old = self.accounts[i]
+                var new = new
+                // Waiting on you on, and the profile moved to another Claude Code folder: cl_audit's helper taken out of the
+                // old folder's settings, and it's turned off (the new folder's settings are changed only after another Allow)
+                if old.waiting != nil, FolderKey.canonical(old.configDir) != FolderKey.canonical(new.configDir) {
+                    new.waiting = nil
+                    let f = WaitingOnYou.folder(old)
+                    DispatchQueue.global(qos: .userInitiated).async { WaitingOnYou.cleanUp(id, folder: f) }
+                    self.message = "Waiting on you is off: its helper was taken out of the old folder. Turn it on again for this one."
+                }
                 self.accounts[i] = new
                 if let n = SettingNotes.note(from: old, to: new) { self.showNote(n) }
             })
@@ -781,10 +790,14 @@ final class SettingsModel: ObservableObject {
         var hidden = UserDefaults.standard.stringArray(forKey: "dashboardHidden") ?? []
         hidden.removeAll { $0 == e.id }
         UserDefaults.standard.set(hidden, forKey: "dashboardHidden")
+        UserDefaults.standard.removeObject(forKey: "waitingOpen.\(e.id)")    // its card's Waiting on you list, open or not
         apply {
             self.message = deleteFolders ? "Removed \(e.name); deleting its folders…" : "Removed \(e.name)"
             DispatchQueue.global(qos: .userInitiated).async {
                 SignInWindow.stopNow(profile: e.id)          // ended before its folder and sign-in are removed (a login never runs on them)
+                // Waiting on you: its entries out of the folder's Claude Code settings (kept or not), its log and copies gone
+                if e.waiting != nil { WaitingOnYou.cleanUp(e.id, folder: WaitingOnYou.folder(e)) }
+                WaitingOnYou.removeCopies(e.id)
                 // a full look, here: the sign-out must run with the `claude` that is really there (see cancelNew)
                 let failed = deleteFolders ? AccountRemoval.deleteFolders(e, claude: ClaudeCLI.find()) : []
                 AccountRemoval.removeScripts(e.configDir)
