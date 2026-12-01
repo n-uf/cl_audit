@@ -8,7 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
-Nothing pending.
+- **Reorder profiles from the dashboard's top strip**: drag a profile's key left or right, as the tiles in Settings. The
+  others move aside, a lit socket shows where it lands, and letting go saves the order, so the cards, the menu bar, the
+  widget and everything else follow ("Saved · order"). A click still shows or hides the profile.
 
 ## 26.12.0 — 2026-12-01
 
