@@ -46,9 +46,9 @@ struct PluginProfile: Equatable {
     var accent: TileColor? = nil
     var windowDot = true
     var claudeWindow = true
-    /// Its Claude window quits with its Dock icon (ProfileRuns.windowFollowsDock): only the running app's menu says so
-    /// ("Quit and keep"); the plug-in's never does, so it doesn't use this. Decoded from accounts.json it ignores the legacy
-    /// `lifecycle` key that AccountEntry still reads (PluginProfile(e) carries the app's answer).
+    /// Its Claude window opens and quits with its Dock icon (Dock icon ▸ Open Claude, ProfileRuns.windowFollowsDock): only
+    /// the running app's menu says so ("Quit and keep"); the plug-in's never does, so it doesn't use this. Decoded from
+    /// accounts.json by Open Claude's own rule, older files' click and Opens from too (opensClaudeBefore).
     var windowFollowsDock = false
 
     init(id: String, name: String, label: String) { self.id = id; self.name = name; self.label = label }
@@ -88,7 +88,8 @@ extension PluginProfile: Decodable {
     /// AccountEntry's keys for the fields the tile and its menu use. A new field the face or the menu reads must be added
     /// here, to init(from:) and to PluginProfile(_ e:) (DockTileApps.swift); Checks/docktile compares the two.
     private enum Keys: String, CodingKey {
-        case id, name, label, style, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, windowFollowsDock
+        case id, name, label, style, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, dockOpensClaude
+        case opensFromDock, clickAction, clickShowsDetails       // files before Open Claude (read, never written)
     }
 
     /// AccountEntry's defaults for these fields, but leniently: a field that can't be read takes its default (the app's
@@ -107,7 +108,24 @@ extension PluginProfile: Decodable {
         windowDot = get(.windowDot) ?? true
         claudeWindow = get(.claudeWindow) ?? true
         let dock = !(get(.iconHidden) ?? false)
-        windowFollowsDock = dock && claudeWindow && (get(.windowFollowsDock) ?? false)
+        let opens = get(.dockOpensClaude)
+            ?? Self.opensClaudeBefore(opensFrom: get(.opensFromDock), click: get(.clickAction), clickShowsDetails: get(.clickShowsDetails))
+        windowFollowsDock = dock && claudeWindow && opens
+    }
+
+    /// Dock icon ▸ Open Claude from a profiles file before it (26.12.x and earlier), the one rule for the app's decoding
+    /// (AccountEntry) and the plug-in's: Opens from ▸ Only when asked → off, whatever the click was; else the click: Usage,
+    /// then Claude ("peekThenOpen") and Open Claude ("open") → on, Details panel ("details") → off; older still, "click shows
+    /// details" → off, its other answer → on. A click value not known counts as none; nothing stored: on (the default).
+    static func opensClaudeBefore(opensFrom: Bool?, click: String?, clickShowsDetails: Bool?) -> Bool {
+        if opensFrom == false { return false }
+        switch click {
+        case "peekThenOpen"?, "open"?: return true
+        case "details"?: return false
+        default: break
+        }
+        if let details = clickShowsDetails { return !details }
+        return true
     }
 }
 

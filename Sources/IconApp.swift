@@ -196,11 +196,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.dockTile.contentView = tileView
         NSApp.dockTile.display()
         redraw()
-        // Opens from ▸ Only when asked, with the window going with the Dock icon: started by a click on its stopped tile
-        // (the agent starts it with --no-follow), it shows the usage as a click would, never the window
-        if entry.runs.windowFollowsDock, !entry.opensFromDock, !CommandLine.arguments.contains("--no-follow") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.showClickUsage() }
-        }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
         tick()
         applyEntry()
@@ -338,8 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             manager.togglePalette(wasInFront: NSApp.isActive && Date().timeIntervalSince(activatedAt) > 0.5)
             return false
         }
-        // Click: the account's click action. Double-click or ⌥-click: the full details panel.
-        // (Press-and-hold and right-click open the Dock menu; macOS doesn't pass those on.)
+        // Click: the usage panel for Usage shows for, then with Open Claude on the Claude window. Double-click or ⌥-click:
+        // the full details panel. (Press-and-hold and right-click open the Dock menu; macOS doesn't pass those on.)
         let now = Date()
         let doubleClick = now.timeIntervalSince(lastClick) < 0.45
         lastClick = now
@@ -348,28 +343,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             details.open(detailsInfo(), detailsActions())
             return false
         }
-        // Without a Claude window a click can only show the usage: "Opens Claude" shows the details panel instead,
-        // and "Usage, then Claude" the usage alone (opening Claude does nothing then).
-        // With Opens from ▸ Only when asked the Claude part is left out: "Usage, then Claude" and "Open Claude" show the
-        // usage briefly (the choice stays stored, so switching back restores it).
-        let action: ClickAction = entry.claudeWindow || entry.clickAction != .open ? entry.clickAction : .details
-        let opens = entry.dockClickOpensWindow
-        switch action {
-        case .details:
-            details.toggle(detailsInfo(), detailsActions())
-        case .peekThenOpen:
-            details.peek(detailsInfo(), seconds: entry.peekSeconds)
-            if opens { openClaude() }
-        case .open:
-            if opens { openClaude() } else { details.peek(detailsInfo(), seconds: entry.peekSeconds) }
-        }
+        // Open Claude off, or no Claude window: the usage alone
+        details.peek(detailsInfo(), seconds: entry.peekSeconds)
+        if entry.dockClickOpensWindow { openClaude() }
         return false
-    }
-
-    /// A click's usage part alone: the details panel, or the usage briefly.
-    func showClickUsage() {
-        if entry.clickAction == .details { details.toggle(detailsInfo(), detailsActions()) }
-        else { details.peek(detailsInfo(), seconds: entry.peekSeconds) }
     }
 
     func detailsInfo() -> DetailsInfo {

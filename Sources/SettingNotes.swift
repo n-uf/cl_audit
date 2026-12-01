@@ -54,18 +54,14 @@ enum SettingNotes {
                 ? "A macOS notification when \(p)'s full 5-hour or weekly limit resets."
                 : "No notification when \(p)'s full limit resets.")
         }
-        if a.clickAction != b.clickAction {
-            let text: String
-            switch b.clickAction {
-            case .peekThenOpen: text = "A click on the Dock icon shows \(p)'s usage for a moment while its Claude window opens."
-            case .open: text = "A click on the Dock icon brings \(p)'s Claude window forward right away."
-            case .details: text = "A click on the Dock icon shows the details panel; open Claude from there."
-            }
-            return SettingNote(title: "Click · \(b.clickAction.shortTitle)", text: text)
+        if a.dockOpensClaude != b.dockOpensClaude {
+            return SettingNote(title: "Open Claude · \(b.dockOpensClaude ? "after the usage" : "usage only")", text: b.dockOpensClaude
+                ? "A click on \(p)'s Dock icon shows the usage, then opens its Claude window. Starting the Dock icon opens the window and quitting it quits the window (not at login; Claude can ask about unsent work)."
+                : "A click on \(p)'s Dock icon shows the usage only. The dashboard and the menus open the Claude window.")
         }
         if a.peekSeconds != b.peekSeconds {
             let t = PeekDuration.text(b.peekSeconds)
-            return SettingNote(title: "Usage shows for · \(t)", text: "After a click the usage stays up for \(t), then the Claude window comes forward.")
+            return SettingNote(title: "Usage shows for · \(t)", text: "After a click the usage stays up for \(t)" + (b.dockClickOpensWindow ? ", then the Claude window comes forward." : "."))
         }
         if a.longPressDetails != b.longPressDetails {
             return SettingNote(title: "Press and hold · \(b.longPressDetails ? "on" : "off")", text: b.longPressDetails
@@ -91,17 +87,6 @@ enum SettingNotes {
             case .whenStarted: text = "\(p)'s Dock icon runs only when you start it. Its usage is read either way."
             }
             return SettingNote(title: "Dock icon runs · \(b.dockRuns.title)", text: text)
-        }
-        if a.windowFollowsDock != b.windowFollowsDock {
-            return SettingNote(title: "Claude window · \(b.windowFollowsDock ? "with the Dock icon" : "on its own")", text: b.windowFollowsDock
-                ? (b.opensFromDock ? "Starting \(p)'s Dock icon opens its Claude window, and quitting it quits the window (not at login; Claude can ask about unsent work)."
-                                   : "Quitting \(p)'s Dock icon quits its Claude window too (Claude can ask about unsent work); starting it doesn't open the window.")
-                : "\(p)'s Claude window opens and quits only when you open or quit it.")
-        }
-        if a.opensFromDock != b.opensFromDock {
-            return SettingNote(title: "Opens from · \(b.opensFromDock ? "Dock click too" : "Only when asked")", text: b.opensFromDock
-                ? "A click on \(p)'s Dock icon can open its Claude window again, as its Click setting says."
-                : "A click on \(p)'s Dock icon shows the usage only. Open window on the dashboard, the Dock and menu bar menus and the details panel open the Claude window.")
         }
         return nil
     }

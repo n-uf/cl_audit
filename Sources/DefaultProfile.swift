@@ -354,10 +354,8 @@ enum DefaultProfile {
         let name = e.name.isEmpty ? "The profile" : e.name
         var out = ["Claude window: stays \(e.claudeWindow ? "on" : "off"); it is now the usual Claude app.",
                    "Dock icon, Open Claude and the menu bar icon open the usual Claude app.",
-                   e.opensFromDock ? "Opens from: Dock click too, as before; a Dock click opens the usual app."
-                                   : "Opens from: only when asked, as before.",
-                   e.windowFollowsDock ? "With Dock icon: stays on; the usual Claude app opens and quits with the Dock icon."
-                                       : "With Dock icon: stays off; quitting the Dock icon leaves the usual Claude app open."]
+                   e.dockOpensClaude ? "Dock icon ▸ Open Claude: stays on; a Dock click shows the usage, then opens the usual app, which opens and quits with the Dock icon."
+                                     : "Dock icon ▸ Open Claude: stays off; a Dock click shows the usage only."]
         if !e.desktopDataDir.isEmpty {
             out.append("\(name)'s old window folder is left as it is (the backup's source, and what Undo needs). Nothing is deleted from it.")
         }

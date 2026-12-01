@@ -75,8 +75,11 @@ enum SessionsMove {
 
     /// The profile fields carried as they are (each checked when read back): how it looks and behaves.
     static let carried: [String] = ["style", "color", "frame", "accent", "panelDesign", "windowDot", "menuBar", "menuBarLook", "pollMinutes", "notify",
-                                    "notifyPercent", "notifyBack", "autoRenew", "clickAction", "peekSeconds", "longPressDetails", "dockRuns",
-                                    "windowFollowsDock", "opensFromDock", "claudeWindow", "showFable"]
+                                    "notifyPercent", "notifyBack", "autoRenew", "dockOpensClaude", "peekSeconds", "longPressDetails", "dockRuns",
+                                    "claudeWindow", "showFable"]
+    /// What a move made by 26.12.x or earlier carries instead of Open Claude: read (each checked), never written;
+    /// AccountEntry's decoding turns them into Open Claude (its With Dock icon is part of Open Claude now: not read).
+    static let carriedBefore: [String] = ["clickAction", "opensFromDock"]
 
     /// cl_audit.json for these profiles (`parts`: profile id → the part folder that holds its sessions). `all`: every profile here, in
     /// order, for each one's place. The ids and addresses are the real ones: an export that isn't a move scrubs them like any other file.
@@ -173,7 +176,7 @@ enum SessionsMove {
         case "style": return (v as? String).flatMap(IconStyle.init(rawValue:)) != nil
         case "color", "frame", "accent": return (v as? String).flatMap(TileColor.init(rawValue:)) != nil
         case "panelDesign": return (v as? String).flatMap(PanelDesign.init(rawValue:)) != nil
-        case "clickAction": return (v as? String).flatMap(ClickAction.init(rawValue:)) != nil
+        case "clickAction": return (v as? String).map { ["peekThenOpen", "open", "details"].contains($0) } ?? false
         case "dockRuns": return (v as? String).flatMap(DockRuns.init(rawValue:)) != nil
         case "pollMinutes": return int(v).map { (1...60).contains($0) } ?? false
         case "notifyPercent": return int(v).map { (1...100).contains($0) } ?? false
@@ -211,7 +214,7 @@ enum SessionsMove {
             if let s = o["settings"] as? [String: Any] {
                 var dict: [String: Any] = ["id": id, "name": name, "label": entry.label, "configDir": entry.configDir]
                 var odd = 0
-                for k in carried { if let v = s[k] { if fieldOK(k, v) { dict[k] = v } else { odd += 1 } } }
+                for k in carried + carriedBefore { if let v = s[k] { if fieldOK(k, v) { dict[k] = v } else { odd += 1 } } }
                 if let data = try? JSONSerialization.data(withJSONObject: dict), let e = try? JSONDecoder().decode(AccountEntry.self, from: data) { entry = e }
                 if odd > 0 { notes.append("\(odd) of its settings can't be read: \(odd == 1 ? "that one is" : "those are") left at the default") }
             }

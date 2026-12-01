@@ -87,7 +87,7 @@ enum DockTileMenu {
         if e.claudeWindow {
             let inside: [Row] = windowOpen
                 ? [.action("Show", .openWindow, e.id), .action("Quit", .quitWindow, e.id)]
-                    + (appRunning && e.windowFollowsDock ? [.action("Quit and keep", .quitKeep, e.id)] : [])
+                    + (appRunning && e.runs.windowFollowsDock ? [.action("Quit and keep", .quitKeep, e.id)] : [])
                 : [.action("Open", .openWindow, e.id)]
             rows.append(.submenu("Claude window", inside))
         }
