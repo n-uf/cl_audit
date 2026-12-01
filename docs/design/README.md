@@ -30,9 +30,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   Allow. What a row's click does is still open.
 
 - [dock-open-claude-sketch.html](dock-open-claude-sketch.html): Settings ▸ a profile's Dock icon and Claude window
-  cards (2026-12-01), round 12: exactly what the cards show before and after, every row down to Usage panel: With Dock
+  cards (2026-12-01), round 13: exactly what the cards show before and after, every row down to Usage panel: With Dock
   icon, Opens from and Click go; Open Claude is new ("after the usage", "at once" when Usage shows for is NONE, "usage
-  only"); Runs stays with clearer words (At login · With Claude · On its own); with the Claude window off nothing about
+  only"); Runs stays as "Dock app runs" (At login · With Claude · When you start it); with the Claude window off nothing about
   it shows (no Open Claude, no Claude open dot, no With Claude); a row-by-row list. As the operator decided: one Open Claude switch in DOCK ICON, shown only when the
   profile's Claude window is set up and on (off: a Dock click shows the usage only; on: the usage, then Claude); the
   details panel stays on Press and hold; Click, Opens from and With Dock icon go; Runs only when Dock Tiles are off;
