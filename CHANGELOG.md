@@ -19,6 +19,14 @@ the notes before updating.
   - After Sign in again on the same account, the in-use box says "Signed in." in grey, and the line goes after a few seconds. When Terminal signs in to the Claude app's account, which ends the mismatch, it says "Signed in as ann@example.com." in grey, for a few seconds too. Only another account is still amber, with its address, and stays.
   - When another profile has the account in use too, Settings ▸ Accounts says so in the IN USE box itself, as its last line in a calm blue: "Also in use in “Studio”, so both show these numbers." (or "Also on standby in “Studio”."). It used to be two amber lines under the list.
   - The Switch page and New profile say it in one grey line: "Same account as “Work”, so both show the same numbers." It is still never a block.
+- **The Dock icon card has one Open Claude switch**:
+  - On (the default): a Dock click shows the usage for "Usage shows for", then opens Claude. Starting the Dock icon opens Claude, and quitting it quits Claude, which is what "With Dock icon" did. Off: a click shows the usage only, and the dashboard and the menus open Claude.
+  - It shows only while the profile's Claude window is set up and on. With the Claude window off, no Claude window settings show anywhere, the Claude open dot included.
+  - The Click pop-up, Opens from and With Dock icon are gone. The Claude window card keeps only its switch.
+  - A click no longer opens the large details panel. Press and hold opens it, and so do a double-click and ⌥-click.
+  - Runs shows only when the Dock can't draw the icon itself (Dock Tiles off). Its choice is kept.
+  - Your settings carry over. Click ▸ Usage, then Claude and Click ▸ Open Claude become Open Claude on. Click ▸ Details panel becomes off, and so does Opens from ▸ Only when asked, whatever the click was. Usage shows for and Runs stay as they were.
+  - If With Dock icon was off and a click opened Claude, Open Claude is now on, so quitting the Dock icon now quits Claude too. Turn Open Claude off if you don't want that.
 
 ## 26.12.0 — 2026-12-01
 
