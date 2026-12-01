@@ -8,7 +8,13 @@ the notes before updating.
 
 ## Unreleased
 
-Nothing pending.
+- **What a Dock click does is now one switch, on the Dock icon card**:
+  - **Open Claude**, on by default: a click shows the usage panel (for Usage shows for), then opens the profile's Claude window. Off: a click shows the usage only.
+  - **Claude window** (was the Claude window card's With Dock icon): the window opens and quits with the Dock icon. Starting the Dock icon now opens the window whenever this is on.
+  - Both show only while the profile has a Claude window. Without one, they're hidden, not greyed.
+  - The Click pop-up and Opens from are gone. The Claude window card keeps only its switch.
+  - A click no longer opens the large details panel. It opens with press and hold, a double-click or ⌥-click, as before.
+  - Your settings carry over: Usage, then Claude and Open Claude become Open Claude on; Details panel becomes off; Opens from ▸ Only when asked becomes off, whatever the click was. With Dock icon becomes the new Claude window switch. Usage shows for stays.
 
 ## 26.12.0 — 2026-12-01
 

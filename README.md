@@ -376,7 +376,7 @@ cl_audit stays in the Dock as a launcher:
 
 | Action | What happens |
 |---|---|
-| Click | The profile's click action; by default its usage for 3 s while its Claude window opens |
+| Click | Its usage for 3 s (Usage shows for), then its Claude window opens; with Open Claude off, the usage only |
 | Double-click or ⌥-click | The details panel: both limits with bars and reset times, the sign-in, Open Claude, Sign in, Refresh, Settings |
 | Press and hold | The details panel next to the Dock menu (on by default, per profile) |
 | Right-click | The menu, six plain items: the profile ("Claude Main"), **Claude window ▸** (Open, or Show and Quit, and Quit and keep when the window follows the Dock icon), **Quick chat**, **Refresh now**, **Dashboard**, **Profile settings…** |
@@ -552,15 +552,8 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     usual Claude app, the one you get from the Dock or Applications." or "Opens as its own window, from this profile's
     Dock icon or menu. Opening Claude directly shows a different window, with other sessions."), the (i) names the data
     folder, and a profile on its own window that the offer below applies to has **Make the default profile…** here.
-    A profile on its own window also has a small "own window" mark on its dashboard card and its tile.
-  - **With Dock icon:** the window goes with the Dock icon: quitting the Dock icon quits it too, so Claude can ask
-    about unsent work (the Dock icon's menu then has **Claude window ▸ Quit and keep**), and, unless Opens from is
-    "Only when asked", starting the Dock icon opens it (not at login). Its words: "opens and quits with it", "quits
-    with it", or "on its own".
-  - **Opens from:** **Dock click too** (the default) or **Only when asked**: a click on the Dock icon then never
-    opens the window, and neither does starting the Dock icon (a click on its stopped tile starts it and shows the
-    usage instead); the dashboard's Open window key and tile, **Open Claude window** in the Dock icon's and the menu
-    bar icon's menus and the details panel's Open Claude open it.
+    A profile on its own window also has a small "own window" mark on its dashboard card and its tile. Whether a Dock
+    click opens the window, and whether it opens and quits with the Dock icon, are on the Dock icon card.
 - **Dock icon** (run by the agent, whether or not cl_audit is open):
   - **Usage in the Dock:** on ("shows the usage"), a Dock icon shows the profile's usage (click it for details);
     off ("no Dock icon"), it quits, is unpinned and its app is removed with what macOS keeps for it. Turn it back
@@ -572,10 +565,16 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     in), **With its window** (starts when the profile's Claude window opens and quits 10 s after it quits, since
     a Claude update restarts the window) or **When started** (only when you start it: a click on its Dock tile, or
     its dashboard switch).
-  - **Click:** what a click does (usage for N seconds while Claude opens, just open Claude, or the details
-    panel), with **Usage shows for** when the usage shows briefly. Without a Claude window, or with Opens from ▸
-    Only when asked, the Claude choices are off and a click shows the usage only: the usage panel briefly or the
-    details panel (the stored choice comes back with the window).
+  - **Open Claude** (only while the profile has a Claude window): on ("usage, then Claude", the default), a click
+    shows the usage panel, then opens the Claude window; off ("usage only"), a click shows the usage panel only, and
+    the dashboard's Open window key and tile, **Open Claude window** in the Dock icon's and the menu bar icon's menus
+    and the details panel's Open Claude open the window.
+  - **Claude window** (only while the profile has a Claude window): on ("opens and quits with the Dock icon"),
+    starting the Dock icon (a click on its stopped tile, or its dashboard switch; not at login) opens the window, and
+    quitting the Dock icon quits it too, so Claude can ask about unsent work (the Dock icon's menu then has **Claude
+    window ▸ Quit and keep**); off ("on its own"), the window opens and quits on its own.
+  - **Usage shows for:** how long the usage panel stays up after a click (before the window opens, with Open Claude
+    on). The large details panel opens with press and hold, a double-click or ⌥-click.
   - **Press and hold**, then the **Usage panel** design as keys (Glow, Rings, Numbers, Segments, Pace) with one
     large preview under them, the panel's limits at this profile's numbers, like General ▸ Card style; then the
     **Icon** style as tiles: Two numbers, Rings (outer = 5-hour, inner = week), Big number; Twin rings, Segmented, Pace
@@ -731,7 +730,7 @@ carries a note when the account in use is also the one the usual app uses; **Not
 (including `~/.claude`), and for a `~/.claude` profile without a sign-in next to a profile on its own window. It does
 not show when the usual app already belongs to a signed-in profile. The page lists what each step does and what each
 window-dependent setting becomes (Claude window stays as it is, and is now the usual app; Dock icon, Open Claude and
-the menu bar icon open the usual app; Opens from and With Dock icon stay as set).
+the menu bar icon open the usual app; Dock icon ▸ Open Claude and Claude window stay as set).
 
 - **A profile already on `~/.claude`** (a sign-in exists): window data only. No sign-in step and no transcript move,
   since it is the same Claude Code folder. Both Claude windows are closed (the usual app's and the profile's own),
