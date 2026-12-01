@@ -40,7 +40,7 @@ struct WaitingRowView: View {
 }
 
 /// The card's list: collapsed by default to "› WAITING ON YOU" and the count (no rows, no hairline), opened by a click
-/// (remembered per profile). Open, a window of at most 3 rows, the longest waiting first; with more, the up and down keys
+/// (remembered per profile). Open, a window of at most 3 rows, those that need you first (WaitingWatch.order); with more, the up and down keys
 /// move it a row at a time, "1–3 of 5" says where it is, and a fade says there's more that way. The card never grows past
 /// 3 rows. Nothing at all with no rows.
 struct WaitingCardList: View {
@@ -69,7 +69,8 @@ struct WaitingCardList: View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 header
-                if open { rows }
+                // the ages move on by themselves (a render draws at its own `now`)
+                if open { TimelineView(.periodic(from: .now, by: 30)) { ctx in rows(at: forcedOpen == nil ? ctx.date : now) } }
             }
         }
     }
@@ -112,11 +113,11 @@ struct WaitingCardList: View {
         .help(symbol == "chevron.up" ? "Show the one above" : "Show the one below")
     }
 
-    private var rows: some View {
+    private func rows(at time: Date) -> some View {
         let shown = Array(lines.dropFirst(first).prefix(Self.window))
         let fadeTop = first > 0, fadeBottom = first + Self.window < lines.count
         return VStack(spacing: 0) {
-            ForEach(shown, id: \.key) { WaitingRowView(line: $0, now: now) }
+            ForEach(shown, id: \.key) { WaitingRowView(line: $0, now: time) }
         }
         .frame(height: Self.rowHeight * CGFloat(min(lines.count, Self.window)), alignment: .top)
         .mask(LinearGradient(stops: [.init(color: fadeTop ? .clear : .black, location: 0),
@@ -236,11 +237,17 @@ struct WaitingCard: View {
     @State private var working = false           // turning it on or off (Claude Code's version is asked first)
     @State private var read: WaitingOnYou.State?  // the settings' state, read off the main thread
     @State private var stamp = 0                 // bumped after a change: the state is read again
+    @State private var version: String?          // Claude Code's version, asked before the approval shows
+    @State private var offFailed = false         // turning off couldn't change the settings: "Turn off anyway" offered
+    @State private var left: String?             // what "Turn off anyway" left, said once
+    @State private var denied: Bool              // notifications for cl_audit are off in System Settings
     @Environment(\.face) private var face
 
-    init(entry: Binding<AccountEntry>, startOpen: Bool = false, renderState: WaitingOnYou.State? = nil, width: CGFloat? = nil) {
+    init(entry: Binding<AccountEntry>, startOpen: Bool = false, renderState: WaitingOnYou.State? = nil, width: CGFloat? = nil,
+         renderDenied: Bool = false) {
         _entry = entry; self.startOpen = startOpen; self.renderState = renderState; self.width = width
         _open = State(initialValue: startOpen)
+        _denied = State(initialValue: renderDenied)
     }
 
     private var helper: WaitingOnYou.State { renderState ?? read ?? (on ? .on : .off) }
@@ -263,10 +270,11 @@ struct WaitingCard: View {
             WaitingApproval(ask: ask, profile: entry.name, details: WaitingOnYou.details(entry.id),
                             answer: { yes in answer(ask, yes) })
         }
-        .task(id: "\(stamp) \(entry.configDir) \(on)") {
+        .task(id: "\(stamp) \(entry.configDir) \(on) \(entry.waiting?.notify.rawValue ?? "")") {
             guard renderState == nil else { return }
             let id = entry.id, f = WaitingOnYou.folder(entry)
             read = await Task.detached { WaitingOnYou.state(id, folder: f) }.value
+            denied = await WaitingOnYou.notificationsDenied()
         }
     }
 
@@ -288,13 +296,23 @@ struct WaitingCard: View {
                      tint: face.levelAmber, narrow: narrow)
             }
             if let problem { note(problem, tint: face.danger, narrow: narrow) }
+            if offFailed {
+                Button("Turn off anyway") { turnOffAnyway() }
+                    .buttonStyle(.pill(.red, compact: true)).controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, narrow ? 0 : SRow<EmptyView>.labelWidth + 10).padding(.bottom, 6)
+            }
+            if let left { note(left, narrow: narrow) }
             if let choice = entry.waiting, helper != .blocked {
                 SRow(label: "Notifications", stacked: narrow) {
-                    SSegments(options: WaitingNotify.allCases, selection: Binding(get: { choice.notify },
-                                                                                set: { n in entry.waiting?.notify = n }),
-                              title: { $0.title })
+                    SSegments(options: WaitingNotify.allCases, selection: Binding(get: { choice.notify }, set: { n in
+                        // set from Off: macOS asks whether cl_audit may notify, if it hasn't been answered
+                        if choice.notify == .off, n != .off { WaitingOnYou.askNotifications() }
+                        entry.waiting?.notify = n
+                    }), title: { $0.title })
                 }
                 note("Needs you: a permission or a question. + Finished: also when a session is done.", narrow: narrow)
+                if denied, choice.notify != .off { note(WaitingOnYou.deniedWords, tint: face.levelAmber, narrow: narrow) }
                 SRow(label: "Sound", stacked: narrow) {
                     SSwitch(isOn: Binding(get: { choice.sound }, set: { s in entry.waiting?.sound = s }),
                             on: "with the alert sound", off: "silent")
@@ -312,31 +330,59 @@ struct WaitingCard: View {
     }
 
     private func flip(_ want: Bool) {
-        problem = nil
+        problem = nil; left = nil; offFailed = false
         guard want != on else { return }
-        asking = want ? (helper == .blocked ? .blocked : .turnOn) : .turnOff
+        guard want else { asking = .turnOff; return }
+        if helper == .blocked { asking = .blocked; return }
+        // Claude Code's version first (read only): an older one is told so plainly, with no Allow to press
+        let f = WaitingOnYou.folder(entry)
+        working = true
+        Task {
+            let v = await Task.detached { WaitingOnYou.claudeVersion(f) }.value
+            working = false
+            guard Waiting.versionOK(v) else { problem = WaitingOnYou.Problem.claudeTooOld(found: v).words; return }
+            version = v
+            asking = .turnOn
+        }
     }
 
-    /// Allow (or Turn off): done off the main thread (Claude Code's version is asked first), then the switch follows.
+    /// Allow (or Turn off): done off the main thread, then the switch follows.
     private func answer(_ ask: WaitingApproval.Ask, _ yes: Bool) {
         asking = nil
         guard yes, ask != .blocked else { return }
-        let id = entry.id, f = WaitingOnYou.folder(entry), app = WaitingOnYou.app
+        let id = entry.id, f = WaitingOnYou.folder(entry), app = WaitingOnYou.app, v = version
         working = true
         Task {
             let result: Result<Void, WaitingOnYou.Problem> = await Task.detached {
-                ask == .turnOn ? WaitingOnYou.turnOn(id, folder: f, app: app, claudeVersion: WaitingOnYou.claudeVersion(f))
-                               : WaitingOnYou.turnOff(id, folder: f)
+                ask == .turnOn ? WaitingOnYou.turnOn(id, folder: f, app: app, claudeVersion: v) : WaitingOnYou.turnOff(id, folder: f)
             }.value
             working = false
             switch result {
-            case .success: entry.waiting = ask == .turnOn ? WaitingChoice() : nil
-            case .failure(.blocked): asking = .blocked
+            case .success where ask == .turnOn:
+                entry.waiting = WaitingChoice()
+                WaitingOnYou.askNotifications()          // macOS asks now, if cl_audit hasn't been answered yet
+            case .success:
+                entry.waiting = nil
+            case .failure(.blocked):
+                asking = .blocked
+            case .failure(let p) where ask == .turnOn:
+                problem = p.words
             case .failure(let p):
-                problem = ask == .turnOn ? p.words : "cl_audit's helper couldn't be taken out of this profile's Claude Code settings. \(p.words)"
+                problem = "cl_audit's helper couldn't be taken out of this profile's Claude Code settings. \(p.words)"
+                offFailed = true
             }
             stamp += 1
         }
+    }
+
+    /// The settings couldn't be changed: cl_audit stops listing the profile's sessions and says what's left.
+    private func turnOffAnyway() {
+        let id = entry.id
+        DispatchQueue.global(qos: .userInitiated).async { WaitingOnYou.forget(id) }
+        entry.waiting = nil
+        offFailed = false; problem = nil
+        left = WaitingOnYou.leftWords
+        stamp += 1
     }
 }
 
