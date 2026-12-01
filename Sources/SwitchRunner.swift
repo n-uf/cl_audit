@@ -58,10 +58,36 @@ final class SwitchRunner: ObservableObject {
     @Published private(set) var phase: Phase = .ready {
         didSet { if phase != oldValue { endedLineGone = false; endedLineGeneration += 1 } }
     }
-    /// A sign-in again that ended signed in (the account wanted or another): Settings' "Signed in." line is for a while only,
-    /// as long as the sign-in window's own lines (SettingsModel.signInLineLife.signedIn), then this turns true.
+    /// A sign-in again that ended on the result asked for (againLine's timed lines): Settings' line is for a while only, as
+    /// long as the sign-in window's own lines (SettingsModel.signInLineLife.signedIn), then this turns true.
     @Published private(set) var endedLineGone = false
     private var endedLineGeneration = 0
+    /// The account a sign-in again ended on (.other) is the one it was asked for: the in-use box's address, the Claude app's.
+    private(set) var otherIsAsked = false
+
+    /// Sign in again's line once it ended (Settings' in-use box): its words, its tone, and whether it goes after a while.
+    struct AgainLine: Equatable { var text: String; var tone: BoxNote.Tone; var timed: Bool }
+
+    /// The result asked for is a fact, muted and for a while only: signed in to the account it had (.reached), or to the
+    /// account asked for (`asked`: the Claude app's, so the two sign-ins agree now), named. Any other account needs the
+    /// person: amber, with its address, until the runner moves on; so do a sign-in that never came and one that failed.
+    static func againLine(_ p: Phase, asked: Bool) -> AgainLine? {
+        switch p {
+        case .reached: return AgainLine(text: "Signed in.", tone: .muted, timed: true)
+        case .other(let a) where asked: return AgainLine(text: "Signed in as \(AddressSettings.words(a)).", tone: .muted, timed: true)
+        case .other(let a): return AgainLine(text: "Signed in as \(AddressSettings.words(a)): that's the account in use now.", tone: .caution, timed: false)
+        case .timedOut: return AgainLine(text: "No sign-in came in 10 minutes; nothing changed.", tone: .caution, timed: false)
+        case .failed(let why): return AgainLine(text: why, tone: .danger, timed: false)
+        case .ready, .closing, .moving, .waiting, .undone: return nil
+        }
+    }
+
+    /// This runner's line: a sign-in again's only, nothing once its while is over, a failure in the page's words.
+    var againLine: AgainLine? {
+        guard goal?.again == true, !endedLineGone, var l = Self.againLine(phase, asked: otherIsAsked) else { return nil }
+        if case .failed = phase { l.text = said(l.text) }
+        return l
+    }
     @Published private(set) var goal: Goal?
     /// The account the switch went for, as it was on standby: once reached it isn't on standby any more, and the page keeps
     /// showing it from this copy.
@@ -581,11 +607,13 @@ final class SwitchRunner: ObservableObject {
         if o != .timedOut { model?.noteAccounts(); model?.resolveNow(profile) }
         switch o {
         case .reached: phase = .reached
-        case .other(let s): phase = .other(s.email ?? "another account")
+        case .other(let s):
+            otherIsAsked = goal.map { Self.reached($0, s) } ?? false      // (before the phase: the line reads both)
+            phase = .other(s.email ?? "another account")
         case .timedOut: phase = .timedOut
         }
-        // a sign-in again that ended signed in: its line goes after a while (never a stale one)
-        if goal?.again == true, o != .timedOut {
+        // a sign-in again that ended on the result asked for: its line goes after a while (never a stale one)
+        if againLine?.timed == true {
             let generation = endedLineGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + SettingsModel.signInLineLife.signedIn) { [weak self] in
                 guard let self, self.endedLineGeneration == generation else { return }
@@ -602,4 +630,11 @@ final class SwitchRunner: ObservableObject {
         planned = plan; receipt = r; moveNote = note; leftNote = left; seen = s; failedStep = f
         windowNote = window; oldAccount = old; stoppedTo = to; stoppedShown = to != nil
     }
+
+    #if CL_AUDIT_CHECKS
+    /// Checks only: a sign-in again ending as the folder's look would end it (no folder, no Terminal).
+    func endForChecks(_ o: Outcome, goal g: Goal) { goal = g; phase = .waiting; end(o) }
+    /// Checks only: the runner moving on (a new sign-in started) without starting one.
+    func moveOnForChecks(_ p: Phase) { phase = p }
+    #endif
 }

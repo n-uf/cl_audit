@@ -266,9 +266,6 @@ struct SignInSaid: Equatable {
     /// The account that signed in (unverified, wrong account) and the one wanted.
     var address: String? = nil
     var wanted: String? = nil
-    /// The account that signed in is another profile's too (shared seats): FolderRules.sharedNote's muted line, said after
-    /// the rest. Never a refusal.
-    var shared: String? = nil
     var failure: ClaudeSignIn.Failure? = nil
     /// The profile follows its folder's account within seconds (FolderRules.noteAccounts): an unconfirmed or wrong account
     /// becomes the account in use (another profile's too), and `previous` (the account in use when Sign in was pressed,
@@ -276,16 +273,15 @@ struct SignInSaid: Equatable {
     var follows = true
     var previous: String? = nil
 
-    /// nil: nothing to say (the person's Cancel).
-    /// `shared`: the note when the account that signed in is another profile's too (FolderRules.sharedNote).
-    init?(_ end: SignInWindow.End, configDir: String, shared: String? = nil, previous: String? = nil, follows: Bool = true) {
+    /// nil: nothing to say (the person's Cancel). Another profile's account is taken like any other; which profiles have it
+    /// too is said once, by the IN USE box's last line (FolderRules.inUseNote), never on this line.
+    init?(_ end: SignInWindow.End, configDir: String, previous: String? = nil, follows: Bool = true) {
         self.configDir = configDir
         self.previous = previous; self.follows = follows
         switch end {
-        // another profile's account is taken like any other: its note goes with the line
-        case .signedIn: kind = .signedIn; self.shared = shared
-        case .unverified(let a): kind = .unverified; address = a.email; self.shared = shared
-        case .wrongAccount(let a, let w): kind = .wrongAccount; address = a.email; wanted = w.email; self.shared = shared
+        case .signedIn: kind = .signedIn
+        case .unverified(let a): kind = .unverified; address = a.email
+        case .wrongAccount(let a, let w): kind = .wrongAccount; address = a.email; wanted = w.email
         case .declined: kind = .declined
         case .failed(let f): kind = .failed; failure = f
         case .timedOut: kind = .timedOut
@@ -299,13 +295,8 @@ struct SignInSaid: Equatable {
     var text: String { text(emailsShown: !AddressPrivacy.shared.blur) }
 
     /// The same for a given "Show emails" setting (what a check hands in: never the real preference). The amber lines name
-    /// accounts by their short names only; another profile's account gets the shared note after them, with no address.
+    /// accounts by their short names only.
     func text(emailsShown shown: Bool) -> String {
-        guard let shared else { return line(emailsShown: shown) }
-        return line(emailsShown: shown) + "\n" + shared
-    }
-
-    private func line(emailsShown shown: Bool) -> String {
         let folder = tilde(configDir)
         switch kind {
         case .signedIn: return "Signed in."
@@ -344,6 +335,8 @@ struct SignInSaid: Equatable {
         return s
     }
 
-    /// Red: a refusal or a failure. Amber: the rest but "Signed in." (muted, with or without the shared note).
+    /// Red: a refusal or a failure. Amber: the rest but "Signed in." (muted).
     var danger: Bool { kind == .failed || kind == .refused }
+    /// The line's tone: "Signed in." is the result asked for, a fact (muted), whoever else has the account.
+    var tone: BoxNote.Tone { danger ? .danger : kind == .signedIn ? .muted : .caution }
 }
