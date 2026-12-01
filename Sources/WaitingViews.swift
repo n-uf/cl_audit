@@ -208,6 +208,10 @@ struct WaitingCard: View {
     @State private var denied: Bool              // notifications for cl_audit are off in System Settings
     @State private var planned: WaitingDetails?   // the approval's Details: the change to the settings file, read first
     @Environment(\.face) private var face
+    @Environment(\.settingsColumnWidth) private var columnWidth
+
+    /// Notify when's three segments fit beside the label from this column width; narrower, under it (like the Folder rows).
+    static let notifyFits: CGFloat = 400
 
     init(entry: Binding<AccountEntry>, renderState: WaitingOnYou.State? = nil, renderDenied: Bool = false) {
         _entry = entry; self.renderState = renderState
@@ -259,8 +263,9 @@ struct WaitingCard: View {
             }
             if let left { SRowLine(text: left) }
             if let choice = entry.waiting, helper != .blocked {
-                // the shape of the menu bar card's Label and When full rows: the label and (i), the segments beside them
-                SRow(label: "Notify when", info: Self.notifyInfo) {
+                // the shape of the menu bar card's Label and When full rows: the label and (i), the segments beside them,
+                // or under them in a narrow column
+                SRow(label: "Notify when", info: Self.notifyInfo, stacked: columnWidth < Self.notifyFits) {
                     SSegments(options: WaitingNotify.allCases, selection: Binding(get: { choice.notify }, set: { n in
                         // set from Off: macOS asks whether cl_audit may notify, if it hasn't been answered
                         if choice.notify == .off, n != .off { WaitingOnYou.askNotifications() }
@@ -388,8 +393,9 @@ struct WaitingApproval: View {
                 // a click anywhere on the line opens it, not only on its chevron
                 FoldLine(title: "Details", open: Binding(get: { showDetails || detailsOpen }, set: { showDetails = $0 }))
                 if showDetails || detailsOpen {
-                    ScrollView {
-                        detailsBody.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    // lines kept whole, like git diff in a terminal: a long one scrolls sideways
+                    ScrollView([.vertical, .horizontal]) {
+                        detailsBody.padding(8)
                     }
                     .frame(maxHeight: 190)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
@@ -406,8 +412,13 @@ struct WaitingApproval: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: Self.width)
     }
+
+    static let width: CGFloat = 420
+    /// Details' text width inside its box (the sheet less its padding and the box's): words wrap to it, and each diff
+    /// line's tint runs at least this wide, further with a longer line.
+    static let detailsWidth: CGFloat = width - 40 - 16
 
     /// Like `git diff`: the file's path, "@@" lines, added lines on a green tint and removed ones on a red tint (the face's
     /// level colours), the rest plain; or why the change can't be made; or, while it's read, a short wait.
@@ -416,23 +427,26 @@ struct WaitingApproval: View {
         switch details {
         case nil:
             Text("Reading this profile's Claude Code settings…").font(.system(size: 11)).foregroundStyle(.secondary)
+                .frame(width: Self.detailsWidth, alignment: .leading)
         case .refused(let why)?:
             Text(why).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .frame(width: Self.detailsWidth, alignment: .leading)
         case .diff(let d)?:
             VStack(alignment: .leading, spacing: 0) {
-                Text(d.path + (d.newFile ? " (a new file)" : "")).font(mono.weight(.semibold)).padding(.bottom, 4)
+                Text(d.path + (d.newFile ? " (a new file)" : "")).font(mono.weight(.semibold)).fixedSize().padding(.bottom, 4)
                 if d.isEmpty {
                     Text("No change: it is there already.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 ForEach(Array(d.lines.enumerated()), id: \.offset) { _, l in
                     Text(l.text).font(mono)
                         .foregroundStyle(l.kind == .hunk ? Color.secondary : Color.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize()                                    // never wrapped under the +/- column
                         .padding(.horizontal, 3)
+                        .frame(minWidth: Self.detailsWidth, maxWidth: .infinity, alignment: .leading)
                         .background(l.kind == .added ? face.levelGreen.opacity(0.22) : l.kind == .removed ? face.levelRed.opacity(0.22) : .clear)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)                // as wide as the longest line, every tint that wide
             .textSelection(.enabled)
         }
     }
