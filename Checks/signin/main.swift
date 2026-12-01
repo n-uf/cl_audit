@@ -3483,7 +3483,7 @@ do {
     let views = text("WaitingViews.swift"), allSources = ((try? FileManager.default.contentsOfDirectory(atPath: src.path)) ?? []).map(text).joined()
     check(views.contains("SCard(title: \"Waiting on you\"") && views.contains("SRow(label: \"Waiting on you\", info: Self.switchInfo, first: true)")
           && views.contains("on: \"on\", off: \"off\")") && !allSources.contains("SFoldCard") && !views.contains("InSettingsColumn")
-          && !views.contains("tell me when Claude Code waits for me") && views.contains("SRow(label: \"Notify when\", info: Self.notifyInfo) {\n                    SSegments(")
+          && !views.contains("tell me when Claude Code waits for me") && views.contains("SRow(label: \"Notify when\", info: Self.notifyInfo, stacked: columnWidth < Self.notifyFits) {\n                    SSegments(")
           && !views.contains("SRowLine(text: \"Needs you:") && !views.contains("SRowLine(text: Self.coverWords)")
           && views.contains("if choice.notify != .off {\n                    SRow(label: \"Sound\"") && WaitingNotify.finished.title == "Finished too",
           "waiting: Settings' card is open like the others: one row per setting, Notify when [Off | Needs you | Finished too], Sound while it notifies, the explanations in the (i)")

@@ -971,13 +971,14 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         // Notify when), then Waiting on you on and off; normal and narrow width
         func framedF(_ v: some View, _ w: CGFloat) -> some View {
             v.environment(\.settingsColumnWidth, w).frame(width: w, alignment: .leading).padding(16)
-                .background(sheetFace.light ? Color(white: 0.86) : Color(white: 0.1))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(sheetFace.light ? Color(white: 0.86) : Color(white: 0.1))
                 .environment(\.face, sheetFace).environment(\.colorScheme, sheetFace.light ? .light : .dark)
         }
+        var menuBarOn = e; menuBarOn.menuBar = true      // its Label and When full rows shown
         for w in [CGFloat(340), 460] {
             snapshot(framedF(VStack(spacing: 12) {
-                MenuBarCard(entry: .constant(e))
+                MenuBarCard(entry: .constant(menuBarOn))
                 WaitingCard(entry: .constant(e), renderState: .on)
                 WaitingCard(entry: .constant(offEntry), renderState: .off)
             }, w), "waiting-compare-\(f.rawValue)-w\(Int(w))", w + 32, 1400)
