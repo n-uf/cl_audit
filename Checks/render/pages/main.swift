@@ -602,6 +602,16 @@ MainActor.assumeIsolated {
         AccountChips.renderDrag = ProfileDrag(id: workP.id, offset: CGSize(width: 70, height: 2))
         snapshot(framedL(AccountChips(model: lm, moveProfile: { _ in }), 620), "pl-chips-drag-\(f.rawValue)", 652, 70)
         AccountChips.renderDrag = nil
+        // the narrow window's strip on its own row (the window's least width, 940, less its margins) with five profiles
+        // with long names: the keys, the display and the refresh key all inside the strip
+        let long = [ledProfile("lnresearch", "Research Lab", accent: .teal), ledProfile("lnclient", "Client Studio", accent: .pink),
+                    ledProfile("lnconsult", "Consulting Work", accent: nil, color: .usage),
+                    ledProfile("lnpersonal", "Personal Projects", accent: .lime),
+                    ledProfile("lnweekend", "Weekend Experiments", accent: nil, color: .graphite)]
+        let ln = LauncherModel()
+        ln.rows = long.map { cardRow($0) }
+        snapshot(framedL(TopStrip(model: ln, dashboard: true, fill: true, refresh: {}, moveProfile: { _ in }), 908),
+                 "pl-strip-narrow-long-\(f.rawValue)", 940, 70)
         let greys = ProfileLED.seriesColors(strip, among: strip)
         snapshot(framedL(StatsLegend(entries: strip, color: { greys[$0] ?? .gray }), 620), "pl-legend-\(f.rawValue)", 652, 60)
     }

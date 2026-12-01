@@ -4734,6 +4734,20 @@ MainActor.assumeIsolated {
     // one profile: no drag at all (and the strip shows no keys then: TopStrip's rows.count > 1)
     let one = ProfileDragPlan(count: 1, dragged: 0, offset: CGSize(width: 50, height: 0), arrange: ProfileTilesLayout.row([60], spacing: 6, in: .zero))
     check(one.target == nil && one.socket == nil, "one profile: nothing to drag")
+    // a narrow window: keys that don't fit get narrower, in proportion to what each can give, never below their least
+    let ideal: [CGFloat] = [100, 140, 60], least: [CGFloat] = [40, 40, 40]       // 300 + two gaps of 6 = 312
+    check(ProfileTilesLayout.widths(ideal: ideal, least: least, room: nil, spacing: 6) == ideal,
+          "key widths: no limit (Settings' scroll view): each its own")
+    check(ProfileTilesLayout.widths(ideal: ideal, least: least, room: 400, spacing: 6) == ideal,
+          "key widths: room enough: each its own")
+    let tight = ProfileTilesLayout.widths(ideal: ideal, least: least, room: 252, spacing: 6)     // 60 short of 312
+    // each can give 60, 100, 20 (180 in all): a third of that goes
+    check(abs(tight.reduce(0, +) + 12 - 252) < 0.001 && abs(tight[0] - 80) < 0.001 && abs(tight[1] - 320.0 / 3) < 0.001
+          && abs(tight[2] - 160.0 / 3) < 0.001, "key widths: 60 short: the longest gives most, the row fills the room exactly: \(tight)")
+    check(ProfileTilesLayout.widths(ideal: ideal, least: least, room: 50, spacing: 6) == least,
+          "key widths: far too little room: each at its least")
+    check(ProfileTilesLayout.widths(ideal: ideal, least: ideal, room: 100, spacing: 6) == ideal,
+          "key widths: keys that can't get narrower keep their widths")
 }
 
 print("checks: \(passed) passed, \(failed) failed")
