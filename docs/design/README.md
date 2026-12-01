@@ -29,6 +29,15 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   permissions card (accepted in concept), both folded to one line by default; a two-sentence approval with Cancel and
   Allow. What a row's click does is still open.
 
+- [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
+  menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
+- [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
+  Menu bar) and the cohesive sign-in steps; approved 2026-11-22, shipped in 26.11.89.
+- [limit-resets-sketch.html](limit-resets-sketch.html): week resets as first decided (a ↺N count and an in-app USE
+  RESET). Superseded 2026-11-29: Claude doesn't give resets to cl_audit, so "Use a week reset…" opens Terminal running
+  Claude Code's own `/limit-reset weekly`, from 95% (cl_kit WeekReset).
+- [ui-fixes-sketch-2026-11-22.html](ui-fixes-sketch-2026-11-22.html): the 2026-11-22 UI fixes round (the Backups list,
+  one stepper with units, the in-use click, the usage-only tile's folder).
 - [at-limit-sketch.html](at-limit-sketch.html): what a card shows while a limit is full.
 - [inuse-look-sketch.html](inuse-look-sketch.html): how the account in use is marked.
 - [switch-ux-sketch.html](switch-ux-sketch.html): the Switch page.
