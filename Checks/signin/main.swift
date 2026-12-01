@@ -257,8 +257,8 @@ MainActor.assumeIsolated {
         return NewAccountSetup.checks(x, accounts: accounts, runs: [], checked: true).last { $0.section == .signIn }
     }
     let l1 = signInLine(taken, typed: "first@example.com")
-    check(l1?.state == .warn && l1?.text.contains("“Work”") == true && l1?.text.hasPrefix("This account is also") == true,
-          "signed in to Work's account (by ids): shared, the amber note names Work, nothing refused")
+    check(l1?.state == .ok && l1?.text.contains("“Work”") == true && l1?.text.hasPrefix("Same account as") == true,
+          "signed in to Work's account (by ids): shared, the muted note names Work, nothing refused")
     let l2 = signInLine(Seat(account: "lab", organization: "org-other", email: "work@example.com"), typed: "work@example.com")
     check(l2?.state == .ok, "same account, another organisation: another seat, not Work's")
     let l3 = signInLine(Seat(account: "zzz", organization: "org-lab", email: "work@example.com"), typed: "work@example.com")
@@ -2968,13 +2968,13 @@ do {
         check(said(.failed(.notOpened))!.text == "Terminal didn't open." && fl[5] == "An earlier Claude Code sign-in window is still open. Close it, then try again.",
               "stage G: Terminal not opening and a window still open say what they always said")
         let wrong = said(.wrongAccount(signedIn: b, wanted: a))!
-        // shared seats: another profile's account is taken, never refused; the note goes after the line, amber, no address in it
-        let note = "This account is also in use in “Other”.\nBoth profiles show the same numbers."
+        // shared seats: another profile's account is taken, never refused; the note goes after the line, no address in it
+        let note = "Same account as “Other”, so both show the same numbers."
         let shared = said(.wrongAccount(signedIn: b, wanted: a), shared: note)!
         let sharedIn = said(.signedIn(b), shared: note)!
         check(!wrong.danger && !shared.danger && shared.text(emailsShown: true).hasSuffix("\n" + note) && shared.text(emailsShown: true).hasPrefix(wrong.text(emailsShown: true))
               && sharedIn.kind == .signedIn && !sharedIn.danger && sharedIn.text == "Signed in.\n" + note,
-              "stage G: another profile's account signed in: taken, amber, the shared note after the line: \(shared.text) | \(sharedIn.text)")
+              "stage G: another profile's account signed in: taken, the shared note after the line: \(shared.text) | \(sharedIn.text)")
         // what happened after a wrong or unconfirmed account that isn't another profile's: the profile follows, the account before is on standby
         func follow(_ e: SignInWindow.End, previous: String?, follows: Bool = true) -> SignInSaid { SignInSaid(e, configDir: dir, previous: previous, follows: follows)! }
         let wrongNow = follow(.wrongAccount(signedIn: b, wanted: a), previous: ann.email)
@@ -3040,8 +3040,8 @@ do {
               "stage G: Settings: nothing of the sign-in is written into the Claude Code folder")
         term.killAll()
 
-        // another profile's account signed in: taken like any other (shared seats), amber, with the note that says which
-        // profile has it too; the other account's address was never filled in
+        // another profile's account signed in: taken like any other (shared seats), amber; which profile has it too is the
+        // muted line under the accounts, said once, never on this line; the other account's address was never filled in
         let g = folder("set-clash"), eg = g.entry(ann)
         var owner = folder("set-owner").entry(bob); owner.name = "Other"
         setList([eg, owner])
@@ -3049,24 +3049,24 @@ do {
         SignInWindow.wordSeam = { _ in server(bob) }
         m.startSignIn(fakeClaude, entry: eg, email: ann.email)
         settle(eg.id)
-        let otherNote = "This account is also in use in “Other”.\nBoth profiles show the same numbers."
-        check(shown(eg.id)?.kind == .wrongAccount && shown(eg.id)?.danger == false && shown(eg.id)?.shared == otherNote
-              && shown(eg.id)?.text.hasSuffix("\n" + otherNote) == true && shown(eg.id)?.text.contains("one profile per account") == false,
-              "stage G: Settings: the browser signed in as another profile's account: taken, amber, with the shared note: \(String(describing: shown(eg.id)?.text))")
+        check(shown(eg.id)?.kind == .wrongAccount && shown(eg.id)?.danger == false && shown(eg.id)?.shared == nil
+              && shown(eg.id)?.text.contains("\n") == false && shown(eg.id)?.text.contains("Same account") == false
+              && shown(eg.id)?.text.contains("one profile per account") == false,
+              "stage G: Settings: the browser signed in as another profile's account: taken, amber, no shared note on the line: \(String(describing: shown(eg.id)?.text))")
         check(args(c2).contains("ann@example.com") && !args(c2).contains("bob@example.com"), "stage G: Settings: the other account's address was never filled in")
         term.killAll()
 
-        // a plain sign-in (no address: nobody wanted) that lands on another profile's account: taken, "Signed in." with the
-        // shared note after it (amber), never a refusal
+        // a plain sign-in (no address: nobody wanted) that lands on another profile's account: taken, "Signed in." alone
+        // (muted: the result asked for; the shared note is the line under the accounts), never a refusal
         let g2 = folder("set-clash2"), eg2 = g2.entry(ann)
         setList([eg2, owner])
         _ = conf(login(as: bob))
         SignInWindow.wordSeam = { _ in server(bob) }
         m.startSignIn(fakeClaude, entry: eg2, email: nil)
         settle(eg2.id)
-        check(shown(eg2.id)?.kind == .signedIn && shown(eg2.id)?.danger == false && shown(eg2.id)?.shared == otherNote
-              && shown(eg2.id)?.text == "Signed in.\n" + otherNote,
-              "stage G: Settings: no address wanted and Other's account signed in: Signed in., with the shared note: \(String(describing: shown(eg2.id)?.text))")
+        check(shown(eg2.id)?.kind == .signedIn && shown(eg2.id)?.danger == false && shown(eg2.id)?.shared == nil
+              && shown(eg2.id)?.text == "Signed in.",
+              "stage G: Settings: no address wanted and Other's account signed in: Signed in. alone: \(String(describing: shown(eg2.id)?.text))")
         term.killAll()
         let g3 = folder("set-clash3"), eg3 = g3.entry(ann)
         setList([eg3, owner])
@@ -3074,8 +3074,8 @@ do {
         SignInWindow.wordSeam = { _ in nil }
         m.startSignIn(fakeClaude, entry: eg3, email: nil)
         settle(eg3.id)
-        check(shown(eg3.id)?.kind == .unverified && shown(eg3.id)?.danger == false && shown(eg3.id)?.shared == otherNote,
-              "stage G: Settings: …and unconfirmed, the record naming Other's account: taken, with the shared note too: \(String(describing: shown(eg3.id)?.text))")
+        check(shown(eg3.id)?.kind == .unverified && shown(eg3.id)?.danger == false && shown(eg3.id)?.shared == nil,
+              "stage G: Settings: …and unconfirmed, the record naming Other's account: taken, no shared note on the line: \(String(describing: shown(eg3.id)?.text))")
         term.killAll()
 
         // an account nobody has: the browser's choice, said, not refused
@@ -3484,6 +3484,33 @@ do {
     } else { check(false, "waiting: Uninstall's steps found") }
     check(text("Removal.swift").contains("Waiting on you: cl_audit's helper in its Claude Code settings"), "waiting: the Remove sheet lists it under what always goes")
     check(text("IconApp.swift").contains("$0.waiting.map { $0.notify != .off }"), "waiting: the settings app asks for notifications at launch when Waiting on you notifies")
+}
+
+// ── calm account notes: a signed-in result and a shared account are facts, muted; amber only for what needs the person ──
+do {
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+    func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+    let settings = text("Settings.swift"), runner = text("SwitchRunner.swift"), views = text("AccountsView.swift")
+    check(!settings.contains("that's the account in use now") && settings.contains("case .reached, .other: SignedInAgainLine(runner: r)")
+          && views.contains("if !runner.endedLineGone { BoxNote(text: \"Signed in.\", size: 10.5) }"),
+          "calm: Sign in again landing on another account says Signed in., muted, like the account wanted (never the amber in-use-now line)")
+    check(runner.contains("SettingsModel.signInLineLife.signedIn") && runner.contains("self.endedLineGone = true") && runner.contains("endedLineGone = false; endedLineGeneration += 1"),
+          "calm: …and it goes after the sign-in lines' short life, back each time the runner moves on")
+    check(settings.contains("said.kind == .signedIn ? .muted : .caution") && !settings.contains("said.shared == nil ? .muted")
+          && settings.contains("SignInSaid(end, configDir: folder, previous: previous)"),
+          "calm: the sign-in window's Signed in. is muted even for a shared account, and the line carries no shared note (said once, below)")
+    if let a = settings.range(of: "FolderRules.sharedNote(FolderRules.seatSharers(entry.seat"), let b = settings.range(of: "\n", range: settings.range(of: "\n", range: a.upperBound..<settings.endIndex)!.upperBound..<settings.endIndex) {
+        let call = String(settings[a.lowerBound..<b.lowerBound])
+        check(call.contains("rowLine(shared)") && !call.contains("caution"), "calm: the shared-account line under the accounts is muted: \(call)")
+    } else { check(false, "calm: the shared-account line found") }
+    let shared = ["Switch": text("SwitchPage.swift"), "New profile": text("NewAccount.swift")]
+    check(!shared["Switch"]!.contains("let note = sharedNote {\n                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.caution)")
+          && shared["Switch"]!.contains("let note = sharedNote {\n                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.muted)"),
+          "calm: the Switch page's shared note is muted")
+    let np = shared["New profile"]!
+    check(!np.contains("Note(draft.email, among: model.accounts) { return (note, face.caution) }") && !np.contains("signInNote(draft, among: model.accounts) { return (note, face.caution) }")
+          && !np.contains("state: .warn, text: note"),
+          "calm: New profile's shared notes are muted, and its sign-in check line for one is ok, never warn")
 }
 
 print("\(checks - failures) of \(checks) checks passed")
