@@ -562,6 +562,28 @@ struct AtlasMenu: View {
     draw("12", page: true)
 }
 
+/// How a view lays out in `width`: its own width with no limit (what ViewThatFits measures each of its choices by) and the
+/// size it takes when offered `width` (wider than `width`: something in it runs past).
+struct WidthProbe: Layout {
+    let width: CGFloat
+    let seen: (CGFloat, CGSize) -> Void
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let s = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        seen(subviews[0].sizeThatFits(.unspecified).width, s)
+        return s
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: width, height: nil))
+    }
+}
+@MainActor func measured(_ v: some View, in width: CGFloat) -> (own: CGFloat, taken: CGSize) {
+    var own: CGFloat = 0, taken = CGSize.zero
+    let host = NSHostingView(rootView: WidthProbe(width: width, seen: { own = $0; taken = $1 }) { v })
+    host.frame = NSRect(x: 0, y: 0, width: width + 400, height: 200)
+    host.layoutSubtreeIfNeeded()
+    return (own, taken)
+}
+
 // ==================================================================== a profile's own light (PROFILE_LED_ONLY=1: this alone)
 // The Settings tile bar (Main orange selected, Work teal, Studio pink, Lab with its Dock icon by usage: unlit) and the dashboard
 // card's name line, on Std and Silver; the lime case: a lime profile's light above the in-use green lamp. pl-*.png.
@@ -612,6 +634,18 @@ MainActor.assumeIsolated {
         ln.rows = long.map { cardRow($0) }
         snapshot(framedL(TopStrip(model: ln, dashboard: true, fill: true, refresh: {}, moveProfile: { _ in }), 908),
                  "pl-strip-narrow-long-\(f.rawValue)", 940, 70)
+        // inside the strip: the row (keys, display, refresh key) takes no more than the 908 it's offered, and a key cut
+        // short is exactly as wide as its place (a key that doesn't shrink: its own width, as before)
+        let narrow = measured(TopStrip(model: ln, dashboard: true, fill: true, refresh: {}, moveProfile: { _ in }), in: 908)
+        let wide = measured(TopStrip(model: ln, dashboard: true, refresh: {}, moveProfile: { _ in }), in: 908)
+        let short = measured(TopStrip(model: lm, dashboard: true, refresh: {}, moveProfile: { _ in }), in: 908)
+        let cut = [80, 140].map { w in measured(KeyLook(height: TopStrip.height, hPad: 11, squeeze: true) { Text("Weekend Experiments") }, in: w).taken.width }
+        let whole = measured(KeyLook(height: TopStrip.height, hPad: 11) { Text("Weekend Experiments") }, in: 80)
+        print("strip \(f.rawValue): own width \(wide.own) (long names), \(short.own) (short); in the narrow row \(narrow.taken.width) of 908;",
+              "a key cut short in 80, 140: \(cut); one that doesn't shrink: \(whole.taken.width) (own \(whole.own))")
+        guard narrow.taken.width <= 908.5, abs(cut[0] - 80) < 0.5, abs(cut[1] - 140) < 0.5, abs(whole.taken.width - whole.own) < 0.5 else {
+            print("strip: FAIL the narrow strip's keys, display or refresh key run past it"); exit(1)
+        }
         let greys = ProfileLED.seriesColors(strip, among: strip)
         snapshot(framedL(StatsLegend(entries: strip, color: { greys[$0] ?? .gray }), 620), "pl-legend-\(f.rawValue)", 652, 60)
     }
