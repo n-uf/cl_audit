@@ -452,55 +452,91 @@ body{padding:24px 16px 60px}
 
 
 .sk .col{display:flex;flex-direction:column;gap:12px}
-.swv.dim{opacity:.45}
 .popv{display:flex;justify-content:space-between;align-items:center;flex:1;padding:5px 10px;border-radius:6px;
   background:#00000066;box-shadow:var(--well);font-size:13px}
 .popv b{font-size:9px;opacity:.7}
-.rest{margin:10px 0 0;font-size:12px;color:var(--muted)}
-.sk .rules{margin:0;padding-left:18px;color:#d6d6da;font-size:13px;line-height:1.6;max-width:none}
-.sk .rules b{color:#f2f2f4}
+.srow.stk{min-height:30px}
+.stk-body{padding:2px 0 8px}
+.tls{display:flex;flex-wrap:wrap;gap:6px}
+.tl{display:flex;flex-direction:column;align-items:center;gap:4px;width:64px;padding:6px 4px;border-radius:6px;
+  background:#00000040;box-shadow:var(--well);font-size:10px;color:var(--muted);text-align:center}
+.tl b{display:block;width:30px;height:22px;border-radius:4px;background:linear-gradient(#2a2a2d,#1d1d20);box-shadow:inset 0 0 0 1px #ffffff14}
+.tl.sel{background:var(--alu);color:#f4f4f2;box-shadow:var(--key-up)}
+.sws{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.sws i{width:16px;height:16px;border-radius:50%;display:inline-block;box-shadow:inset 0 0 0 1px #00000066}
+.sws i.sel{outline:2px solid #f4f4f2;outline-offset:2px}
+.sws .sw0{display:inline-grid;place-items:center;font-style:normal;font-size:13px;color:var(--muted);background:#00000055}
+.prev{margin:8px 0 0;font-size:12px;color:var(--muted)}
+.gone{outline:2px dashed #ef4444cc;outline-offset:2px;border-radius:4px;background:#ef444414}
+.hid,.hidbox{outline:2px dashed #60a5facc;outline-offset:2px;border-radius:4px;background:#60a5fa12}
+.changed{outline:2px dashed #22c55ecc;outline-offset:2px;border-radius:4px;background:#22c55e12}
+.key{display:inline-block;width:22px;height:12px;border-radius:3px;vertical-align:-1px;margin:0 4px 0 10px}
 .sk table.map{border-collapse:collapse;font-size:13px;width:100%;color:#d6d6da}
 .sk table.map th,.sk table.map td{text-align:left;padding:7px 10px;border-bottom:1px solid #ffffff1a;vertical-align:top}
 .sk table.map th{color:var(--muted);font-weight:600}
 @media (max-width:900px){.sk .grid,.sk .grid.two{grid-template-columns:1fr}}
 </style></head>
 <body><div class="sk">
-<h1>Dock icon ▸ Open Claude <span class="tag">round 7</span></h1>
-<p class="lede">Settings ▸ a profile's Dock icon, as decided: <b>one Open Claude switch</b>, shown only when the
-profile's Claude window is set up and on. <b>Off</b>: a Dock click shows the usage only. <b>On</b>: a Dock click shows
-the usage, then the Claude window. The details panel stays on Press and hold. Nothing else about Claude in this card;
-the rest as today. The rows follow a click: the usage, how long it shows, then whether Claude opens; Press and hold, the other gesture, last. Sample profile only.</p>
+<h1>Dock icon: what you'll see <span class="tag">round 8</span></h1>
+<p class="lede">Settings ▸ a profile, exactly, every row: today with this profile's settings (the usual Claude app, Dock
+icon on, Runs At login, Click "Usage, then Claude", 0.75 s, Press and hold on), then after the update. Then the other
+states, and a row-by-row list of what stays, goes or changes. Sample profile only.</p>
+<p class="why" style="max-width:none">Outlines are notes on the sketch, not part of the app:<span class="key gone"></span>goes away<span class="key changed"></span>new or changed<span class="key hid"></span>hidden unless Dock Tiles are off.</p>
 
-<h2>1 · Proposed</h2>
+<h2>1 · Today</h2>
 <div class="frame"><div class="grid two">
-<div class="col"><h3>Open Claude on</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">the usual Claude app</span></span></div><p class="wy-u">Opens as the usual Claude app, the one you get from the Dock or Applications.</p></div></div></div></div><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow"><span>Open Claude <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">after the usage</span></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><p class="rest">Then the look, as today: Usage panel, Icon, Colour, Frame, Claude open dot.</p></div></div></div></div>
-<p class="why">A click shows the usage for 0.75 s, then Claude. Its ⓘ says that quitting the Dock icon quits Claude
-too (what "With Dock icon" did).</p></div>
-<div class="col"><h3>Open Claude off</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">the usual Claude app</span></span></div><p class="wy-u">Opens as the usual Claude app, the one you get from the Dock or Applications.</p></div></div></div></div><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow"><span>Open Claude <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">usage only</span></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><p class="rest">Then the look, as today: Usage panel, Icon, Colour, Frame, Claude open dot.</p></div></div></div></div>
-<p class="why">A click shows the usage only. Claude opens from the dashboard and the menus.</p></div>
-<div class="col"><h3>Claude window off</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">none</span></span></div></div></div></div></div><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><p class="rest">Then the look, as today: Usage panel, Icon, Colour, Frame.</p></div></div></div></div>
-<p class="why">Nothing about Claude's window shows anywhere: no Open Claude, no Claude open dot, and the Claude window
-card is just its switch. A click shows the usage.</p></div>
+<div class="col"><h3>Claude window</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">the usual Claude app</span></span></div><p class="wy-u">Opens as the usual Claude app, the one you get from the Dock or Applications.</p><div class="srow gone"><span>With Dock icon <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">opens and quits with it</span></span></div><div class="srow fill gone"><span>Opens from <i class="idot">i</i></span><span class="popv">Dock click too<b>⌃⌄</b></span></div></div></div></div></div></div>
+<div class="col"><h3>Dock icon</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="hidbox"><div class="srow fill"><span>Runs <i class="idot">i</i></span><span class="popv">At login<b>⌃⌄</b></span></div><p class="wy-u">The Dock draws the icon itself, so its app needn't run: a click starts it.</p></div><div class="srow fill gone"><span>Click <i class="idot">i</i></span><span class="popv">Usage, then Claude<b>⌃⌄</b></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><div class="srow stk"><span>Usage panel <i class="idot">i</i></span></div><p class="prev">… then, unchanged: its looks, Icon, Colour, Frame, Claude open dot, the preview.</p></div></div></div></div></div>
+</div></div>
+
+<h2>2 · After the update (same profile)</h2>
+<div class="frame"><div class="grid two">
+<div class="col"><h3>Claude window</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">the usual Claude app</span></span></div><p class="wy-u">Opens as the usual Claude app, the one you get from the Dock or Applications.</p></div></div></div></div>
+<p class="why">Just its switch and its line. (A profile with its own window keeps the Default profile key here, as
+today.)</p></div>
+<div class="col"><h3>Dock icon</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow changed"><span>Open Claude <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">after the usage</span></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><div class="srow stk"><span>Usage panel <i class="idot">i</i></span></div><p class="prev">… then, unchanged: its looks, Icon, Colour, Frame, Claude open dot, the preview.</p></div></div></div></div>
+<p class="why">A click: the usage for 0.75 s, then Claude. Starting the icon opens Claude; quitting it quits Claude (its
+menu keeps "Quit and keep Claude window"). Runs is hidden: the Dock draws the icon itself, so it does nothing.</p></div>
+</div></div>
+
+<h2>3 · After, other states</h2>
+<div class="frame"><div class="grid two">
+<div class="col"><h3>Open Claude off</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow changed"><span>Open Claude <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">usage only</span></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><div class="srow stk"><span>Usage panel <i class="idot">i</i></span></div><p class="prev">… then, unchanged: its looks, Icon, Colour, Frame, Claude open dot, the preview.</p></div></div></div></div>
+<p class="why">A click shows the usage for 0.75 s, only. Claude opens from the dashboard and the menus and quits on its
+own.</p></div>
+<div class="col"><h3>Open Claude on, no usage first</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>NONE</span><button type="button">+</button></span></div><div class="srow changed"><span>Open Claude <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">after the usage</span></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><div class="srow stk"><span>Usage panel <i class="idot">i</i></span></div><p class="prev">… then, unchanged: its looks, Icon, Colour, Frame, Claude open dot, the preview.</p></div></div></div></div>
+<p class="why">With Open Claude on, the stepper's lowest step is NONE: Claude opens at once (today's Click ▸ Open
+Claude). With Open Claude off it stops at 0.25 s, as today.</p></div>
+<div class="col"><h3>Claude window off</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">none</span></span></div></div></div></div></div><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><div class="srow stk"><span>Usage panel <i class="idot">i</i></span></div><p class="prev">… then, unchanged: its looks, Icon, Colour, Frame, the preview.</p></div></div></div></div>
+<p class="why">Nothing about Claude's window in the Dock icon card: no Open Claude, no Claude open dot. A click shows
+the usage.</p></div>
 <div class="col"><h3>Dock icon off</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">the usual Claude app</span></span></div><p class="wy-u">Opens as the usual Claude app, the one you get from the Dock or Applications.</p></div></div></div></div><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch"></button><span class="sw-t">no Dock icon</span></span></div></div></div></div></div>
-<p class="why">One row. The Claude window card is the same in every case: just its switch.</p></div>
+<p class="why">One row, as today.</p></div>
+<div class="col"><h3>Dock Tiles off in System Settings (rare)</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow changed"><span>Open Claude <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">after the usage</span></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><div class="srow fill"><span>Runs <i class="idot">i</i></span><span class="popv">At login<b>⌃⌄</b></span></div><p class="wy-u">Dock Tiles are off in System Settings, so the Dock icon's app draws the icon and has to run.</p><div class="srow stk"><span>Usage panel <i class="idot">i</i></span></div><p class="prev">… then, unchanged: its looks, Icon, Colour, Frame, Claude open dot, the preview.</p></div></div></div></div>
+<p class="why">Only then does Runs show, with its line. Its choices: At login · With its window (only while the Claude
+window is on) · When started. <b>Open question:</b> keep it for this case, or drop it and run the icon's app from login
+automatically.</p></div>
 </div></div>
 
-<h2>2 · Today, for comparison</h2>
-<div class="frame"><div class="grid two">
-<div class="col"><h3>Claude window</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Claude window</h4><div class="srow"><span>Claude window <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">the usual Claude app</span></span></div><p class="wy-u">Opens as the usual Claude app, the one you get from the Dock or Applications.</p><div class="srow"><span>With Dock icon <i class="idot">i</i></span><span class="swv dim"><button type="button" class="mswitch on" disabled></button><span class="sw-t">opens and quits with it</span></span></div><p class="wy-u">No Dock icon to go with: Usage in the Dock is off.</p><div class="srow fill"><span>Opens from <i class="idot">i</i></span><span class="popv">Dock click too<b>⌃⌄</b></span></div></div></div></div></div></div>
-<div class="col"><h3>Dock icon</h3><div class="appwin"><div class="content"><div class="settings wy-set"><div class="card"><h4 class="fold">Dock icon</h4><div class="srow"><span>Usage in the Dock <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">shows the usage</span></span></div><div class="srow fill"><span>Runs <i class="idot">i</i></span><span class="popv">At login<b>⌃⌄</b></span></div><p class="wy-u">The Dock draws the icon itself, so its app needn't run: a click starts it.</p><div class="srow fill"><span>Click <i class="idot">i</i></span><span class="popv">Usage, then Claude<b>⌃⌄</b></span></div><div class="srow"><span>Usage shows for <i class="idot">i</i></span><span class="stepper"><button type="button">−</button><span data-value>0.75 S</span><button type="button">+</button></span></div><div class="srow"><span>Press and hold <i class="idot">i</i></span><span class="swv"><button type="button" class="mswitch on"></button><span class="sw-t">details and menu</span></span></div><p class="rest">Then Usage panel, Icon, Colour, Frame, Claude open dot.</p></div></div></div></div></div>
-</div></div>
-
-<h2>3 · What goes, and what your settings become</h2>
+<h2>4 · Row by row</h2>
 <div class="frame"><table class="map">
-<tr><th>Today</th><th>Round 5</th></tr>
-<tr><td>Click ▸ Usage, then Claude · Open Claude</td><td>Open Claude on ("Open Claude" straight away: set Usage shows
-for short)</td></tr>
-<tr><td>Click ▸ Details panel</td><td>Open Claude off; the details panel stays on Press and hold</td></tr>
-<tr><td>Opens from ▸ Only when asked</td><td>Open Claude off</td></tr>
-<tr><td>With Dock icon</td><td>part of Open Claude on: starting the icon opens Claude, quitting it quits Claude</td></tr>
-<tr><td>Runs</td><td>kept; shown only when Dock Tiles are off</td></tr>
-<tr><td>Click row, Opens from, With Dock icon</td><td>gone</td></tr>
+<tr><th>Row today</th><th>After the update</th></tr>
+<tr><td>Claude window (switch)</td><td>stays, with its line</td></tr>
+<tr><td>Claude window ▸ With Dock icon</td><td>goes: Open Claude on now opens and quits Claude with the icon</td></tr>
+<tr><td>Claude window ▸ Opens from</td><td>goes: Open Claude off is "Only when asked"</td></tr>
+<tr><td>Usage in the Dock</td><td>stays</td></tr>
+<tr><td>Runs</td><td>hidden unless Dock Tiles are off (open question above)</td></tr>
+<tr><td>Click ▸ Usage, then Claude</td><td>Open Claude on, Usage shows for as set</td></tr>
+<tr><td>Click ▸ Open Claude</td><td>Open Claude on, Usage shows for NONE</td></tr>
+<tr><td>Click ▸ Details panel</td><td>goes as a click choice: Open Claude off; the details panel stays on Press and hold,
+double-click and ⌥-click</td></tr>
+<tr><td>Usage shows for</td><td>stays, moves up under Usage in the Dock; shown whenever the Dock icon is on</td></tr>
+<tr><td>Open Claude</td><td>new; only while the Claude window is on</td></tr>
+<tr><td>Press and hold</td><td>stays</td></tr>
+<tr><td>Usage panel, Icon, Colour, Frame</td><td>stay</td></tr>
+<tr><td>Claude open dot</td><td>stays; hidden while the Claude window is off</td></tr>
+<tr><td>Preview strip</td><td>stays</td></tr>
+<tr><td>Saved: With Dock icon off but Click opened Claude</td><td>Open Claude on, so Claude now also quits with the icon</td></tr>
 </table></div>
 </div>
 </body></html>
