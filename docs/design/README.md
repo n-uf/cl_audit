@@ -38,6 +38,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   details panel stays on Press and hold; Click, Opens from and With Dock icon go; Runs only when Dock Tiles are off;
   what saved settings become. Earlier rounds added a second switch or kept Click. Awaiting the operator's go.
 
+- [shared-account-sketch.html](shared-account-sketch.html): Settings ▸ Accounts when this profile's account is also in
+  use (or on standby) in another profile (2026-12-01): one line inside the IN USE box under its numbers, in an info cyan
+  (not amber, not the links' blue), instead of the amber lines under the list. Awaiting the operator's go.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
