@@ -3477,6 +3477,13 @@ do {
         check(body.contains("old.waiting != nil") && body.contains("WaitingOnYou.cleanUp(id, folder: f)") && body.contains("new.waiting = nil"),
               "waiting: a profile moved to another folder while on: the old folder's entries out, and it's off")
     } else { check(false, "waiting: binding found") }
+    // Settings ▸ WAITING ON YOU is built like CLAUDE WINDOW: an SCard, always open, its switch's row first (on | off),
+    // SRowLine notes, no folded card anywhere and no narrow rule of its own
+    let views = text("WaitingViews.swift"), allSources = ((try? FileManager.default.contentsOfDirectory(atPath: src.path)) ?? []).map(text).joined()
+    check(views.contains("SCard(title: \"Waiting on you\"") && views.contains("SRow(label: \"Waiting on you\"")
+          && views.contains("on: \"on\", off: \"off\")") && !allSources.contains("SFoldCard") && !views.contains("InSettingsColumn")
+          && !views.contains("tell me when Claude Code waits for me") && views.contains("SRowLine(text: Self.coverWords)"),
+          "waiting: Settings' card is open like the others: SCard, the switch row first with short words, its lines as SRowLine, no folded card")
     let uninstall = text("Uninstall.swift")
     if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "try? fm.removeItem(at: Store.folder)") {
         check(c.lowerBound < f.lowerBound && c.lowerBound < s.lowerBound, "waiting: Uninstall takes the entries out before the folders and cl_audit's own folder go")

@@ -841,7 +841,7 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
 // ==================================================================== Waiting on you (RENDER_ONLY=waiting-)
 // The card's list: collapsed (2 need you, 1 finished), open, only finished (no count), 5 waiting collapsed, open at the top
 // and moved to the end (3–5 of 5); the menu bar icons with the count (bars, number, the system's colours, 9+) and the menu's
-// rows (3, and 5 with "2 more"); Settings ▸ the profile's WAITING ON YOU folded and open, on, off and with Claude Code's
+// rows (3, and 5 with "2 more"); Settings ▸ the profile's WAITING ON YOU (open, like the other cards), on, off and with Claude Code's
 // helpers switched off; the approval with Details closed and open, turning off, and the blocked one. Files
 // waiting-<surface>-<case>.png. Sample names and folders only.
 @MainActor func waitingRenders() {
@@ -932,23 +932,23 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         }
         snapshot(framed(menu, WaitingMenu.width), "waiting-menu-\(name)", WaitingMenu.width + 32, 340)
     }
-    // Settings ▸ the profile ▸ WAITING ON YOU: folded and open, on and off, and with the helpers switched off
+    // Settings ▸ the profile ▸ WAITING ON YOU, open like the Claude window card: on, off, and with the helpers switched off,
+    // at 340 and 460 (the settings column's widths)
     var offEntry = e; offEntry.waiting = nil
     var finishedEntry = e; finishedEntry.waiting = WaitingChoice(notify: .finished, sound: false)
-    let cases: [(String, AccountEntry, Bool, WaitingOnYou.State)] = [
-        ("folded-on", e, false, .on), ("folded-off", offEntry, false, .off), ("folded-blocked", offEntry, false, .blocked),
-        ("open-on", e, true, .on), ("open-finished", finishedEntry, true, .on), ("open-off", offEntry, true, .off),
-        ("open-blocked", offEntry, true, .blocked), ("open-missing", e, true, .off)]
-    for (name, entry, open, state) in cases {
+    let cases: [(String, AccountEntry, WaitingOnYou.State)] = [
+        ("on", e, .on), ("finished", finishedEntry, .on), ("off", offEntry, .off),
+        ("blocked", offEntry, .blocked), ("missing", e, .off)]
+    for (name, entry, state) in cases {
         for w in [CGFloat(340), 460] {
-            snapshot(framed(WaitingCard(entry: .constant(entry), startOpen: open, renderState: state, width: w), w),
-                     "waiting-settings-\(name)-w\(Int(w))", w + 32, open ? 320 : 80)
+            snapshot(framed(WaitingCard(entry: .constant(entry), renderState: state), w),
+                     "waiting-settings-\(name)-w\(Int(w))", w + 32, entry.waiting == nil ? 200 : 320)
         }
     }
     // notifications for cl_audit off in System Settings: the amber line under Notifications
     for w in [CGFloat(340), 460] {
-        snapshot(framed(WaitingCard(entry: .constant(e), startOpen: true, renderState: .on, width: w, renderDenied: true), w),
-                 "waiting-settings-open-denied-w\(Int(w))", w + 32, 360)
+        snapshot(framed(WaitingCard(entry: .constant(e), renderState: .on, renderDenied: true), w),
+                 "waiting-settings-denied-w\(Int(w))", w + 32, 360)
     }
     let details = WaitingOnYou.details(e.id, app: "/Applications/cl_audit.app")
     for (name, ask, open) in [("on", WaitingApproval.Ask.turnOn, false), ("on-details", .turnOn, true), ("off", .turnOff, false), ("blocked", .blocked, false)] {
