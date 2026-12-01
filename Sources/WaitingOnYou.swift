@@ -226,7 +226,24 @@ enum WaitingOnYou {
     }
 
     /// Exactly what turning it on adds, for Details (read only).
-    static func details(_ id: String, app: String = app) -> String { Waiting.details(helper: helper.path, log: logURL(id).path, app: app) }
+    /// The approval's Details: the change turning it on (or off) would make to the profile's Claude Code settings file, from
+    /// the kit's own plan for it (nothing written), as a diff; or why it can't be made, in the sheet's refusal words. Reads
+    /// the file: off the main thread.
+    static func planned(_ id: String, folder f: AuthFolder, on: Bool, app: String = app, claudeVersion: String?) -> WaitingDetails {
+        do {
+            let c = on ? try Waiting.planInstall(helper: helper.path, log: logURL(id).path, app: app, folder: f, claudeVersion: claudeVersion)
+                       : try Waiting.planRemove(helper: helper.path, folder: f)
+            return .diff(SettingsDiff(path: tilde(c.path), before: c.before.map { String(decoding: $0, as: UTF8.self) },
+                                      after: String(decoding: c.after, as: UTF8.self)))
+        } catch let r as ClaudeSettings.Refusal {
+            return .refused(Problem.settings(r).words)
+        } catch let r as Waiting.Refusal {
+            if case .claudeTooOld(let found, _) = r { return .refused(Problem.claudeTooOld(found: found).words) }
+            return .refused(Problem.helper.words)
+        } catch {
+            return .refused(Problem.helper.words)
+        }
+    }
 
     /// Where the copy of the file before a change goes: one name per change (on and off never share one).
     static func copy(_ id: String, _ kind: String, now: Date) -> URL {
@@ -350,4 +367,64 @@ struct WaitingWatch {
 
     /// Its one line: "Claude Main: needs permission · my-app".
     static func title(_ name: String, _ l: WaitingLine) -> String { "Claude \(name): \(l.alertWords) · \(l.folderWords)" }
+}
+
+/// What the approval's Details shows: the change as a diff, or why it can't be made.
+enum WaitingDetails: Equatable {
+    case diff(SettingsDiff)
+    case refused(String)
+}
+
+/// A file's change shown like `git diff`: its path (home as "~"), then hunks, each an "@@ -a,b +c,d @@" line and its
+/// lines with 3 lines of context around the changes: "+" added, "-" removed, " " as it was. Made line by line from the
+/// text before (nil: no file yet, every line added) and after, with Swift's CollectionDifference. No change: no hunks.
+struct SettingsDiff: Equatable {
+    enum Kind: Equatable { case hunk, context, added, removed }
+    struct Line: Equatable { var kind: Kind; var text: String }
+    let path: String
+    let newFile: Bool
+    let lines: [Line]
+    var isEmpty: Bool { lines.isEmpty }
+
+    /// A text's lines; a last line ending in a newline gives no empty line after it.
+    static func split(_ s: String) -> [String] {
+        var l = s.components(separatedBy: "\n")
+        if l.last == "" { l.removeLast() }
+        return l
+    }
+
+    init(path: String, before: String?, after: String, context: Int = 3) {
+        self.path = path; newFile = before == nil
+        let b = Self.split(before ?? ""), a = Self.split(after)
+        var gone = Set<Int>(), put = Set<Int>()
+        for c in a.difference(from: b) {
+            switch c {
+            case .remove(let o, _, _): gone.insert(o)
+            case .insert(let o, _, _): put.insert(o)
+            }
+        }
+        // the whole script, each line with where it stands on each side (0-based: the next line before and after it)
+        struct Op { let kind: Kind; let text: String; let old: Int; let new: Int }
+        var ops: [Op] = [], i = 0, j = 0
+        while i < b.count || j < a.count {
+            if i < b.count, gone.contains(i) { ops.append(Op(kind: .removed, text: b[i], old: i, new: j)); i += 1 }
+            else if j < a.count, put.contains(j) { ops.append(Op(kind: .added, text: a[j], old: i, new: j)); j += 1 }
+            else if i < b.count, j < a.count { ops.append(Op(kind: .context, text: b[i], old: i, new: j)); i += 1; j += 1 }
+            else { break }
+        }
+        // the hunks: each change with its context, changes closer than twice the context in one hunk
+        let changed = ops.indices.filter { ops[$0].kind != .context }
+        var out: [Line] = [], k = 0
+        while k < changed.count {
+            let start = max(changed[k] - context, 0)
+            var end = min(changed[k] + context, ops.count - 1)
+            while k + 1 < changed.count, changed[k + 1] - context <= end + 1 { k += 1; end = min(changed[k] + context, ops.count - 1) }
+            let part = ops[start...end], first = part.first!
+            let oldCount = part.filter { $0.kind != .added }.count, newCount = part.filter { $0.kind != .removed }.count
+            out.append(Line(kind: .hunk, text: "@@ -\(oldCount == 0 ? first.old : first.old + 1),\(oldCount) +\(newCount == 0 ? first.new : first.new + 1),\(newCount) @@"))
+            for o in part { out.append(Line(kind: o.kind, text: (o.kind == .added ? "+" : o.kind == .removed ? "-" : " ") + o.text)) }
+            k += 1
+        }
+        lines = out
+    }
 }

@@ -206,6 +206,7 @@ struct WaitingCard: View {
     @State private var offFailed = false         // turning off couldn't change the settings: "Turn off anyway" offered
     @State private var left: String?             // what "Turn off anyway" left, said once
     @State private var denied: Bool              // notifications for cl_audit are off in System Settings
+    @State private var planned: WaitingDetails?   // the approval's Details: the change to the settings file, read first
     @Environment(\.face) private var face
 
     init(entry: Binding<AccountEntry>, renderState: WaitingOnYou.State? = nil, renderDenied: Bool = false) {
@@ -222,8 +223,7 @@ struct WaitingCard: View {
     var body: some View {
         card
         .sheet(item: $asking) { ask in
-            WaitingApproval(ask: ask, profile: entry.name, details: WaitingOnYou.details(entry.id),
-                            answer: { yes in answer(ask, yes) })
+            WaitingApproval(ask: ask, profile: entry.name, details: planned, answer: { yes in answer(ask, yes) })
         }
         .task(id: "\(stamp) \(entry.configDir) \(on) \(entry.waiting?.notify.rawValue ?? "")") {
             guard renderState == nil else { return }
@@ -286,15 +286,23 @@ struct WaitingCard: View {
     private func flip(_ want: Bool) {
         problem = nil; left = nil; offFailed = false
         guard want != on else { return }
-        guard want else { asking = .turnOff; return }
+        let id = entry.id, f = WaitingOnYou.folder(entry)
+        planned = nil
+        guard want else {
+            // the sheet shows at once; its Details (the removal, as a diff) follows when read
+            asking = .turnOff
+            Task { planned = await Task.detached { WaitingOnYou.planned(id, folder: f, on: false, claudeVersion: nil) }.value }
+            return
+        }
         if helper == .blocked { asking = .blocked; return }
-        // Claude Code's version first (read only): an older one is told so plainly, with no Allow to press
-        let f = WaitingOnYou.folder(entry)
+        // Claude Code's version first (read only): an older one is told so plainly, with no Allow to press; then the change
+        // it would make, for Details
         working = true
         Task {
             let v = await Task.detached { WaitingOnYou.claudeVersion(f) }.value
+            guard Waiting.versionOK(v) else { working = false; problem = WaitingOnYou.Problem.claudeTooOld(found: v).words; return }
+            planned = await Task.detached { WaitingOnYou.planned(id, folder: f, on: true, claudeVersion: v) }.value
             working = false
-            guard Waiting.versionOK(v) else { problem = WaitingOnYou.Problem.claudeTooOld(found: v).words; return }
             version = v
             asking = .turnOn
         }
@@ -346,11 +354,13 @@ struct WaitingApproval: View {
     enum Ask: String, Identifiable { case turnOn, turnOff, blocked; var id: String { rawValue } }
     let ask: Ask
     let profile: String
-    let details: String
+    /// The change to the profile's Claude Code settings file (or why it can't be made); nil: not read yet.
+    let details: WaitingDetails?
     let answer: (Bool) -> Void
     /// Renders only: Details open.
     var detailsOpen = false
     @State private var showDetails = false
+    @Environment(\.face) private var face
 
     var title: String {
         switch ask {
@@ -374,16 +384,16 @@ struct WaitingApproval: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Text(words).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if ask == .turnOn {
-                DisclosureGroup("Details", isExpanded: Binding(get: { showDetails || detailsOpen }, set: { showDetails = $0 })) {
+            if ask != .blocked {
+                // a click anywhere on the line opens it, not only on its chevron
+                FoldLine(title: "Details", open: Binding(get: { showDetails || detailsOpen }, set: { showDetails = $0 }))
+                if showDetails || detailsOpen {
                     ScrollView {
-                        Text(details).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                        detailsBody.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }
-                    .frame(maxHeight: 150)
+                    .frame(maxHeight: 190)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
                 }
-                .font(.system(size: 12))
             }
             HStack {
                 Spacer()
@@ -397,5 +407,54 @@ struct WaitingApproval: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+
+    /// Like `git diff`: the file's path, "@@" lines, added lines on a green tint and removed ones on a red tint (the face's
+    /// level colours), the rest plain; or why the change can't be made; or, while it's read, a short wait.
+    @ViewBuilder private var detailsBody: some View {
+        let mono = Font.system(size: 10.5, design: .monospaced)
+        switch details {
+        case nil:
+            Text("Reading this profile's Claude Code settings…").font(.system(size: 11)).foregroundStyle(.secondary)
+        case .refused(let why)?:
+            Text(why).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        case .diff(let d)?:
+            VStack(alignment: .leading, spacing: 0) {
+                Text(d.path + (d.newFile ? " (a new file)" : "")).font(mono.weight(.semibold)).padding(.bottom, 4)
+                if d.isEmpty {
+                    Text("No change: it is there already.").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                ForEach(Array(d.lines.enumerated()), id: \.offset) { _, l in
+                    Text(l.text).font(mono)
+                        .foregroundStyle(l.kind == .hunk ? Color.secondary : Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 3)
+                        .background(l.kind == .added ? face.levelGreen.opacity(0.22) : l.kind == .removed ? face.levelRed.opacity(0.22) : .clear)
+                }
+            }
+            .textSelection(.enabled)
+        }
+    }
+}
+
+/// A fold's line: its chevron (turned a quarter when open) and title, the whole line one plain button that opens and
+/// closes it, not only its chevron.
+struct FoldLine: View {
+    let title: String
+    @Binding var open: Bool
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text(title).font(.system(size: 12))
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 18).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(open ? [.isSelected] : [])
     }
 }
