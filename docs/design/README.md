@@ -30,10 +30,11 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   Allow. What a row's click does is still open.
 
 - [dock-open-claude-sketch.html](dock-open-claude-sketch.html): Settings ▸ a profile's Dock icon and Claude window
-  cards (2026-12-01), round 3: the Dock icon's existing Click menu gets "Usage only" (Usage, then Claude · Open Claude ·
-  Usage only · Details panel) and decides it alone; Opens from and With Dock icon go (a Click that opens Claude also
-  starts and quits Claude with the icon); rows that don't apply are hidden, never greyed; what saved settings become.
-  Rounds 1–2 added switches the Click menu already covered. Awaiting the operator's pick.
+  cards (2026-12-01), round 4: designed from what the user wants, not today's rows. Click is three segmented keys,
+  Claude · Usage · Details; one stepper that goes with it (Usage first, down to OFF = Claude at once; Usage stays);
+  Click ▸ Claude makes the icon Claude's too (starts and quits it), said in a grey line; Runs only when Dock Tiles are
+  off; Opens from and With Dock icon go; rows that don't apply are hidden; what saved settings become. Rounds 1–3
+  added or kept controls that said the same thing twice. Awaiting the operator's pick.
 
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
