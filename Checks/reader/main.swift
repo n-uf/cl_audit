@@ -1216,9 +1216,10 @@ do {
     var watch = WaitingWatch()
     s = watch.look(log: logPath, folder: folderW, choice: WaitingChoice(notify: .finished),
                    makeBoard: { Waiting.Board(log: $0, folder: $1, now: { now }, alive: { _ in true }) })
-    check(watch.lines.map(\.session) == ["s2", "s1"] && watch.lines.map(\.folder) == ["api-server", "my-app"], "waiting: the board's rows, the longest waiting first, the folder's last name")
+    check(watch.lines.map(\.session) == ["s1", "s2"] && watch.lines.map(\.folder) == ["my-app", "api-server"],
+          "waiting: the board's rows in the agent's order (the ask before the older finished turn), the folder's last name")
     check(s.post.map(\.session) == ["s1"], "waiting: at launch only the fresh one notifies (the older shows silently)")
-    check(watch.lines.first?.desktop == true && watch.lines.last?.desktop == nil,
+    check(watch.lines.last?.desktop == true && watch.lines.first?.desktop == nil,
           "waiting: a session whose status file says entrypoint claude-desktop is a Claude app session (the kit's row); no file: not")
     s = watch.look(log: logPath, folder: folderW, choice: WaitingChoice(notify: .finished), makeBoard: { _, _ in fatalError("a second board") })
     check(!s.changed && s.post.isEmpty, "waiting: the next look: the same board, nothing new")
