@@ -376,7 +376,7 @@ cl_audit stays in the Dock as a launcher:
 
 | Action | What happens |
 |---|---|
-| Click | Its usage for 3 s (Usage shows for), then its Claude window opens; with Open Claude off, the usage only |
+| Click | Its usage for 3 s (Usage shows for), then its Claude window opens (at once with Usage shows for at NONE); with Open Claude off, the usage only |
 | Double-click or ⌥-click | The details panel: both limits with bars and reset times, the sign-in, Open Claude, Sign in, Refresh, Settings |
 | Press and hold | The details panel next to the Dock menu (on by default, per profile) |
 | Right-click | The menu, six plain items: the profile ("Claude Main"), **Claude window ▸** (Open, or Show and Quit, and Quit and keep when the window follows the Dock icon), **Quick chat**, **Refresh now**, **Dashboard**, **Profile settings…** |
@@ -561,13 +561,15 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     (they live in the profile). The agent reads the usage either way. Changing it restarts the Dock once, to pin
     or unpin; the main display says "Restarting the Dock…" and the switches wait meanwhile. Dragging the icon out
     of the Dock by hand turns it off too.
-  - **Runs** (a pop-up, with a line saying what the choice means), shown only while the Dock can't draw the icon
-    itself (Dock Tiles off): **At login** (always there, from when you log in), **With its window** (starts when the
-    profile's Claude window opens and quits 10 s after it quits, since a Claude update restarts the window) or **When
-    started** (only when you start it: a click on its Dock tile, or its dashboard switch).
-  - **Usage shows for:** how long the usage panel stays up after a click.
-  - **Open Claude** (only while the profile's Claude window is set up and on): on ("after the usage", the default), a
-    click shows the usage for Usage shows for, then opens the Claude window; starting the Dock icon (not at login)
+  - **Dock app runs** (a pop-up, with a line under it): when the Dock icon's own app runs, not Claude. While the Dock
+    draws the icon itself the app needn't run ("a click starts it"); with Dock Tiles off the app draws it, and this says
+    when: **At login** (all the time, from when you log in), **With Claude** (while the profile's Claude is open,
+    quitting 10 s after it closes, since a Claude update restarts the window; not offered without a Claude window) or
+    **When you start it** (a click on its Dock tile, or its dashboard switch).
+  - **Usage shows for:** how long the usage panel stays up after a click. With Open Claude on it goes down to NONE:
+    Claude opens at once, with no usage first; with it off, the shortest is 0.25 s.
+  - **Open Claude** (only while the profile's Claude window is set up and on): on ("after the usage", the default, or
+    "at once" with Usage shows for at NONE), a click shows the usage for Usage shows for, then opens the Claude window; starting the Dock icon (not at login)
     opens the window and quitting it quits the window too, so Claude can ask about unsent work (the Dock icon's menu
     then has **Claude window ▸ Quit and keep**). Off ("usage only"), a click shows the usage only, and the dashboard and
     the menus open the window.
@@ -580,8 +582,9 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     strip: not running, then as the limit fills up. With Usage in the Dock off, the card has nothing else.
 
   Saved choices stay stored and apply again when they can. Older settings carried over: Open at login on → At
-  login; "start or quit the Dock icon too" → With its window; both off → When started; "open or quit the Claude
-  window too" → the window switch.
+  login; "start or quit the Dock icon too" → With Claude; both off → When you start it (and With Claude without a
+  Claude window → When you start it); Click ▸ Open Claude → Open Claude on with Usage shows for at NONE; "open or quit
+  the Claude window too" → the window switch.
 - **Menu bar:** the profile's own icon in the menu bar, exactly like its Dock icon. **In the menu bar** (on for a
   profile made with New profile, off for the first profile and the default profile) switches it; the agent draws it, so it works with or without the Dock icon. The icons stand in
   the order of the profiles in Settings, left to right, and that order wins over a ⌘-drag in the menu bar.

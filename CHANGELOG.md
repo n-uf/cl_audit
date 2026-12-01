@@ -20,12 +20,14 @@ the notes before updating.
   - When another profile has the account in use too, Settings ▸ Accounts says so in the IN USE box itself, as its last line in a calm blue: "Also in use in “Studio”, so both show these numbers." (or "Also on standby in “Studio”."). It used to be two amber lines under the list.
   - The Switch page and New profile say it in one grey line: "Same account as “Work”, so both show the same numbers." It is still never a block.
 - **The Dock icon card has one Open Claude switch**:
-  - On (the default): a Dock click shows the usage for "Usage shows for", then opens Claude. Starting the Dock icon opens Claude, and quitting it quits Claude, which is what "With Dock icon" did. Off: a click shows the usage only, and the dashboard and the menus open Claude.
-  - It shows only while the profile's Claude window is set up and on. With the Claude window off, no Claude window settings show anywhere, the Claude open dot included.
-  - The Click pop-up, Opens from and With Dock icon are gone. The Claude window card keeps only its switch.
+  - The card's rows: Usage in the Dock, Dock app runs, Usage shows for, Open Claude, Press and hold, Usage panel, then the looks as before.
+  - Open Claude on (the default): a Dock click shows the usage for "Usage shows for", then opens Claude ("after the usage"). With Usage shows for at NONE, Claude opens at once ("at once"). Starting the Dock icon opens Claude, and quitting it quits Claude; its menu still has "Quit and keep Claude window". Off ("usage only"): a click shows the usage only, and the dashboard and the menus open Claude.
+  - Usage shows for goes down to NONE only while Open Claude is on. With it off, the shortest is 0.25 s, as before.
+  - Open Claude shows only while the profile's Claude window is set up and on. With the Claude window off, nothing about Claude's window shows in the Dock icon card: no Open Claude, no Claude open dot, and no "With Claude" in Dock app runs.
+  - Runs is now "Dock app runs", the Dock icon's own app, not Claude: At login, With Claude (was "With its window"), When you start it (was "When started"). Its line under it stays.
+  - The Click pop-up, Opens from and With Dock icon are gone. The Claude window card keeps its switch and its line, and the Default profile key where it had one.
   - A click no longer opens the large details panel. Press and hold opens it, and so do a double-click and ⌥-click.
-  - Runs shows only when the Dock can't draw the icon itself (Dock Tiles off). Its choice is kept.
-  - Your settings carry over. Click ▸ Usage, then Claude and Click ▸ Open Claude become Open Claude on. Click ▸ Details panel becomes off, and so does Opens from ▸ Only when asked, whatever the click was. Usage shows for and Runs stay as they were.
+  - Your settings carry over. Click ▸ Usage, then Claude becomes Open Claude on, with its duration kept. Click ▸ Open Claude becomes Open Claude on with Usage shows for at NONE. Click ▸ Details panel becomes off, and so does Opens from ▸ Only when asked, whatever the click was. Dock app runs keeps its choice; With Claude on a profile without a Claude window becomes When you start it, which is what it did there.
   - If With Dock icon was off and a click opened Claude, Open Claude is now on, so quitting the Dock icon now quits Claude too. Turn Open Claude off if you don't want that.
 
 ## 26.12.0 — 2026-12-01
