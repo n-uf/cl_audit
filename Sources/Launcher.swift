@@ -1056,6 +1056,8 @@ struct AccountCard: View {
                 CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld())
                     .onPreferenceChange(FullBoxWidth.self) { fullBox = $0 }
             }
+            // Waiting on you: the sessions waiting under the bars, collapsed to one line by default (none: nothing at all)
+            WaitingCardList(lines: row.status?.waitingLines ?? [], profile: row.entry.id, now: Date())
           }
             Spacer(minLength: 12)         // cards in a row share one height; the buttons stay at the bottom
             HStack(alignment: .bottom, spacing: 7) {

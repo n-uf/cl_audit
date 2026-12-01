@@ -1601,11 +1601,12 @@ struct AccountSettings: View {
     /// display at the top.
     var body: some View {
         // the left column: Profile, Claude Code, Claude window, Alerts, then Sessions (operator, 2026-11-15)
+        // Waiting on you after Sessions, folded to one line until clicked (WaitingViews.swift)
         SettingsColumns(width: width, groups: [
-            [AnyView(accountCard), AnyView(codeCard), AnyView(windowCard), AnyView(updatesCard), AnyView(SessionsCard(entry: entry, model: model))],
+            [AnyView(accountCard), AnyView(codeCard), AnyView(windowCard), AnyView(updatesCard), AnyView(SessionsCard(entry: entry, model: model)), AnyView(WaitingCard(entry: $entry))],
             [AnyView(dockIconCard)],
             [AnyView(MenuBarCard(entry: $entry))]],
-            two: [[AnyView(accountCard), AnyView(codeCard), AnyView(windowCard), AnyView(updatesCard), AnyView(SessionsCard(entry: entry, model: model)), AnyView(MenuBarCard(entry: $entry))],
+            two: [[AnyView(accountCard), AnyView(codeCard), AnyView(windowCard), AnyView(updatesCard), AnyView(SessionsCard(entry: entry, model: model)), AnyView(WaitingCard(entry: $entry)), AnyView(MenuBarCard(entry: $entry))],
                   [AnyView(dockIconCard)]])
     }
 

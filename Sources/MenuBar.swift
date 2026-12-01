@@ -55,6 +55,7 @@ struct MenuBarGlyph {
         var countdown: String?          // set while a full limit holds the profile back ("1h 42m", or "full")
         var noFive = false              // the plan has no 5-hour limit (Ultra): the week alone
         var stale = false               // old numbers (ProfileDisplay's grey tier): drawn grey, or dimmed in the system's colours
+        var waiting = 0                 // sessions that need you (Waiting on you; finished doesn't count): a count after the icon
     }
 
     let look: MenuBarLook
@@ -167,6 +168,29 @@ struct MenuBarGlyph {
             if look.style != .number && look.style != .twoNumbers { x += 4 }
             put(text(cd, size: 11.5, weight: .semibold, colour: template ? ink(dark) : Painter.crimson))
         }
+        // Waiting on you's count right after the icon: amber with dark figures (in the system's colours, which macOS draws
+        // in one colour, the figures cut out of an ink capsule)
+        func badge(_ s: String) {
+            x += 4
+            let t = text(s, size: 9.5, weight: .bold, colour: NSColor(red: 0x2a / 255, green: 0x16 / 255, blue: 0, alpha: 1))
+            let size = t.size()
+            let w = max(ceil(size.width) + 8, 14), r = NSRect(x: x, y: mid - 7, width: w, height: 14)
+            if !measure {
+                let path = NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7)
+                let at = NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2)
+                if template {
+                    ink(dark).setFill(); path.fill()
+                    NSGraphicsContext.current?.compositingOperation = .destinationOut
+                    text(s, size: 9.5, weight: .bold, colour: .black).draw(at: at)
+                    NSGraphicsContext.current?.compositingOperation = .sourceOver
+                } else {
+                    Painter.amber.setFill(); path.fill()
+                    t.draw(at: at)
+                }
+            }
+            x += w
+        }
+        if item.waiting > 0 { badge(WaitingOnYou.badge(item.waiting)) }
         return x - x0
     }
 }
@@ -311,7 +335,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         let u = p.usage, d = p.display
         return MenuBarGlyph.Item(label: p.entry.label, accent: p.entry.accentNSColor, five: u?.fiveHour, week: u?.weekly,
                                  countdown: d.full(now: now).map { f in f.resets.map { TimeWords.countdown($0, now: now) } ?? "full" },
-                                 noFive: u?.noFiveHour ?? false, stale: d.tier == .stale)
+                                 noFive: u?.noFiveHour ?? false, stale: d.tier == .stale,
+                                 waiting: p.show.record?.waiting?.needsYou ?? 0)
     }
 
     private func draw(_ p: Profile, now: Date) {
@@ -343,6 +368,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
             reset.target = self; reset.representedObject = id; reset.toolTip = WeekReset.help
             menu.addItem(reset)
         }
+        // Waiting on you under the Week line: at most 3 rows, then "N more" with the rest (a row's click does nothing yet)
+        WaitingMenu.add(p.show.record?.waitingLines ?? [], to: menu, now: now)
         menu.addItem(.separator())
         // under the row, DockTileMenu's rows without the profile row (the row says it): the accounts with the problem line,
         // the Claude window and the actions; this process draws the menu, so a hidden address is the kit's account row (MenuRows)

@@ -1,0 +1,387 @@
+// Waiting on you's views (WaitingOnYou.swift has the logic, over cl_kit's Waiting): the card's list under the bars, the menu bar's rows, and Settings ▸
+// the profile's folded card with its approval. Everything here draws the record's lines (StatusRecord.waiting) and the
+// profile's choice; none of it reads Claude Code's files. A row's click does nothing yet.
+
+import AppKit
+import ClaudeAuth
+import SwiftUI
+
+/// The count of sessions that need you: amber with dark figures, "9+" beyond nine.
+struct WaitingBadge: View {
+    let count: Int
+    var size: CGFloat = 10
+    var body: some View {
+        Text(WaitingOnYou.badge(count)).font(.system(size: size, weight: .bold).monospacedDigit())
+            .foregroundStyle(Color.hex(0x2a1600))
+            .padding(.horizontal, 5).frame(minWidth: size + 6, minHeight: size + 5)
+            .background(Capsule().fill(Color(nsColor: Painter.amber)))
+            .fixedSize()
+    }
+}
+
+/// One row: the folder's last name, the reason, how long it has waited.
+struct WaitingRowView: View {
+    let line: WaitingLine
+    let now: Date
+    var size: CGFloat = 12
+    @Environment(\.face) private var face
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(line.folderWords).font(.system(size: size, weight: .semibold)).foregroundStyle(face.soft)
+                .lineLimit(1).truncationMode(.middle)
+            Text(line.words).font(.system(size: size - 0.5)).foregroundStyle(line.needsYou ? face.levelAmber : face.muted)
+                .lineLimit(1).fixedSize()
+            Spacer(minLength: 6)
+            Text(line.age(now: now)).font(.system(size: size - 1).monospacedDigit()).foregroundStyle(face.muted)
+                .lineLimit(1).fixedSize()
+        }
+        .frame(height: WaitingCardList.rowHeight)
+    }
+}
+
+/// The card's list: collapsed by default to "› WAITING ON YOU" and the count (no rows, no hairline), opened by a click
+/// (remembered per profile). Open, a window of at most 3 rows, the longest waiting first; with more, the up and down keys
+/// move it a row at a time, "1–3 of 5" says where it is, and a fade says there's more that way. The card never grows past
+/// 3 rows. Nothing at all with no rows.
+struct WaitingCardList: View {
+    let lines: [WaitingLine]
+    let now: Date
+    /// Renders only: open (or not) whatever is remembered, and the first row shown.
+    var forcedOpen: Bool? = nil
+    @AppStorage private var remembered: Bool
+    @State private var top: Int
+    @Environment(\.face) private var face
+
+    static let rowHeight: CGFloat = 20
+    static let window = 3
+
+    init(lines: [WaitingLine], profile: String, now: Date, forcedOpen: Bool? = nil, top: Int = 0) {
+        self.lines = lines; self.now = now; self.forcedOpen = forcedOpen
+        _remembered = AppStorage(wrappedValue: false, "waitingOpen.\(profile)")
+        _top = State(initialValue: top)
+    }
+
+    private var open: Bool { forcedOpen ?? remembered }
+    private var first: Int { min(max(top, 0), max(lines.count - Self.window, 0)) }
+    private var more: Bool { lines.count > Self.window }
+
+    var body: some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                header
+                if open { rows }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Button { if forcedOpen == nil { remembered.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(face.print)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Printed(text: "Waiting on you")
+                    let n = lines.filter(\.needsYou).count
+                    if n > 0 { WaitingBadge(count: n) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(open ? "Hide the sessions" : "Show the sessions waiting on you")
+            Spacer(minLength: 4)
+            if open && more {
+                Text("\(first + 1)–\(first + Self.window) of \(lines.count)").font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(face.muted).lineLimit(1).fixedSize()
+                step("chevron.up", enabled: first > 0) { top = first - 1 }
+                step("chevron.down", enabled: first + Self.window < lines.count) { top = first + 1 }
+            }
+        }
+        .frame(height: 18)
+    }
+
+    private func step(_ symbol: String, enabled: Bool, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) {
+            Image(systemName: symbol).font(.system(size: 8.5, weight: .bold)).frame(width: 18, height: 15)
+        }
+        .buttonStyle(PillButtonStyle(tint: nil, compact: true))
+        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    }
+
+    private var rows: some View {
+        let shown = Array(lines.dropFirst(first).prefix(Self.window))
+        let fadeTop = first > 0, fadeBottom = first + Self.window < lines.count
+        return VStack(spacing: 0) {
+            ForEach(shown, id: \.key) { WaitingRowView(line: $0, now: now) }
+        }
+        .frame(height: Self.rowHeight * CGFloat(min(lines.count, Self.window)), alignment: .top)
+        .mask(LinearGradient(stops: [.init(color: fadeTop ? .clear : .black, location: 0),
+                                     .init(color: .black, location: fadeTop ? 0.28 : 0),
+                                     .init(color: .black, location: fadeBottom ? 0.72 : 1),
+                                     .init(color: fadeBottom ? .clear : .black, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+        .padding(.leading, 14)
+        .clipped()
+    }
+}
+
+/// The menu bar menu's header under the Week line: "WAITING ON YOU" and the count.
+struct WaitingMenuHeader: View {
+    let count: Int
+    @Environment(\.face) private var face
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Waiting on you").font(.system(size: 10, weight: .semibold)).tracking(1.4).textCase(.uppercase)
+                .foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            if count > 0 { WaitingBadge(count: count, size: 9.5) }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14).padding(.top, 4).frame(width: WaitingMenu.width, alignment: .leading)
+    }
+}
+
+/// One row in a menu: the card's row in the menu's own type.
+struct WaitingMenuRow: View {
+    let line: WaitingLine
+    let now: Date
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(line.folderWords).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            Text(line.words).font(.system(size: 11.5)).foregroundStyle(line.needsYou ? Color(nsColor: Painter.amber) : .secondary)
+                .lineLimit(1).fixedSize()
+            Spacer(minLength: 6)
+            Text(line.age(now: now)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        }
+        .padding(.horizontal, 14).frame(width: WaitingMenu.width, height: 20, alignment: .leading)
+    }
+}
+
+/// The rows in a profile's menu (the menu bar's): the header, at most 3 rows, then "N more ›" with the rest.
+enum WaitingMenu {
+    static let width: CGFloat = 300
+
+    static func add(_ lines: [WaitingLine], to menu: NSMenu, now: Date = Date()) {
+        guard !lines.isEmpty else { return }
+        menu.addItem(.separator())
+        menu.addItem(item(WaitingMenuHeader(count: lines.filter(\.needsYou).count)))
+        for l in lines.prefix(WaitingCardList.window) { menu.addItem(item(WaitingMenuRow(line: l, now: now))) }
+        let rest = lines.dropFirst(WaitingCardList.window)
+        guard !rest.isEmpty else { return }
+        let more = NSMenuItem(title: "\(rest.count) more", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "\(rest.count) more")
+        for l in rest { sub.addItem(item(WaitingMenuRow(line: l, now: now))) }
+        more.submenu = sub
+        menu.addItem(more)
+    }
+
+    private static func item<V: View>(_ v: V) -> NSMenuItem {
+        let host = NSHostingView(rootView: v)
+        host.frame.size = host.fittingSize
+        let it = NSMenuItem(); it.view = host
+        return it
+    }
+}
+
+// MARK: Settings ▸ the profile
+
+/// A settings card folded to one line by default (chevron, header, a short state) that opens in place.
+struct SFoldCard<Content: View>: View {
+    let title: String
+    let state: String
+    var stateTint: Color? = nil
+    @Binding var open: Bool
+    @ViewBuilder let content: Content
+    @Environment(\.face) private var face
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(face.print)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Printed(text: title)
+                    if open { EngravedRule(dark: face.light ? .black(0.28) : nil).frame(minWidth: 12) } else { Spacer(minLength: 8) }
+                    if !open {
+                        Text(state).font(.system(size: 11.5)).foregroundStyle(stateTint ?? face.muted).lineLimit(1).fixedSize()
+                    }
+                }
+                .frame(minHeight: 18).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, open ? 4 : 0)
+            if open { VStack(spacing: 0) { content } }
+        }
+        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, open ? 10 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RaisedShape(finish: face.module, radius: face.moduleRadius))
+    }
+}
+
+/// Settings ▸ the profile ▸ WAITING ON YOU: folded to its state ("on · needs you", "off"); open, the switch, the
+/// notifications, the sound and what isn't covered. Turning it on asks first (WaitingApproval); turning it off too.
+struct WaitingCard: View {
+    @Binding var entry: AccountEntry
+    /// Renders only: open from the start, and the settings' state as given (never read from a folder).
+    var startOpen = false
+    var renderState: WaitingOnYou.State? = nil
+    @State private var open: Bool
+    @State private var asking: WaitingApproval.Ask?
+    @State private var problem: String?
+    @State private var working = false           // turning it on or off (Claude Code's version is asked first)
+    @State private var read: WaitingOnYou.State?  // the settings' state, read off the main thread
+    @State private var stamp = 0                 // bumped after a change: the state is read again
+    @Environment(\.face) private var face
+
+    init(entry: Binding<AccountEntry>, startOpen: Bool = false, renderState: WaitingOnYou.State? = nil) {
+        _entry = entry; self.startOpen = startOpen; self.renderState = renderState
+        _open = State(initialValue: startOpen)
+    }
+
+    private var helper: WaitingOnYou.State { renderState ?? read ?? (on ? .on : .off) }
+    private var on: Bool { entry.waiting != nil }
+
+    static let blockedWords = WaitingOnYou.Problem.blocked.words
+    static let coverWords = "Sessions on this Mac that have waited 6 s or more. Cloud and SSH sessions aren't shown."
+
+    /// The folded line's state.
+    var state: String {
+        if helper == .blocked { return "turned off in this profile's Claude Code settings" }
+        return entry.waiting?.summary ?? "off"
+    }
+
+    var body: some View {
+        SFoldCard(title: "Waiting on you", state: state, stateTint: helper == .blocked ? face.levelAmber : nil, open: $open) {
+            SRow(label: "Waiting sessions", info: "Lists this profile's Claude Code sessions that need your OK or an answer, under its usage on the card and in the menu bar menu.", first: true) {
+                HStack(spacing: 8) {
+                    SSwitch(isOn: Binding(get: { on }, set: { want in flip(want) }),
+                            on: "tell me when Claude Code waits for me", off: "tell me when Claude Code waits for me")
+                        .disabled(working)
+                    if working { ProgressView().controlSize(.small) }
+                }
+            }
+            note("Lists sessions that need your OK or an answer, under this profile's usage.")
+            if helper == .blocked {
+                note(Self.blockedWords, tint: face.levelAmber)
+            } else if on, helper != .on {
+                note("cl_audit's helper isn't in this profile's Claude Code settings any more. Turn this off and on to add it again.",
+                     tint: face.levelAmber)
+            }
+            if let problem { note(problem, tint: face.danger) }
+            if let choice = entry.waiting, helper != .blocked {
+                SRow(label: "Notifications") {
+                    SSegments(options: WaitingNotify.allCases, selection: Binding(get: { choice.notify },
+                                                                                set: { n in entry.waiting?.notify = n }),
+                              title: { $0.title })
+                }
+                note("Needs you: a permission or a question. + Finished: also when a session is done.")
+                SRow(label: "Sound") {
+                    SSwitch(isOn: Binding(get: { choice.sound }, set: { s in entry.waiting?.sound = s }),
+                            on: "with the alert sound", off: "silent")
+                }
+            }
+            note(Self.coverWords).padding(.top, 2)
+        }
+        .sheet(item: $asking) { ask in
+            WaitingApproval(ask: ask, profile: entry.name, details: WaitingOnYou.details(entry.id),
+                            answer: { yes in answer(ask, yes) })
+        }
+        .task(id: "\(stamp) \(entry.configDir) \(on)") {
+            guard renderState == nil else { return }
+            let id = entry.id, f = WaitingOnYou.folder(entry)
+            read = await Task.detached { WaitingOnYou.state(id, folder: f) }.value
+        }
+    }
+
+    private func note(_ s: String, tint: Color? = nil) -> some View {
+        Text(s).font(.system(size: 11)).foregroundStyle(tint ?? face.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, SRow<EmptyView>.labelWidth + 10).padding(.bottom, 6)
+    }
+
+    private func flip(_ want: Bool) {
+        problem = nil
+        guard want != on else { return }
+        asking = want ? (helper == .blocked ? .blocked : .turnOn) : .turnOff
+    }
+
+    /// Allow (or Turn off): done off the main thread (Claude Code's version is asked first), then the switch follows.
+    private func answer(_ ask: WaitingApproval.Ask, _ yes: Bool) {
+        asking = nil
+        guard yes, ask != .blocked else { return }
+        let id = entry.id, f = WaitingOnYou.folder(entry), app = WaitingOnYou.app
+        working = true
+        Task {
+            let result: Result<Void, WaitingOnYou.Problem> = await Task.detached {
+                ask == .turnOn ? WaitingOnYou.turnOn(id, folder: f, app: app, claudeVersion: WaitingOnYou.claudeVersion(f))
+                               : WaitingOnYou.turnOff(id, folder: f)
+            }.value
+            working = false
+            switch result {
+            case .success: entry.waiting = ask == .turnOn ? WaitingChoice() : nil
+            case .failure(.blocked): asking = .blocked
+            case .failure(let p):
+                problem = ask == .turnOn ? p.words : "cl_audit's helper couldn't be taken out of this profile's Claude Code settings. \(p.words)"
+            }
+            stamp += 1
+        }
+    }
+}
+
+/// The approval: two sentences, Cancel and Allow, the exact change behind a collapsed Details (read only). Turning it off
+/// says so in plain words; with Claude Code's helpers switched off, why it can't be turned on, and Close.
+struct WaitingApproval: View {
+    enum Ask: String, Identifiable { case turnOn, turnOff, blocked; var id: String { rawValue } }
+    let ask: Ask
+    let profile: String
+    let details: String
+    let answer: (Bool) -> Void
+    /// Renders only: Details open.
+    var detailsOpen = false
+    @State private var showDetails = false
+
+    var title: String {
+        switch ask {
+        case .turnOn: return "Turn on Waiting on you for Claude \(profile)?"
+        case .turnOff: return "Turn off Waiting on you for Claude \(profile)?"
+        case .blocked: return "Claude Code has helpers switched off here"
+        }
+    }
+    var words: String {
+        switch ask {
+        case .turnOn:
+            return "cl_audit adds a small helper to Claude Code for this profile so it can tell when a session waits for you. Your own settings stay as they are; turning this off removes it."
+        case .turnOff:
+            return "cl_audit takes its helper out of Claude Code for this profile. Your own settings stay as they are."
+        case .blocked:
+            return "\(WaitingCard.blockedWords) cl_audit leaves that setting as it is."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(words).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if ask == .turnOn {
+                DisclosureGroup("Details", isExpanded: Binding(get: { showDetails || detailsOpen }, set: { showDetails = $0 })) {
+                    ScrollView {
+                        Text(details).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    }
+                    .frame(maxHeight: 150)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                }
+                .font(.system(size: 12))
+            }
+            HStack {
+                Spacer()
+                if ask == .blocked {
+                    Button("Close") { answer(false) }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { answer(false) }.keyboardShortcut(.cancelAction)
+                    Button(ask == .turnOn ? "Allow" : "Turn off") { answer(true) }.keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+}
