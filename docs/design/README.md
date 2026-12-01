@@ -29,6 +29,11 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   permissions card (accepted in concept), both folded to one line by default; a two-sentence approval with Cancel and
   Allow. What a row's click does is still open.
 
+- [dock-open-claude-sketch.html](dock-open-claude-sketch.html): Settings ▸ a profile's Dock icon and Claude window
+  cards (2026-12-01): one Open Claude switch in DOCK ICON (off: a Dock click shows the usage only; on: the usage, then
+  the Claude window) replaces Click and Opens from; With Dock icon moves there as "Claude window"; rows that don't apply
+  are hidden, never greyed; what saved settings become. Awaiting the operator's pick.
+
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
