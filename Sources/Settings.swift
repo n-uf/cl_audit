@@ -1804,6 +1804,12 @@ struct AccountSettings: View {
 
     // MARK: Accounts (Accounts.swift): the one in use, the standby ones found on this Mac (AccountList.swift)
 
+    /// The IN USE box's last line: which other profiles have the profile's linked account too (FolderRules.inUseNote), by
+    /// the profiles file's links, as the list's line did; the box itself reads no seat (its account is the record's answer).
+    var sharedInUseNote: String? {
+        FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id))
+    }
+
     /// The account in use: its address as the pop-up it always was (the account Claude Code in the folder is signed in
     /// to, ticked; logging back in to the profile's own; Renew sign-in), its plan, IN USE, its limits as bars, and the one
     /// key a problem needs.
@@ -1863,7 +1869,7 @@ struct AccountSettings: View {
             signInAgainLine
             // another profile has this account too (shared seats): a fact, the box's last line in the info cyan, the way a
             // standby box ends with "Last used on …"; nothing under the list
-            if let shared = FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id)) {
+            if let shared = sharedInUseNote {
                 BoxNote(text: shared, tone: .info).fixedSize(horizontal: false, vertical: true)
             }
         }

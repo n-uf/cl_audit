@@ -3555,7 +3555,8 @@ do {
           "calm: the IN USE box's line: nobody else none; one, two, three in use; on standby elsewhere; in use wins over standby")
     if let box = settings.range(of: "    var inUseBox: some View {"), let end = settings.range(of: "\n    }\n", range: box.upperBound..<settings.endIndex) {
         let body = String(settings[box.lowerBound..<end.upperBound])
-        check(body.contains("FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id))")
+        check(body.contains("if let shared = sharedInUseNote") && !body.contains("entry.seat")
+              && settings.contains("FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id))")
               && body.contains("BoxNote(text: shared, tone: .info)")
               && body.range(of: "BoxNote(text: shared, tone: .info)")!.lowerBound > body.range(of: "signInAgainLine")!.lowerBound,
               "calm: the line is the IN USE box's last, a BoxNote in the info tone")
