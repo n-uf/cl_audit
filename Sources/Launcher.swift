@@ -651,7 +651,7 @@ struct AccountChips: View {
             // deeper off colour ProfileLED's bezel uses, so it reads as off, not grey-lit)
             let own = ProfileLED.keyTint(row.entry.ownColor)
             KeyLook(latched: on, lamp: own ?? (face.light ? .hex(0x4a4744) : face.ledOff), lampLit: own != nil,
-                    height: TopStrip.height, hPad: 11) { Text(row.entry.name) }
+                    height: TopStrip.height, hPad: 11, squeeze: true) { Text(row.entry.name) }
         }
         .buttonStyle(PressableKey())
         .help(on ? "Hide \(row.entry.name) from the dashboard" : "Show \(row.entry.name) on the dashboard")
@@ -679,7 +679,8 @@ struct TopStrip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if dashboard && model.rows.count > 1 { AccountChips(model: model, moveProfile: moveProfile); StripDivider() }
+            // the keys take the room first, down to what the display needs; with too little they get narrower, not past the strip
+            if dashboard && model.rows.count > 1 { AccountChips(model: model, moveProfile: moveProfile).layoutPriority(1); StripDivider() }
             if dashboard {
                 // profile keys | one display | the refresh key
                 let st = StripState.of(model, starter)

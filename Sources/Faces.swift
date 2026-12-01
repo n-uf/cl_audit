@@ -488,6 +488,9 @@ struct KeyLook<Content: View>: View {
     var height: CGFloat = 24
     var radius: CGFloat = 3
     var hPad: CGFloat = 10
+    /// true: in a row with too little room the key gets narrower, its legend a touch smaller and then cut short
+    /// (the dashboard's profile keys in a narrow window); false: always its legend's width.
+    var squeeze = false
     @ViewBuilder let content: Content
     @Environment(\.face) private var face
 
@@ -505,11 +508,13 @@ struct KeyLook<Content: View>: View {
             .font(.system(size: 10, weight: .semibold))
             .tracking(1)
             .textCase(.uppercase)
-            .lineLimit(1).fixedSize()
+            .lineLimit(1).minimumScaleFactor(squeeze ? 0.8 : 1).truncationMode(.tail)
+            .fixedSize(horizontal: !squeeze, vertical: true)
             .foregroundStyle(legend)
             .shadow(color: kind == .primary ? .clear : face.legendShadow, radius: 0, y: face.legendShadowY)
             .padding(.horizontal, hPad)
             .padding(.top, kind == .primary ? 2.5 : 0)     // a latched key's legend stays centred, like its neighbours
+            .frame(maxWidth: squeeze ? .infinity : nil)   // a cut-short legend: the key still as wide as its place
             .frame(height: height)
             .background(RaisedShape(finish: finish, radius: radius, pressed: down))
             .overlay { if latched { LampStrip(color: lamp, lit: lampLit) } else if kind == .primary { LampStrip(color: lamp).padding(.horizontal, 1) } }

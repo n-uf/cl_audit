@@ -403,6 +403,8 @@ struct SavedOrderDisplay<Content: View>: View {
 
 /// The tiles in a row; while one is dragged, the others packed around a gap its width where it would land (the
 /// socket there), and the dragged one where the pointer has it, kept between the first and the last tile.
+/// Given less room than the tiles' own widths (the dashboard's strip in a narrow window), tiles that can get narrower
+/// do, rather than the row running past its strip.
 struct ProfileTilesLayout: Layout {
     var spacing: CGFloat
     var dragged: Int?                 // the dragged tile's index
@@ -410,9 +412,29 @@ struct ProfileTilesLayout: Layout {
     let landing: ProfileDragLanding
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.filter { !$0[ProfileDragSocket.self] }.map { $0.sizeThatFits(.unspecified) }
-        return CGSize(width: sizes.map(\.width).reduce(0, +) + spacing * CGFloat(max(sizes.count - 1, 0)),
-                      height: sizes.map(\.height).max() ?? 0)
+        let tiles = subviews.filter { !$0[ProfileDragSocket.self] }
+        let widths = self.widths(tiles, room: proposal.width)
+        return CGSize(width: widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0)),
+                      height: tiles.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
+    }
+
+    /// Each tile's width in `room` (nil: no limit, as in the Settings tile bar's scroll view).
+    private func widths(_ tiles: [LayoutSubview], room: CGFloat?) -> [CGFloat] {
+        Self.widths(ideal: tiles.map { $0.sizeThatFits(.unspecified).width },
+                    least: tiles.map { $0.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width },
+                    room: room, spacing: spacing)
+    }
+
+    /// The tiles' widths: each its own while they fit in `room`; else each gives up part of what it could, in proportion
+    /// (a long name more than a short one), never below its least. Tiles that can't get narrower keep their widths.
+    static func widths(ideal: [CGFloat], least: [CGFloat], room: CGFloat?, spacing: CGFloat) -> [CGFloat] {
+        let gaps = spacing * CGFloat(max(ideal.count - 1, 0))
+        let least = zip(ideal, least).map { min($0, $1) }
+        guard let room, room.isFinite, ideal.reduce(0, +) + gaps > room else { return ideal }
+        let give = zip(ideal, least).map { $0 - $1 }, can = give.reduce(0, +)
+        guard can > 0 else { return ideal }
+        let short = min(ideal.reduce(0, +) + gaps - room, can)
+        return zip(ideal, give).map { $0 - $1 * short / can }
     }
 
     /// The tiles side by side, in `order`, from the bar's left edge.
@@ -428,7 +450,7 @@ struct ProfileTilesLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let tiles = subviews.filter { !$0[ProfileDragSocket.self] }
-        let widths = tiles.map { $0.sizeThatFits(.unspecified).width }
+        let widths = self.widths(tiles, room: bounds.width)
         let plan = ProfileDragPlan(count: tiles.count, dragged: dragged, offset: offset,
                                    arrange: Self.row(widths, spacing: spacing, in: bounds))
         plan.place(tiles, socket: subviews.first { $0[ProfileDragSocket.self] }, landing: landing)
