@@ -398,7 +398,7 @@ struct LauncherActions {
     var profileSettings: (AccountRow) -> Void = { _ in }
     /// A link to a section of a profile's settings (SettingsLink): Profile settings…'s path, scrolled to the section.
     var settingsLink: (SettingsLink) -> Void = { _ in }
-    var moveProfile: ([String]) -> Void = { _ in }         // a card dropped: the profiles in this order (saved)
+    var moveProfile: ([String]) -> Void = { _ in }         // a card or profile key dropped: the profiles in this order (saved)
     var switchAccount: (String) -> Void = { _ in }         // the Switch page for "<profile>~<standby account>" (Switch.swift)
     var newAccount: (AccountRow) -> Void = { _ in }        // Claude Code's sign-in on the profile's folder, no address filled in
     var weekReset: (AccountRow) -> Void = { _ in }         // Use reset: Claude Code's /limit-reset weekly in Terminal (WeekReset)
@@ -612,27 +612,54 @@ struct RefreshKey: View {
 
 /// Which accounts the dashboard shows: "Show" followed by a checkbox per account (several can be on).
 /// Drawn as a filter, not as account buttons, so it doesn't look like it opens Claude.
+/// Drag a key left or right to change the profiles' order, as the Settings tile bar's tiles: the others move aside, a lit
+/// socket shows where it lands, and the drop saves the order with the cards' own save (ProfileOrder.swift). A click
+/// still shows or hides the profile: the drag starts only after the pointer has moved 4 pt.
 struct AccountChips: View {
     @ObservedObject var model: LauncherModel
+    /// A key dropped: the profiles in this order (saved; LauncherActions.moveProfile).
+    var moveProfile: ([String]) -> Void = { _ in }
+    @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
+    @State private var landing = ProfileDragLanding()
+    /// Offscreen renders only: a key shown mid-drag (never saved).
+    static var renderDrag: ProfileDrag?
 
     @Environment(\.face) private var face
 
     /// A key per profile; a shown profile's key is latched, its strip lit in the profile's colour.
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(model.rows) { row in
-                let on = !model.hidden.contains(row.id)
-                Button { model.toggle(row.id) } label: {
-                    // its strip lit in the profile's own colour; dark with no glow for a profile with none (on a light face the
-                    // deeper off colour ProfileLED's bezel uses, so it reads as off, not grey-lit)
-                    let own = ProfileLED.keyTint(row.entry.ownColor)
-                    KeyLook(latched: on, lamp: own ?? (face.light ? .hex(0x4a4744) : face.ledOff), lampLit: own != nil,
-                            height: TopStrip.height, hPad: 11) { Text(row.entry.name) }
-                }
-                .buttonStyle(PressableKey())
-                .help(on ? "Hide \(row.entry.name) from the dashboard" : "Show \(row.entry.name) on the dashboard")
+        let rows = model.rows, ids = rows.map(\.id)
+        let d = drag ?? Self.renderDrag
+        let dragged = d.flatMap { d in rows.firstIndex { $0.id == d.id } }
+        ProfileTilesLayout(spacing: 6, dragged: dragged, offset: d?.offset ?? .zero, landing: landing) {
+            if dragged != nil { DropSocket(radius: 3).layoutValue(key: ProfileDragSocket.self, value: true).zIndex(-1) }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                key(row)
+                    .profileDragItem(lifted: d?.id == row.id, live: drag != nil, scale: 1.03, shadow: 2.5,
+                                     gesture: ProfileDragGesture.make(row.id, state: $drag, enabled: rows.count > 1,
+                                                                      landing: landing) { id, to in move(id, to: to, ids) },
+                                     overOwnClicks: true) { move(row.id, to: i + $0, ids) }
             }
         }
+        .animation(.easeOut(duration: 0.16), value: d)
+    }
+
+    private func key(_ row: AccountRow) -> some View {
+        let on = !model.hidden.contains(row.id)
+        return Button { model.toggle(row.id) } label: {
+            // its strip lit in the profile's own colour; dark with no glow for a profile with none (on a light face the
+            // deeper off colour ProfileLED's bezel uses, so it reads as off, not grey-lit)
+            let own = ProfileLED.keyTint(row.entry.ownColor)
+            KeyLook(latched: on, lamp: own ?? (face.light ? .hex(0x4a4744) : face.ledOff), lampLit: own != nil,
+                    height: TopStrip.height, hPad: 11) { Text(row.entry.name) }
+        }
+        .buttonStyle(PressableKey())
+        .help(on ? "Hide \(row.entry.name) from the dashboard" : "Show \(row.entry.name) on the dashboard")
+    }
+
+    /// Every profile has a key (a hidden one's is unlatched), so `to` is its place among all of them.
+    private func move(_ id: String, to: Int, _ ids: [String]) {
+        model.move(id, to: to, among: ids, save: moveProfile)
     }
 }
 
@@ -646,16 +673,17 @@ struct TopStrip: View {
     var fill = false              // narrow window: the strip spans its own row, the display at its right end
     let refresh: () -> Void
     var openGeneral: (() -> Void)? = nil
+    var moveProfile: ([String]) -> Void = { _ in }     // a profile key dropped: the profiles in this order (saved)
     @ObservedObject private var starter = AgentStarter.shared
     @Environment(\.face) private var face
 
     var body: some View {
         HStack(spacing: 6) {
-            if dashboard && model.rows.count > 1 { AccountChips(model: model); StripDivider() }
+            if dashboard && model.rows.count > 1 { AccountChips(model: model, moveProfile: moveProfile); StripDivider() }
             if dashboard {
                 // profile keys | one display | the refresh key
                 let st = StripState.of(model, starter)
-                SavedOrderDisplay(settings: settings) { StripDisplay(state: st, open: openGeneral) }   // a card dropped
+                SavedOrderDisplay(settings: settings) { StripDisplay(state: st, open: openGeneral) }   // a card or key dropped
                 RefreshKey(model: model, starter: starter, state: st, refresh: refresh)
             } else if let settings {
                 if fill { Spacer(minLength: 6) }
@@ -818,7 +846,8 @@ struct MainWindowView: View {
 
     /// On the dashboard: profile keys and Updated. In Settings: whether everything is saved.
     private var strip: some View {
-        TopStrip(model: model, settings: settings, dashboard: nav.page == .dashboard, refresh: actions.refreshAll, openGeneral: actions.settings)
+        TopStrip(model: model, settings: settings, dashboard: nav.page == .dashboard, refresh: actions.refreshAll, openGeneral: actions.settings,
+                 moveProfile: actions.moveProfile)
     }
 
     var body: some View {
@@ -835,7 +864,8 @@ struct MainWindowView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) { brand; Spacer(minLength: 8); pageKeys }
-                    TopStrip(model: model, settings: settings, dashboard: nav.page == .dashboard, fill: true, refresh: actions.refreshAll, openGeneral: actions.settings)
+                    TopStrip(model: model, settings: settings, dashboard: nav.page == .dashboard, fill: true, refresh: actions.refreshAll, openGeneral: actions.settings,
+                             moveProfile: actions.moveProfile)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 11)
@@ -1280,7 +1310,7 @@ final class ManagerUI {
         },
         profileSettings: { [weak self] r in self?.showMain(page: .settings, account: r.id) },
         settingsLink: { [weak self] l in self?.showMain(page: .settings, account: l.profile, section: l.section) },
-        moveProfile: { [weak self] ids in                       // the tile bar's own save; not saved: the cards go back
+        moveProfile: { [weak self] ids in                       // the tile bar's own save; not saved: the cards and keys go back
             if self?.settings.setOrder(ids) == false { withAnimation { self?.model.reload() } }
         },
         switchAccount: { [weak self] key in self?.showSwitch(key) },
