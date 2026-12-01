@@ -507,6 +507,11 @@ do {
         let app = (try? JSONDecoder().decode(ConfigFile.self, from: Data(old.utf8)))?.accounts.first
         check(PluginProfile.load(id)?.windowFollowsDock == want && app?.runs.windowFollowsDock == want && app.map { PluginProfile($0) } == PluginProfile.load(id),
               "an older profiles file (\(extra.isEmpty ? "nothing stored" : extra)): the plug-in and the app agree, Open Claude \(want ? "on" : "off")")
+        // what a click does: on a stopped tile it starts the app, which opens Claude when the plug-in says so; on a running
+        // one the app opens Claude by the same rule (after the usage, or at once for the old Click ▸ Open Claude)
+        check(app?.dockClickOpensWindow == PluginProfile.load(id)?.windowFollowsDock
+              && app?.dockClickOpensAtOnce == (want && (extra.hasPrefix(#""clickAction":"open""#) && !extra.contains("opensFromDock"))),
+              "an older profiles file (\(extra.isEmpty ? "nothing stored" : extra)): a click opens Claude in the app as the plug-in's start does\(app?.dockClickOpensAtOnce == true ? ", at once" : "")")
     }
     try? fm.removeItem(at: Store.configURL)
     looks.dockOpensClaude = true

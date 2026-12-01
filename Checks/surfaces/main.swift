@@ -2240,28 +2240,35 @@ MainActor.assumeIsolated {
                  DockTile.className("a-b", build: "0011"), DockTile.className("a_b", build: "0011")]
     check(Set(names).count == names.count && names.allSatisfy { NSClassFromString($0) == nil && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") } }
           && !names.contains(DockTile.baseClass), "Dock tile classes: one per profile and build, plain names, none the base class")
-    // Settings ▸ Dock icon ▸ Runs: shown only while the Dock isn't drawing the icon (no fresh heartbeat: Dock Tiles off),
-    // then in each choice's own words (while the Dock draws it, no app needs to run and the row is hidden)
+    // Settings ▸ Dock icon ▸ Dock app runs: always there while the Dock icon is on, with its grey line: while the Dock draws
+    // the icon no app needs to run; otherwise each choice in its own words
     var runs = e
     func words(_ r: DockRuns, window: Bool, drawn: Bool) -> String {
-        runs.dockRuns = r; runs.claudeWindow = window; return AccountSettings.runsWords(runs)
+        runs.dockRuns = r; runs.claudeWindow = window; return AccountSettings.runsWords(runs, dockDraws: drawn)
     }
+    let drawnLine = "The Dock draws the icon itself, so its app needn't run: a click starts it."
+    check(DockRuns.allCases.allSatisfy { words($0, window: true, drawn: true) == drawnLine && words($0, window: false, drawn: true) == drawnLine },
+          "Dock app runs while the Dock draws the icon: its line says the app needn't run, whatever the choice")
+    let notYet = "The Dock isn't drawing the icon (yet), so its app runs "
+    check(words(.atLogin, window: true, drawn: false) == notYet + "all the time, from when you sign in."
+          && words(.atLogin, window: false, drawn: false) == notYet + "all the time, from when you sign in."
+          && words(.withWindow, window: true, drawn: false) == notYet + "while Claude is open, quitting 10 s after it closes."
+          && words(.withWindow, window: false, drawn: false) == notYet + "only when you start it: its Dock tile, or its switch on the dashboard."
+          && words(.whenStarted, window: true, drawn: false) == notYet + "only when you start it: its Dock tile, or its switch on the dashboard.",
+          "Dock app runs when the Dock isn't drawing the icon: each choice's own words; With Claude without a Claude window is When you start it")
+    check(DockRuns.allCases.map(\.title) == ["At login", "With Claude", "When you start it"] && DockRuns.allCases.map(\.rawValue) == ["atLogin", "withWindow", "whenStarted"]
+          && DockRuns.offered(claudeWindow: true) == DockRuns.allCases && DockRuns.offered(claudeWindow: false) == [.atLogin, .whenStarted],
+          "Dock app runs: At login · With Claude · When you start it (the agent's raw values kept); With Claude not offered without a Claude window")
+    let info = AccountSettings.runsInfo(name: "Main", claudeWindow: true), infoNoWindow = AccountSettings.runsInfo(name: "Main", claudeWindow: false)
+    check(info.hasPrefix("When Main's Dock icon app runs: the Dock icon's own app, not Claude.")
+          && info.contains("Dock Tiles turned off in System Settings ▸ General ▸ Login Items & Extensions") && info.contains("With Claude: while Main's Claude is open")
+          && !infoNoWindow.contains("With Claude") && !infoNoWindow.contains("Claude is open"),
+          "Dock app runs' help: the Dock icon's own app, not Claude; where Dock Tiles is; With Claude only with a Claude window")
     let settingsSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Sources/Settings.swift"), encoding: .utf8)) ?? ""
-    check(settingsSource.contains("if !DockTile.drawn(entry.id) {\n                VStack(spacing: 0) {\n                    SRow(label: \"Runs\"")
-          && !settingsSource.contains("The Dock draws the icon itself"),
-          "Runs while the Dock draws the icon: hidden (no row, no line), its saved choice kept")
-    let notYet = "The Dock isn't drawing the icon (yet), so Runs applies: "
-    check(words(.atLogin, window: true, drawn: false) == notYet + "always there, from when you sign in."
-          && words(.atLogin, window: false, drawn: false) == notYet + "always there, from when you sign in."
-          && words(.withWindow, window: true, drawn: false) == notYet + "it starts with the Claude window and quits 10 s after it."
-          && words(.withWindow, window: false, drawn: false) == notYet + "no Claude window, so only when you start it."
-          && words(.whenStarted, window: true, drawn: false) == notYet + "only when you start it: its Dock tile, or its switch on the dashboard.",
-          "Runs when the Dock isn't drawing the icon: each choice's own words, the same lead for all")
-    let info = AccountSettings.runsInfo(name: "Main")
-    check(info.hasPrefix("Normally the Dock draws Main's icon itself, so no app needs to run and Runs has no effect.")
-          && info.contains("If it can't (Dock Tiles turned off in System Settings ▸ General ▸ Login Items & Extensions)"),
-          "Runs' help: it has no effect while the Dock draws the icon, and says where Dock Tiles is")
+    check(settingsSource.contains("SRow(label: \"Dock app runs\"") && !settingsSource.contains("if !DockTile.drawn(entry.id)")
+          && !settingsSource.contains("SRow(label: \"Runs\""),
+          "Dock app runs is shown whether or not the Dock draws the icon (round 7 hid it; round 14 keeps it)")
     // the one freshness test (DockTile.fresh), for the agent's tracker and Settings alike: under 90 s and not in the future
     let beatAt = Date(timeIntervalSince1970: 1_800_000_000)
     check(DockTile.fresh(beatAt, now: beatAt) && DockTile.fresh(beatAt, now: beatAt.addingTimeInterval(89.9))
@@ -4441,8 +4448,26 @@ do {
           && DashboardSettings.keepValues.allSatisfy { $0.count <= "50 backups".count },
           "Backups steppers: both sized by the widest of either row: \(ValueStepper.widest(DashboardSettings.keepValues))")
     check(ValueStepper.widest(stride(from: 50, through: 100, by: 5).map { "\($0)%" }) == "100%"
-          && PeekDuration.all.first == PeekDuration.range.lowerBound && PeekDuration.all.last == PeekDuration.range.upperBound,
+          && PeekDuration.all(none: false).first == PeekDuration.range.lowerBound && PeekDuration.all(none: false).last == PeekDuration.range.upperBound,
           "Notify at and Usage shows for: their sets run end to end")
+    // Usage shows for ▸ none: a step only while a click opens Claude (Open Claude on, a Claude window)
+    check(PeekDuration.all(none: true).first == PeekDuration.none && PeekDuration.all(none: true).dropFirst().elementsEqual(PeekDuration.all(none: false))
+          && PeekDuration.text(PeekDuration.none) == "none"
+          && PeekDuration.down(0.25, none: true) == PeekDuration.none && PeekDuration.down(0.25, none: false) == 0.25
+          && PeekDuration.down(PeekDuration.none, none: true) == PeekDuration.none && PeekDuration.up(PeekDuration.none) == 0.25
+          && PeekDuration.shown(PeekDuration.none, none: false) == 0.25 && PeekDuration.shown(PeekDuration.none, none: true) == PeekDuration.none
+          && PeekDuration.shown(0.75, none: true) == 0.75 && PeekDuration.shown(40, none: true) == 15,
+          "Usage shows for: none below 0.25 s only while Open Claude is on; off, a stored none shows and works as 0.25 s")
+    var peek = AccountEntry(id: "pk", name: "Pk", label: "PK", configDir: "~/.claude-pk")
+    peek.peekSeconds = PeekDuration.none
+    let atOnce = peek.dockClickOpensAtOnce && peek.openClaudeOnWords == "at once" && peek.peekShown == PeekDuration.none
+    peek.dockOpensClaude = false
+    let offShows = !peek.dockClickOpensAtOnce && peek.peekShown == 0.25 && peek.openClaudeOnWords == "at once"
+    peek.dockOpensClaude = true; peek.claudeWindow = false
+    let noWindow = !peek.dockClickOpensAtOnce && peek.peekShown == 0.25
+    peek.claudeWindow = true; peek.peekSeconds = 0.75
+    check(atOnce && offShows && noWindow && !peek.dockClickOpensAtOnce && peek.openClaudeOnWords == "after the usage",
+          "Open Claude's words: at once with none, after the usage otherwise; a click opens Claude at once only with Open Claude on and a Claude window")
 }
 
 // ============ Settings ▸ Sessions ▸ Backups: the scroller shows at most 3 boxes ============
