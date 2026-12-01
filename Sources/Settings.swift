@@ -1796,9 +1796,9 @@ struct AccountSettings: View {
         } else if let l = linkedLately {
             rowLine(linkedWords(was: l.was, at: l.at))
         }
-        // the account in use is another profile's too (shared seats): one amber line after any other, never instead of one
+        // the account in use is another profile's too (shared seats): one muted line after any other, never instead of one
         if let shared = FolderRules.sharedNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id)) {
-            rowLine(shared, color: face.caution)
+            rowLine(shared)
         }
         // the Claude app on another account than Claude Code: the in-use box shows the app's account and says whose the
         // numbers are ("Usage: Claude Code on b…"), no red, nothing to choose

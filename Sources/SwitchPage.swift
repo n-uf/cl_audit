@@ -602,9 +602,9 @@ struct SwitchPage: View {
             }
             // the keys, then the line under them: one under the other, never side by side
             VStack(alignment: .leading, spacing: 8) {
-                // the account picked is another profile's too (shared seats): said before the switch runs, amber, never a block
+                // the account picked is another profile's too (shared seats): said before the switch runs, muted, never a block
                 if runner.phase == .ready, let note = sharedNote {
-                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.caution)
+                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.muted)
                         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 keys

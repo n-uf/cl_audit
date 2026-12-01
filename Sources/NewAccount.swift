@@ -323,7 +323,7 @@ enum NewAccountSetup {
         return nil
     }
 
-    /// The amber note for an address typed that another profile has, in use or standing by (FolderRules.sharedNote), or nil.
+    /// The muted note for an address typed that another profile has, in use or standing by (FolderRules.sharedNote), or nil.
     /// The address only fills in the sign-in, so this is the early, by-address part; afterwards the account and organisation
     /// ids decide (`signInNote`).
     static func addressNote(_ email: String, among accounts: [AccountEntry],
@@ -334,7 +334,7 @@ enum NewAccountSetup {
         return FolderRules.sharedNote(FolderRules.seatSharers(typed, among: accounts, signedIn: signedIn))
     }
 
-    /// The amber note for the account the draft's folder is signed in to, when another profile has it too, or nil.
+    /// The muted note for the account the draft's folder is signed in to, when another profile has it too, or nil.
     static func signInNote(_ d: NewAccountDraft, among accounts: [AccountEntry],
                            signedIn: (String) -> Seat? = Account.signedInSeat) -> String? {
         guard signedInEmail(d) != nil else { return nil }
@@ -443,7 +443,7 @@ enum NewAccountSetup {
         }
 
         // the sign-in: the account (account and organisation ids, from the folder's .claude.json) may be another profile's
-        // too (shared seats): an amber note, never a block; the address typed only filled in the sign-in, so another one is
+        // too (shared seats): a muted note (a fact, .ok), never a block; the address typed only filled in the sign-in, so another one is
         // said, not refused
         if let email = signedInEmail(d) {
             if !d.email.isEmpty, d.email.lowercased() != email.lowercased() {
@@ -451,7 +451,7 @@ enum NewAccountSetup {
             } else {
                 out.append(.init(section: .signIn, state: .ok, text: "Signed in as \(AddressSettings.words(email))"))
             }
-            if let note = signInNote(d, among: accounts) { out.append(.init(section: .signIn, state: .warn, text: note)) }
+            if let note = signInNote(d, among: accounts) { out.append(.init(section: .signIn, state: .ok, text: note)) }
         }
 
         // The desktop app open: it writes sign-in and settings into a window's data folder, which matters only until the
@@ -1023,8 +1023,8 @@ struct NewAccountView: View {
                     return (w, w == "Name the profile first." ? nil : face.danger)
                 }
                 if let p = addressProblem { return (p, face.danger) }
-                // another profile's account typed or picked: taken all the same, said once, amber
-                if let note = NewAccountSetup.addressNote(draft.email, among: model.accounts) { return (note, face.caution) }
+                // another profile's account typed or picked: taken all the same, said once, muted
+                if let note = NewAccountSetup.addressNote(draft.email, among: model.accounts) { return (note, nil) }
                 if let dir = NewAccountSetup.freeFolder(for: draft.email, among: model.accounts), !draft.locked {
                     return ("\(AddressSettings.words(draft.email)) is signed in in \(dir) already: pick it in the pop-up to use that folder as it is.", nil)
                 }
@@ -1042,8 +1042,8 @@ struct NewAccountView: View {
                 return ("Connected \(dir) as it is: its sign-in, settings and history stay.", nil)
             }
             if let email = signedIn {
-                // another profile's account too (shared seats): the one amber note, no address in it (the field shows it)
-                if let note = NewAccountSetup.signInNote(draft, among: model.accounts) { return (note, face.caution) }
+                // another profile's account too (shared seats): the one muted note, no address in it (the field shows it)
+                if let note = NewAccountSetup.signInNote(draft, among: model.accounts) { return (note, nil) }
                 if !draft.email.isEmpty, draft.email.lowercased() != email.lowercased() {
                     return ("Signed in as \(AddressSettings.words(email)), not \(AddressSettings.words(draft.email)): the browser's claude.ai account decided. Keep it, or sign in again from the pop-up after switching the browser.", face.caution)
                 }
@@ -1220,7 +1220,7 @@ struct NewAccountView: View {
                 .fixedSize(horizontal: false, vertical: true)
         } else if let email = signedIn {
             // the address in the drawn form (the stand-in while Show emails is off, never "hidden address" or real
-            // text under a blur), as the Account field shows it; then the shared note, amber, with no address in it
+            // text under a blur), as the Account field shows it; then the shared note, muted, with no address in it
             HStack(spacing: 0) {
                 Text("Signed in as ")
                 AccountValue(text: email, size: 11.5, reserve: false)
@@ -1228,7 +1228,7 @@ struct NewAccountView: View {
             }
             .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let note = NewAccountSetup.signInNote(draft, among: model.accounts) {
-                Text(note).font(.system(size: 11.5)).foregroundStyle(face.caution).fixedSize(horizontal: false, vertical: true)
+                Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else if let s = signInFailed {
             // how the last sign-in window ended without an account: red for a failure, amber otherwise (as under Account)
