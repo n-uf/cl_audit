@@ -4748,6 +4748,30 @@ MainActor.assumeIsolated {
           "key widths: far too little room: each at its least")
     check(ProfileTilesLayout.widths(ideal: ideal, least: ideal, room: 100, spacing: 6) == ideal,
           "key widths: keys that can't get narrower keep their widths")
+    // odd rooms: none at all or less than none, each at its least; no limit or no number, each its own; no keys, none
+    for room: CGFloat in [0, -40] {
+        check(ProfileTilesLayout.widths(ideal: ideal, least: least, room: room, spacing: 6) == least, "key widths: room \(room): each at its least")
+    }
+    for room: CGFloat in [.infinity, .nan] {
+        check(ProfileTilesLayout.widths(ideal: ideal, least: least, room: room, spacing: 6) == ideal, "key widths: room \(room): each its own")
+    }
+    for room: CGFloat? in [nil, 0, -40, 100, .infinity, .nan] {
+        check(ProfileTilesLayout.widths(ideal: [], least: [], room: room, spacing: 6).isEmpty, "key widths: no keys, room \(String(describing: room)): none")
+    }
+    // a least wider than the key's own width counts as its own: that key keeps it, the other gives up all the shortage
+    let odd = ProfileTilesLayout.widths(ideal: [50, 100], least: [80, 40], room: 100, spacing: 6)          // 56 short
+    check(odd == [50, 44], "key widths: a least past the key's own: it keeps its own, the other gives: \(odd)")
+    // a drag among keys made narrower: the plan uses the widths they're drawn at, so the socket is the dragged key's drawn
+    // width, and a key pulled to the row's end lands right under where it's drawn
+    let drawn = ProfileTilesLayout.widths(ideal: ideal, least: least, room: 252, spacing: 6)               // 80, 106.7, 53.3
+    let drawnRow = ProfileTilesLayout.row(drawn, spacing: 6, in: CGRect(x: 0, y: 0, width: 252, height: 26))
+    let toEnd = ProfileDragPlan(count: 3, dragged: 0, offset: CGSize(width: 400, height: 0), arrange: drawnRow)
+    check(toEnd.target == 2 && abs((toEnd.socket?.minX ?? 0) - toEnd.frames[0].minX) < 0.001 && abs((toEnd.socket?.width ?? 0) - 80) < 0.001
+          && abs((toEnd.socket?.maxX ?? 0) - 252) < 0.001,
+          "key drag, narrower keys: pulled to the end it lands under its drawn place, 80 wide, at the row's end: \(String(describing: toEnd.socket))")
+    let part = ProfileDragPlan(count: 3, dragged: 0, offset: CGSize(width: 60, height: 0), arrange: drawnRow)
+    check(part.target == 1 && abs((part.socket?.minX ?? 0) - (320.0 / 3 + 6)) < 0.001 && abs((part.socket?.width ?? 0) - 80) < 0.001,
+          "key drag, narrower keys: 60 right it lands after the next key's drawn width: \(String(describing: part.socket))")
 }
 
 print("checks: \(passed) passed, \(failed) failed")
