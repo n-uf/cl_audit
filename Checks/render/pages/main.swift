@@ -1754,6 +1754,29 @@ MainActor.assumeIsolated {
     for f in [Face.std, .silver] { for (wn, w) in oWidths {
         snapshot(framed(AccountSettings(entry: .constant(withWork), model: model, width: w), f, w), "o8f-accounts-leftover-sessions-\(f.rawValue)-\(wn)", w + 32, 3200)
     } }
+    // Settings ▸ Accounts when this account is another profile's too: the IN USE box's last line, in the info cyan
+    // (docs/design/shared-account-sketch.html): in use in “Studio”, in “Studio” and one other, on standby in “Studio”,
+    // nobody else (no line). Sample profiles only.
+    func sharer(_ id: String, _ name: String, standby: Bool) -> AccountEntry {
+        var p = main; p.id = id; p.name = name; p.label = name.uppercased(); p.configDir = "~/.claude-" + id
+        if standby {
+            p.seat = Seat(account: "00000000-0000-4000-8000-000000000081", organization: nil, email: "studio@example.com")
+            p.standby = [StandbyAccount(email: main.seat?.email ?? "", seat: main.seat, id: "sb-" + id)]
+        }
+        return p
+    }
+    let sharedCases: [(String, [AccountEntry])] = [
+        ("one", [sharer("studio", "Studio", standby: false)]),
+        ("two", [sharer("studio", "Studio", standby: false), sharer("lab", "Lab", standby: false)]),
+        ("standby", [sharer("studio", "Studio", standby: true)]),
+        ("none", [])]
+    for (name, others) in sharedCases {
+        model.accounts = [main] + others
+        for f in [Face.std, .silver] { for (wn, w) in oWidths where w < 700 {
+            snapshot(framed(AccountSettings(entry: .constant(main), model: model, width: w).codeCard.fixedSize(horizontal: false, vertical: true), f, w),
+                     "shared-\(name)-\(f.rawValue)-\(wn)", w + 32, 900)
+        } }
+    }
     model.accounts = [main]
     // the account in use signed out, then expired: no bars, Sign in… the one key
     let keepRecord = Store.status("main")

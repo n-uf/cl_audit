@@ -3901,12 +3901,12 @@ MainActor.assumeIsolated {
           && split.line == SplitUsage.bandHead && split.key == SplitUsage.terminalSignInKey,
           "hidden: the usage lines, keys and notes written from addresses say \"hidden address\" and hold no part of any: \(said)")
     func server(_ s: Seat) -> SignedInAccount { SignedInAccount(accountID: s.account, email: s.email, organizationID: s.organization, origin: .server) }
-    // the shared note after a sign-in line: no address in any form, whatever the setting
+    // a sign-in line and the shared note under the accounts: no address in any form, whatever the setting
     let note = FolderRules.sharedNote([FolderRules.SeatOwner(profile: profile("other", "~/.claude-other", nil), standby: false)])
-    let wrong = SignInSaid(.wrongAccount(signedIn: server(seat(8, a1)), wanted: server(seat(9, a2))), configDir: "~/.claude-x", shared: note)
-    check(wrong.map { clean($0.text(emailsShown: false)) && $0.text(emailsShown: false).hasSuffix("\n" + (note ?? "-")) } == true
+    let wrong = SignInSaid(.wrongAccount(signedIn: server(seat(8, a1)), wanted: server(seat(9, a2))), configDir: "~/.claude-x")
+    check(wrong.map { clean($0.text(emailsShown: false)) } == true
           && note.map { !$0.contains("@") && !$0.contains("hidden address") } == true,
-          "hidden: the sign-in line holds no part of an address; the shared note after it names none in any form: \(note ?? "-")")
+          "hidden: the sign-in line holds no part of an address; the shared note names none in any form: \(note ?? "-")")
     AddressPrivacy.shared.apply(blur: false)
     check(switched.shortLine == "Switching to \(a2): one step left", "shown: the switch's short line names the address")
     AddressPrivacy.shared.apply(blur: true)
