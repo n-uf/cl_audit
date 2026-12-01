@@ -3512,5 +3512,51 @@ do {
     SignInFiles.retryEvery = 5
 }
 
+// ── Dock icon ▸ Open Claude and Claude window: the click and Opens from of 26.12.0 and earlier, read once ──
+do {
+    func entry(_ extra: String) -> AccountEntry? {
+        let json = #"{"id":"oc","name":"OC","label":"OC","configDir":"~/.claude-oc""# + (extra.isEmpty ? "" : "," + extra) + "}"
+        return try? JSONDecoder().decode(AccountEntry.self, from: Data(json.utf8))
+    }
+    let cases: [(String, Bool, String)] = [
+        ("", true, "nothing stored: on (the default)"),
+        (#""clickAction":"peekThenOpen""#, true, "Usage, then Claude: on"),
+        (#""clickAction":"open""#, true, "Open Claude: on"),
+        (#""clickAction":"details""#, false, "Details panel: off"),
+        (#""clickAction":"peekThenOpen","opensFromDock":false"#, false, "Opens from ▸ Only when asked with Usage, then Claude: off"),
+        (#""clickAction":"open","opensFromDock":false"#, false, "Only when asked with Open Claude: off"),
+        (#""clickAction":"details","opensFromDock":true"#, false, "Dock click too with Details panel: off"),
+        (#""opensFromDock":false"#, false, "Only when asked, no click stored: off"),
+        (#""clickShowsDetails":true"#, false, "older still, the click showed details: off"),
+        (#""clickShowsDetails":false"#, true, "older still, the click opened Claude: on"),
+        (#""clickAction":"someday""#, true, "a click this version doesn't know: on (the default), the profile read"),
+        (#""dockOpensClaude":false,"clickAction":"peekThenOpen""#, false, "Open Claude stored: it wins over an old click"),
+        (#""dockOpensClaude":true,"opensFromDock":false"#, true, "…and over an old Opens from"),
+    ]
+    for (extra, want, what) in cases {
+        let e = entry(extra)
+        check(e?.dockOpensClaude == want, "Open Claude from an older file: \(what) (got \(String(describing: e?.dockOpensClaude)))")
+    }
+    // With Dock icon became Dock icon ▸ Claude window: the same stored choice; starting the Dock icon now opens the window
+    // with it on, whatever Opens from was
+    let follows = entry(#""windowFollowsDock":true,"opensFromDock":false,"peekSeconds":1.5"#)
+    check(follows?.windowFollowsDock == true && follows?.runs.windowFollowsDock == true && follows?.peekSeconds == 1.5 && follows?.dockOpensClaude == false,
+          "With Dock icon on and Only when asked: Claude window stays on (it opens and quits with the Dock icon), Open Claude off, Usage shows for kept")
+    check(entry(#""windowFollowsDock":true,"iconHidden":true"#)?.runs.windowFollowsDock == false && entry(#""windowFollowsDock":true,"claudeWindow":false"#)?.runs.windowFollowsDock == false,
+          "Claude window applies only with a Dock icon and a Claude window")
+    check(entry("")?.dockClickOpensWindow == true && entry(#""claudeWindow":false"#)?.dockClickOpensWindow == false && entry(#""clickAction":"details""#)?.dockClickOpensWindow == false,
+          "a Dock click opens the window only with Open Claude on and a Claude window")
+    // written: Open Claude only, never the old keys; read back the same
+    if let e = entry(#""clickAction":"details","opensFromDock":true"#), let d = try? JSONEncoder().encode(e),
+       let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+        check(o["dockOpensClaude"] as? Bool == false && o["clickAction"] == nil && o["opensFromDock"] == nil && o["clickShowsDetails"] == nil
+              && (try? JSONDecoder().decode(AccountEntry.self, from: d))?.dockOpensClaude == false,
+              "the profiles file is written with Open Claude alone, and read back the same")
+    } else { check(false, "Open Claude: an entry encoded") }
+    check(SessionsMove.carried.contains("dockOpensClaude") && !SessionsMove.carried.contains("clickAction") && !SessionsMove.carried.contains("opensFromDock")
+          && SessionsMove.carriedBefore == ["clickAction", "opensFromDock"],
+          "a move carries Open Claude, and reads an older move's click and Opens from (never writes them)")
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
