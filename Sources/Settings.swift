@@ -375,7 +375,7 @@ final class SettingsModel: ObservableObject {
         SignInWindow.start(claude, profile: e, saved: saved, listed: true, wanted: SignInWindow.wanted(for: e, email: email)) { [weak self] end in
             guard let self, self.signInGenerations[id] == generation else { return }
             // another profile's account that signed in is taken like any other (shared seats); which profiles have it too
-            // is said once, by the muted line under the accounts (FolderRules.sharedNote), never again on this line
+            // is said once, by the IN USE box's last line (FolderRules.inUseNote), never again on this line
             let said = SignInSaid(end, configDir: folder, previous: previous)
             self.signIns[id] = said.map { .said($0) }
             self.tick += 1
@@ -1796,10 +1796,7 @@ struct AccountSettings: View {
         } else if let l = linkedLately {
             rowLine(linkedWords(was: l.was, at: l.at))
         }
-        // the account in use is another profile's too (shared seats): one muted line after any other, never instead of one
-        if let shared = FolderRules.sharedNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id)) {
-            rowLine(shared)
-        }
+        // (the account in use being another profile's too is said in its IN USE box: inUseBox, FolderRules.inUseNote)
         // the Claude app on another account than Claude Code: the in-use box shows the app's account and says whose the
         // numbers are ("Usage: Claude Code on b…"), no red, nothing to choose
     }
@@ -1864,6 +1861,11 @@ struct AccountSettings: View {
             }
             if !red && !split { signInKeys(email: inUseKeyAddress) }
             signInAgainLine
+            // another profile has this account too (shared seats): a fact, the box's last line in the info cyan, the way a
+            // standby box ends with "Last used on …"; nothing under the list
+            if let shared = FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id)) {
+                BoxNote(text: shared, tone: .info).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -2024,21 +2026,17 @@ struct AccountSettings: View {
                     Spacer(minLength: 6)
                     Button("Cancel") { r.cancel() }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
                 }
-            // signed in, to the account wanted or another: the result asked for, muted and for a while only (the in-use box
-            // above shows the account, the line under the accounts any other profile that has it)
-            case .reached, .other: SignedInAgainLine(runner: r)
-            case .timedOut: BoxNote(text: "No sign-in came in 10 minutes; nothing changed.", tone: .caution)
-            case .failed(let why): BoxNote(text: r.said(why), tone: .danger)
-            case .ready, .closing, .moving, .undone: EmptyView()     // a sign-in again moves nothing
+            // ended: the account it had or the Claude app's (asked for) muted and for a while, another account amber with its
+            // address, no sign-in and a failure as they were (SwitchRunner.againLine); a sign-in again moves nothing
+            case .reached, .other, .timedOut, .failed, .ready, .closing, .moving, .undone: AgainEndedLine(runner: r)
             }
         } else if let shown = model.signIns[entry.id] {
             // a sign-in window of Settings' own keys (SignInWindow), in the same words and tones as the one above
             switch shown {
             case .waiting: EmptyView()          // (above)
             case .said(let said):
-                // a signed-in result is the one asked for: muted, whoever else has the account (said below, once)
-                BoxNote(text: said.text, size: said.kind == .signedIn ? 10.5 : 11.5,
-                        tone: said.danger ? .danger : said.kind == .signedIn ? .muted : .caution)
+                // a signed-in result is the one asked for: muted, whoever else has the account (said once, in the IN USE box)
+                BoxNote(text: said.text, size: said.kind == .signedIn ? 10.5 : 11.5, tone: said.tone)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

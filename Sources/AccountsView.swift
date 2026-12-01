@@ -160,24 +160,37 @@ enum InUseLook {
 /// A line of text inside an account box. It reads the face from the environment inside the box, not from the caller: a
 /// selected row is dark glass whatever the face, and AccountBox gives what is inside it the dark faces' print then.
 struct BoxNote: View {
-    enum Tone { case muted, caution, danger }
+    /// Muted: a fact. Info: a fact worth noticing that needs nothing (another profile has this account too), in a calm
+    /// cyan, never the links' colour or STANDBY's teal. Caution: needs a look. Danger: doesn't work.
+    enum Tone { case muted, info, caution, danger }
     let text: String
     var size: CGFloat = 11.5
     var tone: Tone = .muted
     @Environment(\.face) private var face
 
     var body: some View {
-        Text(text).font(.system(size: size)).foregroundStyle(tone == .danger ? face.danger : tone == .caution ? face.caution : face.muted)
+        Text(text).font(.system(size: size)).foregroundStyle(Self.color(tone, face))
     }
+
+    static func color(_ tone: Tone, _ face: FaceTheme) -> Color {
+        switch tone {
+        case .muted: return face.muted
+        case .info: return infoColor(face)
+        case .caution: return face.caution
+        case .danger: return face.danger
+        }
+    }
+    /// The info cyan: #79c6e6 on the dark faces, a deeper cyan that reads on the light ones.
+    static func infoColor(_ face: FaceTheme) -> Color { face.light ? .hex(0x1b6784) : .hex(0x79c6e6) }
 }
 
-/// The in-use box's "Signed in." after its Sign in again ended signed in (the account wanted or another: the result asked
-/// for, so muted), drawn while the runner says so and gone after a while (SwitchRunner.endedLineGone).
-struct SignedInAgainLine: View {
+/// The in-use box's line once its Sign in again ended (SwitchRunner.againLine): the result asked for muted, small and gone
+/// after a while; another account, no sign-in or a failure in its tone until the runner moves on.
+struct AgainEndedLine: View {
     @ObservedObject var runner: SwitchRunner
 
     var body: some View {
-        if !runner.endedLineGone { BoxNote(text: "Signed in.", size: 10.5) }
+        if let l = runner.againLine { BoxNote(text: l.text, size: l.tone == .muted ? 10.5 : 11.5, tone: l.tone) }
     }
 }
 
