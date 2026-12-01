@@ -55,7 +55,13 @@ final class SwitchRunner: ObservableObject {
     static let every: TimeInterval = 2
 
     let profile: String
-    @Published private(set) var phase: Phase = .ready
+    @Published private(set) var phase: Phase = .ready {
+        didSet { if phase != oldValue { endedLineGone = false; endedLineGeneration += 1 } }
+    }
+    /// A sign-in again that ended signed in (the account wanted or another): Settings' "Signed in." line is for a while only,
+    /// as long as the sign-in window's own lines (SettingsModel.signInLineLife.signedIn), then this turns true.
+    @Published private(set) var endedLineGone = false
+    private var endedLineGeneration = 0
     @Published private(set) var goal: Goal?
     /// The account the switch went for, as it was on standby: once reached it isn't on standby any more, and the page keeps
     /// showing it from this copy.
@@ -577,6 +583,14 @@ final class SwitchRunner: ObservableObject {
         case .reached: phase = .reached
         case .other(let s): phase = .other(s.email ?? "another account")
         case .timedOut: phase = .timedOut
+        }
+        // a sign-in again that ended signed in: its line goes after a while (never a stale one)
+        if goal?.again == true, o != .timedOut {
+            let generation = endedLineGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + SettingsModel.signInLineLife.signedIn) { [weak self] in
+                guard let self, self.endedLineGeneration == generation else { return }
+                self.endedLineGone = true
+            }
         }
     }
 

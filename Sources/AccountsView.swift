@@ -171,6 +171,16 @@ struct BoxNote: View {
     }
 }
 
+/// The in-use box's "Signed in." after its Sign in again ended signed in (the account wanted or another: the result asked
+/// for, so muted), drawn while the runner says so and gone after a while (SwitchRunner.endedLineGone).
+struct SignedInAgainLine: View {
+    @ObservedObject var runner: SwitchRunner
+
+    var body: some View {
+        if !runner.endedLineGone { BoxNote(text: "Signed in.", size: 10.5) }
+    }
+}
+
 /// Settings ▸ Accounts' one line about a switch of the profile (SwitchPage.settingsStrip): while it runs, or when it was
 /// refused before anything, in the Switch page's strip words. Nothing otherwise; the account rows stay as they are.
 struct SwitchStripLine: View {

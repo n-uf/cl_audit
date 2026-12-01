@@ -266,7 +266,7 @@ struct SignInSaid: Equatable {
     /// The account that signed in (unverified, wrong account) and the one wanted.
     var address: String? = nil
     var wanted: String? = nil
-    /// The account that signed in is another profile's too (shared seats): FolderRules.sharedNote's amber line, said after
+    /// The account that signed in is another profile's too (shared seats): FolderRules.sharedNote's muted line, said after
     /// the rest. Never a refusal.
     var shared: String? = nil
     var failure: ClaudeSignIn.Failure? = nil
@@ -344,6 +344,6 @@ struct SignInSaid: Equatable {
         return s
     }
 
-    /// Red: a refusal or a failure. Amber: the rest but "Signed in." (amber too with the shared note).
+    /// Red: a refusal or a failure. Amber: the rest but "Signed in." (muted, with or without the shared note).
     var danger: Bool { kind == .failed || kind == .refused }
 }

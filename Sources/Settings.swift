@@ -374,15 +374,9 @@ final class SettingsModel: ObservableObject {
         // (never the list being edited), and no other profile's folder may be it (its account may be another profile's too)
         SignInWindow.start(claude, profile: e, saved: saved, listed: true, wanted: SignInWindow.wanted(for: e, email: email)) { [weak self] end in
             guard let self, self.signInGenerations[id] == generation else { return }
-            // another profile's account that signed in is taken like any other (shared seats), with the amber note that
-            // says which profiles have it too (FolderRules.sharedNote), whatever the sign-in was wanted for, confirmed or not
-            var who: SignedInAccount?
-            switch end {
-            case .signedIn(let a), .unverified(let a), .wrongAccount(let a, _): who = a
-            default: break
-            }
-            let shared = FolderRules.sharedNote(FolderRules.seatSharers(who?.identity, among: self.saved, except: id))
-            let said = SignInSaid(end, configDir: folder, shared: shared, previous: previous)
+            // another profile's account that signed in is taken like any other (shared seats); which profiles have it too
+            // is said once, by the muted line under the accounts (FolderRules.sharedNote), never again on this line
+            let said = SignInSaid(end, configDir: folder, previous: previous)
             self.signIns[id] = said.map { .said($0) }
             self.tick += 1
             // every line is only for a while, never a stale one: the box's own lines say who is signed in and what the agent
@@ -2030,9 +2024,10 @@ struct AccountSettings: View {
                     Spacer(minLength: 6)
                     Button("Cancel") { r.cancel() }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
                 }
-            case .reached: BoxNote(text: "Signed in.", size: 10.5)
+            // signed in, to the account wanted or another: the result asked for, muted and for a while only (the in-use box
+            // above shows the account, the line under the accounts any other profile that has it)
+            case .reached, .other: SignedInAgainLine(runner: r)
             case .timedOut: BoxNote(text: "No sign-in came in 10 minutes; nothing changed.", tone: .caution)
-            case .other(let e): BoxNote(text: "Signed in as \(AddressSettings.words(e)): that's the account in use now.", tone: .caution)
             case .failed(let why): BoxNote(text: r.said(why), tone: .danger)
             case .ready, .closing, .moving, .undone: EmptyView()     // a sign-in again moves nothing
             }
@@ -2041,8 +2036,9 @@ struct AccountSettings: View {
             switch shown {
             case .waiting: EmptyView()          // (above)
             case .said(let said):
+                // a signed-in result is the one asked for: muted, whoever else has the account (said below, once)
                 BoxNote(text: said.text, size: said.kind == .signedIn ? 10.5 : 11.5,
-                        tone: said.danger ? .danger : said.kind == .signedIn && said.shared == nil ? .muted : .caution)
+                        tone: said.danger ? .danger : said.kind == .signedIn ? .muted : .caution)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
