@@ -9,6 +9,7 @@
 
 import ClaudeAuth
 import Foundation
+import UserNotifications
 
 /// The profile's choice, saved in the profiles file. nil on the entry: off.
 struct WaitingChoice: Codable, Hashable {
@@ -113,11 +114,9 @@ enum WaitingOnYou {
     /// The copies of a profile's settings.json kept before each change (the newest 5 per profile).
     static var copies: URL { folder.appendingPathComponent("settings-copies") }
 
-    /// cl_audit's bundle, named in the entries: the helper does nothing once it's gone. The agent is inside it.
-    static var app: String {
-        if Agent.isAgent, let parent = LegacyCleanup.agentParentApp() { return parent.path }
-        return Bundle.main.bundlePath
-    }
+    /// cl_audit's bundle, named in the entries: the helper does nothing once it's gone (the agent's is the app it's inside:
+    /// LegacyCleanup.thisApp, the one source for it).
+    static var app: String { (LegacyCleanup.thisApp ?? Bundle.main.bundleURL).path }
 
     /// The profile's Claude Code folder, as the kit takes it.
     static func folder(_ e: AccountEntry) -> AuthFolder { Account(e).authFolder }
@@ -130,9 +129,11 @@ enum WaitingOnYou {
         case blocked
     }
 
+    /// On only while the entries are there as they'd be added now and the helper they run is there to run.
     static func state(_ id: String, folder f: AuthFolder, app: String = app) -> State {
         if Waiting.hooksOff(folder: f) != nil { return .blocked }
-        return Waiting.installed(helper: helper.path, log: logURL(id).path, app: app, folder: f) ? .on : .off
+        return Waiting.installed(helper: helper.path, log: logURL(id).path, app: app, folder: f)
+            && FileManager.default.isExecutableFile(atPath: helper.path) ? .on : .off
     }
 
     /// Why it couldn't be turned on or off, in cl_audit's words (never "hooks", never a file's name).
@@ -199,19 +200,38 @@ enum WaitingOnYou {
         }
     }
 
-    /// Takes cl_audit's entries out of the profile's Claude Code settings (a copy kept first); the log, its older part and
-    /// its pending marks go. The helper stays for the other profiles.
+    /// Takes cl_audit's entries out of the profile's Claude Code settings (a copy kept first); once they're out, the log, its
+    /// older part and its pending marks go. Failed: everything stays as it was (the person may turn it off anyway: `forget`).
+    /// The helper stays for the other profiles.
     static func turnOff(_ id: String, folder f: AuthFolder, now: Date = Date()) -> Result<Void, Problem> {
-        let log = logURL(id).path
-        defer { for p in [log, log + ".1", Waiting.pending(log)] { try? FileManager.default.removeItem(atPath: p) } }
         do {
             try Waiting.remove(helper: helper.path, folder: f, backup: copy(id, "off", now: now))
-            prune(id)
-            return .success(())
         } catch let r as ClaudeSettings.Refusal {
             return .failure(.settings(r))
         } catch {
             return .failure(.helper)
+        }
+        prune(id)
+        forget(id)
+        return .success(())
+    }
+
+    /// The profile's log, its older part and its pending marks removed (turned off, or turned off anyway with its entries
+    /// left in the settings: the helper then finds no log of a profile it no longer lists).
+    static func forget(_ id: String) {
+        let log = logURL(id).path
+        for p in [log, log + ".1", Waiting.pending(log)] { try? FileManager.default.removeItem(atPath: p) }
+    }
+
+    /// What "Turn off anyway" leaves, in plain words.
+    static let leftWords = "Turned off. cl_audit's helper is still in this profile's Claude Code settings, which couldn't be changed: it keeps writing a small note for each wait, which cl_audit no longer reads. Turning this on and off again later takes it out."
+
+    /// Turns it off for a profile that is going (removed, uninstalled) or moved to another folder: its entries out of that
+    /// folder's settings when they can be, the log removed either way. Blocks: off the main thread.
+    static func cleanUp(_ id: String, folder f: AuthFolder) {
+        if case .failure(let p) = turnOff(id, folder: f) {
+            agentLog.log("waiting on you: \(id, privacy: .public)'s entries couldn't be taken out (\(String(describing: p), privacy: .public))")
+            forget(id)
         }
     }
 
@@ -226,11 +246,49 @@ enum WaitingOnYou {
 
     /// The newest 5 copies kept per profile.
     static func prune(_ id: String) {
-        func stamp(_ n: String) -> Int { Int(n.dropFirst(id.count + 1).split(separator: "-").first ?? "") ?? 0 }
         let mine = ((try? FileManager.default.contentsOfDirectory(atPath: copies.path)) ?? [])
-            .filter { $0.hasPrefix("\(id)-") && $0.hasSuffix(".json") && stamp($0) > 0 }.sorted { stamp($0) > stamp($1) }
-        for old in mine.dropFirst(5) { try? FileManager.default.removeItem(at: copies.appendingPathComponent(old)) }
+            .compactMap { n in copyOf(n).flatMap { $0.id == id ? (n, $0.stamp) : nil } }.sorted { $0.1 > $1.1 }
+        for (old, _) in mine.dropFirst(5) { try? FileManager.default.removeItem(at: copies.appendingPathComponent(old)) }
     }
+
+    /// A copy's profile and stamp, from its name "<id>-<ms>-on.json" or "-off.json" (the id may hold dashes itself:
+    /// "work-2"'s copies are never "work"'s). nil: not a copy's name.
+    static func copyOf(_ name: String) -> (id: String, stamp: Int)? {
+        guard let base = [("-on.json"), ("-off.json")].first(where: { name.hasSuffix($0) }).map({ String(name.dropLast($0.count)) }),
+              let dash = base.lastIndex(of: "-"), let stamp = Int(base[base.index(after: dash)...]), stamp > 0 else { return nil }
+        let id = String(base[..<dash])
+        return id.isEmpty ? nil : (id, stamp)
+    }
+
+    /// The copies of a profile's settings that are kept (removed with the profile).
+    static func removeCopies(_ id: String) {
+        for n in (try? FileManager.default.contentsOfDirectory(atPath: copies.path)) ?? [] where copyOf(n)?.id == id {
+            try? FileManager.default.removeItem(at: copies.appendingPathComponent(n))
+        }
+    }
+
+    // MARK: notifications
+
+    /// macOS asked once whether cl_audit may notify (only while it hasn't been answered): at launch when a profile has
+    /// Waiting on you's notifications on, right after Allow, and when they're set from Off. The agent posts them as cl_audit.
+    static func askNotifications() {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { s in
+            guard s.authorizationStatus == .notDetermined else { return }
+            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                agentLog.log("cl_audit: notifications \(granted ? "allowed" : "not allowed", privacy: .public) (Waiting on you)")
+            }
+        }
+    }
+
+    /// Notifications for cl_audit are turned off in System Settings (answered no, or switched off since).
+    static func notificationsDenied() async -> Bool {
+        await withCheckedContinuation { c in
+            UNUserNotificationCenter.current().getNotificationSettings { c.resume(returning: $0.authorizationStatus == .denied) }
+        }
+    }
+
+    static let deniedWords = "Notifications for cl_audit are off in System Settings ▸ Notifications, so none will show. The list still shows here and in the menu bar."
 
     /// A count as a badge's words: "9+" beyond nine.
     static func badge(_ n: Int) -> String { n > 9 ? "9+" : "\(n)" }
@@ -250,8 +308,18 @@ struct WaitingWatch {
     private(set) var lines: [WaitingLine] = []
     private var board: Waiting.Board?
     private var boardFor: String?
-    /// The keys notified and still showing.
+    /// The keys notified and still showing (kept by the reader across agent restarts, so a restart never notifies again).
     private(set) var notified: Set<String> = []
+
+    init(notified: Set<String> = []) { self.notified = notified }
+
+    /// The order the rows show in: the ones that need you first (the longest waiting first), then the turns that ended,
+    /// the newest first, so a fresh ask is never behind old finished rows in the 3-row window.
+    static func order(_ lines: [WaitingLine]) -> [WaitingLine] {
+        let needs = lines.filter(\.needsYou).sorted { $0.since < $1.since }
+        let rest = lines.filter { !$0.needsYou }.sorted { $0.since > $1.since }
+        return needs + rest
+    }
 
     /// One look. `choice` nil: off (the board goes, its notifications are taken back).
     mutating func look(log: String, folder: AuthFolder, choice: WaitingChoice?,
@@ -265,7 +333,7 @@ struct WaitingWatch {
         let key = log + "\n" + folder.path
         if board == nil || boardFor != key { board = makeBoard(log, folder); boardFor = key }
         let u = board!.refresh()
-        return step(u.rows.map(WaitingLine.init), arrived: u.arrived.map(WaitingLine.init), choice: choice)
+        return step(Self.order(u.rows.map(WaitingLine.init)), arrived: u.arrived.map(WaitingLine.init), choice: choice)
     }
 
     /// The rows now and the ones new to the person (the kit's `arrived`: at launch only those under 2 minutes old): what

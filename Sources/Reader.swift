@@ -61,6 +61,7 @@ final class UsageReader {
         entry = e
         account = Account(e)
         self.defaults = defaults
+        waitWatch = WaitingWatch(notified: Set(defaults.stringArray(forKey: Self.notifiedKey(e.id)) ?? []))
         machine = ReaderMachine(timing: Self.timing(e), linked: e.seat, firstFetch: Date().addingTimeInterval(startIn))
         // (the first short ask no sooner than the profile's first read: the profiles' asks are staggered as their reads are)
         lastAsk = Date().addingTimeInterval(startIn - ShortAsk.floor)
@@ -310,9 +311,11 @@ final class UsageReader {
     /// record follows with the save() after it.
     func watchWaiting(makeBoard: ((String, AuthFolder) -> Waiting.Board)? = nil) {
         guard !machine.stopped else { return }
-        // the helper script as this build's kit has it, written again once per agent run (an update may change it)
-        if entry.waiting != nil, !Self.helperWritten, FileManager.default.fileExists(atPath: WaitingOnYou.helper.path) {
-            Self.helperWritten = Waiting.writeHelper(to: WaitingOnYou.helper)
+        // the helper script as this build's kit has it, written again once per agent run (an update may change it): tried
+        // once, whatever comes of it (a failure is logged, never retried every 3 s)
+        if entry.waiting != nil, !Self.helperTried, FileManager.default.fileExists(atPath: WaitingOnYou.helper.path) {
+            Self.helperTried = true
+            if !Waiting.writeHelper(to: WaitingOnYou.helper) { agentLog.error("waiting on you: the helper couldn't be written again") }
         }
         // the log's pending folder (the helper marks sessions in it) made or repaired once per agent run, as the kit asks
         if entry.waiting != nil, !pendingPrepared {
@@ -321,24 +324,33 @@ final class UsageReader {
         let step = waitWatch.look(log: WaitingOnYou.logURL(id).path, folder: account.authFolder, choice: entry.waiting,
                                   makeBoard: makeBoard ?? { Waiting.Board(log: $0, folder: $1) })
         guard !step.post.isEmpty || !step.clear.isEmpty else { return }
+        // what was notified and still shows, kept: a restart of the agent never notifies it again
+        defaults.set(waitWatch.notified.sorted(), forKey: Self.notifiedKey(id))
         let me = id, name = account.name, sound = entry.waiting?.sound ?? false
-        let posts = step.post.map { (WaitingWatch.id(me, key: $0.key), WaitingWatch.title(name, $0)) }
-        let clears = step.clear.map { WaitingWatch.id(me, key: $0) }
-        if let t = Self.testWaiting { t(posts, clears); return }
-        DispatchQueue.global(qos: .utility).async {
-            if !clears.isEmpty { _ = Self.runApp(["--waiting-clear"] + clears) }
-            for (alert, title) in posts {
-                let code = Self.runApp(["--waiting-alert", alert, title, "waiting.\(me)", sound ? "sound" : "silent"])
-                if code != 0 { agentLog.log("\(me, privacy: .public): waiting alert not sent (\(code))") }
+        let runs = (step.clear.isEmpty ? [] : [["--waiting-clear"] + step.clear.map { WaitingWatch.id(me, key: $0) }])
+            + step.post.map { ["--waiting-alert", WaitingWatch.id(me, key: $0.key), WaitingWatch.title(name, $0), "waiting.\(me)", sound ? "sound" : "silent"] }
+        if let t = Self.testWaiting { t(runs); return }
+        // one queue for the agent's posts and clears, in order: a clear never overtakes a slow post
+        Self.alertQueue.async {
+            for args in runs {
+                let code = Self.runApp(args)
+                if code != 0 { agentLog.log("\(me, privacy: .public): waiting \(args[0], privacy: .public) not done (\(code))") }
             }
         }
     }
 
-    /// The helper script was written again in this agent run.
-    nonisolated(unsafe) private static var helperWritten = false
+    /// The agent's one queue for Waiting on you's notifications.
+    private static let alertQueue = DispatchQueue(label: "local.usage-n-uf.waiting-alerts", qos: .utility)
 
-    /// Checks only: takes the waiting notifications (posted: id and title; cleared: ids) instead of macOS.
-    nonisolated(unsafe) static var testWaiting: (([(String, String)], [String]) -> Void)?
+    /// Where the agent keeps a profile's notified rows.
+    static func notifiedKey(_ id: String) -> String { "waitingNotified.\(id)" }
+
+    /// The helper script was written again (or tried) in this agent run.
+    nonisolated(unsafe) private static var helperTried = false
+
+    /// Checks only: takes the runs of cl_audit's program for the waiting notifications (each one's arguments, in order)
+    /// instead of running them.
+    nonisolated(unsafe) static var testWaiting: (([[String]]) -> Void)?
 
     /// cl_audit's own program with `args` (main.swift's modes), 20 s at most: its exit code, 1 when it couldn't run.
     private static func runApp(_ args: [String]) -> Int32 {
@@ -716,7 +728,7 @@ final class UsageReader {
 
     /// Everything the agent keeps for a removed profile.
     static func forget(_ id: String, in d: UserDefaults) {
-        for k in ["lastRenewAttempt", "adopted", "loginItemForgotten", "dockPlace"] {
+        for k in ["lastRenewAttempt", "adopted", "loginItemForgotten", "dockPlace", "waitingNotified"] {
             d.removeObject(forKey: "\(k).\(id)")
         }
         forgetLimitMarks(id, in: d)
