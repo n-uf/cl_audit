@@ -59,9 +59,10 @@ enum WaitingNotify: String, Codable, CaseIterable {
 }
 
 extension WaitingLine {
-    /// The kit's row as the record keeps it; `desktop`: the session runs in the Claude app.
-    init(_ r: Waiting.Row, desktop: Bool?) {
-        self.init(session: r.session, folder: r.folder, reason: r.reason.rawValue, since: r.since, desktop: desktop)
+    /// The kit's row as the record keeps it; desktop: the session runs in the Claude app (its status file's entrypoint).
+    init(_ r: Waiting.Row) {
+        self.init(session: r.session, folder: r.folder, reason: r.reason.rawValue, since: r.since,
+                  desktop: r.entrypoint == "claude-desktop" ? true : nil)
     }
 
     /// A turn that ended: finished, paused (its background tasks still running) or stopped on an error.
@@ -233,18 +234,6 @@ enum WaitingOnYou {
 
     /// A count as a badge's words: "9+" beyond nine.
     static func badge(_ n: Int) -> String { n > 9 ? "9+" : "\(n)" }
-
-    /// The session with this pid runs in the Claude app: its sessions/<pid>.json says entrypoint claude-desktop (the agent
-    /// only; at most 64 KB, never through a link). Only the entrypoint is looked at.
-    static func desktop(pid: Int32, configDir: String) -> Bool {
-        let p = URL(fileURLWithPath: configDir).appendingPathComponent("sessions/\(pid).json").path
-        let fd = open(p, O_RDONLY | O_NOFOLLOW)
-        guard fd >= 0 else { return false }
-        let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard let d = try? h.read(upToCount: 65536), d.count < 65536,
-              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
-        return j["entrypoint"] as? String == "claude-desktop"
-    }
 }
 
 /// The agent's look at one profile's waits (one per reader): the kit's Board while it's on, its rows as the record's lines,
@@ -263,14 +252,12 @@ struct WaitingWatch {
     private var boardFor: String?
     /// The keys notified and still showing.
     private(set) var notified: Set<String> = []
-    private var desktopByPid: [Int32: Bool] = [:]
 
     /// One look. `choice` nil: off (the board goes, its notifications are taken back).
     mutating func look(log: String, folder: AuthFolder, choice: WaitingChoice?,
-                       makeBoard: (String, AuthFolder) -> Waiting.Board = { Waiting.Board(log: $0, folder: $1) },
-                       desktop: (Int32) -> Bool) -> Step {
+                       makeBoard: (String, AuthFolder) -> Waiting.Board = { Waiting.Board(log: $0, folder: $1) }) -> Step {
         guard let choice else {
-            board = nil; boardFor = nil; desktopByPid = [:]
+            board = nil; boardFor = nil
             let step = Step(changed: !lines.isEmpty, post: [], clear: notified.sorted())
             lines = []; notified = []
             return step
@@ -278,16 +265,7 @@ struct WaitingWatch {
         let key = log + "\n" + folder.path
         if board == nil || boardFor != key { board = makeBoard(log, folder); boardFor = key }
         let u = board!.refresh()
-        let pids = Set(u.rows.compactMap(\.pid))
-        desktopByPid = desktopByPid.filter { pids.contains($0.key) }
-        func line(_ r: Waiting.Row) -> WaitingLine {
-            // (whether a session runs in the Claude app matters only for a turn that ended: Finished's notification)
-            guard !r.reason.needsYou, let pid = r.pid else { return WaitingLine(r, desktop: nil) }
-            if desktopByPid[pid] == nil { desktopByPid[pid] = desktop(pid) }
-            return WaitingLine(r, desktop: desktopByPid[pid] == true ? true : nil)
-        }
-        let next = u.rows.map(line)
-        return step(next, arrived: u.arrived.map(line), choice: choice)
+        return step(u.rows.map(WaitingLine.init), arrived: u.arrived.map(WaitingLine.init), choice: choice)
     }
 
     /// The rows now and the ones new to the person (the kit's `arrived`: at launch only those under 2 minutes old): what

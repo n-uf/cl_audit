@@ -300,6 +300,8 @@ final class UsageReader {
     // MARK: waiting on you
 
     private var waitWatch = WaitingWatch()
+    /// The log's pending folder was made or repaired in this agent run.
+    private var pendingPrepared = false
     /// The profile's sessions waiting on the person, as the last look worked them out (written into the record by save()).
     var waitingLines: [WaitingLine] { waitWatch.lines }
 
@@ -312,10 +314,12 @@ final class UsageReader {
         if entry.waiting != nil, !Self.helperWritten, FileManager.default.fileExists(atPath: WaitingOnYou.helper.path) {
             Self.helperWritten = Waiting.writeHelper(to: WaitingOnYou.helper)
         }
-        let log = WaitingOnYou.logURL(id).path, folder = account.authFolder, dir = account.configDir
-        let step = waitWatch.look(log: log, folder: folder, choice: entry.waiting,
-                                  makeBoard: makeBoard ?? { Waiting.Board(log: $0, folder: $1) },
-                                  desktop: { WaitingOnYou.desktop(pid: $0, configDir: dir) })
+        // the log's pending folder (the helper marks sessions in it) made or repaired once per agent run, as the kit asks
+        if entry.waiting != nil, !pendingPrepared {
+            pendingPrepared = Waiting.preparePending(WaitingOnYou.logURL(id).path)
+        }
+        let step = waitWatch.look(log: WaitingOnYou.logURL(id).path, folder: account.authFolder, choice: entry.waiting,
+                                  makeBoard: makeBoard ?? { Waiting.Board(log: $0, folder: $1) })
         guard !step.post.isEmpty || !step.clear.isEmpty else { return }
         let me = id, name = account.name, sound = entry.waiting?.sound ?? false
         let posts = step.post.map { (WaitingWatch.id(me, key: $0.key), WaitingWatch.title(name, $0)) }
