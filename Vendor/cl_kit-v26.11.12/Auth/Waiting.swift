@@ -9,7 +9,8 @@
 //
 // What isn't seen, said plainly: an ask answered in under about 6 s never shows (Claude Code tells hooks only after
 // that); `since` is when it told them, not the ask itself; a tool approved shows until its batch is done when the status
-// file can't say; a subagent's own ask is cleared by the session's batch or its status, never by the subagent's batch;
+// file can't say; a subagent's own ask is cleared by the session's batch or its status, never by the subagent's batch,
+// and a background subagent's ask can't be told apart from the session's;
 // cloud, SSH and --bare sessions aren't covered; and a profile whose settings switch hooks off has none. A status counts
 // from when it was set (`statusUpdatedAt`, else the file's modification time), only once the row had begun.
 //
@@ -124,9 +125,14 @@ public enum Waiting {
         public var pid: Int32?
         /// A person is attached to the session (nil: not said).
         public var attended: Bool?
+        /// Where the session runs, as Claude Code's status file names it (`entrypoint`: `cli`, `claude-desktop`, …); nil
+        /// when it says nothing. Filled by `Board` from the look it already makes; the reducer leaves it alone.
+        public var entrypoint: String?
 
-        public init(session: String, reason: Reason, since: Date, cwd: String = "", pid: Int32? = nil, attended: Bool? = nil) {
+        public init(session: String, reason: Reason, since: Date, cwd: String = "", pid: Int32? = nil, attended: Bool? = nil,
+                    entrypoint: String? = nil) {
             self.session = session; self.reason = reason; self.since = since; self.cwd = cwd; self.pid = pid; self.attended = attended
+            self.entrypoint = entrypoint
         }
 
         /// The folder's last name, as a row shows it.
@@ -232,15 +238,20 @@ public enum Waiting {
         public var waitingFor: String?
         /// When the status last changed (`statusUpdatedAt`, ms since 1970): the file is written for other reasons too.
         public var updatedAt: Date?
+        /// Where the session runs (`cli`, `claude-desktop`, …), as written.
+        public var entrypoint: String?
 
-        public init(sessionId: String? = nil, status: Status? = nil, waitingFor: String? = nil, updatedAt: Date? = nil) {
+        public init(sessionId: String? = nil, status: Status? = nil, waitingFor: String? = nil, updatedAt: Date? = nil,
+                    entrypoint: String? = nil) {
             self.sessionId = sessionId; self.status = status; self.waitingFor = waitingFor; self.updatedAt = updatedAt
+            self.entrypoint = entrypoint
         }
 
         /// nil: not a JSON object.
         public static func decode(_ data: Data) -> SessionFile? {
             guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-            var f = SessionFile(sessionId: o["sessionId"] as? String, waitingFor: o["waitingFor"] as? String)
+            var f = SessionFile(sessionId: o["sessionId"] as? String, waitingFor: o["waitingFor"] as? String,
+                                entrypoint: o["entrypoint"] as? String)
             if let n = o["statusUpdatedAt"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 {
                 f.updatedAt = Date(timeIntervalSince1970: n.doubleValue / 1000)
             }
@@ -436,7 +447,10 @@ public enum Waiting {
         public func refresh() -> Update {
             state.apply(log.read())
             let t = now()
-            let kept = state.settle(now: t, look: sessions.look)
+            // each row's look once: it decides the row, and names where the session runs
+            var looks: [String: Look] = [:]
+            var kept = state.settle(now: t, look: { r in let l = sessions.look(r); looks[r.session] = l; return l })
+            for i in kept.indices { kept[i].entrypoint = looks[kept[i].session]?.file?.entrypoint }
             // the same id since the same time: already told (asked again between two refreshes is a new time)
             func told(_ r: Row) -> String { "\(r.id) \(r.since.timeIntervalSince1970)" }
             let had = Set(rows.map(told))

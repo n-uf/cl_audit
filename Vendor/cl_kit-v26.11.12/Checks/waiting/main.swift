@@ -158,6 +158,24 @@ do {
         let c = try installing(helper: helper, log: log, folder: f, backup: backup)
         check(c.before == nil && fm.fileExists(atPath: path), "no file: one made")
         check(mode(path) == 0o600, "a new settings file is owner-only: \(String(mode(path), radix: 8))")
+        var isDir: ObjCBool = false
+        check(fm.fileExists(atPath: Waiting.pending(log), isDirectory: &isDir) && isDir.boolValue && mode(Waiting.pending(log)) == 0o700,
+              "install makes the log's pending folder, owner-only")
+    } catch { check(false, "no file: refused \(error)") }
+
+    // the pending folder made again when something else is in its place: a file, a link (its target untouched), a wide folder
+    let pl = home + "/App Support/logs/pending-check.log", pp = Waiting.pending(home + "/App Support/logs/pending-check.log")
+    let target = home + "/pending-target"
+    for (what, make) in [("a file", { write(pp, "x") }), ("a link", { mkdir(target); try? fm.createSymbolicLink(atPath: pp, withDestinationPath: target) }),
+                         ("a folder open to all", { mkdir(pp); chmod(pp, 0o777) })] as [(String, () -> Void)] {
+        try? fm.removeItem(atPath: pp)
+        make()
+        var d: ObjCBool = false
+        check(Waiting.preparePending(pl) && fm.fileExists(atPath: pp, isDirectory: &d) && d.boolValue && mode(pp) == 0o700
+              && (try? fm.destinationOfSymbolicLink(atPath: pp)) == nil, "\(what) where the pending folder goes: an owner-only folder now")
+    }
+    check(fm.fileExists(atPath: target), "the link's target untouched")
+    do {
         check(!fm.fileExists(atPath: backup.path), "no file before: no backup")
         check(json(path).map { Set($0.keys) == ["hooks"] } ?? false, "it holds the hooks only")
         try Waiting.remove(helper: helper, folder: f, backup: nil)
@@ -551,6 +569,30 @@ do {
     check(!fm.fileExists(atPath: Waiting.pending(hl) + "/main"), "and its mark gone")
     _ = run(helper, [hl, "PostToolBatch"], input: mainBatch)
     check(events(hl).count == 2, "another batch with nothing pending: nothing written")
+    // an MCP tool's input with a real agent_id key, after the event's name: the session's batch still clears
+    let ask = payload(["session_id": "main", "cwd": "/w", "notification_type": "permission_prompt"])
+    _ = run(helper, [hl, "Notification"], input: ask)
+    let mcp = #"{"session_id":"main","cwd":"/w","hook_event_name":"PostToolBatch","tool_calls":[{"tool_input":{"x":1,"agent_id":"a-9"}}]}"#
+    _ = run(helper, [hl, "PostToolBatch"], input: mcp)
+    check(events(hl).count == 4 && events(hl).last?.kind == .clear, "agent_id inside a tool's input, after the event's name: cleared")
+    // the event's name not within the first 4 KB: nothing cleared, the mark kept
+    _ = run(helper, [hl, "Notification"], input: ask)
+    let late = #"{"session_id":"main","cwd":"/w","pad":""# + String(repeating: "p", count: 5000) + #"","hook_event_name":"PostToolBatch"}"#
+    _ = run(helper, [hl, "PostToolBatch"], input: late)
+    check(events(hl).count == 5 && fm.fileExists(atPath: Waiting.pending(hl) + "/main"), "no event name in the first 4 KB: nothing cleared, still pending")
+    // a wait refreshes its mark's time (the hourly sweep never takes a live one)
+    let markPath = Waiting.pending(hl) + "/main"
+    try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: markPath)
+    _ = run(helper, [hl, "Notification"], input: ask)
+    let markTime = (try? fm.attributesOfItem(atPath: markPath)[.modificationDate] as? Date) ?? .distantPast
+    check(Date().timeIntervalSince(markTime) < 60, "a new ask refreshes the mark's time")
+    // the mark comes before the line: with the line refused (the log a folder), the session is marked all the same
+    let dirLog = home + "/App Support/logs/folder.log"
+    try? fm.removeItem(atPath: dirLog); try? fm.removeItem(atPath: Waiting.pending(dirLog))
+    mkdir(dirLog)
+    check(run(helper, [dirLog, "Notification"], input: ask).status == 0 && fm.fileExists(atPath: Waiting.pending(dirLog) + "/main"),
+          "the mark is made before the line (a line that fails still leaves it)")
+    try? fm.removeItem(atPath: dirLog); try? fm.removeItem(atPath: Waiting.pending(dirLog))
 
     // a Stop whose input is larger than 256 KB, its background tasks last: still paused
     try? fm.removeItem(atPath: hl)
@@ -724,8 +766,10 @@ do {
 // ============ 9. Claude Code's status file, read tolerantly ============
 do {
     func d(_ s: String) -> Waiting.SessionFile? { Waiting.SessionFile.decode(Data(s.utf8)) }
-    check(d(#"{"sessionId":"s1","procStart":"Mon 9:41","status":"waiting","waitingFor":"permission","statusUpdatedAt":1796000005000,"extra":[1]}"#)
-          == Waiting.SessionFile(sessionId: "s1", status: .waiting, waitingFor: "permission", updatedAt: at(5)), "every field, statusUpdatedAt in ms")
+    check(d(#"{"sessionId":"s1","procStart":"Mon 9:41","status":"waiting","waitingFor":"permission","statusUpdatedAt":1796000005000,"entrypoint":"claude-desktop","extra":[1]}"#)
+          == Waiting.SessionFile(sessionId: "s1", status: .waiting, waitingFor: "permission", updatedAt: at(5), entrypoint: "claude-desktop"),
+          "every field, statusUpdatedAt in ms, the entrypoint")
+    check(d(#"{"entrypoint":7}"#)?.entrypoint == nil, "an entrypoint that isn't text: ignored")
     check(d(#"{"status":"BUSY"}"#) == Waiting.SessionFile(status: .busy), "case")
     check(d(#"{"status":"napping"}"#)?.status == .other("napping"), "a status it doesn't know: kept as it is")
     check(d(#"{"sessionId":7,"status":3,"waitingFor":{"a":1},"statusUpdatedAt":true}"#) == Waiting.SessionFile(), "wrong kinds: ignored")
@@ -844,6 +888,13 @@ do {
     append(Waiting.Event(time: at(1043), hook: "Notification", kind: .wait(.question), session: "new", pid: 12, cwd: "/w/docs-site"))
     clock = at(1044)
     check(b.refresh().arrived.map(\.session) == ["new"], "answered and asked again between refreshes: told again")
+    // where a session runs, from its status file (set before the row, so it decides nothing else); none: nil
+    write(f.path + "/sessions/12.json", #"{"sessionId":"new","status":"waiting","statusUpdatedAt":1796001000000,"entrypoint":"claude-desktop"}"#)
+    clock = at(1045)
+    let withEntry = b.refresh().rows
+    check(withEntry.first { $0.session == "new" }?.entrypoint == "claude-desktop" && withEntry.first { $0.session == "third" }?.entrypoint == nil,
+          "a row names where its session runs when the status file says; nil otherwise")
+    check(!b.refresh().arrived.contains { $0.session == "new" }, "learning the entrypoint isn't a new arrival")
     // a crash: the pid gone
     alive.remove(11)
     clock = at(1050)
