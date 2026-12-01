@@ -13,7 +13,7 @@ the notes before updating.
   widget and everything else follow ("Saved · order"). A click still shows or hides the profile.
 - **Waiting on you in Settings is open, like the other cards**: no longer folded to one line.
   - One row per setting, each with its ⓘ: the switch, then while it's on "Notify when" (Off, Needs you, Finished too) and, while it notifies, Sound. The explanations moved into the ⓘ.
-  - When turning it on or off, Details now shows the change to the profile's Claude Code settings file like a diff: the file's path, then the lines added (green) or removed (red) with a few lines around them. If the change can't be made, Details says why.
+  - When turning it on or off, Details now shows the change to the profile's Claude Code settings file like a diff: the file's path, then exactly what cl_audit adds (green) or removes (red) under hooks. Nothing else from your file shows, so a token or key of yours never appears there. If the change can't be made, Details says why.
   - A click anywhere on the Details line opens it, and anywhere on the card's "WAITING ON YOU" line opens the list, not only on the arrow.
 
 ## 26.12.0 — 2026-12-01

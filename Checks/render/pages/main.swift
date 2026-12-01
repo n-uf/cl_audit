@@ -950,12 +950,11 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         snapshot(framed(WaitingCard(entry: .constant(e), renderState: .on, renderDenied: true), w),
                  "waiting-settings-denied-w\(Int(w))", w + 32, 360)
     }
-    // the approval's Details like git diff: a sample settings file before and after (sample paths only), on and off, and
-    // why when the change can't be made; dark (Std) and light (Silver)
-    let theirs = "{\n  \"model\": \"opus\",\n  \"permissions\": {\n    \"allow\": [\"Bash(git status)\"]\n  }\n}\n"
-    let withHelper = "{\n  \"model\": \"opus\",\n  \"permissions\": {\n    \"allow\": [\"Bash(git status)\"]\n  },\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"'~/Library/Application Support/cl_audit/waiting/helper.zsh' notification\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
-    let onDiff = WaitingDetails.diff(SettingsDiff(path: "~/.claude/settings.json", before: theirs, after: withHelper))
-    let offDiff = WaitingDetails.diff(SettingsDiff(path: "~/.claude/settings.json", before: withHelper, after: theirs))
+    // the approval's Details like git diff, cl_audit's own pieces only (as the kit splices them; sample paths only), on and
+    // off, and why when the change can't be made; dark (Std) and light (Silver)
+    let helperPiece = ",\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"'~/Library/Application Support/cl_audit/waiting/helper.zsh' notification\"\n          }\n        ]\n      }\n    ]\n  }"
+    let onDiff = WaitingDetails.diff(SettingsDiff(path: "~/.claude/settings.json", newFile: false, added: [helperPiece], removed: []))
+    let offDiff = WaitingDetails.diff(SettingsDiff(path: "~/.claude/settings.json", newFile: false, added: [], removed: [helperPiece]))
     let refused = WaitingDetails.refused(WaitingOnYou.Problem.settings(.link).words)
     for f in [Face.std, .silver] {
         let sheetFace = FaceTheme.of(f)

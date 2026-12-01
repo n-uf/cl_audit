@@ -1263,33 +1263,55 @@ do {
           && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == theirs,
           "waiting: Claude Code's version not known, or too old: refused, nothing written")
     check(WaitingOnYou.Problem.claudeTooOld(found: "2.1.100 (Claude Code)").words.contains("this profile's is 2.1.100."), "waiting: the version said plainly")
-    // Details like git diff: the kit's plan for the change, line by line against the file as it is (nothing written)
-    let sample = SettingsDiff(path: "~/x.json", before: "a\nb\nc\nd\ne\nf\ng\nh\n", after: "a\nb\nc\nd\nX\ne\nf\ng\nh\n")
-    check(sample.lines.map(\.text) == ["@@ -2,6 +2,7 @@", " b", " c", " d", "+X", " e", " f", " g"] && !sample.newFile,
-          "waiting: Details' diff: one hunk, 3 lines of context, the added line marked: \(sample.lines.map(\.text))")
-    let far = SettingsDiff(path: "~/x.json", before: (1...20).map(String.init).joined(separator: "\n"),
-                           after: (1...20).map { $0 == 2 ? "two" : $0 == 18 ? "eighteen" : String($0) }.joined(separator: "\n"))
-    check(far.lines.filter { $0.kind == .hunk }.map(\.text) == ["@@ -1,5 +1,5 @@", "@@ -15,6 +15,6 @@"]
-          && far.lines.filter { $0.kind == .removed }.map(\.text) == ["-2", "-18"] && far.lines.filter { $0.kind == .added }.map(\.text) == ["+two", "+eighteen"],
-          "waiting: Details' diff: changes far apart in hunks of their own, each a removed and an added line: \(far.lines.map(\.text))")
-    check(SettingsDiff(path: "~/x.json", before: "same\n", after: "same\n").isEmpty, "waiting: Details' diff: no change, no hunks")
+    // Details like git diff, cl_audit's own pieces only: the exact text the kit splices in and out under hooks, never a
+    // line of the person's file around them (nothing written)
+    let piece = SettingsDiff(path: "~/x.json", newFile: false, added: [",\n    {\n      \"hooks\": [\n        {\"type\": \"command\"}\n      ]\n    }"], removed: [])
+    check(piece.lines.map(\.text) == ["@@ hooks @@", "+{", "+  \"hooks\": [", "+    {\"type\": \"command\"}", "+  ]", "+}"] && !piece.newFile,
+          "waiting: Details' diff: a piece added, its separating comma left out, its indent its own: \(piece.lines.map(\.text))")
+    let cut = SettingsDiff(path: "~/x.json", newFile: false, added: [], removed: ["{\"a\": 1},\n    ", ",\n  \"Notification\": []"])
+    check(cut.lines.map(\.text) == ["@@ hooks @@", "-{\"a\": 1}", "@@ hooks @@", "-\"Notification\": []"],
+          "waiting: Details' diff: pieces taken out, each its own block, their commas left out: \(cut.lines.map(\.text))")
+    check(SettingsDiff(path: "~/x.json", newFile: false, added: [], removed: []).isEmpty, "waiting: Details' diff: nothing spliced, no lines")
     if case .diff(let d) = WaitingOnYou.planned("wt", folder: folderW, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
-        let added = d.lines.filter { $0.kind == .added }.map { String($0.text.dropFirst()) }.joined(separator: "\n")
-        let removed = d.lines.filter { $0.kind == .removed }.map { String($0.text.dropFirst()) }
-        // (the person's Stop list is on one line: the helper joins it, so that line shows changed, their hook kept)
-        check(d.path == tilde(settings) && !d.newFile && d.lines.first?.kind == .hunk
-              && removed.allSatisfy { $0.contains("say done") && !$0.contains(WaitingOnYou.helper.path) }
-              && added.contains(WaitingOnYou.helper.path) && added.contains("say done") && !added.contains("opus")
-              && d.lines.contains { $0.kind == .context && $0.text.contains("\"model\": \"opus\"") }
+        let shown = d.lines.map(\.text).joined(separator: "\n")
+        check(d.path == tilde(settings) && !d.newFile && d.lines.first?.kind == .hunk && !d.lines.contains { $0.kind == .removed }
+              && shown.contains(WaitingOnYou.helper.path) && !shown.contains("say done") && !shown.contains("opus")
               && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == theirs,
-              "waiting: Details on: the helper's lines added, the person's Stop line changed only to take it in (their hook kept), the rest as context, the path with ~, nothing written: \(d.lines.map(\.text).prefix(8))")
+              "waiting: Details on: only the helper's entries added, none of the person's lines (their model, their own Stop hook), the path with ~, nothing written: \(d.lines.map(\.text).prefix(6))")
     } else { check(false, "waiting: Details on: a diff") }
     let newFolder = AuthFolder(path: home + "/.claude-waiting-new", isDefault: false, home: home)
     mkdir(newFolder.path)
     if case .diff(let d) = WaitingOnYou.planned("wt", folder: newFolder, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
-        check(d.newFile && d.lines.first?.text.hasPrefix("@@ -0,0 +1,") == true && d.lines.dropFirst().allSatisfy { $0.kind == .added }
-              && !fm.fileExists(atPath: newFolder.path + "/settings.json"), "waiting: Details with no settings file yet: every line added, nothing written")
+        check(d.newFile && d.lines.first?.kind == .hunk && d.lines.allSatisfy { $0.kind != .removed } && d.lines.contains { $0.text.contains(WaitingOnYou.helper.path) }
+              && !fm.fileExists(atPath: newFolder.path + "/settings.json"), "waiting: Details with no settings file yet: the helper's entries added, nothing written")
     } else { check(false, "waiting: Details on a new file: a diff") }
+    // a secret beside the change never shows: a one-line file, env or apiKeyHelper as the last key of a laid-out file, a
+    // hook of the person's own (on and off)
+    func secretFolder(_ name: String, _ text: String) -> AuthFolder {
+        let f = AuthFolder(path: home + "/.claude-waiting-" + name, isDefault: false, home: home)
+        mkdir(f.path); write(f.path + "/settings.json", text)
+        return f
+    }
+    let secretFiles = [
+        ("oneline", "{\"env\":{\"ANTHROPIC_AUTH_TOKEN\":\"sk-secret-1\"},\"model\":\"x\"}\n"),
+        ("envlast", "{\n  \"model\": \"x\",\n  \"env\": {\n    \"ANTHROPIC_AUTH_TOKEN\": \"sk-secret-2\"\n  }\n}\n"),
+        ("helperlast", "{\n  \"model\": \"x\",\n  \"apiKeyHelper\": \"echo sk-secret-3\"\n}\n"),
+        ("ownhook", "{\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"curl -H 'Authorization: Bearer sk-secret-4' https://example.com\"}]}]}}\n")]
+    for (name, text) in secretFiles {
+        let f = secretFolder(name, text)
+        if case .diff(let d) = WaitingOnYou.planned("ws-" + name, folder: f, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
+            check(!d.lines.contains { $0.text.contains("sk-secret") } && d.lines.contains { $0.text.contains(WaitingOnYou.helper.path) },
+                  "waiting: Details on, \(name): the helper's entries shown, the secret beside them never: \(d.lines.count) lines")
+        } else { check(false, "waiting: Details on, \(name): a diff") }
+    }
+    let own = secretFolder("ownhook-off", secretFiles[3].1)
+    check(failure(WaitingOnYou.turnOn("ws-own", folder: own, app: cl, claudeVersion: "2.1.400 (Claude Code)", now: t0)) == nil, "waiting: on beside a hook of the person's own")
+    if case .diff(let d) = WaitingOnYou.planned("ws-own", folder: own, on: false, claudeVersion: nil) {
+        check(!d.lines.contains { $0.text.contains("sk-secret") } && d.lines.contains { $0.kind == .removed && $0.text.contains(WaitingOnYou.helper.path) }
+              && !d.lines.contains { $0.kind == .added },
+              "waiting: Details off beside a hook of the person's own: the helper's entries removed, the person's hook never shown")
+    } else { check(false, "waiting: Details off, own hook: a diff") }
+    _ = WaitingOnYou.turnOff("ws-own", folder: own)
     check(WaitingOnYou.planned("wt", folder: folderW, on: true, app: cl, claudeVersion: "2.1.100 (Claude Code)") == .refused(WaitingOnYou.Problem.claudeTooOld(found: "2.1.100 (Claude Code)").words),
           "waiting: Details when the change can't be made: why, in the sheet's words")
     let on = WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400 (Claude Code)", now: t0)
@@ -1306,9 +1328,8 @@ do {
           "waiting: a copy of the file as it was kept first")
     if case .diff(let d) = WaitingOnYou.planned("wt", folder: folderW, on: false, claudeVersion: nil) {
         let removed = d.lines.filter { $0.kind == .removed }.map { String($0.text.dropFirst()) }.joined(separator: "\n")
-        let added = d.lines.filter { $0.kind == .added }.map { String($0.text.dropFirst()) }
-        check(removed.contains(WaitingOnYou.helper.path) && added.allSatisfy { $0.contains("say done") && !$0.contains(WaitingOnYou.helper.path) },
-              "waiting: Details off: the helper's lines removed, the person's Stop line back as it was (their hook stays), nothing else added: \(d.lines.map(\.text).prefix(8))")
+        check(removed.contains(WaitingOnYou.helper.path) && !d.lines.contains { $0.kind == .added } && !d.lines.contains { $0.text.contains("say done") },
+              "waiting: Details off: the helper's entries removed, nothing added, the person's hook never shown: \(d.lines.map(\.text).prefix(6))")
     } else { check(false, "waiting: Details off: a diff") }
     if case .diff(let d) = WaitingOnYou.planned("wt", folder: folderW, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
         check(d.isEmpty, "waiting: Details when it's on already: no change")
