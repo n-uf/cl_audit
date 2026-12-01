@@ -1286,6 +1286,23 @@ do {
     for i in 0..<7 { _ = WaitingOnYou.copy("wt", "on", now: t0.addingTimeInterval(Double(10 + i))); write(WaitingOnYou.copy("wt", "on", now: t0.addingTimeInterval(Double(10 + i))).path, "{}") }
     WaitingOnYou.prune("wt")
     check(((try? fm.contentsOfDirectory(atPath: WaitingOnYou.copies.path)) ?? []).filter { $0.hasPrefix("wt-") }.count == 5, "waiting: the newest 5 copies kept")
+    // a profile whose id starts like another's: "work" never prunes or removes "work-2"'s copies
+    for i in 0..<7 { write(WaitingOnYou.copy("work", i % 2 == 0 ? "on" : "off", now: t0.addingTimeInterval(Double(100 + i))).path, "{}") }
+    for i in 0..<3 { write(WaitingOnYou.copy("work-2", "on", now: t0.addingTimeInterval(Double(50 + i))).path, "{}") }
+    WaitingOnYou.prune("work")
+    func copiesOf(_ id: String) -> Int { ((try? fm.contentsOfDirectory(atPath: WaitingOnYou.copies.path)) ?? []).filter { WaitingOnYou.copyOf($0)?.id == id }.count }
+    check(copiesOf("work") == 5 && copiesOf("work-2") == 3, "waiting: pruning work's copies leaves work-2's alone (work \(copiesOf("work")), work-2 \(copiesOf("work-2")))")
+    check(WaitingOnYou.copyOf("work-2-1800000000000-off.json")! == ("work-2", 1_800_000_000_000) && WaitingOnYou.copyOf("work-on.json") == nil
+          && WaitingOnYou.copyOf("work-12-other.json") == nil && WaitingOnYou.copyOf("-12-on.json") == nil, "waiting: a copy's name read back (an id with dashes; not a copy: nil)")
+    WaitingOnYou.removeCopies("work")
+    check(copiesOf("work") == 0 && copiesOf("work-2") == 3, "waiting: a removed profile's copies go, the other's stay")
+    // the order: the ones that need you first (the longest waiting first), then the turns that ended, the newest first
+    let mixed = [line("f1", "finished", ago: 900), line("q", "question", ago: 30), line("f2", "failed", ago: 60), line("p", "needsPermission", ago: 300)]
+    check(WaitingWatch.order(mixed).map(\.session) == ["p", "q", "f2", "f1"], "waiting: needs you first, then the newest turn that ended")
+    // kept across a restart: a row notified before isn't notified again
+    var restarted = WaitingWatch(notified: [ask.key])
+    s = restarted.step([ask, q], arrived: [ask, q], choice: WaitingChoice())
+    check(s.post.map(\.session) == ["b"], "waiting: notified before the agent restarted: not again; a new one is")
     write(settings, #"{"disableAllHooks": true}"#)
     check(WaitingOnYou.state("wt", folder: folderW, app: cl) == .blocked
           && failure(WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400")) == .blocked
@@ -1293,6 +1310,25 @@ do {
           "waiting: Claude Code's helpers switched off: said so, refused, the file left as it is")
     write(settings, "[1]")
     check(failure(WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400")) == .settings(.notObject), "waiting: a settings file that isn't an object: refused")
+    // turning off where the settings can't be changed: nothing removed; turned off anyway (forget) or cleaned up for a
+    // removed profile: the log goes, the settings as they are
+    write(WaitingOnYou.logURL("wt").path, "x\n"); mkdir(Waiting.pending(WaitingOnYou.logURL("wt").path))
+    check(failure(WaitingOnYou.turnOff("wt", folder: folderW)) == .settings(.notObject) && fm.fileExists(atPath: WaitingOnYou.logURL("wt").path)
+          && fm.fileExists(atPath: Waiting.pending(WaitingOnYou.logURL("wt").path)), "waiting: off failed: the log and its marks stay, nothing else changed")
+    WaitingOnYou.forget("wt")
+    check(!fm.fileExists(atPath: WaitingOnYou.logURL("wt").path) && !fm.fileExists(atPath: Waiting.pending(WaitingOnYou.logURL("wt").path))
+          && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == "[1]", "waiting: turned off anyway: the log goes, the settings as they are")
+    check(WaitingOnYou.leftWords.contains("still in this profile's Claude Code settings") && !WaitingOnYou.leftWords.lowercased().contains("hook"),
+          "waiting: turned off anyway says what's left, in plain words")
+    write(WaitingOnYou.logURL("wt").path, "x\n")
+    WaitingOnYou.cleanUp("wt", folder: folderW)
+    check(!fm.fileExists(atPath: WaitingOnYou.logURL("wt").path), "waiting: a removed profile's clean-up removes the log even when the settings can't be changed")
+    // on only while the helper is there to run
+    write(settings, "{}")
+    _ = WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400")
+    try? fm.removeItem(at: WaitingOnYou.helper)
+    check(WaitingOnYou.state("wt", folder: folderW, app: cl) == .off, "waiting: the entries there but the helper gone: not on")
+    _ = WaitingOnYou.turnOff("wt", folder: folderW)
     let problems: [WaitingOnYou.Problem] = [.blocked, .claudeTooOld(found: nil), .claudeTooOld(found: "2.0.1"), .helper] +
         [ClaudeSettings.Refusal.noFolder, .link, .hardLink, .notOwned, .notRegular, .readOnly, .tooLarge, .unreadable, .notJSON, .notObject,
          .wrongShape(["hooks"]), .unsafeEdit, .changedMeanwhile, .backupFailed, .writeFailed].map { .settings($0) }

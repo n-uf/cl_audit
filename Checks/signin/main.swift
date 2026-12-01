@@ -3409,5 +3409,81 @@ do {
 }
 #endif
 
+// MARK: Waiting on you through the agent's reader: the helper written once, the pending folder, the notifications' runs in
+// order with their exact arguments, the rows in the record, a restart not notifying again, off taking them back; and where
+// a removed profile, a folder change and Uninstall take its entries out (their text read: they apply installs)
+do {
+    let dir = home + "/.claude-zz-waiting"
+    try? fm.createDirectory(atPath: dir + "/sessions", withIntermediateDirectories: true)
+    var e = AccountEntry(id: "zz-waiting", name: "Wait", label: "WAIT", configDir: dir)
+    e.waiting = WaitingChoice()
+    let suite = "cl-audit-waiting-test-\(getpid())"
+    let d = UserDefaults(suiteName: suite)!
+    var runs: [[String]] = []
+    UsageReader.testWaiting = { runs += $0 }
+    try? fm.createDirectory(at: WaitingOnYou.folder, withIntermediateDirectories: true)
+    try? Data("junk".utf8).write(to: WaitingOnYou.helper)                     // an older helper: written again once
+    let log = WaitingOnYou.logURL(e.id).path
+    let now = Date()
+    let ask = Waiting.Event(time: now.addingTimeInterval(-10), hook: "Notification", kind: .wait(.needsPermission), session: "s9", cwd: "/Users/ann/code/my-app")
+    try? Data((ask.line + "\n").utf8).write(to: URL(fileURLWithPath: log))
+    let board = { (l: String, f: AuthFolder) in Waiting.Board(log: l, folder: f, alive: { _ in true }) }
+    let r = UsageReader(e, defaults: d, startIn: 3600)
+    r.watchWaiting(makeBoard: board)
+    check(String(decoding: fm.contents(atPath: WaitingOnYou.helper.path) ?? Data(), as: UTF8.self) == Waiting.helperScript,
+          "waiting: the agent writes the helper again (the kit's script) on its first look")
+    var isDir: ObjCBool = false
+    check(fm.fileExists(atPath: Waiting.pending(log), isDirectory: &isDir) && isDir.boolValue, "waiting: the agent prepares the log's pending folder")
+    let key = "s9.needsPermission"
+    check(runs == [["--waiting-alert", "waiting.zz-waiting.\(key)", "Claude Wait: needs permission · my-app", "waiting.zz-waiting", "sound"]],
+          "waiting: a fresh ask: one alert run with its id, line, thread and sound (\(runs))")
+    check(d.stringArray(forKey: UsageReader.notifiedKey(e.id)) == [key], "waiting: what was notified is kept for a restart")
+    r.save()
+    check(Store.status(e.id)?.waitingLines.map(\.session) == ["s9"] && Store.status(e.id)?.waiting?.needsYou == 1, "waiting: the rows reach the record")
+    try? Data("junk".utf8).write(to: WaitingOnYou.helper)
+    runs = []; r.watchWaiting(makeBoard: board)
+    check(runs.isEmpty && String(decoding: fm.contents(atPath: WaitingOnYou.helper.path) ?? Data(), as: UTF8.self) == "junk",
+          "waiting: the next look: no new run, the helper not written again in the same agent run")
+    // an agent restart: the same fresh ask arrives again, but it was notified already
+    let r2 = UsageReader(e, defaults: d, startIn: 3600)
+    runs = []; r2.watchWaiting(makeBoard: board)
+    check(runs.isEmpty, "waiting: after a restart a row already notified isn't notified again")
+    // switched off: its notification taken back, the record without rows
+    var off = e; off.waiting = nil
+    r2.update(off)
+    runs = []; r2.watchWaiting(makeBoard: board); r2.save()
+    check(runs == [["--waiting-clear", "waiting.zz-waiting.\(key)"]] && Store.status(e.id)?.waiting == nil,
+          "waiting: switched off: the notification taken back (\(runs)), no rows in the record")
+    check(d.stringArray(forKey: UsageReader.notifiedKey(e.id)) == [], "waiting: nothing kept as notified once off")
+    UsageReader.forget(e.id, in: d)
+    check(d.object(forKey: UsageReader.notifiedKey(e.id)) == nil, "waiting: a removed profile's notified rows are forgotten")
+    UsageReader.testWaiting = nil
+    r.stop(); r2.stop()
+    UserDefaults.standard.removePersistentDomain(forName: suite)
+    Store.removeStatus(e.id)
+
+    // where its entries are taken out: a removed profile (before its folders go), a folder change, Uninstall (before cl_audit's folder goes)
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+    func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+    let settings = text("Settings.swift")
+    if let a = settings.range(of: "func removeAccount("), let b = settings.range(of: "func remove(_ id", range: a.upperBound..<settings.endIndex) {
+        let body = String(settings[a.lowerBound..<b.lowerBound])
+        check(body.contains("WaitingOnYou.cleanUp(e.id") && body.contains("WaitingOnYou.removeCopies(e.id)") && body.contains("waitingOpen.")
+              && body.range(of: "WaitingOnYou.cleanUp")!.lowerBound < body.range(of: "AccountRemoval.deleteFolders")!.lowerBound,
+              "waiting: removing a profile takes its entries out before its folders go, its copies and its list's open state too")
+    } else { check(false, "waiting: removeAccount found") }
+    if let a = settings.range(of: "func binding(_ id"), let b = settings.range(of: "func add()", range: a.upperBound..<settings.endIndex) {
+        let body = String(settings[a.lowerBound..<b.lowerBound])
+        check(body.contains("old.waiting != nil") && body.contains("WaitingOnYou.cleanUp(id, folder: f)") && body.contains("new.waiting = nil"),
+              "waiting: a profile moved to another folder while on: the old folder's entries out, and it's off")
+    } else { check(false, "waiting: binding found") }
+    let uninstall = text("Uninstall.swift")
+    if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "try? fm.removeItem(at: Store.folder)") {
+        check(c.lowerBound < f.lowerBound && c.lowerBound < s.lowerBound, "waiting: Uninstall takes the entries out before the folders and cl_audit's own folder go")
+    } else { check(false, "waiting: Uninstall's steps found") }
+    check(text("Removal.swift").contains("Waiting on you: cl_audit's helper in its Claude Code settings"), "waiting: the Remove sheet lists it under what always goes")
+    check(text("IconApp.swift").contains("$0.waiting.map { $0.notify != .off }"), "waiting: the settings app asks for notifications at launch when Waiting on you notifies")
+}
+
 print("\(checks - failures) of \(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

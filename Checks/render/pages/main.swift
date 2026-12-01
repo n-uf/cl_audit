@@ -848,11 +848,12 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
     func line(_ folder: String, _ reason: String, ago: TimeInterval) -> WaitingLine {
         WaitingLine(session: "s-\(folder)", folder: folder, reason: reason, since: now.addingTimeInterval(-ago))
     }
-    let three = [line("my-app", "needsPermission", ago: 150), line("docs-site", "question", ago: 20), line("api-server", "finished", ago: 245)]
-        .sorted { $0.since < $1.since }
+    // (in the agent's order: the ones that need you first, the longest waiting first, then the turns that ended, newest first)
+    let three = WaitingWatch.order([line("my-app", "needsPermission", ago: 150), line("docs-site", "question", ago: 20),
+                                    line("api-server", "finished", ago: 245)])
     let five = [line("my-app", "needsPermission", ago: 720), line("billing", "needsPermission", ago: 300), line("docs-site", "question", ago: 70),
                 line("infra", "needsPermission", ago: 30), line("scripts", "question", ago: 10)]
-    let ended = [line("deploy", "failed", ago: 400), line("tests", "paused", ago: 200), line("api-server", "finished", ago: 60)]
+    let ended = WaitingWatch.order([line("deploy", "failed", ago: 400), line("tests", "paused", ago: 200), line("api-server", "finished", ago: 60)])
     let finished = [line("api-server", "finished", ago: 245)]
     func record(_ lines: [WaitingLine]) {
         var rec = StatusRecord(state: "ok"); rec.loginEmail = mo.email; rec.numbersOwner = mo.email; rec.expectedEmail = mo.email
@@ -929,6 +930,11 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
             snapshot(framed(WaitingCard(entry: .constant(entry), startOpen: open, renderState: state, width: w), w),
                      "waiting-settings-\(name)-w\(Int(w))", w + 32, open ? 320 : 80)
         }
+    }
+    // notifications for cl_audit off in System Settings: the amber line under Notifications
+    for w in [CGFloat(340), 460] {
+        snapshot(framed(WaitingCard(entry: .constant(e), startOpen: true, renderState: .on, width: w, renderDenied: true), w),
+                 "waiting-settings-open-denied-w\(Int(w))", w + 32, 360)
     }
     let details = WaitingOnYou.details(e.id, app: "/Applications/cl_audit.app")
     for (name, ask, open) in [("on", WaitingApproval.Ask.turnOn, false), ("on-details", .turnOn, true), ("off", .turnOff, false), ("blocked", .blocked, false)] {
