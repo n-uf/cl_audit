@@ -233,8 +233,8 @@ enum WaitingOnYou {
         do {
             let c = on ? try Waiting.planInstall(helper: helper.path, log: logURL(id).path, app: app, folder: f, claudeVersion: claudeVersion)
                        : try Waiting.planRemove(helper: helper.path, folder: f)
-            return .diff(SettingsDiff(path: tilde(c.path), before: c.before.map { String(decoding: $0, as: UTF8.self) },
-                                      after: String(decoding: c.after, as: UTF8.self)))
+            // only the pieces the kit splices in and out, never the person's lines around them
+            return .diff(SettingsDiff(path: tilde(c.path), newFile: c.before == nil, added: c.added, removed: c.removed))
         } catch let r as ClaudeSettings.Refusal {
             return .refused(Problem.settings(r).words)
         } catch let r as Waiting.Refusal {
@@ -375,56 +375,44 @@ enum WaitingDetails: Equatable {
     case refused(String)
 }
 
-/// A file's change shown like `git diff`: its path (home as "~"), then hunks, each an "@@ -a,b +c,d @@" line and its
-/// lines with 3 lines of context around the changes: "+" added, "-" removed, " " as it was. Made line by line from the
-/// text before (nil: no file yet, every line added) and after, with Swift's CollectionDifference. No change: no hunks.
+/// A settings change shown like `git diff`, but only cl_audit's own part of it: the file's path (home as "~"), then
+/// each piece the kit puts in ("+") or takes out ("-") under hooks, exactly as spliced (ClaudeSettings.Change.added and
+/// .removed), after an "@@ hooks @@" line. Never a line of the person's file around them: no context, so no value of
+/// theirs (a token in env, an apiKeyHelper, a hook of their own) can show, however the file is laid out. A piece's
+/// separating comma and blank lines are left out, and its indent made its own. Nothing added or removed: no lines.
 struct SettingsDiff: Equatable {
-    enum Kind: Equatable { case hunk, context, added, removed }
+    enum Kind: Equatable { case hunk, added, removed }
     struct Line: Equatable { var kind: Kind; var text: String }
     let path: String
     let newFile: Bool
     let lines: [Line]
     var isEmpty: Bool { lines.isEmpty }
 
-    /// A text's lines; a last line ending in a newline gives no empty line after it.
-    static func split(_ s: String) -> [String] {
-        var l = s.components(separatedBy: "\n")
-        if l.last == "" { l.removeLast() }
-        return l
-    }
-
-    init(path: String, before: String?, after: String, context: Int = 3) {
-        self.path = path; newFile = before == nil
-        let b = Self.split(before ?? ""), a = Self.split(after)
-        var gone = Set<Int>(), put = Set<Int>()
-        for c in a.difference(from: b) {
-            switch c {
-            case .remove(let o, _, _): gone.insert(o)
-            case .insert(let o, _, _): put.insert(o)
+    init(path: String, newFile: Bool, added: [String], removed: [String]) {
+        self.path = path; self.newFile = newFile
+        var out: [Line] = []
+        for (kind, pieces) in [(Kind.removed, removed), (.added, added)] {
+            for piece in pieces {
+                let body = Self.lines(of: piece)
+                guard !body.isEmpty else { continue }
+                out.append(Line(kind: .hunk, text: "@@ hooks @@"))
+                out += body.map { Line(kind: kind, text: (kind == .added ? "+" : "-") + $0) }
             }
         }
-        // the whole script, each line with where it stands on each side (0-based: the next line before and after it)
-        struct Op { let kind: Kind; let text: String; let old: Int; let new: Int }
-        var ops: [Op] = [], i = 0, j = 0
-        while i < b.count || j < a.count {
-            if i < b.count, gone.contains(i) { ops.append(Op(kind: .removed, text: b[i], old: i, new: j)); i += 1 }
-            else if j < a.count, put.contains(j) { ops.append(Op(kind: .added, text: a[j], old: i, new: j)); j += 1 }
-            else if i < b.count, j < a.count { ops.append(Op(kind: .context, text: b[i], old: i, new: j)); i += 1; j += 1 }
-            else { break }
-        }
-        // the hunks: each change with its context, changes closer than twice the context in one hunk
-        let changed = ops.indices.filter { ops[$0].kind != .context }
-        var out: [Line] = [], k = 0
-        while k < changed.count {
-            let start = max(changed[k] - context, 0)
-            var end = min(changed[k] + context, ops.count - 1)
-            while k + 1 < changed.count, changed[k + 1] - context <= end + 1 { k += 1; end = min(changed[k] + context, ops.count - 1) }
-            let part = ops[start...end], first = part.first!
-            let oldCount = part.filter { $0.kind != .added }.count, newCount = part.filter { $0.kind != .removed }.count
-            out.append(Line(kind: .hunk, text: "@@ -\(oldCount == 0 ? first.old : first.old + 1),\(oldCount) +\(newCount == 0 ? first.new : first.new + 1),\(newCount) @@"))
-            for o in part { out.append(Line(kind: o.kind, text: (o.kind == .added ? "+" : o.kind == .removed ? "-" : " ") + o.text)) }
-            k += 1
-        }
         lines = out
+    }
+
+    /// A piece's lines: the separating comma and blank lines left out, the indent they share taken off.
+    static func lines(of piece: String) -> [String] {
+        var l = piece.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        if let first = l.first {
+            let t = first.trimmingCharacters(in: .whitespaces)
+            if t == "," { l.removeFirst() } else if t.hasPrefix(",") { l[0] = String(t.dropFirst()).trimmingCharacters(in: .whitespaces) }
+        }
+        if let last = l.last?.trimmingCharacters(in: .whitespaces) {
+            if last == "," { l.removeLast() } else if last.hasSuffix(","), let end = l.last?.lastIndex(of: ",") { l[l.count - 1].remove(at: end) }
+        }
+        let indent = l.dropFirst().map { $0.prefix { $0 == " " }.count }.min() ?? 0
+        return l.enumerated().map { i, s in i == 0 ? s.trimmingCharacters(in: .whitespaces) : String(s.dropFirst(min(indent, s.prefix { $0 == " " }.count))) }
     }
 }

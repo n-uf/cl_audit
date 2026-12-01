@@ -207,6 +207,7 @@ struct WaitingCard: View {
     @State private var left: String?             // what "Turn off anyway" left, said once
     @State private var denied: Bool              // notifications for cl_audit are off in System Settings
     @State private var planned: WaitingDetails?   // the approval's Details: the change to the settings file, read first
+    @State private var planRun = 0                // bumped by each flip: a plan read for an earlier one is dropped
     @Environment(\.face) private var face
     @Environment(\.settingsColumnWidth) private var columnWidth
 
@@ -293,10 +294,16 @@ struct WaitingCard: View {
         guard want != on else { return }
         let id = entry.id, f = WaitingOnYou.folder(entry)
         planned = nil
+        planRun += 1
+        let run = planRun
         guard want else {
-            // the sheet shows at once; its Details (the removal, as a diff) follows when read
+            // the sheet shows at once; its Details (the removal, as a diff) follows when read, unless the sheet was
+            // answered and another flip started meanwhile
             asking = .turnOff
-            Task { planned = await Task.detached { WaitingOnYou.planned(id, folder: f, on: false, claudeVersion: nil) }.value }
+            Task {
+                let p = await Task.detached { WaitingOnYou.planned(id, folder: f, on: false, claudeVersion: nil) }.value
+                if run == planRun, asking == .turnOff { planned = p }
+            }
             return
         }
         if helper == .blocked { asking = .blocked; return }
@@ -306,7 +313,9 @@ struct WaitingCard: View {
         Task {
             let v = await Task.detached { WaitingOnYou.claudeVersion(f) }.value
             guard Waiting.versionOK(v) else { working = false; problem = WaitingOnYou.Problem.claudeTooOld(found: v).words; return }
-            planned = await Task.detached { WaitingOnYou.planned(id, folder: f, on: true, claudeVersion: v) }.value
+            let p = await Task.detached { WaitingOnYou.planned(id, folder: f, on: true, claudeVersion: v) }.value
+            guard run == planRun else { return }
+            planned = p
             working = false
             version = v
             asking = .turnOn
@@ -435,7 +444,7 @@ struct WaitingApproval: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(d.path + (d.newFile ? " (a new file)" : "")).font(mono.weight(.semibold)).fixedSize().padding(.bottom, 4)
                 if d.isEmpty {
-                    Text("No change: it is there already.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(ask == .turnOn ? "No change: it is there already." : "Nothing to change.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 ForEach(Array(d.lines.enumerated()), id: \.offset) { _, l in
                     Text(l.text).font(mono)
