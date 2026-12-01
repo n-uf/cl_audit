@@ -34,12 +34,12 @@ enum WaitingNotify: String, Codable, CaseIterable {
         switch self {
         case .off: return "Off"
         case .needsYou: return "Needs you"
-        case .finished: return "+ Finished"
+        case .finished: return "Finished too"
         }
     }
 
     /// This row notifies: a permission or a question unless off; a turn that ended (finished, paused, stopped) only with
-    /// + Finished, and never for a session in the Claude app (it tells of a finished turn itself).
+    /// Finished too, and never for a session in the Claude app (it tells of a finished turn itself).
     func notifies(_ l: WaitingLine) -> Bool {
         switch self {
         case .off: return false

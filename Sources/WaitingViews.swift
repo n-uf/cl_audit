@@ -189,8 +189,8 @@ enum WaitingMenu {
 
 // MARK: Settings ▸ the profile
 
-/// Settings ▸ the profile ▸ WAITING ON YOU, built like the Claude window card (SCard, always open): its switch first, the
-/// lines under it, and while it's on the Notifications and Sound rows. Turning it on asks first (WaitingApproval);
+/// Settings ▸ the profile ▸ WAITING ON YOU, built like the Claude window card (SCard, always open): one row per setting,
+/// its switch first, and while it's on the Notify when and Sound rows. Turning it on asks first (WaitingApproval);
 /// turning it off too.
 struct WaitingCard: View {
     @Binding var entry: AccountEntry
@@ -236,14 +236,13 @@ struct WaitingCard: View {
     /// the rows a setting has while it's on; the rows' own narrow rule, nothing of its own.
     private var card: some View {
         SCard(title: "Waiting on you", info: "This profile's Claude Code sessions that wait for you, listed under its usage on the card and in the menu bar menu, with a Mac notification if you want one. Turning it on adds a small helper to this profile's Claude Code settings; turning it off takes it out.") {
-            SRow(label: "Waiting on you", info: "Lists this profile's Claude Code sessions that need your OK or an answer, under its usage on the card and in the menu bar menu.", first: true) {
+            SRow(label: "Waiting on you", info: Self.switchInfo, first: true) {
                 HStack(spacing: 8) {
                     SSwitch(isOn: Binding(get: { on }, set: { want in flip(want) }), on: "on", off: "off")
                         .disabled(working)
                     if working { ProgressView().controlSize(.small) }
                 }
             }
-            SRowLine(text: "Lists sessions that need your OK or an answer, under this profile's usage.")
             if helper == .blocked {
                 SRowLine(text: Self.blockedWords, color: face.levelAmber)
             } else if on, helper != .on {
@@ -259,23 +258,29 @@ struct WaitingCard: View {
             }
             if let left { SRowLine(text: left) }
             if let choice = entry.waiting, helper != .blocked {
-                SRow(label: "Notifications", info: "Needs you: a Mac notification when a session needs your OK or an answer. + Finished: also when a session is done. Off: listed only.") {
+                // the shape of the menu bar card's Label and When full rows: the label and (i), the segments beside them
+                SRow(label: "Notify when", info: Self.notifyInfo) {
                     SSegments(options: WaitingNotify.allCases, selection: Binding(get: { choice.notify }, set: { n in
                         // set from Off: macOS asks whether cl_audit may notify, if it hasn't been answered
                         if choice.notify == .off, n != .off { WaitingOnYou.askNotifications() }
                         entry.waiting?.notify = n
                     }), title: { $0.title })
                 }
-                SRowLine(text: "Needs you: a permission or a question. + Finished: also when a session is done.")
                 if denied, choice.notify != .off { SRowLine(text: WaitingOnYou.deniedWords, color: face.levelAmber) }
-                SRow(label: "Sound", info: "The notifications' alert sound, or none.") {
-                    SSwitch(isOn: Binding(get: { choice.sound }, set: { s in entry.waiting?.sound = s }),
-                            on: "with the alert sound", off: "silent")
+                if choice.notify != .off {
+                    SRow(label: "Sound", info: "Plays the alert sound with the Mac notification.") {
+                        SSwitch(isOn: Binding(get: { choice.sound }, set: { s in entry.waiting?.sound = s }),
+                                on: "with the alert sound", off: "silent")
+                    }
                 }
             }
-            SRowLine(text: Self.coverWords)
         }
     }
+
+    /// The switch row's (i): what it lists, where, and what isn't covered.
+    static let switchInfo = "Lists this profile's Claude Code sessions that need your OK or an answer, under its usage on the card and in the menu bar menu. " + coverWords
+    /// Notify when's (i), in plain words.
+    static let notifyInfo = "A Mac notification when a session in this profile needs your OK or an answer. Finished too: also when one finishes its turn, pauses or stops. Off: listed only, no notification."
 
     private func flip(_ want: Bool) {
         problem = nil; left = nil; offFailed = false
