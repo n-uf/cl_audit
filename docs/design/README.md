@@ -27,7 +27,8 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   moved by small up and down keys or a scroll. The menu bar's count and its menu (3 rows, then a submenu); the
   notification; Settings ▸ the profile's WAITING ON YOU card (OFF | NEEDS YOU | + FINISHED) and the Claude Code
   permissions card (accepted in concept), both folded to one line by default; a two-sentence approval with Cancel and
-  Allow. What a row's click does is still open.
+  Allow. What a row's click does is still open. Built since (operator, 2026-12-01): WAITING ON YOU is not folded; it is
+  open and built like the other cards (CLAUDE WINDOW: its switch's row first, the lines under it).
 
 - [dock-open-claude-sketch.html](dock-open-claude-sketch.html): Settings ▸ a profile's Dock icon and Claude window
   cards (2026-12-01), round 14: exactly what the cards show after the update (today's cards dropped; a "what changes from today" table at the end), every row down to Usage panel: With Dock

@@ -11,6 +11,7 @@ the notes before updating.
 - **Reorder profiles from the dashboard's top strip**: drag a profile's key left or right, as the tiles in Settings. The
   others move aside, a lit socket shows where it lands, and letting go saves the order, so the cards, the menu bar, the
   widget and everything else follow ("Saved · order"). A click still shows or hides the profile.
+- **Waiting on you in Settings is open, like the other cards**: no longer folded to one line. Its switch comes first, beside its name, as on the Claude window card; Notifications and Sound show under it while it's on.
 
 ## 26.12.0 — 2026-12-01
 
