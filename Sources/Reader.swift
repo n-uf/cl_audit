@@ -300,23 +300,26 @@ final class UsageReader {
     // MARK: waiting on you
 
     private var waitWatch = WaitingWatch()
-    private var waitAlerts = WaitingAlerts()
     /// The profile's sessions waiting on the person, as the last look worked them out (written into the record by save()).
-    var waitingRows: [WaitingRow] { waitWatch.rows }
+    var waitingLines: [WaitingLine] { waitWatch.lines }
 
-    /// Every 3 s (the agent's sign-in look): the profile's log and Claude Code's status files, when Waiting on you is on
-    /// (WaitingWatch); new rows notified and cleared ones taken back as the profile's choice says (WaitingAlerts). The
+    /// Every 3 s (the agent's sign-in look), while Waiting on you is on: the kit's Board over the profile's log and Claude
+    /// Code's session files (WaitingWatch); new rows notified and cleared ones taken back as the profile's choice says. The
     /// record follows with the save() after it.
-    func watchWaiting(now: Date = Date(), sessions: ((String) -> [WaitingSession])? = nil) {
+    func watchWaiting(makeBoard: ((String, AuthFolder) -> Waiting.Board)? = nil) {
         guard !machine.stopped else { return }
-        let changed = sessions.map { waitWatch.look(id: id, configDir: account.configDir, on: entry.waiting != nil, now: now, sessions: $0) }
-            ?? waitWatch.look(id: id, configDir: account.configDir, on: entry.waiting != nil, now: now)
-        guard changed else { return }
-        let step = waitAlerts.step(waitWatch.rows, choice: entry.waiting, now: now)
+        // the helper script as this build's kit has it, written again once per agent run (an update may change it)
+        if entry.waiting != nil, !Self.helperWritten, FileManager.default.fileExists(atPath: WaitingOnYou.helper.path) {
+            Self.helperWritten = Waiting.writeHelper(to: WaitingOnYou.helper)
+        }
+        let log = WaitingOnYou.logURL(id).path, folder = account.authFolder, dir = account.configDir
+        let step = waitWatch.look(log: log, folder: folder, choice: entry.waiting,
+                                  makeBoard: makeBoard ?? { Waiting.Board(log: $0, folder: $1) },
+                                  desktop: { WaitingOnYou.desktop(pid: $0, configDir: dir) })
         guard !step.post.isEmpty || !step.clear.isEmpty else { return }
         let me = id, name = account.name, sound = entry.waiting?.sound ?? false
-        let posts = step.post.map { (WaitingAlerts.id(me, $0), WaitingAlerts.title(name, $0)) }
-        let clears = step.clear.map { WaitingAlerts.id(me, key: $0) }
+        let posts = step.post.map { (WaitingWatch.id(me, key: $0.key), WaitingWatch.title(name, $0)) }
+        let clears = step.clear.map { WaitingWatch.id(me, key: $0) }
         if let t = Self.testWaiting { t(posts, clears); return }
         DispatchQueue.global(qos: .utility).async {
             if !clears.isEmpty { _ = Self.runApp(["--waiting-clear"] + clears) }
@@ -326,6 +329,9 @@ final class UsageReader {
             }
         }
     }
+
+    /// The helper script was written again in this agent run.
+    nonisolated(unsafe) private static var helperWritten = false
 
     /// Checks only: takes the waiting notifications (posted: id and title; cleared: ids) instead of macOS.
     nonisolated(unsafe) static var testWaiting: (([(String, String)], [String]) -> Void)?
@@ -749,7 +755,7 @@ final class UsageReader {
         status.numbersOrganization = m.numbersOrganization
         status.ownerUnconfirmed = m.unconfirmed ? true : nil
         // the sessions waiting on the person (Waiting on you): every surface draws them from here, none reads Claude Code's files
-        status.waiting = WaitingLines.of(waitWatch.rows)
+        status.waiting = waitWatch.lines.isEmpty ? nil : WaitingLines(Array(waitWatch.lines.prefix(WaitingLines.cap)))
         // the one answer about the account (AccountResolver), written here once for every surface to read: the numbers
         // stay, labelled with the account they were read for (no "otherAccount" state for the profile's own folder)
         var r = answer()

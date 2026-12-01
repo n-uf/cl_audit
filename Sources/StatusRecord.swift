@@ -273,14 +273,15 @@ enum StatusAges {
 struct WaitingLine: Codable, Equatable, Hashable {
     var session: String
     var folder: String
-    /// "permission", "question" or "finished"; another word (a newer agent's) is kept and drawn as a wait that needs you.
+    /// cl_kit's Waiting.Reason: "needsPermission", "question", "finished", "paused" or "failed". Another word (a newer
+    /// agent's) is kept and drawn as "Waiting", not counted.
     var reason: String
     var since: Date
     /// The session runs in the Claude app. nil: not, or not known.
     var desktop: Bool? = nil
 
-    /// Needs the person: anything but a finished turn (finished doesn't count).
-    var needsYou: Bool { reason != "finished" }
+    /// Needs the person: a permission or a question (a turn that ended doesn't count).
+    var needsYou: Bool { reason == "needsPermission" || reason == "question" }
     /// Session and reason: the row's one id.
     var key: String { "\(session).\(reason)" }
 }

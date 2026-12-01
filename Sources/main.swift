@@ -15,21 +15,10 @@ import WidgetKit
 //                                are allowed; with a switch key, a "Switch account…" button that opens the Switch page
 //                                (back: "Switch back…" and "Stay")
 //   --uninstall [--yes] [--delete-folders=ID,ID]   list what Uninstall removes, or (--yes) do it
-//   --waiting-hook LOG           (run by Claude Code, Waiting on you's helper) one line about the event appended to LOG
 //   --waiting-alert ID TITLE THREAD sound|silent   (run by the agent) one Waiting on you notification
 //   --waiting-clear ID...        (run by the agent) Waiting on you notifications taken back
 
 let args = CommandLine.arguments
-
-if args.count >= 3, args[1] == "--waiting-hook" {
-    // --waiting-hook LOG: Waiting on you's helper, run by Claude Code as a hook (Waiting.swift). First and alone, so it is
-    // quick: one line about the event (never its message or prompt) appended to LOG, a log of cl_audit's own. Always exit 0,
-    // never output: a hook must never get in Claude Code's way.
-    var input = Data()
-    while input.count <= 1 << 20, let chunk = try? FileHandle.standardInput.read(upToCount: 65536), !chunk.isEmpty { input.append(chunk) }
-    Waiting.hook(stdin: input, log: args[2])
-    exit(0)
-}
 
 // Every role below that shows an address (the settings app, a Dock icon app, the agent, and the renders) takes the "Show emails"
 // setting first: hidden unless it says shown (AddressSettings).
