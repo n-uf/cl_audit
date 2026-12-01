@@ -14,16 +14,10 @@ import ProfileCore
 import Runs
 
 /// What a plain click on the Dock icon does. Double-click or ⌥-click always shows the full details.
-enum ClickAction: String, Codable, CaseIterable, Identifiable {
+/// The Dock click's choice before Open Claude (decoded once to migrate it; never written): usage then Claude and Open
+/// Claude became Open Claude on, the details panel off.
+private enum LegacyClick: String, Decodable {
     case peekThenOpen, open, details
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .peekThenOpen: return "Shows usage briefly and opens Claude"
-        case .open: return "Opens Claude"
-        case .details: return "Shows the details panel"
-        }
-    }
 }
 
 /// When a profile's Dock icon runs (Opening and closing). The agent starts and quits it by this.
@@ -124,15 +118,14 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     var color: TileColor = .orange
     var frame: TileColor? = nil      // nil = no frame (the default)
     var accent: TileColor? = nil     // the account's own colour; nil = see accentColor
-    var clickAction: ClickAction = .peekThenOpen
+    var dockOpensClaude: Bool = true     // Open Claude: a Dock click shows the usage, then opens the Claude window
     var peekSeconds: Double = 3
     var longPressDetails: Bool = true    // press-and-hold shows the details panel
     var panelDesign: PanelDesign = .glow
     var windowDot: Bool = true           // the icon shows a dot while this account's Claude window is open
     var iconHidden: Bool = false         // Usage in the Dock off: no Dock icon (the agent still reads the usage)
     var dockRuns: DockRuns = .atLogin         // when its Dock icon runs
-    var windowFollowsDock: Bool = false       // its Claude window opens and quits with the Dock icon
-    var opensFromDock: Bool = true            // Opens from: false = "Only when asked", a Dock click never opens the window
+    var windowFollowsDock: Bool = false       // Dock icon ▸ Claude window: it opens and quits with the Dock icon
     var seat: Seat? = nil                     // the Claude account seat this profile is linked to (nil: not yet)
     var claudeWindow: Bool = true             // the profile has a Claude window (off: none; its folder and sign-in are kept)
     var showFable: Bool = true                // Fable's own weekly limit shown (and alerted) for this profile
@@ -161,9 +154,9 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, label, configDir, desktop, desktopDataDir, style, pollMinutes, notify, notifyPercent, notifyBack, autoRenew, color, frame, accent, clickAction, peekSeconds, longPressDetails, panelDesign, windowDot, iconHidden, dockRuns, windowFollowsDock, opensFromDock, seat, claudeWindow, showFable, menuBar, menuBarLook, standby, leftoverFolders, accountNote, forgotten, waiting
+        case id, name, label, configDir, desktop, desktopDataDir, style, pollMinutes, notify, notifyPercent, notifyBack, autoRenew, color, frame, accent, dockOpensClaude, peekSeconds, longPressDetails, panelDesign, windowDot, iconHidden, dockRuns, windowFollowsDock, seat, claudeWindow, showFable, menuBar, menuBarLook, standby, leftoverFolders, accountNote, forgotten, waiting
     }
-    private enum LegacyKeys: String, CodingKey { case clickShowsDetails, openAtLogin, lifecycle, keptFolder }
+    private enum LegacyKeys: String, CodingKey { case clickShowsDetails, clickAction, opensFromDock, openAtLogin, lifecycle, keptFolder }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -204,7 +197,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         dockRuns = try c.decodeIfPresent(DockRuns.self, forKey: .dockRuns)
             ?? (oldLogin ? .atLogin : oldLife.dockFollowsWindow ? .withWindow : .whenStarted)
         windowFollowsDock = try c.decodeIfPresent(Bool.self, forKey: .windowFollowsDock) ?? oldLife.windowFollowsDock
-        opensFromDock = try c.decodeIfPresent(Bool.self, forKey: .opensFromDock) ?? true
+        dockOpensClaude = try c.decodeIfPresent(Bool.self, forKey: .dockOpensClaude) ?? Self.oldOpensClaude(legacy)
         seat = try c.decodeIfPresent(Seat.self, forKey: .seat)
         claudeWindow = try c.decodeIfPresent(Bool.self, forKey: .claudeWindow) ?? true
         showFable = try c.decodeIfPresent(Bool.self, forKey: .showFable) ?? true
@@ -228,11 +221,16 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         accountNote = try? c.decodeIfPresent(AccountNote.self, forKey: .accountNote)
         forgotten = ((try? c.decodeIfPresent([String].self, forKey: .forgotten)) ?? nil) ?? []
         waiting = (try? c.decodeIfPresent(WaitingChoice.self, forKey: .waiting)) ?? nil
-        if let action = try c.decodeIfPresent(ClickAction.self, forKey: .clickAction) {
-            clickAction = action
-        } else if let old = try legacy.decodeIfPresent(Bool.self, forKey: .clickShowsDetails) {
-            clickAction = old ? .details : .open
-        }
+    }
+
+    /// Open Claude from a file before it (26.12.0 and earlier): Opens from ▸ Only when asked → off, whatever the click was;
+    /// otherwise the click: Usage, then Claude and Open Claude → on, Details panel → off; older still, "click shows
+    /// details" → off, its other answer (Open Claude) → on. Nothing stored: on (the default).
+    private static func oldOpensClaude(_ legacy: KeyedDecodingContainer<LegacyKeys>) -> Bool {
+        if (try? legacy.decodeIfPresent(Bool.self, forKey: .opensFromDock)) == false { return false }
+        if let click = (try? legacy.decodeIfPresent(LegacyClick.self, forKey: .clickAction)) ?? nil { return click != .details }
+        if let details = (try? legacy.decodeIfPresent(Bool.self, forKey: .clickShowsDetails)) ?? nil { return !details }
+        return true
     }
 
     /// What runs for this profile: the one place that works it out from its switches (see ProfileRuns). The agent
@@ -241,12 +239,11 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         let dock = !iconHidden, win = claudeWindow
         return ProfileRuns(dockIcon: dock, window: win, atLogin: dock && dockRuns == .atLogin,
                            withWindow: dock && win && dockRuns == .withWindow,
-                           windowFollowsDock: dock && win && windowFollowsDock,
-                           windowOpensWithDock: dock && win && windowFollowsDock && opensFromDock)
+                           windowFollowsDock: dock && win && windowFollowsDock)
     }
 
-    /// A click on the Dock icon may open the Claude window: it has one and Opens from isn't "Only when asked".
-    var dockClickOpensWindow: Bool { claudeWindow && opensFromDock }
+    /// A click on the Dock icon opens the Claude window after the usage: it has one and Dock icon ▸ Open Claude is on.
+    var dockClickOpensWindow: Bool { claudeWindow && dockOpensClaude }
     /// Usage in the Dock off and no Claude window: its usage shows on the dashboard, in the launcher and in alerts.
     var usageOnly: Bool { runs.usageOnly }
 
@@ -277,8 +274,7 @@ struct ProfileRuns: Equatable {
     var window: Bool              // it has a Claude window
     var atLogin: Bool             // the agent starts the Dock icon when you log in
     var withWindow: Bool          // the agent starts and quits the Dock icon with its Claude window
-    var windowFollowsDock: Bool   // the agent opens and quits the Claude window with the Dock icon (not at login)
-    var windowOpensWithDock: Bool // ... and starting the Dock icon opens it (not with Opens from ▸ Only when asked; quitting still quits it)
+    var windowFollowsDock: Bool   // Dock icon ▸ Claude window: the agent opens and quits the Claude window with the Dock icon (not at login)
     var usageOnly: Bool { !dockIcon && !window }
 }
 

@@ -1557,16 +1557,6 @@ extension View {
     func smallMenu() -> some View { labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize() }
 }
 
-extension ClickAction {
-    var shortTitle: String {
-        switch self {
-        case .peekThenOpen: return "Usage, then Claude"
-        case .open: return "Open Claude"
-        case .details: return "Details panel"
-        }
-    }
-}
-
 extension PanelDesign {
     var shortTitle: String {
         switch self {
@@ -2519,43 +2509,34 @@ struct AccountSettings: View {
         return "The Dock isn't drawing the icon (yet), so Runs applies: " + rule
     }
 
-    /// Click and, after a brief usage panel, how long it shows. With Opens from ▸ Only when asked (or no Claude window)
-    /// the Claude choices are off: the Dock icon shows the usage only, and the stored choice comes back with the window.
+    /// What a click and starting the Dock icon do with the Claude window: Open Claude and Claude window, only while the
+    /// profile has a Claude window (hidden then, never greyed; their choices stay stored); then how long the usage panel
+    /// shows after a click, with or without the window.
     @ViewBuilder private var clickRows: some View {
-        let opens = entry.dockClickOpensWindow
-        // what a click does now (without the window: "Open Claude" shows the details panel, as the Dock icon does)
-        let shown = opens ? entry.clickAction.shortTitle
-            : entry.clickAction == .details || (entry.clickAction == .open && !entry.claudeWindow) ? "Details panel" : "Usage panel"
-        let brief = opens ? entry.clickAction == .peekThenOpen : shown == "Usage panel"     // the usage briefly: its duration
-        SRow(label: "Click", info: "Usage, then Claude: the usage panel for a moment, then the Claude window. Open Claude: the Claude window straight away. Details panel: the large usage panel, and Claude only when you ask. Without a Claude window, or with Claude window ▸ Opens from ▸ Only when asked, a click shows the usage only: Usage panel (briefly) or Details panel.", picture: AnyView(ClickPicture(action: entry.clickAction, seconds: entry.peekSeconds))) {
-            Menu {
-                if opens {
-                    Picker("", selection: $entry.clickAction) { ForEach(ClickAction.allCases) { Text($0.shortTitle).tag($0) } }
-                        .pickerStyle(.inline).labelsHidden()
-                } else {
-                    Toggle("Usage panel", isOn: Binding(get: { shown == "Usage panel" }, set: { _ in
-                        if entry.clickAction == .details || !entry.claudeWindow { entry.clickAction = .peekThenOpen }
-                    }))
-                    Toggle("Details panel", isOn: Binding(get: { shown == "Details panel" }, set: { _ in entry.clickAction = .details }))
-                    Divider()
-                    Button("Usage, then Claude") {}.disabled(true)
-                    Button("Open Claude") {}.disabled(true)
-                }
-            } label: { MenuWell(text: shown, fill: true) }
-            .faceMenuFill()
-        }
-        if entry.claudeWindow && !entry.opensFromDock {
-            SRowLine(text: "Claude choices are off: Claude window ▸ Opens from is “Only when asked”.")
-        } else if !entry.claudeWindow {
-            SRowLine(text: "No Claude window: a click shows the usage only.")
-        }
-        if brief {
-            SRow(label: "Usage shows for", info: "How long the usage panel stays up after a click" + (opens ? ", before the Claude window opens." : ".")) {
-                ValueStepper(text: PeekDuration.text(entry.peekSeconds), values: PeekDuration.all.map(PeekDuration.text),
-                             down: { entry.peekSeconds = PeekDuration.down(entry.peekSeconds) },
-                             up: { entry.peekSeconds = PeekDuration.up(entry.peekSeconds) })
+        let name = entry.name.isEmpty ? "this profile" : entry.name
+        if entry.claudeWindow {
+            SRow(label: "Open Claude", info: Self.openClaudeInfo(name: name), picture: AnyView(ClickPicture(opens: entry.dockOpensClaude, seconds: entry.peekSeconds))) {
+                SSwitch(isOn: $entry.dockOpensClaude, on: "usage, then Claude", off: "usage only")
+            }
+            SRow(label: "Claude window", info: Self.windowWithDockInfo(name: name)) {
+                SSwitch(isOn: $entry.windowFollowsDock, on: "opens and quits with the Dock icon", off: "on its own", onShort: "follows it")
             }
         }
+        SRow(label: "Usage shows for", info: "How long the usage panel stays up after a click" + (entry.dockClickOpensWindow ? ", before the Claude window opens." : ".")) {
+            ValueStepper(text: PeekDuration.text(entry.peekSeconds), values: PeekDuration.all.map(PeekDuration.text),
+                         down: { entry.peekSeconds = PeekDuration.down(entry.peekSeconds) },
+                         up: { entry.peekSeconds = PeekDuration.up(entry.peekSeconds) })
+        }
+    }
+
+    /// Open Claude's (i).
+    static func openClaudeInfo(name: String) -> String {
+        "On: a click on \(name)'s Dock icon shows the usage panel (for Usage shows for), then opens its Claude window. Off: a click shows the usage only; Open window on the dashboard, the Dock and menu bar menus and the details panel still open the window. Press and hold, double-click or ⌥-click opens the details panel either way."
+    }
+
+    /// The Dock icon card's Claude window row's (i) (what was the Claude window card's With Dock icon).
+    static func windowWithDockInfo(name: String) -> String {
+        "On: starting \(name)'s Dock icon (a click on its stopped Dock tile, or its switch on the dashboard) opens its Claude window, and quitting the Dock icon quits the window too; Claude can ask about unsent work first, and the Dock icon's menu then has “Quit and keep Claude window”. Not at login. Off: the window opens and quits on its own."
     }
 
     /// The Dock icon in a style, at the profile's numbers (samples when there are none yet).
@@ -2583,7 +2564,7 @@ struct AccountSettings: View {
     // this, whether or not cl_audit is open). Off, the card folds to the switch row.
     var windowCard: some View {
         let name = entry.name.isEmpty ? "this profile" : entry.name
-        return SCard(title: "Claude window", info: "\(name)'s Claude window: the usual Claude app, or its own (own sign-in, chats and settings). Whether it goes with the Dock icon and what may open it; the cl_audit agent does this, whether or not cl_audit is open.") {
+        return SCard(title: "Claude window", info: "\(name)'s Claude window: the usual Claude app, or its own (own sign-in, chats and settings). Whether a Dock click opens it, and whether it opens and quits with the Dock icon, are on the Dock icon card.") {
             SRow(label: "Claude window", info: DesktopMode.switchInfo(name: name, mode: entry.desktop, dataDir: entry.desktopDataDir, windowOn: entry.claudeWindow), first: true) {
                 SSwitch(isOn: Binding(get: { entry.claudeWindow }, set: { model.setClaudeWindow(entry.id, $0) }),
                         on: entry.desktop == .standard ? "the usual Claude app" : "its own window", off: "none",
@@ -2602,27 +2583,6 @@ struct AccountSettings: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 3)
-            }
-            if entry.claudeWindow {
-                SRow(label: "With Dock icon", info: "On: quitting \(name)'s Dock icon quits its window too (Claude can ask about unsent work first; the Dock icon's menu then has “Quit and keep Claude window”), and, with Opens from ▸ Dock click too, starting the Dock icon (a click on its Dock tile, or its switch on the dashboard) opens the window. Not at login.") {
-                    SSwitch(isOn: $entry.windowFollowsDock, on: entry.opensFromDock ? "opens and quits with it" : "quits with it", off: "on its own",
-                            onShort: entry.opensFromDock ? "follows it" : nil)
-                        .disabled(entry.iconHidden)
-                }
-                if entry.iconHidden { SRowLine(text: "No Dock icon to go with: Usage in the Dock is off.") }
-                SRow(label: "Opens from", info: "Dock click too: a click on the Dock icon opens the window as its Click says, and so does starting the Dock icon with With Dock icon on. Only when asked: a Dock click shows the usage only; the dashboard's Open window key and tile, Open Claude in the Dock icon's and the menu bar icon's menus, and the details panel open it.") {
-                    Menu {
-                        Picker("", selection: $entry.opensFromDock) {
-                            Text("Dock click too").tag(true)
-                            Text("Only when asked").tag(false)
-                        }
-                        .pickerStyle(.inline).labelsHidden()
-                    } label: { MenuWell(text: entry.opensFromDock ? "Dock click too" : "Only when asked", fill: true) }
-                    .faceMenuFill()
-                }
-                if !entry.opensFromDock {
-                    SRowLine(text: "A Dock click shows usage only; Open window and the Dock and menu bar menus open it.")
-                }
             }
         }
     }

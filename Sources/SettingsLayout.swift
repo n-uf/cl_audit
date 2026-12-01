@@ -118,24 +118,20 @@ private struct Arrow: View {
     var body: some View { Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
 }
 
-/// What a click on the Dock icon opens, for the chosen action.
+/// What a click on the Dock icon does (Dock icon ▸ Open Claude's (i)): the usage panel for its seconds, then, with Open
+/// Claude on, the Claude window.
 struct ClickPicture: View {
-    let action: ClickAction
+    let opens: Bool
     let seconds: Double
 
     var body: some View {
         HStack(spacing: 7) {
             MiniIcon()
             Arrow()
-            switch action {
-            case .peekThenOpen:
-                MiniPanel()
-                Text(PeekDuration.text(seconds)).font(.system(size: 10)).foregroundStyle(.secondary)
+            MiniPanel()
+            Text(PeekDuration.text(seconds)).font(.system(size: 10)).foregroundStyle(.secondary)
+            if opens {
                 Arrow()
-                MiniWindow()
-            case .details:
-                MiniPanel()
-            case .open:
                 MiniWindow()
             }
         }
