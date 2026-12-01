@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+Nothing pending.
+
+## 26.12.0 — 2026-12-01
+
 - **Use a week reset**: when your week runs low, cl_audit offers Claude's week resets through Claude Code itself.
   - It opens Terminal in the profile's own Claude Code folder running `claude "/limit-reset weekly"`. Claude Code shows the resets left and asks before using one. cl_audit doesn't count or use resets itself.
   - The menu bar menu has "Use a week reset…" after the week line, from 95% of the week and while it's full. cl_quick uses the same rule (cl_kit 26.11.11).
