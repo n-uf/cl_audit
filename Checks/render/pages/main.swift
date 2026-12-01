@@ -950,12 +950,56 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         snapshot(framed(WaitingCard(entry: .constant(e), renderState: .on, renderDenied: true), w),
                  "waiting-settings-denied-w\(Int(w))", w + 32, 360)
     }
-    let details = WaitingOnYou.details(e.id, app: "/Applications/cl_audit.app")
-    for (name, ask, open) in [("on", WaitingApproval.Ask.turnOn, false), ("on-details", .turnOn, true), ("off", .turnOff, false), ("blocked", .blocked, false)] {
-        snapshot(WaitingApproval(ask: ask, profile: "Main", details: details, answer: { _ in }, detailsOpen: open)
-                    .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
-                 "waiting-sheet-\(name)", 420, open ? 380 : 200)
+    // the approval's Details like git diff: a sample settings file before and after (sample paths only), on and off, and
+    // why when the change can't be made; dark (Std) and light (Silver)
+    let theirs = "{\n  \"model\": \"opus\",\n  \"permissions\": {\n    \"allow\": [\"Bash(git status)\"]\n  }\n}\n"
+    let withHelper = "{\n  \"model\": \"opus\",\n  \"permissions\": {\n    \"allow\": [\"Bash(git status)\"]\n  },\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"'~/Library/Application Support/cl_audit/waiting/helper.zsh' notification\"\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+    let onDiff = WaitingDetails.diff(SettingsDiff(path: "~/.claude/settings.json", before: theirs, after: withHelper))
+    let offDiff = WaitingDetails.diff(SettingsDiff(path: "~/.claude/settings.json", before: withHelper, after: theirs))
+    let refused = WaitingDetails.refused(WaitingOnYou.Problem.settings(.link).words)
+    for f in [Face.std, .silver] {
+        let sheetFace = FaceTheme.of(f)
+        for (name, ask, details, open) in [("on", WaitingApproval.Ask.turnOn, onDiff, false), ("on-details", .turnOn, onDiff, true),
+                                           ("off", .turnOff, offDiff, false), ("off-details", .turnOff, offDiff, true),
+                                           ("refused-details", .turnOn, refused, true), ("blocked", .blocked, onDiff, false)] {
+            snapshot(WaitingApproval(ask: ask, profile: "Main", details: details, answer: { _ in }, detailsOpen: open)
+                        .background(sheetFace.light ? Color(white: 0.93) : Color(white: 0.16))
+                        .environment(\.face, sheetFace).environment(\.colorScheme, sheetFace.light ? .light : .dark),
+                     "waiting-sheet-\(name)-\(f.rawValue)", 420, open ? 460 : 200)
+        }
+        // the card beside its neighbours, to compare: the menu bar card (its Label and When full rows are the model for
+        // Notify when), then Waiting on you on and off; normal and narrow width
+        func framedF(_ v: some View, _ w: CGFloat) -> some View {
+            v.environment(\.settingsColumnWidth, w).frame(width: w, alignment: .leading).padding(16)
+                .background(sheetFace.light ? Color(white: 0.86) : Color(white: 0.1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(\.face, sheetFace).environment(\.colorScheme, sheetFace.light ? .light : .dark)
+        }
+        for w in [CGFloat(340), 460] {
+            snapshot(framedF(VStack(spacing: 12) {
+                MenuBarCard(entry: .constant(e))
+                WaitingCard(entry: .constant(e), renderState: .on)
+                WaitingCard(entry: .constant(offEntry), renderState: .off)
+            }, w), "waiting-compare-\(f.rawValue)-w\(Int(w))", w + 32, 1400)
+        }
     }
+
+    // the Details line opens with a click at its far end, not only on its chevron (a click sent to an offscreen window)
+    final class Flag: ObservableObject { @Published var open = false }
+    struct FoldProbe: View { @ObservedObject var flag: Flag; var body: some View { FoldLine(title: "Details", open: $flag.open).frame(width: 380, height: 18) } }
+    let flag = Flag()
+    let host = NSHostingView(rootView: FoldProbe(flag: flag))
+    let win = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 380, height: 18), styleMask: [.borderless], backing: .buffered, defer: false)
+    win.contentView = host; win.orderFrontRegardless(); host.layoutSubtreeIfNeeded()
+    for (n, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+        if let ev = NSEvent.mouseEvent(with: type, location: NSPoint(x: 340, y: 9), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + Double(n) * 0.05,
+                                       windowNumber: win.windowNumber, context: nil, eventNumber: n, clickCount: 1, pressure: 1) { win.sendEvent(ev) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    win.orderOut(nil)
+    if flag.open { print("ok: the Details line opens with a click on its words' side, not only the chevron") }
+    else { print("FAIL: a click at the Details line's far end didn't open it"); exit(1) }
 }
 MainActor.assumeIsolated { waitingRenders() }
 if ProcessInfo.processInfo.environment["WAITING_ONLY"] != nil { print("done"); exit(0) }

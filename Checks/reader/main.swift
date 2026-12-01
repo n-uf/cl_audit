@@ -1187,7 +1187,7 @@ do {
     let failed = line("d", "failed", ago: 5), paused = line("e", "paused", ago: 5), app = line("f", "finished", ago: 5, desktop: true)
     check([ask, q, fin, failed, paused, app].filter(WaitingNotify.needsYou.notifies).map(\.session) == ["a", "b"], "waiting: Needs you: a permission or a question only")
     check([ask, q, fin, failed, paused, app].filter(WaitingNotify.finished.notifies).map(\.session) == ["a", "b", "c", "d", "e"],
-          "waiting: + Finished: also a turn that ended (Stopped included), never a Claude app session's")
+          "waiting: Finished too: also a turn that ended (Stopped included), never a Claude app session's")
     check([ask, q, fin].filter(WaitingNotify.off.notifies).isEmpty, "waiting: Off: none")
 
     // the watch's step: the arrived rows the choice notifies, once; a cleared row's notification taken back
@@ -1263,6 +1263,31 @@ do {
           && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == theirs,
           "waiting: Claude Code's version not known, or too old: refused, nothing written")
     check(WaitingOnYou.Problem.claudeTooOld(found: "2.1.100 (Claude Code)").words.contains("this profile's is 2.1.100."), "waiting: the version said plainly")
+    // Details like git diff: the kit's plan for the change, line by line against the file as it is (nothing written)
+    let sample = SettingsDiff(path: "~/x.json", before: "a\nb\nc\nd\ne\nf\ng\nh\n", after: "a\nb\nc\nd\nX\ne\nf\ng\nh\n")
+    check(sample.lines.map(\.text) == ["@@ -2,6 +2,7 @@", " b", " c", " d", "+X", " e", " f", " g"] && !sample.newFile,
+          "waiting: Details' diff: one hunk, 3 lines of context, the added line marked: \(sample.lines.map(\.text))")
+    let far = SettingsDiff(path: "~/x.json", before: (1...20).map(String.init).joined(separator: "\n"),
+                           after: (1...20).map { $0 == 2 ? "two" : $0 == 18 ? "eighteen" : String($0) }.joined(separator: "\n"))
+    check(far.lines.filter { $0.kind == .hunk }.map(\.text) == ["@@ -1,5 +1,5 @@", "@@ -15,6 +15,6 @@"]
+          && far.lines.filter { $0.kind == .removed }.map(\.text) == ["-2", "-18"] && far.lines.filter { $0.kind == .added }.map(\.text) == ["+two", "+eighteen"],
+          "waiting: Details' diff: changes far apart in hunks of their own, each a removed and an added line: \(far.lines.map(\.text))")
+    check(SettingsDiff(path: "~/x.json", before: "same\n", after: "same\n").isEmpty, "waiting: Details' diff: no change, no hunks")
+    if case .diff(let d) = WaitingOnYou.planned("wt", folder: folderW, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
+        let added = d.lines.filter { $0.kind == .added }.map { String($0.text.dropFirst()) }.joined(separator: "\n")
+        check(d.path == tilde(settings) && !d.newFile && d.lines.first?.kind == .hunk && !d.lines.contains { $0.kind == .removed }
+              && added.contains(WaitingOnYou.helper.path) && !added.contains("say done") && !added.contains("opus")
+              && String(decoding: fm.contents(atPath: settings) ?? Data(), as: UTF8.self) == theirs,
+              "waiting: Details on: only the helper's lines added, the person's settings as context, the path with ~, nothing written: \(d.lines.map(\.text))")
+    } else { check(false, "waiting: Details on: a diff") }
+    let fresh = AuthFolder(path: home + "/.claude-waiting-new", isDefault: false, home: home)
+    mkdir(fresh.path)
+    if case .diff(let d) = WaitingOnYou.planned("wt", folder: fresh, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
+        check(d.newFile && d.lines.first?.text.hasPrefix("@@ -0,0 +1,") == true && d.lines.dropFirst().allSatisfy { $0.kind == .added }
+              && !fm.fileExists(atPath: fresh.path + "/settings.json"), "waiting: Details with no settings file yet: every line added, nothing written")
+    } else { check(false, "waiting: Details on a new file: a diff") }
+    check(WaitingOnYou.planned("wt", folder: folderW, on: true, app: cl, claudeVersion: "2.1.100 (Claude Code)") == .refused(WaitingOnYou.Problem.claudeTooOld(found: "2.1.100 (Claude Code)").words),
+          "waiting: Details when the change can't be made: why, in the sheet's words")
     let on = WaitingOnYou.turnOn("wt", folder: folderW, app: cl, claudeVersion: "2.1.400 (Claude Code)", now: t0)
     check(failure(on) == nil && WaitingOnYou.state("wt", folder: folderW, app: cl) == .on, "waiting: on: its entries in the profile's settings")
     check(fm.isExecutableFile(atPath: WaitingOnYou.helper.path) && fm.fileExists(atPath: WaitingOnYou.logURL("wt").path), "waiting: on: the helper written, the log made")
@@ -1275,7 +1300,14 @@ do {
     let copies = ((try? fm.contentsOfDirectory(atPath: WaitingOnYou.copies.path)) ?? []).filter { $0.hasPrefix("wt-") }
     check(copies.count == 1 && String(decoding: fm.contents(atPath: WaitingOnYou.copies.appendingPathComponent(copies[0]).path) ?? Data(), as: UTF8.self) == theirs,
           "waiting: a copy of the file as it was kept first")
-    check(WaitingOnYou.details("wt", app: cl).contains(WaitingOnYou.helper.path), "waiting: Details shows the exact entries")
+    if case .diff(let d) = WaitingOnYou.planned("wt", folder: folderW, on: false, claudeVersion: nil) {
+        let removed = d.lines.filter { $0.kind == .removed }.map { String($0.text.dropFirst()) }.joined(separator: "\n")
+        check(!d.lines.contains { $0.kind == .added } && removed.contains(WaitingOnYou.helper.path) && !removed.contains("say done"),
+              "waiting: Details off: the helper's lines removed, nothing added, the person's hook stays: \(d.lines.map(\.text))")
+    } else { check(false, "waiting: Details off: a diff") }
+    if case .diff(let d) = WaitingOnYou.planned("wt", folder: folderW, on: true, app: cl, claudeVersion: "2.1.400 (Claude Code)") {
+        check(d.isEmpty, "waiting: Details when it's on already: no change")
+    } else { check(false, "waiting: Details when on: a diff") }
     mkdir(Waiting.pending(WaitingOnYou.logURL("wt").path)); write(WaitingOnYou.logURL("wt").path + ".1", "")
     check(failure(WaitingOnYou.turnOff("wt", folder: folderW, now: t0.addingTimeInterval(1))) == nil
           && WaitingOnYou.state("wt", folder: folderW, app: cl) == .off, "waiting: off: its entries gone")

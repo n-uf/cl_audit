@@ -3477,13 +3477,19 @@ do {
         check(body.contains("old.waiting != nil") && body.contains("WaitingOnYou.cleanUp(id, folder: f)") && body.contains("new.waiting = nil"),
               "waiting: a profile moved to another folder while on: the old folder's entries out, and it's off")
     } else { check(false, "waiting: binding found") }
-    // Settings ▸ WAITING ON YOU is built like CLAUDE WINDOW: an SCard, always open, its switch's row first (on | off),
-    // SRowLine notes, no folded card anywhere and no narrow rule of its own
+    // Settings ▸ WAITING ON YOU is built like the other cards: an SCard, always open, one SRow per setting (label and (i),
+    // the control beside it: the switch with short words, Notify when's segments like the menu bar card's Label and When
+    // full, Sound only while it notifies), explanations in the (i), no folded card anywhere and no narrow rule of its own
     let views = text("WaitingViews.swift"), allSources = ((try? FileManager.default.contentsOfDirectory(atPath: src.path)) ?? []).map(text).joined()
-    check(views.contains("SCard(title: \"Waiting on you\"") && views.contains("SRow(label: \"Waiting on you\"")
+    check(views.contains("SCard(title: \"Waiting on you\"") && views.contains("SRow(label: \"Waiting on you\", info: Self.switchInfo, first: true)")
           && views.contains("on: \"on\", off: \"off\")") && !allSources.contains("SFoldCard") && !views.contains("InSettingsColumn")
-          && !views.contains("tell me when Claude Code waits for me") && views.contains("SRowLine(text: Self.coverWords)"),
-          "waiting: Settings' card is open like the others: SCard, the switch row first with short words, its lines as SRowLine, no folded card")
+          && !views.contains("tell me when Claude Code waits for me") && views.contains("SRow(label: \"Notify when\", info: Self.notifyInfo) {\n                    SSegments(")
+          && !views.contains("SRowLine(text: \"Needs you:") && !views.contains("SRowLine(text: Self.coverWords)")
+          && views.contains("if choice.notify != .off {\n                    SRow(label: \"Sound\"") && WaitingNotify.finished.title == "Finished too",
+          "waiting: Settings' card is open like the others: one row per setting, Notify when [Off | Needs you | Finished too], Sound while it notifies, the explanations in the (i)")
+    check(views.contains("FoldLine(title: \"Details\"") && !views.contains("DisclosureGroup")
+          && views.contains("Button { open.toggle() } label:") && views.contains(".frame(maxWidth: .infinity, minHeight: 18).contentShape(Rectangle())"),
+          "waiting: the approval's Details opens from anywhere on its line (a plain button over the whole row, not the stock disclosure)")
     let uninstall = text("Uninstall.swift")
     if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "try? fm.removeItem(at: Store.folder)") {
         check(c.lowerBound < f.lowerBound && c.lowerBound < s.lowerBound, "waiting: Uninstall takes the entries out before the folders and cl_audit's own folder go")
