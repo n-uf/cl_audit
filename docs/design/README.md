@@ -56,8 +56,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   (lamps on the paying rows, "on credits" in the FULL panel, the plan badge). Round 5, the operator's pick: B, the FULL
   panel's "on credits", plus the Credits bar's next segment breathing while credits pay (only Credits ever pulses),
   replacing the running light; the parked bar option C (exact fill, dimmed amber). Approved 2026-12-01; built in 1822.
-  Since then (the operator, 2026-12-02): the P mark gives way to words after "Credits": "not in use now", "not used this
-  month", "in use now", "in use · $16 left", "used up this month".
+  Since then (the operator, 2026-12-02): the P mark gives way to words after "Credits" ("not in use now", "not used this
+  month", "in use now", "in use · $16 left", "used up this month"), the bar is slate grey while not in use, and the amount's
+  colour follows how much of the cap is used (grey $0, amber under 80%, red from 80%). The sketch now shows only this.
 - [stale-data-sketch.html](stale-data-sketch.html): old numbers said plainly (2026-12-01): hatched bars, dimmed numbers, an amber
   "43 min old" in the menu's header and the card's badge, and one amber line "Numbers from 14:02 · the usage service is busy,
   next try in 2 min"; today's grey bars and faint busy line for comparison. Approved 2026-12-01; being built, with an
