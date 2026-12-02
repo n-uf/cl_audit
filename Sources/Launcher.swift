@@ -1018,8 +1018,8 @@ struct CardSlots: Equatable {
     /// Some card in the row has the Credits bar, or a full limit's rows (beside the WEEK FULL box): a slot holds one.
     var credits = false
     var fullRows = false
-    /// The head above the strip (icon, name, account and its note line), as tall as the row's tallest (its own as measured,
-    /// CardHeaderHeights), so every strip, and so slot 1, starts level.
+    /// The head and the strip under it (icon, name, account and its note line; the switches, stacked in a narrow card), as
+    /// tall as the row's tallest (its own as measured, CardHeaderHeights), so slot 1 starts level.
     var header: CGFloat = 0
     /// The card it's for (the render's marks).
     var card = ""
@@ -1043,6 +1043,8 @@ struct CardSlots: Equatable {
     static func spacing(_ design: PanelDesign) -> CGFloat { design == .glow ? 8 : 9 }
     /// The dashboard's cards' coordinate space, for the slots' marks.
     static let space = "cardSlots"
+    /// Offscreen renders only: the slots and keys mark where they are (CardSlotMarks), so the render can check a row.
+    static var marks = false
 }
 
 /// Where each slot and each card's keys are, in the dashboard's cards (CardSlots.space): card id → tops, and
@@ -1054,7 +1056,7 @@ struct CardSlotMarks: PreferenceKey {
     }
 }
 
-/// Each dashboard card's head as it draws it (card id → height), for its row's CardSlots.header.
+/// Each dashboard card's head and strip as it draws them (card id → height), for its row's CardSlots.header.
 struct CardHeaderHeights: PreferenceKey {
     static var defaultValue: [String: CGFloat] = [:]
     static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
@@ -1072,9 +1074,9 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Marks this view's top for CardSlotMarks under `key`; nothing without a key.
+    /// Marks this view's top for CardSlotMarks under `key`, in the render only (CardSlots.marks); nothing without a key.
     @ViewBuilder func cardSlotMark(_ key: String?) -> some View {
-        if let key {
+        if let key, CardSlots.marks {
             background(GeometryReader { g in
                 Color.clear.preference(key: CardSlotMarks.self, value: [key: [g.frame(in: .named(CardSlots.space)).minY]])
             })
@@ -1105,6 +1107,7 @@ struct AccountCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
           VStack(alignment: .leading, spacing: 12) {
+           VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button { actions.open(row) } label: {
                     Image(nsImage: row.icon).resizable().frame(width: 48, height: 48)
@@ -1160,13 +1163,15 @@ struct AccountCard: View {
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             .fixedSize(horizontal: false, vertical: true)     // a shorter card in the row grows below, not here
-            // on the dashboard: as tall as the row's tallest head, so the strips start level (CardSlots.header)
+            // Its Claude window and its Dock icon, as switches (or the button that fixes a problem).
+            ProfileControls(row: row, actions: actions)
+           }
+            .fixedSize(horizontal: false, vertical: true)
+            // on the dashboard: the head and the strip as tall as the row's tallest, so slot 1 starts level (CardSlots.header)
             .background(GeometryReader { g in
                 Color.clear.preference(key: CardHeaderHeights.self, value: rowSlots == nil ? [:] : [row.id: g.size.height])
             })
             .frame(minHeight: rowSlots?.header ?? 0, alignment: .top)
-            // Its Claude window and its Dock icon, as switches (or the button that fixes a problem).
-            ProfileControls(row: row, actions: actions)
             // one style for every card on the dashboard (Settings ▸ General); each profile's panel design is for its panels
             // while a limit is full: the limits on the left and one box with when it's back (AtLimit.swift)
             // only the account in use is read, so only it has numbers; standby accounts never show on the card. In every
@@ -1191,6 +1196,21 @@ struct AccountCard: View {
             WaitingCardList(lines: row.status?.waitingLines ?? [], profile: row.entry.id, now: Date(), notify: row.entry.waiting?.notify)
           }
             Spacer(minLength: 12)         // cards in a row share one height; the buttons stay at the bottom
+            // one line: as usual, or in a card too narrow for it, Terminal in ⋯
+            ViewThatFits(in: .horizontal) {
+                keys(terminal: terminalInRow)
+                keys(terminal: false)
+            }
+            .controlSize(.small)
+            .cardSlotMark(rowSlots.map { _ in "keys:" + row.id })
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 15).padding(.top, 14).padding(.bottom, 12)
+        .background(RaisedShape(finish: face.module, radius: face.moduleRadius))
+    }
+
+    /// The keys at the card's foot; `terminal`: Terminal in the row (else in ⋯).
+    private func keys(terminal: Bool) -> some View {
             HStack(alignment: .bottom, spacing: 7) {
                 // the first key fixes what the notice says: Sign in… (red face key; the same sign-in as every surface)
                 // or Refresh now. A profile without a Claude window has no window key; usage only has just the menu
@@ -1212,8 +1232,8 @@ struct AccountCard: View {
                             .buttonStyle(.pill(ProfileLED.keyTint(row.entry.ownColor) ?? ProfileLED.neutral, lit: row.activity.desktopOpen))
                     }
                 }
-                if terminalInRow { Button("Terminal") { actions.terminal(row) }.buttonStyle(.pill) }
-                moreMenu
+                if terminal { Button("Terminal") { actions.terminal(row) }.buttonStyle(.pill) }
+                moreMenu(terminal: terminal)
                 Spacer(minLength: 0)
                 // a limit full: Switch account, right under the full box and as wide as it; the week full, Use reset right
                 // before it, the same width (the two stack: side by side they'd pass the 340 pt row)
@@ -1227,12 +1247,6 @@ struct AccountCard: View {
                     }
                 }
             }
-            .controlSize(.small)
-            .cardSlotMark(rowSlots.map { _ in "keys:" + row.id })
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 15).padding(.top, 14).padding(.bottom, 12)
-        .background(RaisedShape(finish: face.module, radius: face.moduleRadius))
     }
 
     /// What the card says in place of its numbers, or nil while it has them (CardParts.swift).
@@ -1296,16 +1310,16 @@ struct AccountCard: View {
                                  pick: { actions.switchAccount($0) }, newAccount: { actions.newAccount(row) })
     }
 
-    /// The rest for this profile: what steps out of the row (the window, Terminal) first.
-    private var moreMenu: some View {
+    /// The rest for this profile: what steps out of the row (the window, Terminal) first. `terminal`: Terminal is in the row.
+    private func moreMenu(terminal: Bool) -> some View {
         Menu {
             if row.entry.claudeWindow && !windowInRow {
                 Button(row.activity.desktopOpen ? "Show window" : "Open window") { actions.open(row) }
             }
-            if !row.entry.usageOnly && !terminalInRow {
+            if !row.entry.usageOnly && !terminal {
                 Button(terminalWords) { actions.terminal(row) }
             }
-            if (row.entry.claudeWindow && !windowInRow) || (!row.entry.usageOnly && !terminalInRow) { Divider() }
+            if (row.entry.claudeWindow && !windowInRow) || (!row.entry.usageOnly && !terminal) { Divider() }
             Button("Refresh now") { actions.refreshAll() }
             Divider()
             Button("Profile settings…") { actions.profileSettings(row) }
@@ -1666,13 +1680,15 @@ struct ProfileControls: View {
     let actions: LauncherActions
     @Environment(\.face) private var face
 
-    /// One height for every kind (switches, a fix key, usage only), so a dashboard row's slots start level (CardSlots).
+    /// A chip's height, the same for every kind (switches, a fix key, usage only).
     static let height: CGFloat = 40
 
     var body: some View {
         // side by side, sharing the card's width; one above the other when the card is narrow
-        HStack(spacing: 6) { chips }
-            .frame(height: Self.height)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { chips }
+            VStack(spacing: 6) { chips }
+        }
     }
 
     /// What the profile has (AccountEntry.runs): its Claude window and its Dock icon, each a switch; usage only, one
@@ -1688,9 +1704,17 @@ struct ProfileControls: View {
 
     /// Usage only: no switches, one display that says what the profile includes (nothing of its own is installed).
     private var usageOnlyDisplay: some View {
-        HStack(spacing: 8) {
-            Printed(text: "Profile", size: 8.5)
-            DisplayWindow(text: "Usage only", dim: "· not in the Dock · no window", tone: .ok, fill: true)
+        // the whole line, or in a narrower card the display's first words, then those alone
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Printed(text: "Profile", size: 8.5)
+                DisplayWindow(text: "Usage only", dim: "· not in the Dock · no window", tone: .ok, fill: true)
+            }
+            HStack(spacing: 8) {
+                Printed(text: "Profile", size: 8.5)
+                DisplayWindow(text: "Usage only", tone: .ok, fill: true)
+            }
+            DisplayWindow(text: "Usage only", tone: .ok, fill: true)
         }
         .padding(.leading, 10).padding(.trailing, 7)
         .frame(maxWidth: .infinity, minHeight: Self.height)
