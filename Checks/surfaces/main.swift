@@ -490,14 +490,18 @@ do {
     check(bytes("ow") == oldBytes, "a save with nothing changed writes nothing (no write on every tick)")
     // ...but a refresh request rewrites the record at once, even with its state unchanged
     reader.refreshNow()
-    check(bytes("ow") == agentBytes, "the agent rewrites its record on a refresh request even when its state is unchanged: the wrong one is gone")
+    // (the record as the agent wrote it, less its next try: that moves with every read and refresh request)
+    func sansNext(_ d: Data?) -> StatusRecord? { d.flatMap(StatusCodec.decode).map { var r = $0; r.nextTry = nil; return r } }
+    check(bytes("ow") != oldBytes && sansNext(bytes("ow")) == sansNext(agentBytes),
+          "the agent rewrites its record on a refresh request even when its state is unchanged: the wrong one is gone")
     // and the next read replaces a wrong record, even a read that leaves the reader's state as it was (Anthropic busy twice)
     let busy = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 429, httpVersion: nil, headerFields: nil)
     reader.finish(data: nil, response: busy, error: nil, asked: Date(), gen: reader.generation)
     let busyBytes = bytes("ow")
     _ = Store.writeStatus("ow", old)
     reader.finish(data: nil, response: busy, error: nil, asked: Date(), gen: reader.generation)
-    check(busyBytes != nil && busyBytes != oldBytes && bytes("ow") == busyBytes && Store.status("ow")?.resolved?.email == u2.email,
+    check(busyBytes != nil && busyBytes != oldBytes && bytes("ow") != oldBytes && sansNext(bytes("ow")) == sansNext(busyBytes)
+          && Store.status("ow")?.resolved?.email == u2.email,
           "a wrong record is replaced on the agent's next read, though that read left its state unchanged")
     // a read with numbers lands them
     let reply = Data(#"{"seven_day":{"utilization":30,"resets_at":"2099-01-02T00:00:00Z"}}"#.utf8)

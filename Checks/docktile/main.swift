@@ -415,6 +415,9 @@ do {
           "the problem line: a few fixed words for a failed read or a busy service, none of the system's own; none for a sign-in state")
     // old numbers, said plainly (OldNumbers): how old, the time they're from and why, the same words on every surface
     check(OldNumbers.span(43) == "43 min" && OldNumbers.span(130) == "2 h 10 min" && OldNumbers.span(-5) == "0 min"
+          && OldNumbers.span(599) == "9 h 59 min" && OldNumbers.span(845) == "14 h" && OldNumbers.span(1440) == "1 d"
+          && OldNumbers.span(3 * 1440 + 100) == "3 d"
+          && OldNumbers.age(now.addingTimeInterval(-50 * 3600), now: now) == "2 d old"
           && OldNumbers.age(now.addingTimeInterval(-43 * 60), now: now) == "43 min old"
           && OldNumbers.age(now.addingTimeInterval(-130 * 60), now: now) == "2 h 10 min old",
           "old numbers: their age in minutes, then hours and minutes")
@@ -425,7 +428,7 @@ do {
           && OldNumbers.reason(state: "rateLimited", nextTry: nil, now: now) == "the usage service is busy"
           && OldNumbers.reason(state: "rateLimited", nextTry: now.addingTimeInterval(-60), now: now) == "the usage service is busy"
           && OldNumbers.reason(state: "expired", nextTry: soon, now: now) == "the sign-in needs renewing"
-          && OldNumbers.reason(state: "noLogin", nextTry: nil, now: now) == "no Claude Code sign-in"
+          && OldNumbers.reason(state: "noLogin", nextTry: nil, now: now) == "no Terminal sign-in"
           && OldNumbers.reason(state: "denied", nextTry: nil, now: now) == "the sign-in can't be read yet"
           && OldNumbers.reason(state: "failed(\"offline\")", nextTry: later, now: now) == "no internet, next try in 5 min"
           && OldNumbers.reason(state: "failed(\"HTTP 500\")", nextTry: nil, now: now) == "the last read failed"
