@@ -258,10 +258,11 @@ struct ResolvedAccount: Codable, Equatable {
 /// recent: "Last refresh failed: usage service busy · next try in 2 min", muted. Old (ProfileDisplay's stale tier,
 /// StatusAges.greyAfter): "43 min old" and the amber "Numbers from 14:02 · the usage service is busy, next try in 2 min".
 enum OldNumbers {
-    /// A span in minutes as every age reads it: "43 min", "2 h 10 min".
+    /// A span in minutes as every age reads it: "43 min", "2 h 10 min"; from 10 hours the hours alone ("14 h"), from a day
+    /// the days ("2 d"), so it stays within the card's badge.
     static func span(_ minutes: Int) -> String {
         let m = max(0, minutes)
-        return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
+        return m < 60 ? "\(m) min" : m < 600 ? "\(m / 60) h \(m % 60) min" : m < 1440 ? "\(m / 60) h" : "\(m / 1440) d"
     }
 
     /// "43 min old": the card's badge, the menu's tag.
@@ -308,7 +309,7 @@ enum OldNumbers {
         switch state {
         case "rateLimited": return ("the usage service is busy", "usage service busy", true)
         case "expired": return ("the sign-in needs renewing", "sign-in needs renewing", false)
-        case "noLogin": return ("no Claude Code sign-in", "no Claude Code sign-in", false)
+        case "noLogin": return ("no Terminal sign-in", "no Terminal sign-in", false)
         case "denied", "unreadable": return ("the sign-in can't be read yet", "sign-in can't be read yet", false)
         case "failed(\"\(offline)\")": return ("no internet", "no internet", true)
         default: return state.hasPrefix("failed") ? ("the last read failed", nil, true) : nil
