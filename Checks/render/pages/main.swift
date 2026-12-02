@@ -1185,9 +1185,10 @@ MainActor.assumeIsolated { waitingRenders() }
 if ProcessInfo.processInfo.environment["WAITING_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== a dashboard row's slots (RENDER_ONLY=slots-)
-// The sketch's row of three cards at 1080 pt (one row): Main (the week only, and Waiting on you), Work (the week and Fable),
-// Lab (usage only, the week full beside Fable). Every card gets two limit slots, Main's second blank. Fails unless the
-// cards' slot tops, and their keys' tops, are level across the row within 1 pt. File slots-row-three-std.png. Sample
+// Rows of three cards at 1080 pt (one row), Segmented: the sketch's (Main the week only and Waiting on you, Work the week and
+// Fable, Lab usage only with the week full beside Fable: two slots each, Main's second blank), Lab with two limits full, and
+// a one-limit plan with Lab's full (one slot each); then Main and Lab alone at 270 pt. Fails unless every row's slot tops, and
+// its keys' tops, are level within 1 pt, and each 270 pt card takes no more than 270. Files slots-<case>-std.png. Sample
 // names and addresses only.
 final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
 @MainActor func slotsRenders() {
@@ -1207,45 +1208,79 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
     try! Store.save(cards.map(\.0))
     DashboardPrefs.shared.cardStyle = .segments                                      // the dashboard's own default
     let now = Date()
-    func record(_ e: AccountEntry, _ s: Seat, week: Double, fable: Double?, waiting: [WaitingLine] = []) {
+    func record(_ e: AccountEntry, _ s: Seat, week: Double, five: Double? = nil, fable: Double?, waiting: [WaitingLine] = []) {
         var rec = StatusRecord(state: "ok"); rec.loginEmail = s.email; rec.numbersOwner = s.email; rec.expectedEmail = s.email
-        rec.weekly = week; rec.weeklyResets = now.addingTimeInterval(2 * 86400 + 9 * 3600); rec.noFiveHour = true
+        rec.weekly = week; rec.weeklyResets = now.addingTimeInterval(2 * 86400 + 9 * 3600)
+        if let five { rec.fiveHour = five; rec.fiveHourResets = now.addingTimeInterval(3 * 3600 + 20 * 60) } else { rec.noFiveHour = true }
         if let fable { rec.scoped = [ScopedLimit(name: "Fable", percent: fable, resets: now.addingTimeInterval(2 * 86400))] }
         rec.plan = "Ultra"; rec.updatedAt = now.addingTimeInterval(-60); rec.source = "Anthropic"
         if !waiting.isEmpty { rec.waiting = WaitingLines(waiting) }
         rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: s, loginEmail: s.email, names: [:], now: now)
         _ = Store.writeStatus(e.id, rec)
     }
-    record(main, ann, week: 40, fable: nil,
-           waiting: [WaitingLine(session: "s-my-app", folder: "my-app", reason: "needsPermission", since: now.addingTimeInterval(-60))])
-    record(work, ben, week: 86, fable: 51)
-    record(lab, cy, week: 100, fable: 19)
+    let waiting = [WaitingLine(session: "s-my-app", folder: "my-app", reason: "needsPermission", since: now.addingTimeInterval(-60))]
     UserDefaults.standard.removeObject(forKey: "waitingOpen.\(main.id)")
-    let model = LauncherModel(); model.rows = cards.map { cardRow($0.0, now: now) }
     let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
     let width = 3 * ProfileCards.minWidth + 2 * ProfileCards.spacing                // 1080: the three in one row
-    let box = SlotMarksBox()
-    let row = ProfileCards(model: model, actions: acts).onPreferenceChange(CardSlotMarks.self) { box.marks = $0 }
-        .frame(width: width).padding(16).background(Color(white: 0.1))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .environment(\.face, FaceTheme.of(.std)).environment(\.colorScheme, .dark)
-    // measured on its own (whatever RENDER_ONLY picks), then drawn
-    let host = NSHostingView(rootView: row)
-    host.frame = NSRect(x: 0, y: 0, width: width + 32, height: 560)
-    let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
-    win.contentView = host
-    host.layoutSubtreeIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(1))
-    let ids = cards.map(\.0.id)
-    let slots = ids.map { (box.marks[$0] ?? []).sorted() }, keys = ids.map { box.marks["keys:" + $0]?.first }
-    print("slots:", zip(ids, slots).map { "\($0) \($1.map { Int($0.rounded()) })" }.joined(separator: ", "),
-          "| keys:", keys.map { $0.map { Int($0.rounded()) } ?? -1 })
-    let level = { (v: [CGFloat]) in (v.max() ?? 0) - (v.min() ?? 0) <= 1 }
-    let slotsLevel = slots.allSatisfy { $0.count == 2 } && (0..<2).allSatisfy { i in level(slots.map { $0[i] }) }
-    let keysLevel = keys.allSatisfy { $0 != nil } && level(keys.compactMap { $0 })
-    snapshot(row, "slots-row-three-std", width + 32, 560)          // drawn first, so a failure has its picture
-    if !slotsLevel || !keysLevel {
-        print("FAIL slots: the row's \(slotsLevel ? "keys" : "slots") aren't level (two slots each, tops within 1 pt)")
+    CardSlots.marks = true
+    defer { CardSlots.marks = false }
+    var failed: [String] = []
+    /// The row as the records now say: measured on its own (whatever RENDER_ONLY picks), drawn, then checked: every card
+    /// `n` slots, each slot's top and the keys' top level across the row within 1 pt.
+    func checkRow(_ name: String, slots n: Int) {
+        let model = LauncherModel(); model.rows = cards.map { cardRow($0.0, now: now) }
+        let box = SlotMarksBox()
+        let row = ProfileCards(model: model, actions: acts).onPreferenceChange(CardSlotMarks.self) { box.marks = $0 }
+            .frame(width: width).padding(16).background(Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, FaceTheme.of(.std)).environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: row)
+        host.frame = NSRect(x: 0, y: 0, width: width + 32, height: 560)
+        let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let ids = cards.map(\.0.id)
+        let slots = ids.map { (box.marks[$0] ?? []).sorted() }, keys = ids.map { box.marks["keys:" + $0]?.first }
+        print("slots \(name):", zip(ids, slots).map { "\($0) \($1.map { Int($0.rounded()) })" }.joined(separator: ", "),
+              "| keys:", keys.map { $0.map { Int($0.rounded()) } ?? -1 })
+        let level = { (v: [CGFloat]) in (v.max() ?? 0) - (v.min() ?? 0) <= 1 }
+        let slotsLevel = slots.allSatisfy { $0.count == n } && (0..<n).allSatisfy { i in level(slots.map { $0[i] }) }
+        let keysLevel = keys.allSatisfy { $0 != nil } && level(keys.compactMap { $0 })
+        snapshot(row, "slots-\(name)-std", width + 32, 560)          // drawn first, so a failure has its picture
+        if !slotsLevel || !keysLevel {
+            failed.append("\(name): the \(slotsLevel ? "keys" : "slots") aren't level (\(n) slots each, tops within 1 pt)")
+        }
+    }
+    // the sketch's row: Main the week (and Waiting on you), Work the week and Fable, Lab the week full beside Fable
+    record(main, ann, week: 40, fable: nil, waiting: waiting)
+    record(work, ben, week: 86, fable: 51)
+    record(lab, cy, week: 100, fable: 19)
+    checkRow("row-three", slots: 2)
+    // Segmented, two limits full: Lab's 5-hour and week both full (its box says "5-hour full · Week too"), the others two each
+    record(main, ann, week: 40, five: 12, fable: nil, waiting: waiting)
+    record(lab, cy, week: 100, five: 100, fable: nil)
+    checkRow("two-full", slots: 2)
+    // a one-limit plan full: every card only the week, Lab's full; its box fits the one slot beside its one row
+    record(main, ann, week: 40, fable: nil, waiting: waiting)
+    record(work, ben, week: 64, fable: nil)
+    record(lab, cy, week: 100, fable: nil)
+    checkRow("one-full", slots: 1)
+    // a card at 270 pt with its slots on: Main's two switches stack, Lab's usage-only line keeps its first words; the
+    // card takes no more than its 270 (Lab not full here: a full limit's rows and box are wider than 270 on their own)
+    record(lab, cy, week: 30, fable: 19)
+    for (name, e) in [("main", main), ("lab", lab)] {
+        let r = cardRow(e, now: now)
+        let card = AccountCard(row: r, actions: acts).environment(\.cardSlots, AccountCard.slots(r, now: now))
+            .environment(\.face, FaceTheme.of(.std)).environment(\.colorScheme, .dark)
+        let taken = measured(card, in: 270).taken.width
+        print("slots card-270-\(name): takes \(taken) of 270")
+        snapshot(card.frame(width: 270).fixedSize(horizontal: false, vertical: true).padding(16).background(Color(white: 0.1))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading), "slots-card-270-\(name)-std", 302, 560)
+        if taken > 270.5 { failed.append("card-270-\(name): takes \(taken) of 270") }
+    }
+    if !failed.isEmpty {
+        failed.forEach { print("FAIL slots \($0)") }
         exit(1)
     }
 }
