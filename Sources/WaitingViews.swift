@@ -81,16 +81,57 @@ struct ScrollWheelCatcher: NSViewRepresentable {
     func updateNSView(_ v: Catcher, context: Context) { v.take = take }
 }
 
+/// The card's open list's filter, its second line: every row, the ones that need you (a permission, a question, a paused or
+/// stopped session) or the finished turns, each in the list's own order. Only while the profile's Notify when is Finished
+/// too (with Needs you there's nothing to choose between); remembered per profile, All to begin with.
+enum WaitingFilter: String, CaseIterable {
+    case all, needsYou, finished
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .needsYou: return "Needs you"
+        case .finished: return "Finished"
+        }
+    }
+    func holds(_ l: WaitingLine) -> Bool {
+        let done = l.reason == Waiting.Reason.finished.rawValue
+        switch self {
+        case .all: return true
+        case .needsYou: return !done
+        case .finished: return done
+        }
+    }
+    /// The filter shows: with Notify when ▸ Finished too, whatever its counts (a 0 too); never with Needs you or Off.
+    static func shown(_ notify: WaitingNotify?) -> Bool { notify == .finished }
+    /// Each choice's count, as its segment says it ("Needs you 3").
+    static func counts(_ lines: [WaitingLine]) -> [WaitingFilter: Int] {
+        Dictionary(uniqueKeysWithValues: allCases.map { f in (f, lines.filter(f.holds).count) })
+    }
+    /// The rows the list shows: those the filter holds, in their order; all of them while it doesn't show.
+    static func rows(_ lines: [WaitingLine], _ filter: WaitingFilter, shown: Bool) -> [WaitingLine] {
+        shown ? lines.filter(filter.holds) : lines
+    }
+    /// The first row of the 3-row window for `top` over so many rows: never past the last full window.
+    static func first(top: Int, count: Int) -> Int { min(max(top, 0), max(count - WaitingCardList.window, 0)) }
+}
+
 /// The card's list: collapsed by default to "› WAITING ON YOU" and the count (no rows, no hairline), opened by a click
-/// (remembered per profile). Open, a window of at most 3 rows, those that need you first (WaitingWatch.order); with more, the up and down keys
+/// (remembered per profile). Open, with Notify when ▸ Finished too, a filter as its second line (WaitingFilter); then a
+/// window of at most 3 of the rows it shows, those that need you first (WaitingWatch.order); with more, the up and down keys
 /// or a scroll over the rows (WaitingListScroll) move it a row at a time, "1–3 of 5" says where it is, and a fade says there's
 /// more that way. The card never grows past 3 rows. Nothing at all with no rows.
 struct WaitingCardList: View {
     let lines: [WaitingLine]
     let now: Date
+    /// The profile's Notify when: the filter shows with Finished too only.
+    var notify: WaitingNotify? = nil
     /// Renders only: open (or not) whatever is remembered, and the first row shown.
     var forcedOpen: Bool? = nil
+    /// Renders only: the filter picked, whatever is remembered.
+    var forcedFilter: WaitingFilter? = nil
     @AppStorage private var remembered: Bool
+    @AppStorage private var filterPicked: String
     @State private var top: Int
     @State private var carry: CGFloat = 0           // a trackpad's movement not yet a row (WaitingListScroll)
     @Environment(\.face) private var face
@@ -98,24 +139,43 @@ struct WaitingCardList: View {
     static let rowHeight: CGFloat = 20
     static let window = 3
 
-    init(lines: [WaitingLine], profile: String, now: Date, forcedOpen: Bool? = nil, top: Int = 0) {
-        self.lines = lines; self.now = now; self.forcedOpen = forcedOpen
+    init(lines: [WaitingLine], profile: String, now: Date, notify: WaitingNotify? = nil, forcedOpen: Bool? = nil,
+         forcedFilter: WaitingFilter? = nil, top: Int = 0) {
+        self.lines = lines; self.now = now; self.notify = notify; self.forcedOpen = forcedOpen; self.forcedFilter = forcedFilter
         _remembered = AppStorage(wrappedValue: false, "waitingOpen.\(profile)")
+        _filterPicked = AppStorage(wrappedValue: WaitingFilter.all.rawValue, "waitingFilter.\(profile)")
         _top = State(initialValue: top)
     }
 
     private var open: Bool { forcedOpen ?? remembered }
-    private var first: Int { min(max(top, 0), max(lines.count - Self.window, 0)) }
-    private var more: Bool { lines.count > Self.window }
+    private var filterShown: Bool { WaitingFilter.shown(notify) }
+    private var filter: WaitingFilter { forcedFilter ?? WaitingFilter(rawValue: filterPicked) ?? .all }
+    /// The rows the filter shows (all of them without one): the window, the count and the keys go by these.
+    private var shown: [WaitingLine] { WaitingFilter.rows(lines, filter, shown: filterShown) }
+    private var first: Int { WaitingFilter.first(top: top, count: shown.count) }
+    private var more: Bool { shown.count > Self.window }
 
     var body: some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 header
+                if open && filterShown { filterLine }
                 // the ages move on by themselves (a render draws at its own `now`)
                 if open { TimelineView(.periodic(from: .now, by: 30)) { ctx in rows(at: forcedOpen == nil ? ctx.date : now) } }
             }
         }
+    }
+
+    /// All · Needs you · Finished with their counts, Notify when's own segments; a change shows its rows from the top.
+    private var filterLine: some View {
+        let counts = WaitingFilter.counts(lines)
+        return SSegments(options: WaitingFilter.allCases,
+                         selection: Binding(get: { filter }, set: { f in
+                             if forcedFilter == nil { filterPicked = f.rawValue }
+                             top = 0; carry = 0
+                         }),
+                         title: { "\($0.title) \(counts[$0] ?? 0)" })
+            .padding(.leading, 14)
     }
 
     private var header: some View {
@@ -135,10 +195,10 @@ struct WaitingCardList: View {
             .buttonStyle(.plain)
             .help(open ? "Hide the sessions" : "Show the sessions waiting on you")
             if open && more {
-                Text("\(first + 1)–\(first + Self.window) of \(lines.count)").font(.system(size: 10.5).monospacedDigit())
+                Text("\(first + 1)–\(first + Self.window) of \(shown.count)").font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(face.muted).lineLimit(1).fixedSize()
                 step("chevron.up", enabled: first > 0) { top = first - 1 }
-                step("chevron.down", enabled: first + Self.window < lines.count) { top = first + 1 }
+                step("chevron.down", enabled: first + Self.window < shown.count) { top = first + 1 }
             }
         }
         .frame(height: 18)
@@ -158,12 +218,13 @@ struct WaitingCardList: View {
     }
 
     private func rows(at time: Date) -> some View {
-        let shown = Array(lines.dropFirst(first).prefix(Self.window))
-        let fadeTop = first > 0, fadeBottom = first + Self.window < lines.count
+        let all = shown
+        let inWindow = Array(all.dropFirst(first).prefix(Self.window))
+        let fadeTop = first > 0, fadeBottom = first + Self.window < all.count
         return VStack(spacing: 0) {
-            ForEach(shown, id: \.key) { WaitingRowView(line: $0, now: time) }
+            ForEach(inWindow, id: \.key) { WaitingRowView(line: $0, now: time) }
         }
-        .frame(height: Self.rowHeight * CGFloat(min(lines.count, Self.window)), alignment: .top)
+        .frame(height: Self.rowHeight * CGFloat(min(all.count, Self.window)), alignment: .top)
         .mask(LinearGradient(stops: [.init(color: fadeTop ? .clear : .black, location: 0),
                                      .init(color: .black, location: fadeTop ? 0.28 : 0),
                                      .init(color: .black, location: fadeBottom ? 0.72 : 1),
@@ -176,7 +237,7 @@ struct WaitingCardList: View {
     }
 
     private func scrolled(_ e: NSEvent) -> Bool {
-        guard let s = WaitingListScroll.step(top: first, count: lines.count, dx: e.scrollingDeltaX, dy: e.scrollingDeltaY,
+        guard let s = WaitingListScroll.step(top: first, count: shown.count, dx: e.scrollingDeltaX, dy: e.scrollingDeltaY,
                                              precise: e.hasPreciseScrollingDeltas, carry: carry) else { carry = 0; return false }
         top = s.top; carry = s.carry
         return true
