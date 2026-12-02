@@ -323,13 +323,25 @@ struct WellShape: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            shape.fill(well.lip).offset(y: 1)
+            WellLip(radius: radius).fill(well.lip)
             if let o = well.outerRing { RoundedRectangle(cornerRadius: radius + 1, style: .continuous).fill(o).padding(-1) }
             shape.fill(LinearGradient(stops: well.stops, startPoint: .top, endPoint: .bottom))
             if let g = well.grain { GrainView(spec: g).clipShape(shape) }
             shape.fill(Color.clear.shadow(.inner(color: well.inner, radius: well.innerRadius, y: well.innerY)))
             if let r = well.ring { shape.strokeBorder(r, lineWidth: 1) }
         }
+    }
+}
+
+/// The light lip under a recess: the sliver its shape shows when lowered by 1 pt, and only that. Filled whole under a
+/// translucent well (the windows and tracks of Std and Black), the lip showed through the well's fill and lifted its whole
+/// inside to about the plate's own colour; Black's even a touch lighter than the plate.
+struct WellLip: Shape {
+    var radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        let inside = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+        let lowered = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect.offsetBy(dx: 0, dy: 1))
+        return lowered.subtracting(inside)
     }
 }
 
