@@ -59,7 +59,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   Approved 2026-12-01; being built.
 - [stale-data-sketch.html](stale-data-sketch.html): old numbers said plainly (2026-12-01): hatched bars, dimmed numbers, an amber
   "43 min old" in the menu's header and the card's badge, and one amber line "Numbers from 14:02 · the usage service is busy,
-  next try in 2 min"; today's grey bars and faint busy line for comparison. Approved 2026-12-01; being built.
+  next try in 2 min"; today's grey bars and faint busy line for comparison. Approved 2026-12-01; being built, with an
+  addition (the operator, no sketch): always a muted "Updated 14:02 · 12 min ago", and "Last refresh failed: … · next try
+  in 2 min" in grey while the numbers are still recent.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
