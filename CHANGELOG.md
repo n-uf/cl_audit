@@ -18,7 +18,7 @@ the notes before updating.
 - **Calmer account notes**: amber is now only for things that need you.
   - After Sign in again on the same account, the in-use box says "Signed in." in grey, and the line goes after a few seconds. When Terminal signs in to the Claude app's account, which ends the mismatch, it says "Signed in as ann@example.com." in grey, for a few seconds too. Only another account is still amber, with its address, and stays.
   - When another profile has the account in use too, Settings ▸ Accounts says so in the IN USE box itself, as its last line in a calm blue: "Also in use in “Studio”, so both show these numbers." (or "Also on standby in “Studio”."). It used to be two amber lines under the list.
-  - The Switch page and New profile say it in one grey line: "Same account as “Work”, so both show the same numbers." It is still never a block.
+  - The Switch page and New profile say it in the same words as before, now in grey instead of amber. It is still never a block, and in New profile it no longer looks like a passed check.
 - **The Dock icon card has one Open Claude switch**:
   - The card's rows: Usage in the Dock, Dock app runs, Usage shows for, Open Claude, Press and hold, Usage panel, then the looks as before.
   - Open Claude on (the default): a Dock click shows the usage for "Usage shows for", then opens Claude ("after the usage"). With Usage shows for at NONE, Claude opens at once ("at once"). Starting the Dock icon opens Claude, and quitting it quits Claude; its menu still has "Quit and keep Claude window". Off ("usage only"): a click shows the usage only, and the dashboard and the menus open Claude.
