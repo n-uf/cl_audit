@@ -89,7 +89,7 @@ struct LimitsView: View {
     func glow(_ l: Limit) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(large ? l.title : l.name).font(large ? .body : .callout.weight(.medium))
+                Text(large ? l.title : l.name).font(large ? .body : .callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer()
                 pct(l, large ? 15 : 13)
             }
@@ -147,7 +147,7 @@ struct LimitsView: View {
     func segments(_ l: Limit) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(large ? l.title : l.name).font((large ? Font.body : .callout).weight(.semibold))
+                Text(large ? l.title : l.name).font((large ? Font.body : .callout).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 if let r = l.resets {
                     Text(AtLimit.isFull(l.p) ? "· full · \(TimeWords.back(r))" : "· in \(DetailsFormat.short(r))")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
@@ -163,7 +163,7 @@ struct LimitsView: View {
     func pace(_ l: Limit) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(large ? l.title : l.name).font((large ? Font.body : .callout).weight(.semibold))
+                Text(large ? l.title : l.name).font((large ? Font.body : .callout).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 PaceChip(p: l.p, elapsed: l.elapsed)
                 Spacer()
                 pct(l, large ? 15 : 13)
