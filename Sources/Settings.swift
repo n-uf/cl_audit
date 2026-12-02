@@ -1119,7 +1119,11 @@ struct SettingsStatus: View {
             else if model.selection == SettingsModel.exportID { DisplayWindow(text: "Export", dim: "· nothing is changed", height: h, width: w) }
             else if model.selection == SettingsModel.importID { DisplayWindow(text: "Import", dim: "· nothing is overwritten", height: h, width: w) }
             else if let id = model.selection, let e = model.accounts.first(where: { $0.id == id }) { profileState(e, w: w, h: h) }
-            else { DisplayWindow(text: "Saved", dim: "· as you change", height: h, width: w) }
+            else {
+                // idle: the version and build, as About's Version row has them (the help says settings save as you change)
+                let v = DashboardSettings.appVersion
+                DisplayWindow(text: v.version, dim: "· build \(v.build)", height: h, width: w).textSelection(.enabled)
+            }
         }
         .help(model.unsaved ?? model.problem ?? "Settings are saved as you change them; a name or label when you press Return")
     }

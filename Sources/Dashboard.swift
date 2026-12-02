@@ -74,6 +74,14 @@ struct DashboardSettings: View {
     struct UsagePreview { var health: Agent.Health; var allowed: Bool; var newest: Date?; var stoppedSince: Date? }
     static var usagePreview: UsagePreview? = nil
     static var cleanupPreview: CleanupRecord? = nil
+    /// Offscreen renders only: a made-up version and build (a render has no Info.plist).
+    static var versionPreview: (version: String, build: String)? = nil
+    /// The app's version and build, as About's Version row shows them; the Settings display reads the same when idle.
+    static var appVersion: (version: String, build: String) {
+        if let p = versionPreview { return p }
+        let info = Bundle.main.infoDictionary
+        return (info?["CFBundleShortVersionString"] as? String ?? "?", info?["CFBundleVersion"] as? String ?? "?")
+    }
 
     var usageCard: some View {
         let _ = tick
@@ -275,9 +283,7 @@ struct DashboardSettings: View {
     }
     // About: which build this is, and where its changes are listed
     var aboutCard: some View {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let (version, build) = Self.appVersion
         return SCard(title: "About") {
             SRow(label: "Version", info: "Calendar version: the year and month of the release, then a counter within that month (26.10.1 = the second release in October 2026). The build counts every change.", first: true) {
                 DisplayWindow(text: version, dim: "· build \(build)").textSelection(.enabled)
