@@ -30,6 +30,8 @@ struct FullLimitsView: View {
     var now = Date()
     /// The Credits row: the box's last line says whether credits pay ("on credits") or are used up.
     var credits: CreditsRow? = nil
+    /// The credits were read too long ago: that line muted, its lamp unlit, as the row is drawn.
+    var creditsStale = false
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
     /// On the dashboard: each row takes a slot of its row of cards, and the box spans them (CardSlots).
@@ -149,9 +151,9 @@ struct FullLimitsView: View {
             // which one pays meanwhile: an amber lamp and "on credits", or "credits used up" in red (its last line, kept
             // longer than "back" when the box tightens)
             if tight < 3, let pays = credits?.panelLine {
-                let c = pays.tone == .red ? red : glassLight ? face.levelAmber : Color(nsColor: Painter.amber)
+                let c = creditsStale ? glassMuted : pays.tone == .red ? red : glassLight ? face.levelAmber : Color(nsColor: Painter.amber)
                 HStack(spacing: 5) {
-                    LED(color: c, size: 5)
+                    LED(color: c, lit: !creditsStale, size: 5)
                     Text(pays.text).font(.system(size: 8.5, weight: .semibold)).tracking(1.2).textCase(.uppercase)
                         .foregroundStyle(c).lineLimit(1).fixedSize()
                 }
@@ -244,7 +246,7 @@ struct CardLimits: View {
             VStack(alignment: .leading, spacing: spacing) {
               VStack(alignment: .leading, spacing: spacing) {
                 if let full {
-                    FullLimitsView(limits: limits, design: design, full: full, now: ctx.date, credits: row)
+                    FullLimitsView(limits: limits, design: design, full: full, now: ctx.date, credits: row, creditsStale: creditsStale)
                 } else if let slots {
                     ForEach(limits) { LimitsView(limits: [$0], design: design, large: large).cardSlot(slots, design: design) }
                 } else {

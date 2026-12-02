@@ -79,7 +79,12 @@ extension Credits {
         func make(_ s: CreditsRow.State, _ words: String, _ tone: CreditsRow.Tone) -> CreditsRow {
             CreditsRow(state: s, words: words, amount: amount, capWords: capWords, percent: percent, tone: tone)
         }
-        if out || reached { return make(.usedUp, out && !reached ? "out of credits" : "used up this month", .red) }
+        if out || reached {
+            // used up is all red: the whole bar, also when out of credits under the cap
+            var r = make(.usedUp, out && !reached ? "out of credits" : "used up this month", .red)
+            if cap != nil { r.percent = 100 }
+            return r
+        }
         if enabled && limitFull {
             if let p = percent, p >= CreditsRow.nearFrom, let u = used, let c = cap {
                 return make(.nearCap, "spending · \(say(c - u)) left", .amber)
@@ -109,7 +114,7 @@ struct CreditsRow: Equatable {
     var tone: Tone
 
     /// A row for a slot's height only (CardSlots): never shown.
-    static let slotSample = CreditsRow(state: .spending, words: "spending this month", amount: "$0", capWords: "of $0", percent: 0, tone: .amber)
+    static let slotSample = CreditsRow(state: .spent, words: "spent this month", amount: "$0", capWords: "of $0", percent: 0, tone: .amber)
 
     /// Credits pay now: the lamp and the next segment breathe (only Credits ever does).
     var spending: Bool { state == .spending || state == .nearCap }
@@ -232,24 +237,54 @@ struct CreditsBar: Equatable {
 }
 
 /// Fades in and out every 1.6 s while `on`: the Credits row's lamp and next segment while credits pay (only they ever
-/// breathe). Still for Reduce motion, while the window isn't the active one, and in a render (`still`).
+/// breathe). Still for Reduce motion, while its window isn't visible (hidden, minimised or covered), and in a render
+/// (`still`). The Dock icon's panel, which never becomes key, breathes too while it shows.
 struct Breathing: ViewModifier {
     let on: Bool
     /// Offscreen renders: drawn still, at the breath's middle.
     nonisolated(unsafe) static var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.controlActiveState) private var active
+    @State private var visible = false
     @State private var low = false
 
-    private var moving: Bool { on && !reduceMotion && active != .inactive && !Self.still }
+    private var moving: Bool { on && !reduceMotion && visible && !Self.still }
 
     func body(content: Content) -> some View {
         content
+            .background(WindowVisibility(visible: $visible))
             .opacity(!on ? 1 : moving ? (low ? 0.25 : 1) : 0.65)
             .animation(moving ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : .default, value: low)
             .onAppear { low = moving }
             .onChange(of: moving) { low = $0 }
     }
+}
+
+/// Whether the window holding this view is visible on screen (NSWindow.occlusionState), kept up to date as it's shown,
+/// hidden, minimised or covered.
+struct WindowVisibility: NSViewRepresentable {
+    @Binding var visible: Bool
+
+    final class Probe: NSView {
+        var onChange: (Bool) -> Void = { _ in }
+        private var token: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let t = token { NotificationCenter.default.removeObserver(t); token = nil }
+            guard let w = window else { report(false); return }
+            report(w.occlusionState.contains(.visible))
+            token = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+                guard let self, let w = self.window else { return }
+                self.report(w.occlusionState.contains(.visible))
+            }
+        }
+        private func report(_ v: Bool) { DispatchQueue.main.async { [weak self] in self?.onChange(v) } }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        deinit { if let t = token { NotificationCenter.default.removeObserver(t) } }
+    }
+
+    func makeNSView(context: Context) -> Probe { let p = Probe(); p.onChange = { visible = $0 }; return p }
+    func updateNSView(_ p: Probe, context: Context) { p.onChange = { visible = $0 } }
 }
 
 /// Before "Credits", its state (CreditsRow.mark): parked, a small parking-sign "P" (blue, still); spending, an amber lamp
@@ -369,11 +404,13 @@ struct CreditsMeter: View {
                             if stale { Hatch(color: .black.opacity(0.35)).frame(width: max(height, w * frac)).clipShape(Capsule()) }
                         }
                     }
-                    if let n = next {
-                        // where the next bit of spending lands: a twelfth of the bar after the fill
-                        Capsule().fill(c(n.tone)).frame(width: max(height, w / CGFloat(Self.count)))
+                    // where the next bit of spending lands: a twelfth of the bar after the fill, never past the track's end
+                    let gap: CGFloat = frac > 0 ? 2 : 0
+                    let room = min(w / CGFloat(Self.count), max(0, w - w * frac - gap))
+                    if let n = next, room >= 1 {
+                        Capsule().fill(c(n.tone)).frame(width: room)
                             .shadow(color: c(n.tone).opacity(0.6), radius: 3)
-                            .offset(x: w * frac + (frac > 0 ? 2 : 0))
+                            .offset(x: w * frac + gap)
                             .modifier(Breathing(on: true))
                     }
                 }
