@@ -3466,10 +3466,19 @@ do {
     let settings = text("Settings.swift")
     if let a = settings.range(of: "func removeAccount("), let b = settings.range(of: "func remove(_ id", range: a.upperBound..<settings.endIndex) {
         let body = String(settings[a.lowerBound..<b.lowerBound])
-        check(body.contains("WaitingOnYou.cleanUp(e.id") && body.contains("WaitingOnYou.removeCopies(e.id)") && body.contains("waitingOpen.")
+        check(body.contains("WaitingOnYou.cleanUp(e.id") && body.contains("WaitingOnYou.removeCopies(e.id)") && body.contains("WaitingCardList.forget(e.id)")
               && body.range(of: "WaitingOnYou.cleanUp")!.lowerBound < body.range(of: "AccountRemoval.deleteFolders")!.lowerBound,
-              "waiting: removing a profile takes its entries out before its folders go, its copies and its list's open state too")
+              "waiting: removing a profile takes its entries out before its folders go, its copies and its list's open state and filter too")
     } else { check(false, "waiting: removeAccount found") }
+    // …what that forgets, by value: the list's open state and its filter, that profile's only
+    if let fd = UserDefaults(suiteName: suite + ".forget") {
+        for p in ["gone", "kept"] { fd.set(true, forKey: "waitingOpen.\(p)"); fd.set("finished", forKey: "waitingFilter.\(p)") }
+        WaitingCardList.forget("gone", in: fd)
+        check(fd.object(forKey: "waitingOpen.gone") == nil && fd.object(forKey: "waitingFilter.gone") == nil
+              && fd.bool(forKey: "waitingOpen.kept") && fd.string(forKey: "waitingFilter.kept") == "finished",
+              "waiting: a removed profile's list forgets whether it was open and its filter; another profile's stay")
+        fd.removePersistentDomain(forName: suite + ".forget")
+    } else { check(false, "waiting: a defaults suite for the forget check") }
     if let a = settings.range(of: "func binding(_ id"), let b = settings.range(of: "func add()", range: a.upperBound..<settings.endIndex) {
         let body = String(settings[a.lowerBound..<b.lowerBound])
         check(body.contains("old.waiting != nil") && body.contains("WaitingOnYou.cleanUp(id, folder: f)") && body.contains("new.waiting = nil"),

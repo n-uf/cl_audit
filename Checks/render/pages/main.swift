@@ -1069,6 +1069,10 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         snapshot(framed(AccountCard(row: cardRow(withFinished, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
                  "waiting-filter-card-\(f.rawValue)", 372, 560)
     }
+    // the narrowest card (a dashboard column's minimum, CardGrid.minWidth): every segment's words whole
+    UserDefaults.standard.set(WaitingFilter.needsYou.rawValue, forKey: "waitingFilter.\(e.id)")
+    snapshot(framed(AccountCard(row: cardRow(withFinished, now: now), actions: acts).frame(width: 270).fixedSize(horizontal: false, vertical: true), 270),
+             "waiting-filter-card-narrow", 302, 560)
     UserDefaults.standard.set(WaitingFilter.finished.rawValue, forKey: "waitingFilter.\(e.id)")   // (remembered, but not shown)
     snapshot(framed(AccountCard(row: cardRow(needsOnly, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
              "waiting-filter-card-notify-needsyou", 372, 560)
