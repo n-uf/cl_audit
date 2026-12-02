@@ -81,8 +81,8 @@ struct ScrollWheelCatcher: NSViewRepresentable {
     func updateNSView(_ v: Catcher, context: Context) { v.take = take }
 }
 
-/// The card's open list's filter, its second line: every row, the ones that need you (a permission, a question, a paused or
-/// stopped session) or the finished turns, each in the list's own order. Only while the profile's Notify when is Finished
+/// The card's open list's filter, its second line: every row, the ones that need you (a permission or a question, as the
+/// amber count) or the finished turns, each in the list's own order. Only while the profile's Notify when is Finished
 /// too (with Needs you there's nothing to choose between); remembered per profile, All to begin with.
 enum WaitingFilter: String, CaseIterable {
     case all, needsYou, finished
@@ -94,12 +94,13 @@ enum WaitingFilter: String, CaseIterable {
         case .finished: return "Finished"
         }
     }
+    /// Needs you is the amber count's own rule (WaitingLine.needsYou), so the segment's count always equals it; Finished the
+    /// finished turns; the rest (paused, stopped) show under All only.
     func holds(_ l: WaitingLine) -> Bool {
-        let done = l.reason == Waiting.Reason.finished.rawValue
         switch self {
         case .all: return true
-        case .needsYou: return !done
-        case .finished: return done
+        case .needsYou: return l.needsYou
+        case .finished: return l.reason == Waiting.Reason.finished.rawValue
         }
     }
     /// The filter shows: with Notify when ▸ Finished too, whatever its counts (a 0 too); never with Needs you or Off.
@@ -137,6 +138,12 @@ struct WaitingCardList: View {
     @Environment(\.face) private var face
 
     static let rowHeight: CGFloat = 20
+
+    /// A removed profile's list: whether it was open, and its filter.
+    static func forget(_ profile: String, in d: UserDefaults = .standard) {
+        d.removeObject(forKey: "waitingOpen.\(profile)")
+        d.removeObject(forKey: "waitingFilter.\(profile)")
+    }
     static let window = 3
 
     init(lines: [WaitingLine], profile: String, now: Date, notify: WaitingNotify? = nil, forcedOpen: Bool? = nil,
@@ -171,6 +178,7 @@ struct WaitingCardList: View {
         let counts = WaitingFilter.counts(lines)
         return SSegments(options: WaitingFilter.allCases,
                          selection: Binding(get: { filter }, set: { f in
+                             guard f != filter else { return }        // the chosen one again: the window stays where it is
                              if forcedFilter == nil { filterPicked = f.rawValue }
                              top = 0; carry = 0
                          }),
