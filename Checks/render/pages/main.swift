@@ -1187,8 +1187,8 @@ if ProcessInfo.processInfo.environment["WAITING_ONLY"] != nil { print("done"); e
 // ==================================================================== a dashboard row's slots (RENDER_ONLY=slots-)
 // Rows of three cards at 1080 pt (one row), Segmented: the sketch's (Main the week only and Waiting on you, Work the week and
 // Fable, Lab usage only with the week full beside Fable: two slots each, Main's second blank), Lab with two limits full, and
-// a one-limit plan with Lab's full (one slot each); then Main and Lab alone at 270 pt. Fails unless every row's slot tops, and
-// its keys' tops, are level within 1 pt, and each 270 pt card takes no more than 270. Files slots-<case>-std.png. Sample
+// a one-limit plan with Lab's full (one slot each); then Main and Lab alone at 270 pt. Fails unless every row's slot tops, its
+// slots' feet and its keys' tops are level within 1 pt, and each 270 pt card takes no more than 270. Files slots-<case>-std.png. Sample
 // names and addresses only.
 final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
 @MainActor func slotsRenders() {
@@ -1242,14 +1242,19 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         let ids = cards.map(\.0.id)
         let slots = ids.map { (box.marks[$0] ?? []).sorted() }, keys = ids.map { box.marks["keys:" + $0]?.first }
+        // the slots' foot: what comes under them (Waiting on you) starts there, so a full box taller than its slots shows
+        // here even though the keys, at every card's foot, stay level
+        let ends = ids.map { box.marks["end:" + $0]?.first }
         print("slots \(name):", zip(ids, slots).map { "\($0) \($1.map { Int($0.rounded()) })" }.joined(separator: ", "),
-              "| keys:", keys.map { $0.map { Int($0.rounded()) } ?? -1 })
+              "| ends:", ends.map { $0.map { Int($0.rounded()) } ?? -1 }, "| keys:", keys.map { $0.map { Int($0.rounded()) } ?? -1 })
         let level = { (v: [CGFloat]) in (v.max() ?? 0) - (v.min() ?? 0) <= 1 }
         let slotsLevel = slots.allSatisfy { $0.count == n } && (0..<n).allSatisfy { i in level(slots.map { $0[i] }) }
+        let endsLevel = ends.allSatisfy { $0 != nil } && level(ends.compactMap { $0 })
         let keysLevel = keys.allSatisfy { $0 != nil } && level(keys.compactMap { $0 })
         snapshot(row, "slots-\(name)-std", width + 32, 560)          // drawn first, so a failure has its picture
-        if !slotsLevel || !keysLevel {
-            failed.append("\(name): the \(slotsLevel ? "keys" : "slots") aren't level (\(n) slots each, tops within 1 pt)")
+        if !slotsLevel || !endsLevel || !keysLevel {
+            let what = !slotsLevel ? "slot tops" : !endsLevel ? "slots' feet" : "keys"
+            failed.append("\(name): the \(what) aren't level (\(n) slots each, within 1 pt)")
         }
     }
     // the sketch's row: Main the week (and Waiting on you), Work the week and Fable, Lab the week full beside Fable

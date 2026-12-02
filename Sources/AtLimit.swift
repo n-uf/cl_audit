@@ -94,7 +94,7 @@ struct FullLimitsView: View {
         let (words, hot) = line(l)
         return HStack(spacing: m.gap) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(l.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(text)
+                Text(l.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(text).lineLimit(1).minimumScaleFactor(0.8)
                 Text(words).font(.system(size: 11.5)).foregroundStyle(hot ? rowRed : muted).lineLimit(1).fixedSize()
             }
             .frame(minWidth: m.label, alignment: .leading)
@@ -221,7 +221,9 @@ struct CardLimits: View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let slots = cardSlots?.on(design)
             let own = limits.count + (credits?.bar != nil ? 1 : 0)
-            VStack(alignment: .leading, spacing: slots == nil ? (large ? 10 : 8) : CardSlots.spacing(design)) {
+            let spacing = slots == nil ? (large ? 10 : 8) : CardSlots.spacing(design)
+            VStack(alignment: .leading, spacing: spacing) {
+              VStack(alignment: .leading, spacing: spacing) {
                 if fullBox, let full = AtLimit.blocker(limits, now: ctx.date) {
                     FullLimitsView(limits: limits, design: design, full: full, now: ctx.date)
                 } else if let slots {
@@ -238,6 +240,11 @@ struct CardLimits: View {
                 if let slots, slots.count > own {
                     ForEach(own..<slots.count, id: \.self) { _ in Color.clear.frame(height: 0).cardSlot(slots, design: design) }
                 }
+              }
+              // the slots' foot, level across the row however tall anything in them would be (the render's mark)
+              .overlay(alignment: .bottom) {
+                  Color.clear.frame(height: 0).cardSlotMark(slots.flatMap { $0.card.isEmpty ? nil : "end:" + $0.card })
+              }
                 if let c = credits, c.inUse(fiveHour: limits.first { $0.id == "5h" }?.p,
                                             weekly: limits.first { $0.id == "wk" }?.p, now: ctx.date) {
                     CreditsLine(credits: c)
