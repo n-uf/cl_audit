@@ -258,8 +258,8 @@ MainActor.assumeIsolated {
         return NewAccountSetup.checks(x, accounts: accounts, runs: [], checked: true).last { $0.section == .signIn }
     }
     let l1 = signInLine(taken, typed: "first@example.com")
-    check(l1?.state == .ok && l1?.text.contains("“Work”") == true && l1?.text.hasPrefix("Same account as") == true,
-          "signed in to Work's account (by ids): shared, the muted note names Work, nothing refused")
+    check(l1?.state == .note && l1?.text.contains("“Work”") == true && l1?.text.hasPrefix("This account is also") == true,
+          "signed in to Work's account (by ids): shared, the muted note names Work (a note, not a passed check), nothing refused")
     let l2 = signInLine(Seat(account: "lab", organization: "org-other", email: "work@example.com"), typed: "work@example.com")
     check(l2?.state == .ok, "same account, another organisation: another seat, not Work's")
     let l3 = signInLine(Seat(account: "zzz", organization: "org-lab", email: "work@example.com"), typed: "work@example.com")
@@ -2970,7 +2970,7 @@ do {
               "stage G: Terminal not opening and a window still open say what they always said")
         let wrong = said(.wrongAccount(signedIn: b, wanted: a))!
         // shared seats: another profile's account is taken, never refused; the line is one line (who else has it is said
-        // once, under the accounts)
+        // once, in the IN USE box)
         check(!wrong.danger && !wrong.text(emailsShown: true).contains("\n") && said(.signedIn(b))!.text == "Signed in.",
               "stage G: another profile's account signed in: taken, one line with no shared note: \(wrong.text)")
         // what happened after a wrong or unconfirmed account that isn't another profile's: the profile follows, the account before is on standby
@@ -3039,7 +3039,7 @@ do {
         term.killAll()
 
         // another profile's account signed in: taken like any other (shared seats), amber; which profile has it too is the
-        // muted line under the accounts, said once, never on this line; the other account's address was never filled in
+        // IN USE box's last line, said once, never on this line; the other account's address was never filled in
         let g = folder("set-clash"), eg = g.entry(ann)
         var owner = folder("set-owner").entry(bob); owner.name = "Other"
         setList([eg, owner])
@@ -3485,10 +3485,8 @@ do {
 }
 
 // ── calm account notes: a signed-in result and a shared account are facts, muted; amber only for what needs the person ──
+// (by values only: the tones and lines the views draw; where the IN USE line sits is the render suite's shared-* check)
 do {
-    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
-    func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
-    let settings = text("Settings.swift")
     typealias Line = SwitchRunner.AgainLine
     // Sign in again's ended line, by its value: the result asked for muted and timed, anything that needs the person not
     AddressPrivacy.shared.apply(blur: false)
@@ -3510,38 +3508,38 @@ do {
     let tones: [(SignInWindow.End, BoxNote.Tone)] = [(.signedIn(a), .muted), (.unverified(a), .caution), (.wrongAccount(signedIn: b, wanted: a), .caution),
                                                     (.declined, .caution), (.timedOut, .caution), (.refused, .danger), (.failed(.notOpened), .danger)]
     check(tones.allSatisfy { SignInSaid($0.0, configDir: dir)?.tone == $0.1 }, "calm: the sign-in window's lines: Signed in. muted, the rest amber, refusals and failures red")
-    check(settings.contains("BoxNote(text: said.text, size: said.kind == .signedIn ? 10.5 : 11.5, tone: said.tone)"),
-          "calm: Settings draws the sign-in window's line in its tone")
+    check(tones.allSatisfy { e, t in
+              SignInSaid(e, configDir: dir).map { $0.note.tone == t && $0.note.text == $0.text && $0.note.size == ($0.kind == .signedIn ? 10.5 : 11.5) } == true },
+          "calm: the line Settings draws for it (SignInSaid.note) is in that tone, Signed in. a size smaller")
 
-    // a runner driven to its end: the timed line goes after the sign-in lines' short life; a new sign-in resets the timer;
-    // another account and a timed-out run stay
-    func spinUntil(_ done: () -> Bool, _ max: TimeInterval = 3) {
-        let end = Date().addingTimeInterval(max)
-        while !done(), Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-    }
+    // a runner driven to its end, its timer held (SwitchRunner.later) and run by hand, no wall clock: the timed line goes
+    // when it fires; one from before a new sign-in takes nothing away; another account and a timed-out run set none
+    var held: [() -> Void] = []
+    let realLater = SwitchRunner.later
+    SwitchRunner.later = { _, work in held.append(work) }
+    func fire() { let w = held; held = []; w.forEach { $0() } }
     let annSeat = seat("acct-calm-1", "ann@example.com"), bobSeat = seat("acct-calm-2", "bob@example.com"), carlSeat = seat("acct-calm-3", "carl@example.com")
     // the in-use box's Sign in again to the Claude app's account (ann) while Terminal is on carl's
     let goal = SwitchRunner.Goal(standby: nil, wantedSeat: nil, wantedEmail: "ann@example.com", from: carlSeat, started: Date())
-    SettingsModel.signInLineLife = (0.3, 0.8)
     let runner = SwitchRunner(profile: "zz-calm", model: SettingsModel())
     runner.endForChecks(.reached, goal: SwitchRunner.Goal(standby: nil, wantedSeat: carlSeat, wantedEmail: "carl@example.com", from: carlSeat, started: Date()))
-    check(runner.againLine?.text == "Signed in." && runner.againLine?.tone == .muted, "calm: a runner ended on the account it had: Signed in., muted")
-    spinUntil({ runner.againLine == nil })
-    check(runner.againLine == nil && runner.endedLineGone, "calm: …gone after the short life")
+    check(runner.againLine?.text == "Signed in." && runner.againLine?.tone == .muted && held.count == 1,
+          "calm: a runner ended on the account it had: Signed in., muted, its timer set (\(held.count))")
+    fire()
+    check(runner.againLine == nil && runner.endedLineGone, "calm: …gone when its timer fires")
     runner.endForChecks(.other(annSeat), goal: goal)
-    check(runner.againLine == Line(text: "Signed in as ann@example.com.", tone: .muted, timed: true), "calm: a runner ended on the Claude app's account: named, muted: \(String(describing: runner.againLine))")
+    check(runner.againLine == Line(text: "Signed in as ann@example.com.", tone: .muted, timed: true) && held.count == 1,
+          "calm: a runner ended on the Claude app's account: named, muted, its timer set: \(String(describing: runner.againLine))")
     runner.moveOnForChecks(.waiting)                      // a new sign-in started before the timer fired
     runner.moveOnForChecks(.reached)
-    let started = Date()
-    spinUntil({ Date().timeIntervalSince(started) > 0.45 })
-    check(runner.againLine?.text == "Signed in.", "calm: a new sign-in before the timer fired: the old timer doesn't take the new line away")
+    fire()
+    check(runner.againLine?.text == "Signed in." && !runner.endedLineGone, "calm: a new sign-in before the timer fired: the old timer doesn't take the new line away")
     runner.endForChecks(.other(bobSeat), goal: goal)
-    spinUntil({ runner.againLine == nil }, 0.8)
-    check(runner.againLine?.tone == .caution && runner.againLine?.text.contains("bob@example.com") == true, "calm: a runner ended on another account: amber with its address, and it stays")
+    check(runner.againLine?.tone == .caution && runner.againLine?.text.contains("bob@example.com") == true && held.isEmpty,
+          "calm: a runner ended on another account: amber with its address, no timer: it stays")
     runner.endForChecks(.timedOut, goal: goal)
-    spinUntil({ runner.againLine == nil }, 0.8)
-    check(runner.againLine?.tone == .caution && runner.againLine?.timed == false, "calm: a timed-out run stays visible")
-    SettingsModel.signInLineLife = (10, 90)
+    check(runner.againLine?.tone == .caution && runner.againLine?.timed == false && held.isEmpty, "calm: a timed-out run: no timer, it stays visible")
+    SwitchRunner.later = realLater
     // the account in use is another profile's too: one line in the IN USE box, in the info cyan; nothing under the list
     func owner(_ name: String, standby: Bool) -> FolderRules.SeatOwner {
         FolderRules.SeatOwner(profile: AccountEntry(id: name.lowercased(), name: name, label: name.uppercased(), configDir: "~/.claude-" + name.lowercased()), standby: standby)
@@ -3553,29 +3551,57 @@ do {
           && FolderRules.inUseNote([owner("Studio", standby: true)]) == "Also on standby in “Studio”."
           && FolderRules.inUseNote([owner("Lab", standby: true), owner("Studio", standby: false)]) == "Also in use in “Studio”, so both show these numbers.",
           "calm: the IN USE box's line: nobody else none; one, two, three in use; on standby elsewhere; in use wins over standby")
-    if let box = settings.range(of: "    var inUseBox: some View {"), let end = settings.range(of: "\n    }\n", range: box.upperBound..<settings.endIndex) {
-        let body = String(settings[box.lowerBound..<end.upperBound])
-        check(body.contains("if let shared = sharedInUseNote") && !body.contains("entry.seat")
-              && settings.contains("FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id))")
-              && body.contains("BoxNote(text: shared, tone: .info)")
-              && body.range(of: "BoxNote(text: shared, tone: .info)")!.lowerBound > body.range(of: "signInAgainLine")!.lowerBound,
-              "calm: the line is the IN USE box's last, a BoxNote in the info tone")
-    } else { check(false, "calm: the IN USE box found") }
-    check(!settings.contains("rowLine(shared)") && !settings.contains("FolderRules.sharedNote(FolderRules.seatSharers(entry.seat"),
-          "calm: nothing about it under the list any more")
+    // the line Settings ▸ Accounts draws for it (AccountSettings.sharedInUseLine), from the profiles file's links
+    let calmSeat = seat("acct-calm-9", "dana@example.com")
+    var calmMain = AccountEntry(id: "calmmain", name: "Main", label: "MAIN", configDir: "~/.claude-calmmain"); calmMain.seat = calmSeat
+    var studio = AccountEntry(id: "calmstudio", name: "Studio", label: "STUDIO", configDir: "~/.claude-calmstudio"); studio.seat = calmSeat
+    let calmModel = SettingsModel()
+    func inUseLine(_ others: [AccountEntry]) -> BoxNote? {
+        calmModel.accounts = [calmMain] + others
+        return AccountSettings(entry: .constant(calmMain), model: calmModel, width: 460).sharedInUseLine
+    }
+    let sharedLine = inUseLine([studio])
+    check(sharedLine?.tone == .info && sharedLine?.text == "Also in use in “Studio”, so both show these numbers." && inUseLine([]) == nil,
+          "calm: the IN USE box's line for it: in the info tone, in its words; nobody else has the account: none")
+    // …and where it is, read from the views as built (never their source): the IN USE box's content ends with it, and
+    // nothing of it is left under the list (the account rows' own lines)
+    func walk(_ v: Any, _ depth: Int = 0, _ visit: (Any) -> Bool) {
+        guard depth < 80, visit(v) else { return }
+        let m = Mirror(reflecting: v)
+        if m.displayStyle == .class { return }           // (a model or runner: not a view's part)
+        for c in m.children { walk(c.value, depth + 1, visit) }
+    }
+    func notes(_ v: Any) -> [BoxNote] { var out: [BoxNote] = []; walk(v) { if let n = $0 as? BoxNote { out.append(n); return false }; return true }; return out }
+    func words(_ v: Any) -> [String] { var out: [String] = []; walk(v) { if let s = $0 as? String { out.append(s); return false }; return true }; return out }
+    /// The last thing a box's builder lists (TupleView's last part).
+    func lastPart(_ built: Any) -> Any? {
+        Mirror(reflecting: built).children.first { $0.label == "value" }.flatMap { Mirror(reflecting: $0.value).children.last?.value }
+    }
+    func inUseContent(_ others: [AccountEntry]) -> Any? {
+        calmModel.accounts = [calmMain] + others
+        return (AccountSettings(entry: .constant(calmMain), model: calmModel, width: 460).inUseBox as Any as? BuiltBoxContent)?.builtContent
+    }
+    let builtShared = inUseContent([studio]), builtNone = inUseContent([])
+    let lastNotes = builtShared.flatMap(lastPart).map(notes) ?? []
+    check(lastNotes.count == 1 && lastNotes.first?.tone == .info && lastNotes.first?.text == sharedLine?.text,
+          "calm: the IN USE box ends with it: its content's last part is that one line, in the info tone (\(lastNotes.map(\.text)))")
+    check(builtShared.map { notes($0).filter { $0.tone == .info }.count == 1 } == true && builtNone.map { !notes($0).contains { $0.tone == .info } } == true,
+          "calm: …the box's one info line; with nobody else on the account, none")
+    calmModel.accounts = [calmMain, studio]
+    let rowWords = words(AccountSettings(entry: .constant(calmMain), model: calmModel, width: 460).accountRows)
+    check(!rowWords.isEmpty && !rowWords.contains { $0.contains("“Studio”") || $0.contains("also in use") || $0.contains("Same account as") },
+          "calm: nothing about it under the list any more (the account rows' lines: \(rowWords.count) read, none names Studio)")
     let dark = FaceTheme.of(.std), light = FaceTheme.of(.silver)
     check(BoxNote.color(.info, dark) == Color.hex(0x79c6e6) && BoxNote.color(.info, light) == Color.hex(0x1b6784)
           && BoxNote.color(.info, dark) != dark.link && BoxNote.color(.info, dark) != dark.caution && BoxNote.color(.info, light) != light.link
           && BoxNote.color(.info, light) != light.caution && BoxNote.color(.muted, dark) == dark.muted,
           "calm: the info tone: #79c6e6 on the dark faces, #1b6784 on the light, never the links' colour or amber")
-    let shared = ["Switch": text("SwitchPage.swift"), "New profile": text("NewAccount.swift")]
-    check(!shared["Switch"]!.contains("let note = sharedNote {\n                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.caution)")
-          && shared["Switch"]!.contains("let note = sharedNote {\n                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.muted)"),
-          "calm: the Switch page's shared note is muted")
-    let np = shared["New profile"]!
-    check(!np.contains("Note(draft.email, among: model.accounts) { return (note, face.caution) }") && !np.contains("signInNote(draft, among: model.accounts) { return (note, face.caution) }")
-          && !np.contains("state: .warn, text: note"),
-          "calm: New profile's shared notes are muted, and its sign-in check line for one is ok, never warn")
+    // the Switch page and New profile keep their own words; only the tone they draw them in is muted now
+    check(SwitchPage.sharedNoteTone == .muted && NewAccountSetup.sharedNoteTone == .muted
+          && BoxNote.color(SwitchPage.sharedNoteTone, dark) == dark.muted && BoxNote.color(NewAccountSetup.sharedNoteTone, light) == light.muted,
+          "calm: the Switch page's and New profile's shared notes are drawn muted, never amber")
+    check(FolderRules.sharedNote([owner("Studio", standby: false)]) == "This account is also in use in “Studio”.\nBoth profiles show the same numbers.",
+          "calm: …in their own words, as before")
 }
 
 print("\(checks - failures) of \(checks) checks passed")
