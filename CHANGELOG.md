@@ -19,6 +19,7 @@ the notes before updating.
   - One row per setting, each with its ⓘ: the switch, then while it's on "Notify when" (Off, Needs you, Finished too) and, while it notifies, Sound. The explanations moved into the ⓘ.
   - When turning it on or off, Details now shows the change to the profile's Claude Code settings file like a diff: the file's path, then exactly what cl_audit adds (green) or removes (red) under hooks. Nothing else from your file shows, so a token or key of yours never appears there. If the change can't be made, Details says why.
   - A click anywhere on the Details line opens it, and anywhere on the card's "WAITING ON YOU" line opens the list, not only on the arrow.
+  - The card's open list also scrolls with the trackpad or the mouse wheel, a row at a time. At its first or last row, the scroll moves the dashboard instead.
 - **Calmer account notes**: amber is now only for things that need you.
   - After Sign in again on the same account, the in-use box says "Signed in." in grey, and the line goes after a few seconds. When Terminal signs in to the Claude app's account, which ends the mismatch, it says "Signed in as ann@example.com." in grey, for a few seconds too. Only another account is still amber, with its address, and stays.
   - When another profile has the account in use too, Settings ▸ Accounts says so in the IN USE box itself, as its last line in a calm blue: "Also in use in “Studio”, so both show these numbers." (or "Also on standby in “Studio”."). It used to be two amber lines under the list.
