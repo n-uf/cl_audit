@@ -1452,5 +1452,40 @@ do {
     }
 }
 
+// ── the open list's filter (WaitingFilter): All · Needs you · Finished with their counts, only with Notify when ▸ Finished
+// too; the rows each holds in the list's order; the window clamped to what it shows ──
+do {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func line(_ folder: String, _ reason: String, ago: TimeInterval) -> WaitingLine {
+        WaitingLine(session: "f-\(folder)", folder: folder, reason: reason, since: t0.addingTimeInterval(-ago))
+    }
+    let mixed = WaitingWatch.order([line("my-app", "needsPermission", ago: 60), line("docs-site", "finished", ago: 1020),
+                                    line("api-server", "paused", ago: 1320), line("billing", "finished", ago: 1860),
+                                    line("scripts", "question", ago: 2400), line("deploy", "failed", ago: 90)])
+    let c = WaitingFilter.counts(mixed)
+    check(c[.all] == 6 && c[.needsYou] == 4 && c[.finished] == 2, "waiting filter: the counts: All 6, Needs you 4, Finished 2 (\(c))")
+    let needs = WaitingFilter.rows(mixed, .needsYou, shown: true), done = WaitingFilter.rows(mixed, .finished, shown: true)
+    check(needs.map(\.folder) == mixed.filter { $0.reason != "finished" }.map(\.folder)
+          && Set(needs.map(\.reason)) == ["needsPermission", "question", "paused", "failed"],
+          "waiting filter: Needs you: permissions, questions, paused and stopped sessions, in the list's order: \(needs.map(\.folder))")
+    check(done.map(\.folder) == ["docs-site", "billing"] && WaitingFilter.rows(mixed, .all, shown: true) == mixed,
+          "waiting filter: Finished: the finished turns only, newest first; All: every row as it was")
+    check(!WaitingFilter.shown(.needsYou) && !WaitingFilter.shown(.off) && !WaitingFilter.shown(nil) && WaitingFilter.shown(.finished),
+          "waiting filter: shown with Notify when ▸ Finished too only, never with Needs you (or off)")
+    check(WaitingFilter.rows(mixed, .finished, shown: false) == mixed, "waiting filter: not shown: every row, whatever was picked before")
+    let noneDone = mixed.filter { $0.reason != "finished" }
+    check(WaitingFilter.counts(noneDone)[.finished] == 0 && WaitingFilter.shown(.finished) && WaitingFilter.rows(noneDone, .finished, shown: true).isEmpty,
+          "waiting filter: a choice with nothing in it still shows, its count 0, no rows")
+    // the window over what the filter shows: a top from All (row 3 of 6) past the end of Finished's 2 rows comes back to 0
+    check(WaitingFilter.first(top: 3, count: c[.all]!) == 3 && WaitingFilter.first(top: 3, count: c[.finished]!) == 0
+          && WaitingFilter.first(top: 3, count: c[.needsYou]!) == 1 && WaitingFilter.first(top: -2, count: 6) == 0,
+          "waiting filter: the window clamped to the filtered rows (3 of All, 0 of Finished, the last full window of Needs you)")
+    check(WaitingListScroll.step(top: 0, count: c[.finished]!, dx: 0, dy: -1, precise: false, carry: 0) == nil
+          && WaitingListScroll.step(top: 0, count: c[.needsYou]!, dx: 0, dy: -1, precise: false, carry: 0)?.top == 1,
+          "waiting filter: the scroll goes by the filtered rows (Finished's 2 don't move, the page scrolls; Needs you's 4 do)")
+    check(WaitingFilter.allCases.map { "\($0.title) \(c[$0]!)" } == ["All 6", "Needs you 4", "Finished 2"],
+          "waiting filter: its segments' words")
+}
+
 print("reader checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

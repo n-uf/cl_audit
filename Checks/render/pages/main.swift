@@ -1055,6 +1055,30 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
     let long = [line("a-folder-with-a-very-long-name-that-goes-on", "needsPermission", ago: 3 * 3600 + 300)] + Array(repeating: line("x", "question", ago: 5), count: 11).enumerated()
         .map { var l = $0.element; l.session += "\($0.offset)"; return l }
     snapshot(framed(WaitingCardList(lines: long, profile: e.id, now: now, forcedOpen: true), 310), "waiting-list-long-open", 342, 140)
+    // the filter (docs/design/waiting-filter-slots-sketch.html, part 1): with Notify when ▸ Finished too, the whole card on
+    // All, Needs you and Finished (as remembered), with Needs you no filter, and the list scrolled one row on All
+    let mixed = WaitingWatch.order([line("my-app", "needsPermission", ago: 60), line("docs-site", "finished", ago: 17 * 60),
+                                    line("api-server", "paused", ago: 22 * 60), line("billing", "finished", ago: 31 * 60),
+                                    line("scripts", "question", ago: 40 * 60)])
+    var withFinished = e; withFinished.waiting = WaitingChoice(notify: .finished)
+    var needsOnly = e; needsOnly.waiting = WaitingChoice(notify: .needsYou)
+    record(mixed)
+    UserDefaults.standard.set(true, forKey: "waitingOpen.\(e.id)")
+    for f in WaitingFilter.allCases {
+        UserDefaults.standard.set(f.rawValue, forKey: "waitingFilter.\(e.id)")
+        snapshot(framed(AccountCard(row: cardRow(withFinished, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+                 "waiting-filter-card-\(f.rawValue)", 372, 560)
+    }
+    UserDefaults.standard.set(WaitingFilter.finished.rawValue, forKey: "waitingFilter.\(e.id)")   // (remembered, but not shown)
+    snapshot(framed(AccountCard(row: cardRow(needsOnly, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
+             "waiting-filter-card-notify-needsyou", 372, 560)
+    UserDefaults.standard.removeObject(forKey: "waitingOpen.\(e.id)")
+    UserDefaults.standard.removeObject(forKey: "waitingFilter.\(e.id)")
+    snapshot(framed(WaitingCardList(lines: mixed, profile: e.id, now: now, notify: .finished, forcedOpen: true, forcedFilter: .all, top: 1), 310),
+             "waiting-filter-list-scrolled", 342, 170)
+    // a choice with nothing in it: its count 0, no rows (the filter stays)
+    snapshot(framed(WaitingCardList(lines: five, profile: e.id, now: now, notify: .finished, forcedOpen: true, forcedFilter: .finished), 310),
+             "waiting-filter-list-empty", 342, 140)
     // the menu bar icons with the count, on a dark and a light bar
     for (name, look) in [("bars", { var l = MenuBarLook(); l.label = true; return l }()),
                          ("number", { var l = MenuBarLook(); l.style = .number; return l }()),
