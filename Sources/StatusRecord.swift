@@ -52,6 +52,9 @@ struct StatusRecord: Codable, Equatable {
     /// Waiting on you (Waiting.swift): the profile's Claude Code sessions waiting for the person or finished, the longest
     /// waiting first, as the agent's reader last worked them out. nil: none, off, or a record from before the field.
     var waiting: WaitingLines? = nil
+    /// When the agent reads (or tries) next, as its reader set it at this write: old numbers say "next try in 2 min"
+    /// (OldNumbers). nil: not known (a record from before the field, or a read waiting on something else).
+    var nextTry: Date? = nil
 
     init(state: String) { self.state = state }
 
@@ -250,6 +253,84 @@ struct ResolvedAccount: Codable, Equatable {
     }
 }
 
+/// When a profile's numbers were read, said the same on every surface. Fresh: "Updated 14:02 · 12 min ago" (the menu's
+/// header; the card's badge "Updated 14:02", the age in its help). A refresh that failed while the numbers are still
+/// recent: "Last refresh failed: usage service busy · next try in 2 min", muted. Old (ProfileDisplay's stale tier,
+/// StatusAges.greyAfter): "43 min old" and the amber "Numbers from 14:02 · the usage service is busy, next try in 2 min".
+enum OldNumbers {
+    /// A span in minutes as every age reads it: "43 min", "2 h 10 min".
+    static func span(_ minutes: Int) -> String {
+        let m = max(0, minutes)
+        return m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min"
+    }
+
+    /// "43 min old": the card's badge, the menu's tag.
+    static func age(_ at: Date, now: Date = Date()) -> String { span(Int(now.timeIntervalSince(at) / 60)) + " old" }
+
+    /// "12 min ago", under a minute "just now".
+    static func ago(_ at: Date, now: Date = Date()) -> String {
+        let m = Int(now.timeIntervalSince(at) / 60)
+        return m < 1 ? "just now" : span(m) + " ago"
+    }
+
+    /// "Updated 14:02": the card's badge (its age in the help).
+    static func updated(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        "Updated " + time(at, now: now, calendar: calendar)
+    }
+
+    /// "Updated 14:02 · 12 min ago": the menu's header, the Dock panel's age.
+    static func updatedAgo(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        updated(at, now: now, calendar: calendar) + " · " + ago(at, now: now)
+    }
+
+    /// "Numbers from 14:02 · the usage service is busy, next try in 2 min"; without a reason, "Numbers from 14:02".
+    static func line(from at: Date, state: String, nextTry: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        "Numbers from " + time(at, now: now, calendar: calendar) + (reason(state: state, nextTry: nextTry, now: now).map { " · " + $0 } ?? "")
+    }
+
+    /// "Last refresh failed: usage service busy · next try in 2 min" while a read failed and the numbers are still recent;
+    /// nil when the last read didn't fail (a sign-in state says itself where the numbers go).
+    static func failedLine(state: String, nextTry: Date?, now: Date = Date()) -> String? {
+        guard state == "rateLimited" || state.hasPrefix("failed") else { return nil }
+        let short = cause(state)?.short
+        return "Last refresh failed" + (short.map { ": " + $0 } ?? "") + (next(nextTry, now: now).map { " · next try in \(span($0))" } ?? "")
+    }
+
+    /// Why, in plain words, from the record's reading state (FetchState as written) and the agent's next try.
+    static func reason(state: String, nextTry: Date?, now: Date = Date()) -> String? {
+        let n = next(nextTry, now: now)
+        guard let c = cause(state) else { return n.map { "next read in \(span($0))" } }
+        return c.long + (c.retries ? n.map { ", next try in \(span($0))" } ?? "" : "")
+    }
+
+    /// A state's words: the amber line's sentence, the failed line's short form, and whether a next try belongs after it.
+    private static func cause(_ state: String) -> (long: String, short: String?, retries: Bool)? {
+        switch state {
+        case "rateLimited": return ("the usage service is busy", "usage service busy", true)
+        case "expired": return ("the sign-in needs renewing", "sign-in needs renewing", false)
+        case "noLogin": return ("no Claude Code sign-in", "no Claude Code sign-in", false)
+        case "denied", "unreadable": return ("the sign-in can't be read yet", "sign-in can't be read yet", false)
+        case "failed(\"\(offline)\")": return ("no internet", "no internet", true)
+        default: return state.hasPrefix("failed") ? ("the last read failed", nil, true) : nil
+        }
+    }
+
+    /// Whole minutes to the agent's next try, rounded up (at least 1); nil when it isn't known or is past.
+    private static func next(_ nextTry: Date?, now: Date) -> Int? {
+        nextTry.flatMap { t in t > now ? max(1, Int((t.timeIntervalSince(now) / 60).rounded(.up))) : nil }
+    }
+
+    /// The failure a read without a connection is written as (Reader.finish): "no internet" here.
+    static let offline = "offline"
+
+    /// "14:02" today, "Mon 14:02" within the week, else "3 Dec 14:02".
+    static func time(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : now.timeIntervalSince(at) < 6 * 86400 ? "EEE HH:mm" : "d MMM HH:mm"
+        return f.string(from: at)
+    }
+}
+
 /// How old a profile's numbers may be (Core/README.md), from its read interval in minutes: the one formula for every view.
 enum StatusAges {
     /// How old numbers may be and still act (a full limit is full): the read interval, 5 minutes at least, plus a minute for
@@ -326,6 +407,7 @@ enum StatusCodec {
         var s = s
         s.fiveHour = percent(s.fiveHour); s.weekly = percent(s.weekly)
         s.fiveHourResets = time(s.fiveHourResets); s.weeklyResets = time(s.weeklyResets); s.updatedAt = time(s.updatedAt)
+        s.nextTry = time(s.nextTry)
         s.scoped = s.scoped?.map { ScopedLimit(name: $0.name, percent: percent($0.percent), resets: time($0.resets)) }
         s.resolved = s.resolved.map(migrated)
         s.waiting = s.waiting.flatMap { w in

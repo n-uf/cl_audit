@@ -47,6 +47,21 @@ struct ProfileShow {
     /// The credits were read longer ago than the bars' grey threshold for this profile's read interval: the Credits bar
     /// drawn grey, even under fresh numbers (StatusRecord.creditsOld).
     func creditsOld(now: Date = Date()) -> Bool { record?.creditsOld(pollMinutes: entry.pollMinutes, now: now) ?? false }
+
+    /// Old numbers (the stale tier) said plainly: when they're from ("43 min old" is OldNumbers.age of it) and the amber
+    /// line with the time and why. nil while the numbers aren't old.
+    func old(now: Date = Date()) -> (at: Date, line: String)? {
+        guard display.tier == .stale, let r = record, let at = r.updatedAt else { return nil }
+        return (at, OldNumbers.line(from: at, state: r.state, nextTry: r.nextTry, now: now))
+    }
+
+    /// The line under the bars: old numbers' amber line (`old` true), else, while a refresh failed and the numbers are still
+    /// recent, the muted "Last refresh failed: …"; nil with no numbers or nothing to say.
+    func numbersLine(now: Date = Date()) -> (text: String, old: Bool)? {
+        if let o = old(now: now) { return (o.line, true) }
+        guard usage != nil, let r = record, let f = OldNumbers.failedLine(state: r.state, nextTry: r.nextTry, now: now) else { return nil }
+        return (f, false)
+    }
     var needsLogin: Bool { display.needsLogin }
 
     /// The one line of state; `short` where room is short (the menu bar row, the Dock panel: the split's two short lines).

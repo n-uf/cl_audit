@@ -434,7 +434,9 @@ final class UsageReader {
         let now = Date()
         let failure: ReaderMachine.Failure
         if let error {
-            failure = .network(error.localizedDescription)
+            // no connection at all is said as such (OldNumbers: "no internet"); any other failure in the system's words
+            let offline: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed]
+            failure = .network((error as? URLError).map { offline.contains($0.code) } == true ? OldNumbers.offline : error.localizedDescription)
         } else {
             switch response?.statusCode ?? 0 {
             case 200:
@@ -772,6 +774,8 @@ final class UsageReader {
         status.ownerUnconfirmed = m.unconfirmed ? true : nil
         // the sessions waiting on the person (Waiting on you): every surface draws them from here, none reads Claude Code's files
         status.waiting = waitWatch.lines.isEmpty ? nil : WaitingLines(Array(waitWatch.lines.prefix(WaitingLines.cap)))
+        // when it reads next, for old numbers' "next try in 2 min" (none while it waits for something else: read at once)
+        status.nextTry = m.nextFetch > Date() && m.nextFetch < .distantFuture ? m.nextFetch : nil
         // the one answer about the account (AccountResolver), written here once for every surface to read: the numbers
         // stay, labelled with the account they were read for (no "otherAccount" state for the profile's own folder)
         var r = answer()
