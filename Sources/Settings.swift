@@ -2542,7 +2542,7 @@ struct AccountSettings: View {
     private func iconModel(_ st: IconStyle, _ h: Double? = nil, _ w: Double? = nil, countdown: TileCountdown? = nil) -> TileModel {
         TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: h ?? status?.fiveHour ?? 58,
                   weekly: w ?? status?.weekly ?? 62, stale: false, style: st, tint: entry.color, frame: entry.frame,
-                  fiveHourElapsed: 45, weeklyElapsed: 60, windowOpen: entry.windowDot, countdown: countdown)
+                  fiveHourElapsed: 45, weeklyElapsed: 60, windowOpen: entry.windowDot && entry.claudeWindow, countdown: countdown)
     }
 
     /// The Dock icon's preview: not running, then as the limit fills up, full with its countdown.
@@ -2665,7 +2665,7 @@ struct IconGallery: View {
     func model(_ st: IconStyle, _ h: Double? = nil, _ w: Double? = nil) -> TileModel {
         TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: h ?? status?.fiveHour ?? 58,
                   weekly: w ?? status?.weekly ?? 62, stale: false, style: st, tint: entry.color, frame: entry.frame,
-                  fiveHourElapsed: 45, weeklyElapsed: 60, windowOpen: entry.windowDot)
+                  fiveHourElapsed: 45, weeklyElapsed: 60, windowOpen: entry.windowDot && entry.claudeWindow)
     }
 
     var body: some View {
