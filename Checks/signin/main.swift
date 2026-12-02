@@ -3575,7 +3575,7 @@ do {
     func words(_ v: Any) -> [String] { var out: [String] = []; walk(v) { if let s = $0 as? String { out.append(s); return false }; return true }; return out }
     /// The last thing a box's builder lists (TupleView's last part).
     func lastPart(_ built: Any) -> Any? {
-        Mirror(reflecting: built).children.first { $0.label == "value" }.flatMap { Mirror(reflecting: $0.value).children.last?.value }
+        Mirror(reflecting: built).children.first { $0.label == "value" }.flatMap { Array(Mirror(reflecting: $0.value).children).last?.value }
     }
     func inUseContent(_ others: [AccountEntry]) -> Any? {
         calmModel.accounts = [calmMain] + others
