@@ -120,23 +120,32 @@ struct AgoButton: View {
     var refreshing = false
     /// No numbers because of the sign-in ("Sign-in expired"): said instead of "Reading usage…", which would never end.
     var noNumbers: String? = nil
+    /// Old numbers: the age in the amber, "Updated 23:36 · 43 min old", as the card's badge and the menu's tag say it.
+    var old = false
     let action: () -> Void
     @State private var hover = false
+    @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         // "Updated 14:02 · 12 min ago" (OldNumbers, the menu's words), or the age alone where it's short of room
-        let ago = date.map { OldNumbers.ago($0) }
         ViewThatFits(in: .horizontal) {
             // never a bare "Not yet": before the first read, what is happening
-            label(refreshing ? "Updating…" : date.map { OldNumbers.updatedAgo($0) } ?? noNumbers ?? "Reading usage…")
-            label(refreshing ? "Updating…" : ago ?? noNumbers ?? "Reading…")
+            label(refreshing ? Text("Updating…") : date.map { d in Text(OldNumbers.updated(d) + " · ") + age(d) }
+                  ?? Text(noNumbers ?? "Reading usage…"))
+            label(refreshing ? Text("Updating…") : date.map(age) ?? Text(noNumbers ?? "Reading…"))
             Color.clear.frame(width: 0, height: 0)
         }
     }
 
-    private func label(_ text: String) -> some View {
+    /// "12 min ago", or old numbers' amber "43 min old".
+    private func age(_ d: Date) -> Text {
+        old ? Text(OldNumbers.age(d)).foregroundColor(OldLook.amber(face, scheme)) : Text(OldNumbers.ago(d))
+    }
+
+    private func label(_ text: Text) -> some View {
         Button(action: action) {
-            Text(text)
+            text
                 .font(.system(size: 11.5)).lineLimit(1).fixedSize()
                 .foregroundStyle(hover ? Color.primary : Color.secondary)
                 .padding(.horizontal, 7).padding(.vertical, 3)
@@ -270,7 +279,8 @@ struct DetailsView: View {
             }
             .controlSize(.small)
             // the age on a line of its own under the keys, so its long form ("Reading usage…", "Updated 1 min ago") fits
-            AgoButton(date: info.updated, source: info.source, refreshing: info.refreshing, noNumbers: info.noNumbers, action: actions.refresh)
+            AgoButton(date: info.updated, source: info.source, refreshing: info.refreshing, noNumbers: info.noNumbers,
+                      old: info.numbersLine?.old == true, action: actions.refresh)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         // the content's own width, the same 16 pt inset on every side: a row that's short of room gives way inside
@@ -310,13 +320,25 @@ struct CompactView: View {
     }
 }
 
-/// Old numbers' fill in the app's bars: Painter's hatch tile painted, the one style the icons draw too.
-enum Hatch {
+/// Old numbers' look in the app, in one place (the icons draw Painter.hatch): the hatch every bar's lit part takes, the
+/// muted grey the numbers dim to, and the amber that says how old.
+enum OldLook {
     private static let darkTile = Image(nsImage: Painter.hatchTile(light: false))
     private static let lightTile = Image(nsImage: Painter.hatchTile(light: true))
-    static func paint(light: Bool) -> ImagePaint { ImagePaint(image: light ? lightTile : darkTile, scale: 1) }
-    /// The light plates' stripes: a light face in the cl_audit window, else (the Dock panel, the menus) the light appearance.
+    /// A light plate: a light face in the cl_audit window, else (the Dock panel, the menus) the light appearance.
     static func light(_ face: FaceTheme, _ scheme: ColorScheme) -> Bool { face.active ? face.light : scheme == .light }
+    /// The hatch, Painter's tile painted (the light plates' stripes on a light one).
+    static func hatch(_ face: FaceTheme, _ scheme: ColorScheme) -> ImagePaint {
+        ImagePaint(image: light(face, scheme) ? lightTile : darkTile, scale: 1)
+    }
+    /// The numbers dimmed: the face's muted grey, or the system's secondary where there's no face (the Dock panel).
+    static func dim(_ face: FaceTheme) -> Color { face.active ? face.muted : .secondary }
+    /// The display's amber (DisplayWindow's, the plan badge's), the darker one on a light plate.
+    static func displayAmber(light: Bool) -> Color { light ? .hex(0xa85f00) : .hex(0xffb24a) }
+    /// The amber old numbers are said in: BoxNote's caution in the cl_audit window, else the display's amber.
+    static func amber(_ face: FaceTheme, _ scheme: ColorScheme) -> Color {
+        face.active ? BoxNote.color(.caution, face) : displayAmber(light: scheme == .light)
+    }
 }
 
 /// A bar that keeps its level colour even while the app isn't in front (system progress bars turn grey).
@@ -326,7 +348,7 @@ struct LevelBar: View {
     var height: CGFloat = 6
     var glow = true
     var marker: Double? = nil
-    /// Old numbers (ProfileDisplay's grey tier): the fill hatched (Hatch).
+    /// Old numbers (ProfileDisplay's grey tier): the fill hatched (OldLook).
     var stale = false
     /// A colour of its own in place of the level's (the Credits bar: amber from 80% of the cap, crimson once it's reached).
     var tint: NSColor? = nil
@@ -343,7 +365,7 @@ struct LevelBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(face.active ? face.meterOff : AnyShapeStyle(Color.primary.opacity(0.12)))
                 if frac > 0 && stale {
-                    Capsule().fill(Hatch.paint(light: Hatch.light(face, scheme))).frame(width: max(height, g.size.width * frac))
+                    Capsule().fill(OldLook.hatch(face, scheme)).frame(width: max(height, g.size.width * frac))
                 } else if frac > 0 {
                     Capsule()
                         .fill(LinearGradient(colors: [c.opacity(fadeIn), c], startPoint: .leading, endPoint: .trailing))

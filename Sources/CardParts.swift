@@ -154,13 +154,8 @@ struct NumbersLine: View {
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
 
-    /// The amber old numbers are said in: BoxNote's caution in the cl_audit window, else the display's amber.
-    static func amber(_ face: FaceTheme, _ scheme: ColorScheme) -> Color {
-        face.active ? BoxNote.color(.caution, face) : scheme == .light ? Color.hex(0xa85f00) : .hex(0xffb24a)
-    }
-
     var body: some View {
-        let c = old ? Self.amber(face, scheme) : LimitsView.oldColor(face)
+        let c = old ? OldLook.amber(face, scheme) : OldLook.dim(face)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if old { LED(color: c, size: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 } }
             Text(text).font(.system(size: size)).foregroundStyle(c).fixedSize(horizontal: false, vertical: true)
@@ -193,11 +188,16 @@ struct PlanBadge: View {
                 // when the numbers were read: "Updated 14:02" (its age in the help), "43 min old" in amber once old
                 if let at = oldSince {
                     Text(OldNumbers.age(at, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
-                        .tracking(0.8).foregroundStyle(Self.amber(face))
+                        .tracking(0.8).foregroundStyle(OldLook.displayAmber(light: face.light))
                 } else if let at = updated {
-                    Text(OldNumbers.updated(at, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
-                        .tracking(0.8).foregroundStyle(c.opacity(0.55))
-                        .help(OldNumbers.ago(at, now: ctx.date))
+                    // within the badge: "Updated Mon 14:02" when it fits, else the time alone ("Mon 14:02")
+                    ViewThatFits(in: .horizontal) {
+                        Text(OldNumbers.updated(at, now: ctx.date))
+                        Text(OldNumbers.time(at, now: ctx.date))
+                    }
+                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    .tracking(0.8).foregroundStyle(c.opacity(0.55))
+                    .help(OldNumbers.ago(at, now: ctx.date))
                 } else {
                     Text(CardAgo.words(updated, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .tracking(0.8).foregroundStyle(c.opacity(0.55))
@@ -211,13 +211,10 @@ struct PlanBadge: View {
         }
     }
 
-    /// The display's amber (DisplayWindow's), the darker one on a light face.
-    static func amber(_ face: FaceTheme) -> Color { face.light ? .hex(0xa85f00) : .hex(0xffb24a) }
-
     private var color: Color {
         switch tone {
         case .warn: return face.light ? .hex(0xb42318) : .hex(0xff8a7a)
-        case .amber: return Self.amber(face)
+        case .amber: return OldLook.displayAmber(light: face.light)
         default: return face.displayText
         }
     }

@@ -174,15 +174,16 @@ enum Painter {
 
     /// Old numbers' fill (the stale tier): diagonal stripes, light and dark grey, in place of a level's colour, so a bar
     /// reads "don't trust this" and not a style. One style for every bar: the icons draw it into their shapes (`fill`), the
-    /// app's bars paint its tile (`hatchTile`, Hatch.paint). `light`: the stripes for a light plate.
+    /// app's bars paint its tile (`hatchTile`, OldLook.hatch). `light`: the stripes for a light plate.
     static func hatchColors(light: Bool) -> (stripe: NSColor, ground: NSColor) {
         light ? (NSColor(srgbRed: 0xc6/255, green: 0xc6/255, blue: 0xcc/255, alpha: 1), NSColor(srgbRed: 0x7e/255, green: 0x7e/255, blue: 0x86/255, alpha: 1))
               : (NSColor(srgbRed: 0xa3/255, green: 0xa3/255, blue: 0xad/255, alpha: 1), NSColor(srgbRed: 0x5e/255, green: 0x5e/255, blue: 0x66/255, alpha: 1))
     }
 
-    /// Fills `path` with the stripes, `period` units for a light and a dark stripe across.
-    static func hatch(_ path: NSBezierPath, period: CGFloat = 8, light: Bool = false) {
-        let (stripe, ground) = hatchColors(light: light)
+    /// Fills `path` with the stripes, `period` units for a light and a dark stripe across. `ink`: stripes in one colour on
+    /// a clear ground instead (the menu bar icon in the system's colours, a template macOS colours itself).
+    static func hatch(_ path: NSBezierPath, period: CGFloat = 8, light: Bool = false, ink: NSColor? = nil) {
+        let (stripe, ground) = ink.map { ($0, NSColor.clear) } ?? hatchColors(light: light)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         path.addClip()
