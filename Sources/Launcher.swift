@@ -933,6 +933,9 @@ struct CardGrid: Layout {
     /// A usable width: SwiftUI also asks with no width or an infinite one (e.g. inside a scroll view while it
     /// measures), which can't be turned into a number of columns; then it's the width of up to three cards.
     private func usable(_ width: CGFloat?, count: Int) -> CGFloat {
+        Self.usable(width, count: count, minWidth: minWidth, spacing: spacing)
+    }
+    static func usable(_ width: CGFloat?, count: Int, minWidth: CGFloat, spacing: CGFloat) -> CGFloat {
         guard let width, width.isFinite, width > 0 else {
             let n = CGFloat(max(1, min(count, 3)))
             return n * minWidth + (n - 1) * spacing
@@ -940,11 +943,17 @@ struct CardGrid: Layout {
         return width
     }
 
-    private func grid(_ subviews: [LayoutSubview], width rawWidth: CGFloat) -> (cols: Int, colWidth: CGFloat, heights: [CGFloat]) {
-        let width = usable(rawWidth, count: subviews.count)
+    /// How many cards a row holds at `width` (the dashboard's rows, and so its slots: ProfileCards, CardSlots).
+    static func columns(_ width: CGFloat?, count: Int, minWidth: CGFloat, spacing: CGFloat) -> Int {
+        let width = usable(width, count: count, minWidth: minWidth, spacing: spacing)
         let fit = ((width + spacing) / (minWidth + spacing)).rounded(.down)
         // empty columns stay empty, so a single card keeps a column's width instead of filling the window
-        let cols = max(1, fit.isFinite ? Int(min(fit, 1000)) : 1)
+        return max(1, fit.isFinite ? Int(min(fit, 1000)) : 1)
+    }
+
+    private func grid(_ subviews: [LayoutSubview], width rawWidth: CGFloat) -> (cols: Int, colWidth: CGFloat, heights: [CGFloat]) {
+        let width = usable(rawWidth, count: subviews.count)
+        let cols = Self.columns(width, count: subviews.count, minWidth: minWidth, spacing: spacing)
         let colWidth = (width - CGFloat(cols - 1) * spacing) / CGFloat(cols)
         let heights = stride(from: 0, to: subviews.count, by: cols).map { start in
             subviews[start..<min(start + cols, subviews.count)]
@@ -998,9 +1007,95 @@ struct CardGrid: Layout {
     }
 }
 
+/// A dashboard row's limit slots: every card in a visual row gets the same, so their bars and keys line up. In order: the
+/// strip (ProfileControls, one height for every kind), then one slot per limit, Credits counting as one, as many as the
+/// card in the row with the most; a card with fewer leaves the rest blank. Every slot is as tall as the tallest thing a
+/// card in the row puts in one (a bar row, the Credits bar, a full limit's row). Only the dashboard's cards have them;
+/// the Dock icon's panel, the Switch page and the widget don't.
+struct CardSlots: Equatable {
+    /// The limit slots.
+    var count: Int
+    /// Some card in the row has the Credits bar, or a full limit's rows (beside the WEEK FULL box): a slot holds one.
+    var credits = false
+    var fullRows = false
+    /// The head above the strip (icon, name, account and its note line), as tall as the row's tallest (its own as measured,
+    /// CardHeaderHeights), so every strip, and so slot 1, starts level.
+    var header: CGFloat = 0
+    /// The card it's for (the render's marks).
+    var card = ""
+
+    /// Every card, the slots of its row: the cards in rows of `cols`, in order. One card per row has its own, so no
+    /// blank slots.
+    static func rows(_ cards: [CardSlots], cols: Int) -> [CardSlots] {
+        let cols = max(1, cols)
+        return stride(from: 0, to: cards.count, by: cols).flatMap { start in
+            let row = cards[start..<min(start + cols, cards.count)]
+            return row.map { c in
+                CardSlots(count: row.map(\.count).max() ?? 0, credits: row.contains { $0.credits },
+                          fullRows: row.contains { $0.fullRows }, header: row.map(\.header).max() ?? 0, card: c.card)
+            }
+        }
+    }
+
+    /// Slots, for a card style that draws its limits in rows; the rings and the big numbers put them side by side.
+    func on(_ design: PanelDesign) -> CardSlots? { design == .glow || design == .segments || design == .pace ? self : nil }
+    /// The space between slots: the style's own between its bar rows (LimitsView).
+    static func spacing(_ design: PanelDesign) -> CGFloat { design == .glow ? 8 : 9 }
+    /// The dashboard's cards' coordinate space, for the slots' marks.
+    static let space = "cardSlots"
+}
+
+/// Where each slot and each card's keys are, in the dashboard's cards (CardSlots.space): card id → tops, and
+/// "keys:" + id → the keys' top. Only the render reads it, to check that a row lines up.
+struct CardSlotMarks: PreferenceKey {
+    static var defaultValue: [String: [CGFloat]] = [:]
+    static func reduce(value: inout [String: [CGFloat]], nextValue: () -> [String: [CGFloat]]) {
+        value.merge(nextValue()) { $0 + $1 }
+    }
+}
+
+/// Each dashboard card's head as it draws it (card id → height), for its row's CardSlots.header.
+struct CardHeaderHeights: PreferenceKey {
+    static var defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+        value.merge(nextValue()) { max($0, $1) }
+    }
+}
+
+private struct CardSlotsKey: EnvironmentKey { static let defaultValue: CardSlots? = nil }
+extension EnvironmentValues {
+    /// The slots of a dashboard card's row (ProfileCards); nil everywhere else.
+    var cardSlots: CardSlots? {
+        get { self[CardSlotsKey.self] }
+        set { self[CardSlotsKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Marks this view's top for CardSlotMarks under `key`; nothing without a key.
+    @ViewBuilder func cardSlotMark(_ key: String?) -> some View {
+        if let key {
+            background(GeometryReader { g in
+                Color.clear.preference(key: CardSlotMarks.self, value: [key: [g.frame(in: .named(CardSlots.space)).minY]])
+            })
+        } else { self }
+    }
+}
+
 struct AccountCard: View {
     let row: AccountRow
     let actions: LauncherActions
+    /// The slots of its row on the dashboard (CardSlots), else nil.
+    @Environment(\.cardSlots) private var rowSlots
+
+    /// What this card puts in slots: one per limit and the Credits bar, as its CardLimits draws them (a notice that takes the
+    /// limits' place keeps their room, without Credits), and whether its limits show as a full limit's rows.
+    static func slots(_ row: AccountRow, now: Date = Date()) -> CardSlots {
+        let notice = UsageNotice.of(row)
+        let bar = (notice == nil || notice?.link != nil) && row.status?.credits?.bar != nil
+        return CardSlots(count: row.limits.count + (bar ? 1 : 0), credits: bar,
+                         fullRows: AtLimit.blocker(row.limits, now: now) != nil, card: row.id)
+    }
     @ObservedObject private var prefs = DashboardPrefs.shared
     /// Its menu titles and words (terminalWords, loginWords) name accounts by the setting: redrawn when it changes.
     @ObservedObject private var privacy = AddressPrivacy.shared
@@ -1065,6 +1160,11 @@ struct AccountCard: View {
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             .fixedSize(horizontal: false, vertical: true)     // a shorter card in the row grows below, not here
+            // on the dashboard: as tall as the row's tallest head, so the strips start level (CardSlots.header)
+            .background(GeometryReader { g in
+                Color.clear.preference(key: CardHeaderHeights.self, value: rowSlots == nil ? [:] : [row.id: g.size.height])
+            })
+            .frame(minHeight: rowSlots?.header ?? 0, alignment: .top)
             // Its Claude window and its Dock icon, as switches (or the button that fixes a problem).
             ProfileControls(row: row, actions: actions)
             // one style for every card on the dashboard (Settings ▸ General); each profile's panel design is for its panels
@@ -1128,6 +1228,7 @@ struct AccountCard: View {
                 }
             }
             .controlSize(.small)
+            .cardSlotMark(rowSlots.map { _ in "keys:" + row.id })
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 15).padding(.top, 14).padding(.bottom, 12)
@@ -1565,9 +1666,13 @@ struct ProfileControls: View {
     let actions: LauncherActions
     @Environment(\.face) private var face
 
+    /// One height for every kind (switches, a fix key, usage only), so a dashboard row's slots start level (CardSlots).
+    static let height: CGFloat = 40
+
     var body: some View {
         // side by side, sharing the card's width; one above the other when the card is narrow
         HStack(spacing: 6) { chips }
+            .frame(height: Self.height)
     }
 
     /// What the profile has (AccountEntry.runs): its Claude window and its Dock icon, each a switch; usage only, one
@@ -1588,7 +1693,7 @@ struct ProfileControls: View {
             DisplayWindow(text: "Usage only", dim: "· not in the Dock · no window", tone: .ok, fill: true)
         }
         .padding(.leading, 10).padding(.trailing, 7)
-        .frame(maxWidth: .infinity, minHeight: 40)
+        .frame(maxWidth: .infinity, minHeight: Self.height)
         .faceWindow(radius: 6)
         .help("Its usage is read by cl_audit and shows here, in the launcher and in alerts")
     }
@@ -1665,7 +1770,7 @@ struct ProfileControls: View {
             trailing()
         }
         .padding(.leading, 10).padding(.trailing, 7)
-        .frame(maxWidth: .infinity, minHeight: 40)
+        .frame(maxWidth: .infinity, minHeight: Self.height)
         .fixedSize(horizontal: false, vertical: true)
         .faceWindow(radius: 6)
     }
