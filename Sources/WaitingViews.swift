@@ -82,7 +82,7 @@ struct ScrollWheelCatcher: NSViewRepresentable {
 }
 
 /// The card's open list's filter, its second line: every row, the ones that need you (a permission or a question, as the
-/// amber count) or the finished turns, each in the list's own order. Only while the profile's Notify when is Finished
+/// amber count) or the turns that ended (finished, paused, stopped), each in the list's own order. Only while the profile's Notify when is Finished
 /// too (with Needs you there's nothing to choose between); remembered per profile, All to begin with.
 enum WaitingFilter: String, CaseIterable {
     case all, needsYou, finished
@@ -94,13 +94,13 @@ enum WaitingFilter: String, CaseIterable {
         case .finished: return "Finished"
         }
     }
-    /// Needs you is the amber count's own rule (WaitingLine.needsYou), so the segment's count always equals it; Finished the
-    /// finished turns; the rest (paused, stopped) show under All only.
+    /// Needs you is the amber count's own rule (WaitingLine.needsYou), so the segment's count always equals it; Finished every
+    /// turn that ended (WaitingLine.ended: finished, paused, stopped), so the two add up to All.
     func holds(_ l: WaitingLine) -> Bool {
         switch self {
         case .all: return true
         case .needsYou: return l.needsYou
-        case .finished: return l.reason == Waiting.Reason.finished.rawValue
+        case .finished: return l.ended
         }
     }
     /// The filter shows: with Notify when ▸ Finished too, whatever its counts (a 0 too); never with Needs you or Off.

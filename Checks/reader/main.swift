@@ -1463,31 +1463,32 @@ do {
                                     line("api-server", "paused", ago: 1320), line("billing", "finished", ago: 1860),
                                     line("scripts", "question", ago: 2400), line("deploy", "failed", ago: 90)])
     let c = WaitingFilter.counts(mixed)
-    check(c[.all] == 6 && c[.needsYou] == 2 && c[.finished] == 2, "waiting filter: the counts: All 6, Needs you 2, Finished 2 (\(c))")
+    check(c[.all] == 6 && c[.needsYou] == 2 && c[.finished] == 4 && c[.needsYou]! + c[.finished]! == c[.all]!,
+          "waiting filter: the counts: All 6, Needs you 2, Finished 4, the two adding up to All (\(c))")
     let needs = WaitingFilter.rows(mixed, .needsYou, shown: true), done = WaitingFilter.rows(mixed, .finished, shown: true)
     check(needs.map(\.folder) == mixed.filter(\.needsYou).map(\.folder) && Set(needs.map(\.reason)) == ["needsPermission", "question"]
           && c[.needsYou] == WaitingLines(mixed).needsYou,
           "waiting filter: Needs you: the amber count's own rows (permissions, questions), in the list's order, its count the badge's: \(needs.map(\.folder))")
-    check(!WaitingFilter.allCases.filter { $0 != .all }.contains { f in mixed.filter { ["paused", "failed"].contains($0.reason) }.contains(where: f.holds) },
-          "waiting filter: paused and stopped sessions show under All only")
-    check(done.map(\.folder) == ["docs-site", "billing"] && WaitingFilter.rows(mixed, .all, shown: true) == mixed,
-          "waiting filter: Finished: the finished turns only, newest first; All: every row as it was")
+    check(done.map(\.folder) == ["deploy", "docs-site", "api-server", "billing"] && done.contains { $0.reason == "paused" } && done.contains { $0.reason == "failed" }
+          && WaitingFilter.rows(mixed, .all, shown: true) == mixed,
+          "waiting filter: Finished: every turn that ended (finished, a paused and a stopped one), newest first; All: every row as it was: \(done.map(\.folder))")
+    check(mixed.allSatisfy { l in WaitingFilter.allCases.filter { $0 != .all }.filter { $0.holds(l) }.count == 1 },
+          "waiting filter: every row in exactly one of Needs you and Finished, none under All only")
     check(!WaitingFilter.shown(.needsYou) && !WaitingFilter.shown(.off) && !WaitingFilter.shown(nil) && WaitingFilter.shown(.finished),
           "waiting filter: shown with Notify when ▸ Finished too only, never with Needs you (or off)")
     check(WaitingFilter.rows(mixed, .finished, shown: false) == mixed, "waiting filter: not shown: every row, whatever was picked before")
-    let noneDone = mixed.filter { $0.reason != "finished" }
+    let noneDone = mixed.filter { !$0.ended }
     check(WaitingFilter.counts(noneDone)[.finished] == 0 && WaitingFilter.shown(.finished) && WaitingFilter.rows(noneDone, .finished, shown: true).isEmpty,
           "waiting filter: a choice with nothing in it still shows, its count 0, no rows")
-    // the window over what the filter shows: a top from All (row 3 of 6) past the end of Finished's 2 rows comes back to 0
-    let fourAsks = WaitingWatch.order((0..<4).map { line("ask\($0)", "question", ago: TimeInterval(60 * ($0 + 1))) }) + mixed
-    let askCount = WaitingFilter.counts(fourAsks)[.needsYou]!
-    check(WaitingFilter.first(top: 3, count: c[.all]!) == 3 && WaitingFilter.first(top: 3, count: c[.finished]!) == 0
-          && WaitingFilter.first(top: 5, count: askCount) == askCount - 3 && WaitingFilter.first(top: -2, count: 6) == 0,
-          "waiting filter: the window clamped to the filtered rows (3 of All, 0 of Finished, the last full window of Needs you's \(askCount))")
-    check(WaitingListScroll.step(top: 0, count: c[.finished]!, dx: 0, dy: -1, precise: false, carry: 0) == nil
-          && WaitingListScroll.step(top: 0, count: askCount, dx: 0, dy: -1, precise: false, carry: 0)?.top == 1,
-          "waiting filter: the scroll goes by the filtered rows (Finished's 2 don't move, the page scrolls; \(askCount) asks do)")
-    check(WaitingFilter.allCases.map { "\($0.title) \(c[$0]!)" } == ["All 6", "Needs you 2", "Finished 2"],
+    // the window over what the filter shows: a top from All (row 3 of 6) past Finished's last full window (row 1 of 4) and
+    // Needs you's 2 rows (row 0) comes back
+    check(WaitingFilter.first(top: 3, count: c[.all]!) == 3 && WaitingFilter.first(top: 3, count: c[.finished]!) == 1
+          && WaitingFilter.first(top: 3, count: c[.needsYou]!) == 0 && WaitingFilter.first(top: -2, count: 6) == 0,
+          "waiting filter: the window clamped to the filtered rows (3 of All, 1 of Finished's 4, 0 of Needs you's 2)")
+    check(WaitingListScroll.step(top: 0, count: c[.needsYou]!, dx: 0, dy: -1, precise: false, carry: 0) == nil
+          && WaitingListScroll.step(top: 0, count: c[.finished]!, dx: 0, dy: -1, precise: false, carry: 0)?.top == 1,
+          "waiting filter: the scroll goes by the filtered rows (Needs you's 2 don't move, the page scrolls; Finished's 4 do)")
+    check(WaitingFilter.allCases.map { "\($0.title) \(c[$0]!)" } == ["All 6", "Needs you 2", "Finished 4"],
           "waiting filter: its segments' words")
 }
 
