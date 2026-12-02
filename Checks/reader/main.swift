@@ -292,6 +292,10 @@ do {
           && usedUp?.breathing() == nil && usedUp?.panelLine?.text == "credits used up" && usedUp?.panelLine?.tone == .red
           && usedUp.map { r in (0..<12).allSatisfy { r.segmentTone($0) == .red } } == true,
           "credits row: used up: all red, a red steady lamp, nothing breathing, the panel's \"credits used up\"")
+    check(usedUp?.percent == 100 && row(40, 164, full: true, out: true, enabled: false)?.percent == 100
+          && row(40, 164, full: true, out: true, enabled: false)?.amount == "$40" && row(nil, nil, full: true, out: true)?.percent == nil,
+          "credits row: used up is all red, the bar full also when out of credits under the cap (the amount still what was spent); no cap, no bar")
+    check(CreditsRow.slotSample.spending == false && CreditsRow.slotSample.mark == .parked, "credits row: the slots' hidden sample never breathes")
     check(row(40, 164, full: true, out: true, enabled: false)?.words == "out of credits" && row(9.996, 10, full: true)?.state == .usedUp
           && row(10, 10, full: false)?.state == .usedUp,
           "credits row: out under the cap: \"out of credits\"; rounded to cents first ($9.996 of $10 is used up); the cap reached without a limit full too")
