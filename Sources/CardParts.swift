@@ -143,6 +143,32 @@ enum CardAgo {
     }
 }
 
+/// The line under the bars (the dashboard card, the Dock icon's panel, the menu bar menu; ProfileShow.numbersLine). Old
+/// numbers: the lamp lit amber, then "Numbers from 14:02 · the usage service is busy, next try in 2 min" in BoxNote's
+/// caution amber (where there's no face, the panel and the menu, the display's amber for the light or dark appearance). A
+/// refresh that failed while the numbers are recent: "Last refresh failed: …" in the muted grey, no lamp.
+struct NumbersLine: View {
+    let text: String
+    var old = true
+    var size: CGFloat = 11
+    @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
+
+    /// The amber old numbers are said in: BoxNote's caution in the cl_audit window, else the display's amber.
+    static func amber(_ face: FaceTheme, _ scheme: ColorScheme) -> Color {
+        face.active ? BoxNote.color(.caution, face) : scheme == .light ? Color.hex(0xa85f00) : .hex(0xffb24a)
+    }
+
+    var body: some View {
+        let c = old ? Self.amber(face, scheme) : LimitsView.oldColor(face)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if old { LED(color: c, size: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 } }
+            Text(text).font(.system(size: size)).foregroundStyle(c).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The plan badge: the plan over the last refresh, one fixed size on every card (the longest plan, Enterprise, over the
 /// longest time), so it never moves as the minutes tick. Red while a limit is full or the sign-in is wrong or gone, amber
 /// while it can't be read yet or a switch waits.
@@ -150,6 +176,8 @@ struct PlanBadge: View {
     let plan: String?
     let updated: Date?
     var tone: DisplayWindow.Tone = .normal
+    /// Old numbers (ProfileShow.old): the small line says how old, "43 MIN OLD", in amber.
+    var oldSince: Date? = nil
     @Environment(\.face) private var face
 
     static let width: CGFloat = 92
@@ -162,8 +190,18 @@ struct PlanBadge: View {
                 Text(plan.map(Account.planWords) ?? "–").font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .tracking(1.4).foregroundStyle(c)
                     .shadow(color: face.displayGlow ? c.opacity(0.75) : .clear, radius: 1.5)
-                Text(CardAgo.words(updated, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
-                    .tracking(0.8).foregroundStyle(c.opacity(0.55))
+                // when the numbers were read: "Updated 14:02" (its age in the help), "43 min old" in amber once old
+                if let at = oldSince {
+                    Text(OldNumbers.age(at, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
+                        .tracking(0.8).foregroundStyle(Self.amber(face))
+                } else if let at = updated {
+                    Text(OldNumbers.updated(at, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
+                        .tracking(0.8).foregroundStyle(c.opacity(0.55))
+                        .help(OldNumbers.ago(at, now: ctx.date))
+                } else {
+                    Text(CardAgo.words(updated, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
+                        .tracking(0.8).foregroundStyle(c.opacity(0.55))
+                }
             }
             .textCase(.uppercase).lineLimit(1).truncationMode(.tail)
             .padding(.horizontal, 6)
@@ -173,10 +211,13 @@ struct PlanBadge: View {
         }
     }
 
+    /// The display's amber (DisplayWindow's), the darker one on a light face.
+    static func amber(_ face: FaceTheme) -> Color { face.light ? .hex(0xa85f00) : .hex(0xffb24a) }
+
     private var color: Color {
         switch tone {
         case .warn: return face.light ? .hex(0xb42318) : .hex(0xff8a7a)
-        case .amber: return face.light ? .hex(0xa85f00) : .hex(0xffb24a)
+        case .amber: return Self.amber(face)
         default: return face.displayText
         }
     }

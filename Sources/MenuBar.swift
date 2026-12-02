@@ -128,7 +128,10 @@ struct MenuBarGlyph {
                     track(dark).setFill(); NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
                     if let p {
                         var f = r; f.size.width = max(4, 20 * CGFloat(min(max(p, 0), 100)) / 100)
-                        colour(p, dark).setFill(); NSBezierPath(roundedRect: f, xRadius: 2, yRadius: 2).fill()
+                        let fill = NSBezierPath(roundedRect: f, xRadius: 2, yRadius: 2)
+                        // old numbers hatched (the system's colours are one ink: dimmed there, as before)
+                        let light = dark.map { !$0 } ?? (NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+                        if item.stale && !template { Painter.hatch(fill, period: 4, light: light) } else { colour(p, dark).setFill(); fill.fill() }
                     }
                 }
             }
@@ -417,6 +420,7 @@ struct MenuBarRow: View {
     let profile: MenuBarItems.Profile
     let now: Date
     @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     /// The row's one line of state: in the split its short form ("Can't read P's usage" over "Terminal: M": the row is about
     /// 300 pt of text, two lines), else the record's line.
@@ -436,6 +440,7 @@ struct MenuBarRow: View {
     var body: some View {
         let u = profile.usage, d = profile.display
         let full = d.full(now: now), lit = d.lamp, stale = d.tier == .stale
+        let old = u == nil ? nil : profile.show.old(now: now)
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 ProfileLED(color: profile.entry.ownColor)
@@ -444,6 +449,13 @@ struct MenuBarRow: View {
                 if let full {
                     Text(full.resets.map { "\(full.title) · in \(TimeWords.countdown($0, now: now))" } ?? full.title)
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(nsColor: Painter.crimson)).lineLimit(1)
+                } else if let old {
+                    // old numbers: how old, an amber tag at the header's right ("43 MIN OLD")
+                    Text(OldNumbers.age(old.at, now: now)).font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .tracking(0.8).textCase(.uppercase).foregroundStyle(NumbersLine.amber(face, scheme)).lineLimit(1).fixedSize()
+                } else if u != nil, let at = profile.show.record?.updatedAt {
+                    // fresh: when they were read, muted ("Updated 14:02 · 12 min ago")
+                    Text(OldNumbers.updatedAgo(at, now: now)).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             }
             // the active account, its lamp (ProfileDisplay's) and the one line of state
@@ -470,6 +482,7 @@ struct MenuBarRow: View {
                     Text(l.name).font(.system(size: 11)).frame(width: 46, alignment: .leading).lineLimit(1)
                     LevelBar(p: l.p, height: 5, glow: false, stale: stale).frame(width: 110)
                     Text(Painter.pct(l.p)).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(stale ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))     // old: dimmed
                         .frame(width: 36, alignment: .trailing)
                     Text(resetWords(l)).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                         .frame(width: 92, alignment: .leading)
@@ -483,7 +496,7 @@ struct MenuBarRow: View {
                 HStack(spacing: 8) {
                     Text(CreditsBar.title).font(.system(size: 11)).frame(width: 46, alignment: .leading).lineLimit(1)
                     Group {
-                        if let p = bar.percent { LevelBar(p: p, height: 5, glow: false, tint: bar.color(stale: old)) } else { Color.clear }
+                        if let p = bar.percent { LevelBar(p: p, height: 5, glow: false, stale: old, tint: bar.color(stale: old)) } else { Color.clear }
                     }
                     .frame(width: 110, height: 5)
                     ViewThatFits(in: .horizontal) {
@@ -493,6 +506,9 @@ struct MenuBarRow: View {
                     .frame(width: 36 + 8 + 92, alignment: .leading)
                 }
             }
+            // right under the bars, in place of the menu's grey status item: old numbers' amber line, or the muted "Last
+            // refresh failed: …" while they're recent
+            if u != nil, let l = profile.show.numbersLine(now: now) { NumbersLine(text: l.text, old: l.old, size: 10.5) }
             if let c = u?.credits, c.inUse(fiveHour: u?.fiveHour, weekly: u?.weekly, now: now) {
                 CreditsLine(credits: c)
             }

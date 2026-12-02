@@ -46,8 +46,10 @@ extension Painter {
                     // the last segment is the crimson one, once the number reads 95 or more
                     let c = zone > 95 && v.rounded() >= 95 ? crimson : zone > 80 ? red : zone > 50 ? amber : green
                     glow(c, radius: 1.8) { c.setFill(); seg.fill() }
+                } else if i < lit {
+                    hatch(seg, period: 4)            // old numbers: the lit segments hatched
                 } else {
-                    (i < lit ? grey : track).setFill(); seg.fill()
+                    track.setFill(); seg.fill()
                 }
             }
         }
@@ -69,8 +71,12 @@ extension Painter {
                 let c = color(p, stale: m.stale)
                 let w = max(5, r.width * CGFloat(min(p, 100)) / 100)
                 let fill = NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY, width: w, height: r.height), xRadius: 2.5, yRadius: 2.5)
-                glow(c, radius: 2) {
-                    NSGradient(starting: c.blended(withFraction: 0.25, of: .white) ?? c, ending: c)?.draw(in: fill, angle: 0)
+                if m.stale {
+                    hatch(fill, period: 6)
+                } else {
+                    glow(c, radius: 2) {
+                        NSGradient(starting: c.blended(withFraction: 0.25, of: .white) ?? c, ending: c)?.draw(in: fill, angle: 0)
+                    }
                 }
             }
             if let e = elapsed {

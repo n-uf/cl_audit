@@ -53,6 +53,7 @@ struct LimitsView: View {
     var credits: CreditsRow? = nil
     var creditsStale = false
     @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         switch design {
@@ -76,10 +77,14 @@ struct LimitsView: View {
         }
     }
 
+    /// Old numbers: dimmed to the muted grey and semibold, so they don't read as now.
     func pct(_ l: Limit, _ size: CGFloat) -> some View {
-        Text(Painter.pct(l.p)).font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit()
-            .foregroundStyle(l.p == nil ? Color.secondary : l.stale ? Color(nsColor: Painter.grey) : face.levelColor(l.p))
+        Text(Painter.pct(l.p)).font(.system(size: size, weight: l.stale ? .semibold : .bold, design: .rounded)).monospacedDigit()
+            .foregroundStyle(l.p == nil ? Color.secondary : l.stale ? Self.oldColor(face) : face.levelColor(l.p))
     }
+
+    /// Old numbers' colour: the face's muted grey, or the system's secondary where there's no face (the Dock panel).
+    static func oldColor(_ face: FaceTheme) -> Color { face.active ? face.muted : .secondary }
 
     func resets(_ l: Limit) -> some View {
         Group {
@@ -116,10 +121,12 @@ struct LimitsView: View {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.12), lineWidth: w)
                 Circle().trim(from: 0, to: l.frac)
-                    .stroke(l.color, style: StrokeStyle(lineWidth: w, lineCap: .round))
+                    .stroke(l.stale ? AnyShapeStyle(Hatch.paint(light: Hatch.light(face, scheme))) : AnyShapeStyle(l.color),
+                            style: StrokeStyle(lineWidth: w, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .shadow(color: l.color.opacity(0.5), radius: 4)
-                Text(Painter.pct(l.p)).font(.system(size: large ? 21 : 15, weight: .bold, design: .rounded)).monospacedDigit()
+                    .shadow(color: l.stale ? .clear : l.color.opacity(0.5), radius: 4)
+                Text(Painter.pct(l.p)).font(.system(size: large ? 21 : 15, weight: l.stale ? .semibold : .bold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(l.stale ? AnyShapeStyle(Self.oldColor(face)) : AnyShapeStyle(.foreground))
             }
             .frame(width: d, height: d)
             .padding(.bottom, 2)
@@ -146,7 +153,7 @@ struct LimitsView: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text("%").font(.system(size: (large ? 20 : 15) * k, weight: .bold, design: .rounded))
             }
-            .foregroundStyle(l.p == nil ? Color.secondary : l.color)
+            .foregroundStyle(l.p == nil ? Color.secondary : l.stale ? Self.oldColor(face) : l.color)
             LevelBar(p: l.p, height: 4, glow: false, stale: l.stale)
             resets(l)
         }
@@ -193,10 +200,11 @@ struct LimitsView: View {
 struct SegmentBar: View {
     let p: Double?
     var height: CGFloat = 9
-    /// Old numbers: the lit segments in grey.
+    /// Old numbers: the lit segments hatched (Hatch).
     var stale = false
     let count = 12
     @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         // the nearest number of segments, but anything above 0 lights the first one (3 % never reads as nothing)
@@ -208,9 +216,9 @@ struct SegmentBar: View {
                 let c = Color(nsColor: stale ? Painter.grey : zone > 95 ? Painter.crimson : zone > 80 ? Painter.red : zone > 50 ? Painter.amber : Painter.green)
                 // inside the window an unlit segment is sunk into the plate
                 RoundedRectangle(cornerRadius: face.active ? 1.5 : 2)
-                    .fill(i < lit ? AnyShapeStyle(c) : face.meterOff)
-                    .brightness(i < lit && face.active && face.light ? -0.08 : 0)
-                    .shadow(color: i < lit && !(face.active && face.light) ? c.opacity(0.5) : .clear, radius: 2.5)
+                    .fill(i < lit ? (stale ? AnyShapeStyle(Hatch.paint(light: Hatch.light(face, scheme))) : AnyShapeStyle(c)) : face.meterOff)
+                    .brightness(i < lit && !stale && face.active && face.light ? -0.08 : 0)
+                    .shadow(color: i < lit && !stale && !(face.active && face.light) ? c.opacity(0.5) : .clear, radius: 2.5)
             }
         }
         .frame(height: height)

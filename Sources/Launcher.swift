@@ -204,9 +204,11 @@ struct AccountRow: Identifiable {
     var full: FullLimit? { display.full(now: Date()) }
 
     var limits: [Limit] {
-        Limit.card(fiveHour: usage?.fiveHour, fiveHourResets: usage?.fiveHourResets, weekly: usage?.weekly,
-                   weeklyResets: usage?.weeklyResets, scoped: usage?.scoped ?? [], noFiveHour: status?.noFiveHour == true,
-                   fable: entry.showFable)
+        // old numbers (the stale tier): every row hatched and dimmed, as the Dock panel and the menu draw them
+        let old = display.tier == .stale
+        return Limit.card(fiveHour: usage?.fiveHour, fiveHourResets: usage?.fiveHourResets, weekly: usage?.weekly,
+                          weeklyResets: usage?.weeklyResets, scoped: usage?.scoped ?? [], noFiveHour: status?.noFiveHour == true,
+                          fable: entry.showFable).map { var l = $0; l.stale = old; return l }
     }
 
     var subtitle: String {
@@ -497,7 +499,7 @@ enum StripState: Equatable {
     /// "numbers 7 min old"
     static func age(_ d: Date) -> String {
         let m = Int(Date().timeIntervalSince(d) / 60)
-        return m < 1 ? "numbers just read" : m < 60 ? "numbers \(m) min old" : "numbers \(m / 60) h \(m % 60) min old"
+        return m < 1 ? "numbers just read" : "numbers \(OldNumbers.span(m)) old"
     }
 
     static func time(_ d: Date) -> String { let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none; return f.string(from: d) }
@@ -1159,7 +1161,8 @@ struct AccountCard: View {
                 Spacer(minLength: 0)
                 // the plan over the last refresh, one fixed size on every card
                 PlanBadge(plan: row.show.plan, updated: row.status?.updatedAt,
-                          tone: notice?.tone == .amber ? .amber : (notice?.tone == .red || row.full != nil) ? .warn : .normal)
+                          tone: notice?.tone == .amber ? .amber : (notice?.tone == .red || row.full != nil) ? .warn : .normal,
+                          oldSince: old?.at)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             .fixedSize(horizontal: false, vertical: true)     // a shorter card in the row grows below, not here
@@ -1192,6 +1195,9 @@ struct AccountCard: View {
                 CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld())
                     .onPreferenceChange(FullBoxWidth.self) { fullBox = $0 }
             }
+            // right under the bars: old numbers' amber line, or the muted "Last refresh failed: …" (a notice in their place
+            // says its own)
+            if notice == nil || notice?.link != nil, let l = row.show.numbersLine() { NumbersLine(text: l.text, old: l.old) }
             // Waiting on you: the sessions waiting under the bars, collapsed to one line by default (none: nothing at all)
             WaitingCardList(lines: row.status?.waitingLines ?? [], profile: row.entry.id, now: Date(), notify: row.entry.waiting?.notify)
           }
@@ -1251,6 +1257,9 @@ struct AccountCard: View {
 
     /// What the card says in place of its numbers, or nil while it has them (CardParts.swift).
     private var notice: UsageNotice? { UsageNotice.of(row) }
+    /// Old numbers that show (ProfileShow.old): the badge's age and the line under the bars. None while a notice takes the
+    /// numbers' place.
+    private var old: (at: Date, line: String)? { notice == nil || notice?.link != nil ? row.show.old() : nil }
     /// A limit full, with the numbers read: the Switch account key under the full box.
     private var showsSwitch: Bool { notice == nil && row.full != nil }
     /// The week full, with the numbers read and a sign-in that reads: Use reset, right before Switch account. (Not private:

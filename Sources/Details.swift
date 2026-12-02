@@ -35,8 +35,11 @@ struct DetailsInfo {
     var noFiveHour = false              // the plan has no 5-hour limit (Ultra): no 5-hour row
     /// Why there are no numbers when the sign-in is the reason ("Sign-in expired", "Signed out"): the age line says it.
     var noNumbers: String? = nil
-    /// Old numbers (ProfileDisplay's grey tier): the bars are drawn grey, as on the menu bar row.
+    /// Old numbers (ProfileDisplay's grey tier): the bars hatched and the numbers dimmed, as on the card and the menu.
     var stale = false
+    /// The line under the bars (ProfileShow.numbersLine): old numbers' amber "Numbers from 14:02 · why", or the muted "Last
+    /// refresh failed: …"; it says the problem then.
+    var numbersLine: (text: String, old: Bool)? = nil
 
     /// The active account (AccountResolver, from the profile's record): green lamp and "in use"; nil: the sign-in line.
     var active: String? = nil
@@ -91,6 +94,7 @@ extension DetailsInfo {
         // the week full: Use reset, by the card's rule with the gate's answer from the record (the icon never reads .claude.json)
         info.weekReset = WeekReset.asKey(s, offered: s.record?.offersWeekResets == true, now: Date())
         info.creditsOld = s.creditsOld()
+        info.numbersLine = s.numbersLine()
         return info
     }
 }
@@ -120,10 +124,11 @@ struct AgoButton: View {
     @State private var hover = false
 
     var body: some View {
-        let ago = date.map { DetailsFormat.ago($0) }
+        // "Updated 14:02 · 12 min ago" (OldNumbers, the menu's words), or the age alone where it's short of room
+        let ago = date.map { OldNumbers.ago($0) }
         ViewThatFits(in: .horizontal) {
             // never a bare "Not yet": before the first read, what is happening
-            label(refreshing ? "Updating…" : ago.map { "Updated \($0)" } ?? noNumbers ?? "Reading usage…")
+            label(refreshing ? "Updating…" : date.map { OldNumbers.updatedAgo($0) } ?? noNumbers ?? "Reading usage…")
             label(refreshing ? "Updating…" : ago ?? noNumbers ?? "Reading…")
             Color.clear.frame(width: 0, height: 0)
         }
@@ -217,19 +222,22 @@ struct DetailsView: View {
 
             // the card's layout while a limit is full (AtLimit.swift)
             CardLimits(limits: info.limits, design: info.design, large: true, credits: info.credits, creditsOld: info.creditsOld)
+            // right under the bars: old numbers' amber line, or the muted "Last refresh failed: …" (it says the problem then)
+            if let l = info.numbersLine { NumbersLine(text: l.text, old: l.old) }
             // the split by hand: the card's amber line under the numbers (they are the named Terminal account's), a link
             // to the profile's Settings ▸ Accounts at the band
             if let link = info.splitLink {
                 LineLink(text: SplitUsage.windowLine, color: .hex(0xf5b54a)) { actions.openLink(link) }
             }
 
-            if info.mismatch || info.problem != nil || info.renewNote != nil {
+            let problem = info.numbersLine == nil ? info.problem : nil
+            if info.mismatch || problem != nil || info.renewNote != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     if info.mismatch, let want = info.expected {
                         Label(privacy.blur ? "This folder is set up for a different account" : "This folder is set up for \(want)", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.red)
                     }
-                    if let p = info.problem { Label(p, systemImage: "info.circle").foregroundStyle(.orange) }
+                    if let p = problem { Label(p, systemImage: "info.circle").foregroundStyle(.orange) }
                     if let n = info.renewNote { Text(n).foregroundStyle(.secondary) }
                 }
                 .font(.caption)
@@ -302,6 +310,15 @@ struct CompactView: View {
     }
 }
 
+/// Old numbers' fill in the app's bars: Painter's hatch tile painted, the one style the icons draw too.
+enum Hatch {
+    private static let darkTile = Image(nsImage: Painter.hatchTile(light: false))
+    private static let lightTile = Image(nsImage: Painter.hatchTile(light: true))
+    static func paint(light: Bool) -> ImagePaint { ImagePaint(image: light ? lightTile : darkTile, scale: 1) }
+    /// The light plates' stripes: a light face in the cl_audit window, else (the Dock panel, the menus) the light appearance.
+    static func light(_ face: FaceTheme, _ scheme: ColorScheme) -> Bool { face.active ? face.light : scheme == .light }
+}
+
 /// A bar that keeps its level colour even while the app isn't in front (system progress bars turn grey).
 /// `marker` draws a white tick at that % (the pace design uses it for time elapsed).
 struct LevelBar: View {
@@ -309,11 +326,12 @@ struct LevelBar: View {
     var height: CGFloat = 6
     var glow = true
     var marker: Double? = nil
-    /// Old numbers (ProfileDisplay's grey tier): the fill in grey.
+    /// Old numbers (ProfileDisplay's grey tier): the fill hatched (Hatch).
     var stale = false
     /// A colour of its own in place of the level's (the Credits bar: amber from 80% of the cap, crimson once it's reached).
     var tint: NSColor? = nil
     @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let level = tint ?? Painter.color(p, stale: stale)
@@ -324,7 +342,9 @@ struct LevelBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(face.active ? face.meterOff : AnyShapeStyle(Color.primary.opacity(0.12)))
-                if frac > 0 {
+                if frac > 0 && stale {
+                    Capsule().fill(Hatch.paint(light: Hatch.light(face, scheme))).frame(width: max(height, g.size.width * frac))
+                } else if frac > 0 {
                     Capsule()
                         .fill(LinearGradient(colors: [c.opacity(fadeIn), c], startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(height, g.size.width * frac))

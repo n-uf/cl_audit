@@ -39,7 +39,8 @@ extension DockTileMenu {
         if d.sign != .signedOut, let inUse = show.view.label {
             out.append(.address(AddressRow(address: inUse, ticked: true)))
         }
-        if let why = problemLine(state: show.record?.state) { out.append(.status(why)) }
+        // (with numbers, the row's line under the bars says why instead: ProfileShow.numbersLine)
+        if show.numbersLine(now: now) == nil, let why = problemLine(state: show.record?.state) { out.append(.status(why)) }
         guard actions else { return out }
         // the split by hand: Terminal's account is its own row (a click switches to it, as the card's row does)
         var terminal: String?

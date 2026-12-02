@@ -172,6 +172,42 @@ enum Painter {
 
     static func pct(_ p: Double?) -> String { p.map { "\(Int($0.rounded()))%" } ?? "–" }
 
+    /// Old numbers' fill (the stale tier): diagonal stripes, light and dark grey, in place of a level's colour, so a bar
+    /// reads "don't trust this" and not a style. One style for every bar: the icons draw it into their shapes (`fill`), the
+    /// app's bars paint its tile (`hatchTile`, Hatch.paint). `light`: the stripes for a light plate.
+    static func hatchColors(light: Bool) -> (stripe: NSColor, ground: NSColor) {
+        light ? (NSColor(srgbRed: 0xc6/255, green: 0xc6/255, blue: 0xcc/255, alpha: 1), NSColor(srgbRed: 0x7e/255, green: 0x7e/255, blue: 0x86/255, alpha: 1))
+              : (NSColor(srgbRed: 0xa3/255, green: 0xa3/255, blue: 0xad/255, alpha: 1), NSColor(srgbRed: 0x5e/255, green: 0x5e/255, blue: 0x66/255, alpha: 1))
+    }
+
+    /// Fills `path` with the stripes, `period` units for a light and a dark stripe across.
+    static func hatch(_ path: NSBezierPath, period: CGFloat = 8, light: Bool = false) {
+        let (stripe, ground) = hatchColors(light: light)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        path.addClip()
+        let r = path.bounds
+        ground.setFill(); r.fill()
+        stripe.setFill()
+        // each stripe at 45°, half the period wide, from the left of the shape (less its height) to past its right
+        var x = r.minX - r.height - period
+        while x < r.maxX + period {
+            let s = NSBezierPath()
+            s.move(to: NSPoint(x: x, y: r.minY)); s.line(to: NSPoint(x: x + period / 2, y: r.minY))
+            s.line(to: NSPoint(x: x + period / 2 + r.height, y: r.maxY)); s.line(to: NSPoint(x: x + r.height, y: r.maxY))
+            s.close(); s.fill()
+            x += period
+        }
+    }
+
+    /// The stripes as a square tile that repeats without a seam (the app's SwiftUI bars paint it).
+    static func hatchTile(light: Bool, period: CGFloat = 8) -> NSImage {
+        NSImage(size: NSSize(width: period, height: period), flipped: true) { r in
+            hatch(NSBezierPath(rect: r), period: period, light: light)
+            return true
+        }
+    }
+
     /// Draws in a 64×64, y-down space (the context must be flipped), scaled to fit `rect`.
     static func draw(_ m: TileModel, in rect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -284,7 +320,8 @@ enum Painter {
         text(m.label, mono(10), labelColor, x: 32, baseline: 13.5, align: .center, kern: 0.5)
         func row(_ top: CGFloat, _ p: Double?, _ tag: String) {
             let c = color(p, stale: m.stale)
-            glow(c) { c.setFill(); NSBezierPath(roundedRect: NSRect(x: 7, y: top, width: 6, height: 19), xRadius: 3, yRadius: 3).fill() }
+            let pill = NSBezierPath(roundedRect: NSRect(x: 7, y: top, width: 6, height: 19), xRadius: 3, yRadius: 3)
+            if m.stale { hatch(pill, period: 6) } else { glow(c) { c.setFill(); pill.fill() } }
             if (p ?? 0) < 99.5 { text(tag, sans(9.5, .bold), faint, x: 15.5, baseline: top + 17) }  // "100" needs the room
             text(num(p), sans(19.5, .heavy), .white, x: 58, baseline: top + 18, align: .right)
         }

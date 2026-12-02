@@ -103,11 +103,12 @@ struct FullLimitsView: View {
             }
             .frame(minWidth: m.label, alignment: .leading)
             Group {
-                if design == .segments { SegmentBar(p: l.p, height: 7) } else { LevelBar(p: l.p, height: 6) }
+                if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale) } else { LevelBar(p: l.p, height: 6, stale: l.stale) }
             }
             .frame(minWidth: m.bar, idealWidth: m.bar, maxWidth: .infinity)
-            Text(Painter.pct(l.p)).font(.system(size: 12.5, weight: .bold, design: .monospaced)).monospacedDigit()
-                .foregroundStyle(l.p == nil ? muted : face.levelColor(l.p))
+            // (old numbers: hatched bars, the percent dimmed and semibold, as every row)
+            Text(Painter.pct(l.p)).font(.system(size: 12.5, weight: l.stale ? .semibold : .bold, design: .monospaced)).monospacedDigit()
+                .foregroundStyle(l.p == nil || l.stale ? muted : face.levelColor(l.p))
                 .lineLimit(1).fixedSize()
                 .frame(width: m.pct, alignment: .trailing)
         }
