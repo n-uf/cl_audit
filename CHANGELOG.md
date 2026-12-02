@@ -27,7 +27,8 @@ the notes before updating.
   - Runs is now "Dock app runs", the Dock icon's own app, not Claude: At login, With Claude (was "With its window"), When you start it (was "When started"). Its line under it stays.
   - The Click pop-up, Opens from and With Dock icon are gone. The Claude window card keeps its switch and its line, and the Default profile key where it had one.
   - A click no longer opens the large details panel. Press and hold opens it, and so do a double-click and ⌥-click.
-  - Your settings carry over. Click ▸ Usage, then Claude becomes Open Claude on, with its duration kept. Click ▸ Open Claude becomes Open Claude on with Usage shows for at NONE. Click ▸ Details panel becomes off, and so does Opens from ▸ Only when asked, whatever the click was. Dock app runs keeps its choice; With Claude on a profile without a Claude window becomes When you start it, which is what it did there.
+  - Your settings carry over. Click ▸ Usage, then Claude becomes Open Claude on, with its duration kept. Click ▸ Open Claude becomes Open Claude on with Usage shows for at NONE. Click ▸ Details panel becomes off, and so does Opens from ▸ Only when asked, whatever the click was. Dock app runs keeps its choice. On a profile without a Claude window, With Claude shows and works as When you start it, which is what it did there, and comes back when the window is turned on.
+  - A profile whose Click was Details panel, or whose Opens from was Only when asked, now has Open Claude off, so its Claude window no longer quits with the Dock icon.
   - If With Dock icon was off and a click opened Claude, Open Claude is now on, so quitting the Dock icon now quits Claude too. Turn Open Claude off if you don't want that.
 
 ## 26.12.0 — 2026-12-01
