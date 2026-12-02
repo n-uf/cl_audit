@@ -160,9 +160,9 @@ struct CreditsRow: Equatable {
     var litOpacity: Double { dimmed ? 0.5 : 1 }
 
     /// A tone in the panels' colours: on the cl_audit faces their level colours (darker on the light plate), else the
-    /// system's; grey for old numbers.
+    /// system's; old numbers dimmed to the muted grey, as every old number (OldLook; their fills take its hatch).
     static func color(_ t: Tone, _ face: FaceTheme, stale: Bool = false) -> Color {
-        if stale { return Color(nsColor: Painter.grey) }
+        if stale { return OldLook.dim(face) }
         let light = face.active && face.light
         switch t {
         case .grey: return face.active ? face.muted : .secondary
@@ -193,10 +193,10 @@ struct CreditsBar: Equatable {
         }
     }
 
-    /// The value's text colour, as a limit's percent is drawn: the face's level colours (darker on the light plate), grey for
-    /// old numbers.
+    /// The value's text colour, as a limit's percent is drawn: the face's level colours (darker on the light plate); old
+    /// numbers dimmed (OldLook).
     func textColor(_ face: FaceTheme, stale: Bool) -> Color {
-        if stale { return Color(nsColor: Painter.grey) }
+        if stale { return OldLook.dim(face) }
         guard face.active && face.light else { return Color(nsColor: color(stale: false)) }
         switch level {
         case .green: return face.levelGreen
@@ -320,26 +320,9 @@ struct CreditsLamp: View {
     }
 }
 
-/// Diagonal hatching over a bar's lit part: old numbers (the old-numbers sketch's hatched bars).
-struct Hatch: View {
-    var color: Color
-    var body: some View {
-        Canvas { ctx, size in
-            var p = Path()
-            var x = -size.height
-            while x < size.width {
-                p.move(to: CGPoint(x: x, y: size.height)); p.addLine(to: CGPoint(x: x + size.height, y: 0))
-                x += 4
-            }
-            ctx.stroke(p, with: .color(color), lineWidth: 1)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 /// The Credits row's bar: twelve segments (Segmented) or one glowing bar (the other looks), filled to the share of the cap
-/// in the row's colours (CreditsRow.segmentTone), the next bit breathing while credits pay; old numbers grey and hatched.
-/// No pace mark: credits have no reset to pace against.
+/// in the row's colours (CreditsRow.segmentTone), the next bit breathing while credits pay; old numbers hatched, as every
+/// old bar (OldLook). No pace mark: credits have no reset to pace against.
 struct CreditsMeter: View {
     let row: CreditsRow
     var segments = false
@@ -348,8 +331,11 @@ struct CreditsMeter: View {
     var glow = true
     static let count = 12
     @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     private func c(_ t: CreditsRow.Tone) -> Color { CreditsRow.color(t, face, stale: stale) }
+    /// A lit part's fill: the tone, or the hatch for old numbers.
+    private func lit(_ t: CreditsRow.Tone) -> AnyShapeStyle { stale ? AnyShapeStyle(OldLook.hatch(face, scheme)) : AnyShapeStyle(c(t)) }
     private var off: AnyShapeStyle { face.active ? face.meterOff : AnyShapeStyle(Color.primary.opacity(0.12)) }
 
     var body: some View {
@@ -370,10 +356,9 @@ struct CreditsMeter: View {
                         if f > 0 {
                             // the exact share: a partly spent segment fills partly, the rest of it the track
                             GeometryReader { g in
-                                Rectangle().fill(c(tone)).opacity(row.litOpacity)
-                                    .brightness(face.active && face.light ? -0.08 : 0)
+                                Rectangle().fill(lit(tone)).opacity(stale ? 1 : row.litOpacity)
+                                    .brightness(!stale && face.active && face.light ? -0.08 : 0)
                                     .frame(width: g.size.width * f)
-                                    .overlay { if stale { Hatch(color: .black.opacity(0.35)) } }
                             }
                             .clipShape(shape)
                             .shadow(color: glows && !(face.active && face.light) ? c(tone).opacity(0.5) : .clear, radius: 2.5)
@@ -393,16 +378,13 @@ struct CreditsMeter: View {
                         // amber, red past 80% of the cap while spending near it, all red once used up
                         let split = row.state == .nearCap && frac > near
                         let base = row.state == .usedUp ? CreditsRow.Tone.red : .amber
-                        let fill = Capsule().fill(c(base)).frame(width: max(height, w * (split ? near : frac)))
+                        let fill = Capsule().fill(lit(base)).frame(width: max(height, w * (split && !stale ? near : frac)))
                         ZStack(alignment: .leading) {
-                            if split { Capsule().fill(c(.red)).frame(width: max(height, w * frac)) }
+                            if split && !stale { Capsule().fill(c(.red)).frame(width: max(height, w * frac)) }
                             fill
                         }
-                        .opacity(row.litOpacity)
+                        .opacity(stale ? 1 : row.litOpacity)
                         .shadow(color: glows ? c(base).opacity(0.5) : .clear, radius: 4)
-                        .overlay(alignment: .leading) {
-                            if stale { Hatch(color: .black.opacity(0.35)).frame(width: max(height, w * frac)).clipShape(Capsule()) }
-                        }
                     }
                     // where the next bit of spending lands: a twelfth of the bar after the fill, never past the track's end
                     let gap: CGFloat = frac > 0 ? 2 : 0
@@ -464,7 +446,7 @@ struct CreditsRowHead: View {
             if let cap = row.capWords {
                 Text(cap).font(.caption).foregroundStyle(face.active ? face.muted : .secondary).lineLimit(1).fixedSize()
             }
-            Text(row.amount).font(.system(size: large ? 15 : 13, weight: .bold, design: .rounded)).monospacedDigit()
+            Text(row.amount).font(.system(size: large ? 15 : 13, weight: stale ? .semibold : .bold, design: .rounded)).monospacedDigit()
                 .foregroundStyle(row.textColor(face, stale: stale)).lineLimit(1).fixedSize()
         }
     }
@@ -476,6 +458,7 @@ struct CreditsRing: View {
     var large = false
     var stale = false
     @Environment(\.face) private var face
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let d: CGFloat = large ? 70 : 52, w: CGFloat = large ? 8 : 6
@@ -486,8 +469,9 @@ struct CreditsRing: View {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.12), lineWidth: w)
                 if frac > 0 {
-                    Circle().trim(from: 0, to: frac).stroke(tint, style: StrokeStyle(lineWidth: w, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).opacity(row.litOpacity)
+                    Circle().trim(from: 0, to: frac)
+                        .stroke(stale ? AnyShapeStyle(OldLook.hatch(face, scheme)) : AnyShapeStyle(tint), style: StrokeStyle(lineWidth: w, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).opacity(stale ? 1 : row.litOpacity)
                         .shadow(color: stale || row.dimmed ? .clear : tint.opacity(0.5), radius: 4)
                 }
                 if let n = next {
@@ -496,7 +480,7 @@ struct CreditsRing: View {
                         .stroke(CreditsRow.color(n.tone, face), style: StrokeStyle(lineWidth: w, lineCap: .round))
                         .rotationEffect(.degrees(-90)).modifier(Breathing(on: true))
                 }
-                Text(row.amount).font(.system(size: large ? 15 : 11.5, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(row.amount).font(.system(size: large ? 15 : 11.5, weight: stale ? .semibold : .bold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(row.textColor(face, stale: stale)).lineLimit(1).minimumScaleFactor(0.6)
                     .padding(.horizontal, w + 2)
             }
@@ -525,7 +509,7 @@ struct CreditsNumber: View {
                 CreditsLamp(row: row, stale: stale)
                 Text(CreditsRow.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            Text(row.amount).font(.system(size: (large ? 42 : 30) * 0.78, weight: .heavy, design: .rounded)).monospacedDigit()
+            Text(row.amount).font(.system(size: (large ? 42 : 30) * 0.78, weight: stale ? .semibold : .heavy, design: .rounded)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .foregroundStyle(row.textColor(face, stale: stale))
             CreditsMeter(row: row, height: 4, stale: stale, glow: false)
