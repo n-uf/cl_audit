@@ -48,6 +48,10 @@ struct LimitsView: View {
     let limits: [Limit]
     let design: PanelDesign
     let large: Bool
+    /// The Credits row, for the looks that put it beside the limits: Twin rings' third, smaller ring, Big numbers' third
+    /// number (the bar looks draw it under them, CreditsRowView).
+    var credits: CreditsRow? = nil
+    var creditsStale = false
     @Environment(\.face) private var face
 
     var body: some View {
@@ -55,10 +59,16 @@ struct LimitsView: View {
         case .glow:
             VStack(spacing: large ? 12 : 8) { ForEach(limits) { glow($0) } }
         case .rings:
-            HStack(spacing: limits.count > 2 ? (large ? 16 : 10) : (large ? 28 : 16)) { ForEach(limits) { ring($0) } }
+            HStack(spacing: limits.count + (credits == nil ? 0 : 1) > 2 ? (large ? 16 : 10) : (large ? 28 : 16)) {
+                ForEach(limits) { ring($0) }
+                if let credits { CreditsRing(row: credits, large: large, stale: creditsStale) }
+            }
                 .frame(maxWidth: .infinity)
         case .numbers:
-            HStack(alignment: .top, spacing: 16) { ForEach(limits) { number($0) } }
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(limits) { number($0) }
+                if let credits { CreditsNumber(row: credits, large: large, stale: creditsStale) }
+            }
         case .segments:
             VStack(spacing: large ? 12 : 9) { ForEach(limits) { segments($0) } }
         case .pace:

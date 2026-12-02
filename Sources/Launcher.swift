@@ -1094,7 +1094,7 @@ struct AccountCard: View {
     /// limits' place keeps their room, without Credits), and whether its limits show as a full limit's rows.
     static func slots(_ row: AccountRow, now: Date = Date()) -> CardSlots {
         let notice = UsageNotice.of(row)
-        let bar = (notice == nil || notice?.link != nil) && row.status?.credits?.bar != nil
+        let bar = (notice == nil || notice?.link != nil) && row.status?.credits?.row(limitFull: false) != nil
         return CardSlots(count: row.limits.count + (bar ? 1 : 0), credits: bar,
                          fullRows: AtLimit.blocker(row.limits, now: now) != nil, card: row.id)
     }

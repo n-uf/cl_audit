@@ -28,6 +28,8 @@ struct FullLimitsView: View {
     let design: PanelDesign
     let full: FullLimit
     var now = Date()
+    /// The Credits row: the box's last line says whether credits pay ("on credits") or are used up.
+    var credits: CreditsRow? = nil
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
     /// On the dashboard: each row takes a slot of its row of cards, and the box spans them (CardSlots).
@@ -144,6 +146,17 @@ struct FullLimitsView: View {
                 Text(full.back(now)).font(.system(size: m.big * 0.6, weight: .semibold, design: .monospaced))
                     .foregroundStyle(full.resets == nil ? glassMuted : glassSoft).lineLimit(1).minimumScaleFactor(0.85)
             }
+            // which one pays meanwhile: an amber lamp and "on credits", or "credits used up" in red (its last line, kept
+            // longer than "back" when the box tightens)
+            if tight < 3, let pays = credits?.panelLine {
+                let c = pays.tone == .red ? red : glassLight ? face.levelAmber : Color(nsColor: Painter.amber)
+                HStack(spacing: 5) {
+                    LED(color: c, size: 5)
+                    Text(pays.text).font(.system(size: 8.5, weight: .semibold)).tracking(1.2).textCase(.uppercase)
+                        .foregroundStyle(c).lineLimit(1).fixedSize()
+                }
+                .padding(.top, tight == 0 ? 2 : 0)
+            }
         }
         .padding(.vertical, tight == 0 ? 9 : tight == 1 ? 5 : 3)
     }
@@ -191,7 +204,7 @@ extension View {
                 Group {
                     LimitsView(limits: [Limit(id: "slot", title: "Week", name: "Week", p: 40, resets: Date().addingTimeInterval(86400),
                                               window: 7 * 86400)], design: design, large: false)
-                    if slots.credits { CreditsBarView(bar: CreditsBar(value: "$0", percent: 0, level: .green, period: CreditsBar.period)) }
+                    if slots.credits { CreditsRowView(row: CreditsRow.slotSample, design: design) }
                     if slots.fullRows { FullLimitsView.slotSample(design) }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity).hidden()
@@ -220,20 +233,26 @@ struct CardLimits: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let slots = cardSlots?.on(design)
-            let own = limits.count + (credits?.bar != nil ? 1 : 0)
+            // credits are spent only while a plan limit is full (the 5-hour, the week or a model's own week)
+            let row = credits?.row(limitFull: limits.contains { AtLimit.holding($0.p, $0.resets, now: ctx.date) })
+            let creditsStale = creditsOld || limits.contains { $0.stale }
+            let own = limits.count + (row != nil ? 1 : 0)
             let spacing = slots == nil ? (large ? 10 : 8) : CardSlots.spacing(design)
+            let full = fullBox ? AtLimit.blocker(limits, now: ctx.date) : nil
+            // Twin rings and Big numbers put Credits beside the limits; the bar looks, and every look at a limit, under them
+            let beside = full == nil && (design == .rings || design == .numbers)
             VStack(alignment: .leading, spacing: spacing) {
               VStack(alignment: .leading, spacing: spacing) {
-                if fullBox, let full = AtLimit.blocker(limits, now: ctx.date) {
-                    FullLimitsView(limits: limits, design: design, full: full, now: ctx.date)
+                if let full {
+                    FullLimitsView(limits: limits, design: design, full: full, now: ctx.date, credits: row)
                 } else if let slots {
                     ForEach(limits) { LimitsView(limits: [$0], design: design, large: large).cardSlot(slots, design: design) }
                 } else {
-                    LimitsView(limits: limits, design: design, large: large)
+                    LimitsView(limits: limits, design: design, large: large, credits: beside ? row : nil, creditsStale: creditsStale)
                 }
-                // the third bar while credits are on (the line under it, while they're being spent, stays as it was)
-                if let bar = credits?.bar {
-                    CreditsBarView(bar: bar, large: large, stale: creditsOld || limits.contains { $0.stale })
+                // the Credits row in the card's look, the card's full width (also under a FULL panel)
+                if let row, !beside {
+                    CreditsRowView(row: row, design: design, large: large, stale: creditsStale)
                         .cardSlot(slots, design: design)
                 }
                 // the row's other cards have more: blank slots, so what comes under (and the keys) stays level
@@ -245,10 +264,6 @@ struct CardLimits: View {
               .overlay(alignment: .bottom) {
                   Color.clear.frame(height: 0).cardSlotMark(slots.flatMap { $0.card.isEmpty ? nil : "end:" + $0.card })
               }
-                if let c = credits, c.inUse(fiveHour: limits.first { $0.id == "5h" }?.p,
-                                            weekly: limits.first { $0.id == "wk" }?.p, now: ctx.date) {
-                    CreditsLine(credits: c)
-                }
             }
         }
     }
