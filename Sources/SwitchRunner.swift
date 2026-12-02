@@ -62,6 +62,11 @@ final class SwitchRunner: ObservableObject {
     /// long as the sign-in window's own lines (SettingsModel.signInLineLife.signedIn), then this turns true.
     @Published private(set) var endedLineGone = false
     private var endedLineGeneration = 0
+    /// Runs the ended line's going after so many seconds: the main queue's timer. The checks keep the work and run it
+    /// themselves, so no wall clock decides what they see.
+    nonisolated(unsafe) static var later: (TimeInterval, @escaping () -> Void) -> Void = { seconds, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
     /// The account a sign-in again ended on (.other) is the one it was asked for: the in-use box's address, the Claude app's.
     private(set) var otherIsAsked = false
 
@@ -615,7 +620,7 @@ final class SwitchRunner: ObservableObject {
         // a sign-in again that ended on the result asked for: its line goes after a while (never a stale one)
         if againLine?.timed == true {
             let generation = endedLineGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + SettingsModel.signInLineLife.signedIn) { [weak self] in
+            Self.later(SettingsModel.signInLineLife.signedIn) { [weak self] in
                 guard let self, self.endedLineGeneration == generation else { return }
                 self.endedLineGone = true
             }

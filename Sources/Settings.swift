@@ -1799,6 +1799,8 @@ struct AccountSettings: View {
     var sharedInUseNote: String? {
         FolderRules.inUseNote(FolderRules.seatSharers(entry.seat, among: model.accounts, except: entry.id))
     }
+    /// …as the box draws it: a fact worth noticing that needs nothing, in BoxNote's info tone.
+    var sharedInUseLine: BoxNote? { sharedInUseNote.map { BoxNote(text: $0, tone: .info) } }
 
     /// The account in use: its address as the pop-up it always was (the account Claude Code in the folder is signed in
     /// to, ticked; logging back in to the profile's own; Renew sign-in), its plan, IN USE, its limits as bars, and the one
@@ -1859,9 +1861,7 @@ struct AccountSettings: View {
             signInAgainLine
             // another profile has this account too (shared seats): a fact, the box's last line in the info cyan, the way a
             // standby box ends with "Last used on …"; nothing under the list
-            if let shared = sharedInUseNote {
-                BoxNote(text: shared, tone: .info).fixedSize(horizontal: false, vertical: true)
-            }
+            if let shared = sharedInUseLine { shared.fixedSize(horizontal: false, vertical: true) }
         }
     }
 
@@ -2032,8 +2032,7 @@ struct AccountSettings: View {
             case .waiting: EmptyView()          // (above)
             case .said(let said):
                 // a signed-in result is the one asked for: muted, whoever else has the account (said once, in the IN USE box)
-                BoxNote(text: said.text, size: said.kind == .signedIn ? 10.5 : 11.5, tone: said.tone)
-                    .fixedSize(horizontal: false, vertical: true)
+                said.note.fixedSize(horizontal: false, vertical: true)
             }
         }
     }

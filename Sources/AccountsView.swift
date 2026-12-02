@@ -184,13 +184,21 @@ struct BoxNote: View {
     static func infoColor(_ face: FaceTheme) -> Color { face.light ? .hex(0x1b6784) : .hex(0x79c6e6) }
 }
 
+#if CL_AUDIT_CHECKS
+/// The checks read a box's lines from its content as built (its builder run), never from its source text.
+protocol BuiltBoxContent { var builtContent: Any { get } }
+extension AccountBox: BuiltBoxContent { var builtContent: Any { content() } }
+#endif
+
 /// The in-use box's line once its Sign in again ended (SwitchRunner.againLine): the result asked for muted, small and gone
 /// after a while; another account, no sign-in or a failure in its tone until the runner moves on.
 struct AgainEndedLine: View {
     @ObservedObject var runner: SwitchRunner
 
     var body: some View {
-        if let l = runner.againLine { BoxNote(text: l.text, size: l.tone == .muted ? 10.5 : 11.5, tone: l.tone) }
+        if let l = runner.againLine {
+            BoxNote(text: l.text, size: l.tone == .muted ? 10.5 : 11.5, tone: l.tone).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

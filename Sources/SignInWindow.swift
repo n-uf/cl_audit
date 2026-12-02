@@ -339,4 +339,6 @@ struct SignInSaid: Equatable {
     var danger: Bool { kind == .failed || kind == .refused }
     /// The line's tone: "Signed in." is the result asked for, a fact (muted), whoever else has the account.
     var tone: BoxNote.Tone { danger ? .danger : kind == .signedIn ? .muted : .caution }
+    /// The line as Settings ▸ Accounts' IN USE box draws it: in its tone, "Signed in." a size smaller like the box's other facts.
+    var note: BoxNote { BoxNote(text: text, size: kind == .signedIn ? 10.5 : 11.5, tone: tone) }
 }
