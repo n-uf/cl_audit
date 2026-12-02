@@ -53,12 +53,19 @@ struct FullLimitsView: View {
 
     private func layout(_ m: Metrics) -> some View {
         let slots = cardSlots?.on(design)
-        return HStack(alignment: slots == nil ? .center : .top, spacing: m.gap + 2) {
-            VStack(spacing: slots == nil ? 12 : CardSlots.spacing(design)) {
-                ForEach(limits) { row($0, m).cardSlot(slots, design: design) }
+        let rows = VStack(spacing: slots == nil ? 12 : CardSlots.spacing(design)) {
+            ForEach(limits) { row($0, m).cardSlot(slots, design: design) }
+        }
+        .frame(maxWidth: .infinity)
+        return Group {
+            if slots == nil {
+                HStack(alignment: .center, spacing: m.gap + 2) { rows; box(m) }
+            } else {
+                // on the dashboard the box spans the slots beside it in their height and never adds any (its words
+                // tighten to fit), so what comes under stays level with the row's other cards
+                HStack(spacing: m.gap + 2) { rows; Color.clear.frame(width: m.box, height: 0) }
+                    .overlay(alignment: .trailing) { box(m, fit: true) }
             }
-                .frame(maxWidth: .infinity)
-            box(m)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -102,37 +109,65 @@ struct FullLimitsView: View {
         }
     }
 
-    private func boxTitle(_ t: String) -> some View {
-        Text(t).font(.system(size: 8.5, weight: .semibold)).tracking(1.2).textCase(.uppercase)
-            .foregroundStyle(redSoft).lineLimit(1).fixedSize()
-    }
-
-    private func box(_ m: Metrics) -> some View {
-        VStack(spacing: 5) {
-            // on one line, or, in a narrow box, "Week full" over "5-hour too"
-            ViewThatFits(in: .horizontal) {
-                boxTitle(full.title)
-                VStack(spacing: 2) {
-                    boxTitle("\(full.name) full")
-                    if let o = full.other { boxTitle("\(o) too") }
+    /// The box's words: `tight` 0 as the box draws them on its own, 1 the title on one line and closer, 2 without the
+    /// "back" line and a smaller countdown, 3 the countdown alone (a one-limit plan's single slot).
+    private func boxWords(_ m: Metrics, tight: Int) -> some View {
+        let big = tight >= 2 ? m.big * 0.8 : m.big
+        return VStack(spacing: tight == 0 ? 5 : 2) {
+            if tight < 3 {
+                // on one line, or, in a narrow box, "Week full" over "5-hour too" (tightened: "Week full" alone)
+                ViewThatFits(in: .horizontal) {
+                    boxTitle(full.title)
+                    if tight == 0 {
+                        VStack(spacing: 2) {
+                            boxTitle("\(full.name) full")
+                            if let o = full.other { boxTitle("\(o) too") }
+                        }
+                    } else {
+                        boxTitle("\(full.name) full")
+                    }
                 }
             }
             Group {
                 if let r = full.resets {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text("in").font(.system(size: m.big * 0.57, weight: .semibold, design: .monospaced)).opacity(0.8)
-                        Text(TimeWords.countdown(r, now: now)).font(.system(size: m.big, weight: .semibold, design: .monospaced))
+                        Text("in").font(.system(size: big * 0.57, weight: .semibold, design: .monospaced)).opacity(0.8)
+                        Text(TimeWords.countdown(r, now: now)).font(.system(size: big, weight: .semibold, design: .monospaced))
                     }
                 } else {
-                    Text("full").font(.system(size: m.big, weight: .semibold, design: .monospaced))
+                    Text("full").font(.system(size: big, weight: .semibold, design: .monospaced))
                 }
             }
             .foregroundStyle(red).lineLimit(1).fixedSize()
             .shadow(color: face.displayGlow && !glassLight ? red.opacity(0.35) : .clear, radius: 3.5)
-            Text(full.back(now)).font(.system(size: m.big * 0.6, weight: .semibold, design: .monospaced))
-                .foregroundStyle(full.resets == nil ? glassMuted : glassSoft).lineLimit(1).minimumScaleFactor(0.85)
+            if tight < 2 {
+                Text(full.back(now)).font(.system(size: m.big * 0.6, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(full.resets == nil ? glassMuted : glassSoft).lineLimit(1).minimumScaleFactor(0.85)
+            }
         }
-        .padding(.vertical, 9).padding(.horizontal, 8)
+        .padding(.vertical, tight == 0 ? 9 : tight == 1 ? 5 : 3)
+    }
+
+    private func boxTitle(_ t: String) -> some View {
+        Text(t).font(.system(size: 8.5, weight: .semibold)).tracking(1.2).textCase(.uppercase)
+            .foregroundStyle(redSoft).lineLimit(1).fixedSize()
+    }
+
+    /// `fit`: the box is given its height (the dashboard's slots) and its words take the first form that fits it.
+    private func box(_ m: Metrics, fit: Bool = false) -> some View {
+        Group {
+            if fit {
+                ViewThatFits(in: .vertical) {
+                    boxWords(m, tight: 0)
+                    boxWords(m, tight: 1)
+                    boxWords(m, tight: 2)
+                    boxWords(m, tight: 3)
+                }
+            } else {
+                boxWords(m, tight: 0)
+            }
+        }
+        .padding(.horizontal, 8)
         .frame(width: m.box)
         .frame(maxHeight: .infinity)
         .background(DisplayGlass(radius: 8))
