@@ -116,7 +116,8 @@ struct NewAccountDraft: Equatable {
 
 /// One line of the Checks card.
 struct SetupCheck: Identifiable {
-    enum State { case ok, bad, warn, wait }
+    /// note: a fact that needs nothing and isn't a passed check either (another profile has this account too).
+    enum State { case ok, bad, warn, wait, note }
     enum Section { case account, folder, window, signIn, running }
     let id = UUID()
     let section: Section
@@ -323,6 +324,9 @@ enum NewAccountSetup {
         return nil
     }
 
+    /// The tone of the shared notes below (under Account and in Sign in's step): a fact, never a fault (muted, never amber).
+    static let sharedNoteTone: BoxNote.Tone = .muted
+
     /// The muted note for an address typed that another profile has, in use or standing by (FolderRules.sharedNote), or nil.
     /// The address only fills in the sign-in, so this is the early, by-address part; afterwards the account and organisation
     /// ids decide (`signInNote`).
@@ -443,7 +447,7 @@ enum NewAccountSetup {
         }
 
         // the sign-in: the account (account and organisation ids, from the folder's .claude.json) may be another profile's
-        // too (shared seats): a muted note (a fact, .ok), never a block; the address typed only filled in the sign-in, so another one is
+        // too (shared seats): a muted note (a fact, .note: neither passed nor a problem), never a block; the address typed only filled in the sign-in, so another one is
         // said, not refused
         if let email = signedInEmail(d) {
             if !d.email.isEmpty, d.email.lowercased() != email.lowercased() {
@@ -451,7 +455,7 @@ enum NewAccountSetup {
             } else {
                 out.append(.init(section: .signIn, state: .ok, text: "Signed in as \(AddressSettings.words(email))"))
             }
-            if let note = signInNote(d, among: accounts) { out.append(.init(section: .signIn, state: .ok, text: note)) }
+            if let note = signInNote(d, among: accounts) { out.append(.init(section: .signIn, state: .note, text: note)) }
         }
 
         // The desktop app open: it writes sign-in and settings into a window's data folder, which matters only until the
@@ -1024,7 +1028,7 @@ struct NewAccountView: View {
                 }
                 if let p = addressProblem { return (p, face.danger) }
                 // another profile's account typed or picked: taken all the same, said once, muted
-                if let note = NewAccountSetup.addressNote(draft.email, among: model.accounts) { return (note, nil) }
+                if let note = NewAccountSetup.addressNote(draft.email, among: model.accounts) { return (note, BoxNote.color(NewAccountSetup.sharedNoteTone, face)) }
                 if let dir = NewAccountSetup.freeFolder(for: draft.email, among: model.accounts), !draft.locked {
                     return ("\(AddressSettings.words(draft.email)) is signed in in \(dir) already: pick it in the pop-up to use that folder as it is.", nil)
                 }
@@ -1043,7 +1047,7 @@ struct NewAccountView: View {
             }
             if let email = signedIn {
                 // another profile's account too (shared seats): the one muted note, no address in it (the field shows it)
-                if let note = NewAccountSetup.signInNote(draft, among: model.accounts) { return (note, nil) }
+                if let note = NewAccountSetup.signInNote(draft, among: model.accounts) { return (note, BoxNote.color(NewAccountSetup.sharedNoteTone, face)) }
                 if !draft.email.isEmpty, draft.email.lowercased() != email.lowercased() {
                     return ("Signed in as \(AddressSettings.words(email)), not \(AddressSettings.words(draft.email)): the browser's claude.ai account decided. Keep it, or sign in again from the pop-up after switching the browser.", face.caution)
                 }
@@ -1228,7 +1232,7 @@ struct NewAccountView: View {
             }
             .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let note = NewAccountSetup.signInNote(draft, among: model.accounts) {
-                Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                BoxNote(text: note, size: 11.5, tone: NewAccountSetup.sharedNoteTone).fixedSize(horizontal: false, vertical: true)
             }
         } else if let s = signInFailed {
             // how the last sign-in window ended without an account: red for a failure, amber otherwise (as under Account)

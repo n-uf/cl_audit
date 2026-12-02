@@ -88,14 +88,16 @@ enum FolderRules {
         seatSharers(seat.map { AccountIdentity($0) }, among: accounts, except: id, signedIn: signedIn)
     }
 
-    /// The one muted line a shared account gets wherever it is picked, signed in or shown: a fact, not a fault (never amber,
-    /// never red, never a block). In use in another profile, "Same account as “Main”, so both show the same numbers."
-    /// (several: "…, so all of them show the same numbers."); else on standby there, "This account also stands by in
-    /// “Main”.". No address in it: the field or row above shows the address, or its stand-in. nil: no other profile has it.
+    /// The one muted note a shared account gets wherever it is picked or signed in (the Switch page, New profile): a fact,
+    /// not a fault (never amber, never red, never a block), one thought per line: in use in another profile, "This account
+    /// is also in use in “Main”.\nBoth profiles show the same numbers." (several: "All of these profiles show the same
+    /// numbers."); else on standby there, "This account also stands by in “Main”.". No address in it: the field or row
+    /// above shows the address, or its stand-in. nil: no other profile has it.
     static func sharedNote(_ owners: [SeatOwner]) -> String? {
         let inUse = owners.filter { !$0.standby }, standby = owners.filter(\.standby)
         if !inUse.isEmpty {
-            return "Same account as \(names(inUse)), so " + (inUse.count == 1 ? "both" : "all of them") + " show the same numbers."
+            return "This account is also in use in \(names(inUse))." + "\n"
+                + (inUse.count == 1 ? "Both profiles show the same numbers." : "All of these profiles show the same numbers.")
         }
         if !standby.isEmpty { return "This account also stands by in \(names(standby))." }
         return nil

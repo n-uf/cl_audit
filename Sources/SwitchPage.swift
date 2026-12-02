@@ -604,7 +604,7 @@ struct SwitchPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 // the account picked is another profile's too (shared seats): said before the switch runs, muted, never a block
                 if runner.phase == .ready, let note = sharedNote {
-                    Text(note).font(.system(size: 10.5)).foregroundStyle(face.muted)
+                    BoxNote(text: note, size: 10.5, tone: Self.sharedNoteTone)
                         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 keys
@@ -623,6 +623,8 @@ struct SwitchPage: View {
     private var sharedNote: String? {
         Self.sharedNote(entry: entry, standby: standby, among: model.accounts)
     }
+    /// Its tone: a fact, never a fault (muted, never amber).
+    static let sharedNoteTone: BoxNote.Tone = .muted
 
     static func sharedNote(entry: AccountEntry, standby: StandbyAccount, among accounts: [AccountEntry]) -> String? {
         let owners = FolderRules.seatSharers(standby.identity, among: accounts, except: entry.id)
