@@ -129,9 +129,11 @@ struct MenuBarGlyph {
                     if let p {
                         var f = r; f.size.width = max(4, 20 * CGFloat(min(max(p, 0), 100)) / 100)
                         let fill = NSBezierPath(roundedRect: f, xRadius: 2, yRadius: 2)
-                        // old numbers hatched (the system's colours are one ink: dimmed there, as before)
+                        // old numbers hatched (in the system's colours, one ink: its stripes at half strength)
                         let light = dark.map { !$0 } ?? (NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .aqua)
-                        if item.stale && !template { Painter.hatch(fill, period: 4, light: light) } else { colour(p, dark).setFill(); fill.fill() }
+                        if item.stale {
+                            Painter.hatch(fill, period: 4, light: light, ink: template ? ink(dark).withAlphaComponent(0.5) : nil)
+                        } else { colour(p, dark).setFill(); fill.fill() }
                     }
                 }
             }
@@ -441,21 +443,14 @@ struct MenuBarRow: View {
         let u = profile.usage, d = profile.display
         let full = d.full(now: now), lit = d.lamp, stale = d.tier == .stale
         let old = u == nil ? nil : profile.show.old(now: now)
+        // fresh numbers always say when they were read: beside a full limit's words when it fits, else on a line of their own
+        let readAt = u != nil && old == nil ? profile.show.record?.updatedAt : nil
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                ProfileLED(color: profile.entry.ownColor)
-                Text("Claude \(profile.entry.name)").font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                Spacer(minLength: 8)
-                if let full {
-                    Text(full.resets.map { "\(full.title) · in \(TimeWords.countdown($0, now: now))" } ?? full.title)
-                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(nsColor: Painter.crimson)).lineLimit(1)
-                } else if let old {
-                    // old numbers: how old, an amber tag at the header's right ("43 MIN OLD")
-                    Text(OldNumbers.age(old.at, now: now)).font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .tracking(0.8).textCase(.uppercase).foregroundStyle(NumbersLine.amber(face, scheme)).lineLimit(1).fixedSize()
-                } else if u != nil, let at = profile.show.record?.updatedAt {
-                    // fresh: when they were read, muted ("Updated 14:02 · 12 min ago")
-                    Text(OldNumbers.updatedAgo(at, now: now)).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            ViewThatFits(in: .horizontal) {
+                header(full, old: old, readAt: readAt)
+                VStack(alignment: .leading, spacing: 2) {
+                    header(full, old: old, readAt: nil)
+                    if let at = readAt { HStack { Spacer(minLength: 0); readTime(at) } }
                 }
             }
             // the active account, its lamp (ProfileDisplay's) and the one line of state
@@ -492,16 +487,18 @@ struct MenuBarRow: View {
             // then the value across the percent and reset columns ("$6.40 of $10 this month", the period dropped when it
             // doesn't fit; "$6.40 this month" or "Cap $10" alone)
             if u != nil, let bar = u?.credits?.bar {
-                let old = stale || profile.show.creditsOld(now: now)
+                let creditsStale = stale || profile.show.creditsOld(now: now)
                 HStack(spacing: 8) {
                     Text(CreditsBar.title).font(.system(size: 11)).frame(width: 46, alignment: .leading).lineLimit(1)
                     Group {
-                        if let p = bar.percent { LevelBar(p: p, height: 5, glow: false, stale: old, tint: bar.color(stale: old)) } else { Color.clear }
+                        if let p = bar.percent {
+                            LevelBar(p: p, height: 5, glow: false, stale: creditsStale, tint: bar.color(stale: creditsStale))
+                        } else { Color.clear }
                     }
                     .frame(width: 110, height: 5)
                     ViewThatFits(in: .horizontal) {
-                        if let period = bar.period { menuCredits(bar, old: old, period: period) }
-                        menuCredits(bar, old: old, period: nil)
+                        if let period = bar.period { menuCredits(bar, old: creditsStale, period: period) }
+                        menuCredits(bar, old: creditsStale, period: nil)
                     }
                     .frame(width: 36 + 8 + 92, alignment: .leading)
                 }
@@ -522,6 +519,31 @@ struct MenuBarRow: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
         .frame(width: 330, alignment: .leading)
+    }
+
+    /// The header: the profile's light and name, then a full limit's words (crimson), old numbers' amber tag ("43 MIN OLD")
+    /// and, given `readAt`, when fresh numbers were read.
+    private func header(_ full: FullLimit?, old: (at: Date, line: String)?, readAt: Date?) -> some View {
+        HStack(spacing: 6) {
+            ProfileLED(color: profile.entry.ownColor)
+            Text("Claude \(profile.entry.name)").font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 8)
+            if let full {
+                Text(full.resets.map { "\(full.title) · in \(TimeWords.countdown($0, now: now))" } ?? full.title)
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(nsColor: Painter.crimson)).lineLimit(1).fixedSize()
+            }
+            if let old {
+                Text(OldNumbers.age(old.at, now: now)).font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .tracking(0.8).textCase(.uppercase).foregroundStyle(OldLook.amber(face, scheme)).lineLimit(1).fixedSize()
+            } else if let readAt {
+                readTime(readAt)
+            }
+        }
+    }
+
+    /// When fresh numbers were read, muted: "Updated 14:02 · 12 min ago".
+    private func readTime(_ at: Date) -> some View {
+        Text(OldNumbers.updatedAgo(at, now: now)).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
 
     /// The Credits row's value: in the percent's weight and the level's colour, the period after it in the reset words' grey.
