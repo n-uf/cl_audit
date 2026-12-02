@@ -297,6 +297,9 @@ func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(e
     print(name)
 }
 
+// CHIPWELL_ONLY=1: the chips' well check below (chipWellCheck) alone, before every other picture
+if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assumeIsolated { chipWellCheck() }; print("done"); exit(0) }
+
 // ==================================================================== the switch atlas (ATLAS_SWITCH=1)
 // Every state of a switch from the account in use to a standby one, on every surface, drawn by the app's own views: each
 // state is set up through the app's own paths (the profile's record answered by AccountResolver through resolveNow, the
@@ -651,6 +654,59 @@ MainActor.assumeIsolated {
     }
 }
 if ProcessInfo.processInfo.environment["PROFILE_LED_ONLY"] != nil { print("done"); exit(0) }
+
+// ==================================================================== the dashboard card's chips keep their well (CHIPWELL_ONLY=1: this alone)
+// CLAUDE WINDOW and DOCK ICON each sit in a recess of the card (face.win through faceWindow). A recess has to read as one:
+// in a dark face (Std, Black) its inside is darker than the card's own surface around it, in a light face (Silver) a lighter
+// window. The pixel colour of a clean spot inside the first chip (between its title and its switch) is compared with the
+// card's surface just left of the chips, on the same rows. A well that is missing, or drawn so weakly that it is the
+// card's own surface (the light lip under the well showing through its translucent fill, which made Black's chips a touch
+// lighter than the card), reads about 1.0 and fails. Pictures chipwell-<face>.png.
+@MainActor func chipWellCheck() {
+    let e = AccountEntry(id: "chipwell", name: "Main", label: "MAIN", configDir: "~/.claude-chipwell")
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    var bad: [String] = []
+    for f in [Face.std, .black, .silver] {
+        let face = FaceTheme.of(f)
+        // the chips row in a card's plate, as the dashboard card builds it: 15 pt of plate around, 460 wide, the chips side by side
+        let view = ProfileControls(row: cardRow(e), actions: acts)
+            .module(padding: 15).frame(width: 460)
+            .padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 492, height: 120)
+        let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { bad.append("\(f.rawValue): no picture"); continue }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/chipwell-\(f.rawValue).png"))
+        print("chipwell-\(f.rawValue)")
+        // the picture's points: the plate is at 16, its chips from 31 (the first one 212 wide, 40 tall at least, from y 31); the
+        // first chip's title ends near 125 and its switch starts near 190 (Std's 8.5 pt print), so 140…180 is clean inside it
+        let k = rep.pixelsWide / 492
+        func mean(_ x0: Int, _ x1: Int, _ y0: Int, _ y1: Int) -> Double {
+            var sum = 0.0, n = 0.0
+            for x in (x0 * k)..<(x1 * k) { for y in (y0 * k)..<(y1 * k) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                sum += Double(c.redComponent + c.greenComponent + c.blueComponent) / 3 * 255; n += 1
+            } }
+            return n > 0 ? sum / n : 0
+        }
+        let inside = mean(140, 180, 40, 62), card = mean(20, 28, 40, 62)      // (the plate 4…12 pt left of the chips, same rows)
+        let ratio = inside / max(card, 1)
+        print(String(format: "chipwell %@: card %.1f, inside the chip %.1f, ratio %.2f", f.rawValue, card, inside, ratio))
+        if card < 5 { bad.append("\(f.rawValue): no card surface found (card \(card))") }
+        else if face.light ? ratio < 1.06 : ratio > 0.92 {
+            bad.append("\(f.rawValue): the chip's inside (\(String(format: "%.1f", inside))) is \(String(format: "%.2f", ratio)) of the card's surface (\(String(format: "%.1f", card))), the well is gone (a dark face needs at most 0.92, a light one at least 1.06)")
+        }
+    }
+    for b in bad { print("chipwell: FAIL \(b)") }
+    if !bad.isEmpty { exit(1) }
+}
+MainActor.assumeIsolated { chipWellCheck() }
 
 if ProcessInfo.processInfo.environment["ATLAS_SWITCH"] != nil {
     MainActor.assumeIsolated { atlasSwitch() }
