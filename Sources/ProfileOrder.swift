@@ -337,8 +337,10 @@ struct ProfileCards: View {
     let actions: LauncherActions
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
-    /// The grid's width, for how many cards a row holds and so each row's slots (CardSlots).
-    @State private var width: CGFloat?
+    /// The grid's width, for how many cards a row holds and so each row's slots (CardSlots): the last one measured until
+    /// this grid is measured; none yet, no slots (rather than guessed ones that change a frame later).
+    @State private var width: CGFloat? = ProfileCards.lastWidth
+    private static var lastWidth: CGFloat?
     /// Each card's head as drawn, so a row's strips start level (CardSlots.header).
     @State private var headers: [String: CGFloat] = [:]
     @Environment(\.face) private var face
@@ -350,10 +352,12 @@ struct ProfileCards: View {
         let rows = model.shownRows, shown = rows.map(\.id)
         let d = drag ?? Self.renderDrag
         let dragged = d.flatMap { d in rows.firstIndex { $0.id == d.id } }
-        // each card, its visual row's slots: the rows as the grid lays them out at this width
+        // each card, its visual row's slots: the rows as the grid lays them out at this width, and while a card is dragged
+        // in the order it would land in (the grid's last plan)
         let cols = CardGrid.columns(width, count: rows.count, minWidth: Self.minWidth, spacing: Self.spacing)
-        let own = rows.map { r in var s = AccountCard.slots(r); s.header = headers[r.id] ?? 0; return s }
-        let slots = Dictionary(CardSlots.rows(own, cols: cols).map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
+        let own = Self.order(rows, dragged: dragged, landing: landing.index).map { r in var s = AccountCard.slots(r); s.header = headers[r.id] ?? 0; return s }
+        let slots = width == nil ? [:]
+            : Dictionary(CardSlots.rows(own, cols: cols).map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
         CardGrid(minWidth: Self.minWidth, spacing: Self.spacing, dragged: dragged, offset: d?.offset ?? .zero, landing: landing) {
             if dragged != nil {
                 DropSocket(radius: face.moduleRadius).layoutValue(key: ProfileDragSocket.self, value: true).zIndex(-1)
@@ -369,8 +373,16 @@ struct ProfileCards: View {
         }
         .onPreferenceChange(CardHeaderHeights.self) { headers = $0 }
         .coordinateSpace(name: CardSlots.space)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0; Self.lastWidth = $0 }
         .animation(.easeOut(duration: 0.16), value: d)
+    }
+
+    /// The cards in the order they're drawn: while one is dragged, moved to where it would land.
+    static func order<T>(_ items: [T], dragged: Int?, landing: Int?) -> [T] {
+        guard let i = dragged, let t = landing, items.indices.contains(i), items.indices.contains(t) else { return items }
+        var out = items
+        out.insert(out.remove(at: i), at: t)
+        return out
     }
 
     /// `to`: the card's place among the shown cards.
