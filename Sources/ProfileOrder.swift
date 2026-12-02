@@ -337,26 +337,39 @@ struct ProfileCards: View {
     let actions: LauncherActions
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
+    /// The grid's width, for how many cards a row holds and so each row's slots (CardSlots).
+    @State private var width: CGFloat?
+    /// Each card's head as drawn, so a row's strips start level (CardSlots.header).
+    @State private var headers: [String: CGFloat] = [:]
     @Environment(\.face) private var face
     /// Offscreen renders only: a card shown mid-drag (never saved).
     static var renderDrag: ProfileDrag?
+    static let minWidth: CGFloat = 352, spacing: CGFloat = 12
 
     var body: some View {
         let rows = model.shownRows, shown = rows.map(\.id)
         let d = drag ?? Self.renderDrag
         let dragged = d.flatMap { d in rows.firstIndex { $0.id == d.id } }
-        CardGrid(minWidth: 352, spacing: 12, dragged: dragged, offset: d?.offset ?? .zero, landing: landing) {
+        // each card, its visual row's slots: the rows as the grid lays them out at this width
+        let cols = CardGrid.columns(width, count: rows.count, minWidth: Self.minWidth, spacing: Self.spacing)
+        let own = rows.map { r in var s = AccountCard.slots(r); s.header = headers[r.id] ?? 0; return s }
+        let slots = Dictionary(CardSlots.rows(own, cols: cols).map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
+        CardGrid(minWidth: Self.minWidth, spacing: Self.spacing, dragged: dragged, offset: d?.offset ?? .zero, landing: landing) {
             if dragged != nil {
                 DropSocket(radius: face.moduleRadius).layoutValue(key: ProfileDragSocket.self, value: true).zIndex(-1)
             }
             ForEach(rows) { row in
                 AccountCard(row: row, actions: actions)
+                    .environment(\.cardSlots, slots[row.id])
                     .profileDragItem(lifted: d?.id == row.id, live: drag != nil, scale: 1.015, shadow: 9,
                                      gesture: ProfileDragGesture.make(row.id, state: $drag, enabled: rows.count > 1,
                                                                       landing: landing) { id, to in move(id, to: to, shown: shown) },
                                      overOwnClicks: false)
             }
         }
+        .onPreferenceChange(CardHeaderHeights.self) { headers = $0 }
+        .coordinateSpace(name: CardSlots.space)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
         .animation(.easeOut(duration: 0.16), value: d)
     }
 

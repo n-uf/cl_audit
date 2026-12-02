@@ -30,6 +30,14 @@ struct FullLimitsView: View {
     var now = Date()
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
+    /// On the dashboard: each row takes a slot of its row of cards, and the box spans them (CardSlots).
+    @Environment(\.cardSlots) private var cardSlots
+
+    /// One of its rows, for the slots of a row of cards that has a full limit's card: a slot is at least this tall.
+    @ViewBuilder static func slotSample(_ design: PanelDesign) -> some View {
+        let l = Limit(id: "wk", title: "Week", name: "Week", p: 100, resets: Date().addingTimeInterval(86400), window: 7 * 86400)
+        if let f = AtLimit.blocker([l]) { FullLimitsView(limits: [l], design: design, full: f).row(l, Self.narrow) }
+    }
 
     private struct Metrics { var label: CGFloat; var pct: CGFloat; var gap: CGFloat; var box: CGFloat; var big: CGFloat; var bar: CGFloat }
     private static let wide = Metrics(label: 96, pct: 40, gap: 10, box: 172, big: 21, bar: 60)
@@ -44,8 +52,11 @@ struct FullLimitsView: View {
     }
 
     private func layout(_ m: Metrics) -> some View {
-        HStack(alignment: .center, spacing: m.gap + 2) {
-            VStack(spacing: 12) { ForEach(limits) { row($0, m) } }
+        let slots = cardSlots?.on(design)
+        return HStack(alignment: slots == nil ? .center : .top, spacing: m.gap + 2) {
+            VStack(spacing: slots == nil ? 12 : CardSlots.spacing(design)) {
+                ForEach(limits) { row($0, m).cardSlot(slots, design: design) }
+            }
                 .frame(maxWidth: .infinity)
             box(m)
         }
@@ -135,6 +146,28 @@ struct FullBoxWidth: PreferenceKey {
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }
 
+extension View {
+    /// One limit slot of a dashboard card (CardSlots): as tall as the tallest thing any card in its row puts in a slot (the
+    /// style's bar row, the Credits bar, a full limit's row), whatever this one holds, from the top. Nothing without slots.
+    @ViewBuilder func cardSlot(_ slots: CardSlots?, design: PanelDesign) -> some View {
+        if let slots {
+            ZStack(alignment: .topLeading) {
+                // the samples give the slot its height only: never a width, so a narrow card keeps its narrow layout
+                Group {
+                    LimitsView(limits: [Limit(id: "slot", title: "Week", name: "Week", p: 40, resets: Date().addingTimeInterval(86400),
+                                              window: 7 * 86400)], design: design, large: false)
+                    if slots.credits { CreditsBarView(bar: CreditsBar(value: "$0", percent: 0, level: .green, period: CreditsBar.period)) }
+                    if slots.fullRows { FullLimitsView.slotSample(design) }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity).hidden()
+                frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .cardSlotMark(slots.card.isEmpty ? nil : slots.card)
+        } else { self }
+    }
+}
+
 /// The card's limits: today's design, or, while a limit is full, the rows and the box. Redrawn every 15 s, so the
 /// countdown keeps time and the card goes back to today's layout at the reset.
 struct CardLimits: View {
@@ -146,18 +179,29 @@ struct CardLimits: View {
     var fullBox = true
     /// The credits were read longer ago than the bars' grey threshold (ProfileShow.creditsOld): their bar in grey.
     var creditsOld = false
+    /// On the dashboard: its row's slots (CardSlots), each limit and the Credits bar in one, the rest left blank.
+    @Environment(\.cardSlots) private var cardSlots
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
-            VStack(alignment: .leading, spacing: large ? 10 : 8) {
+            let slots = cardSlots?.on(design)
+            let own = limits.count + (credits?.bar != nil ? 1 : 0)
+            VStack(alignment: .leading, spacing: slots == nil ? (large ? 10 : 8) : CardSlots.spacing(design)) {
                 if fullBox, let full = AtLimit.blocker(limits, now: ctx.date) {
                     FullLimitsView(limits: limits, design: design, full: full, now: ctx.date)
+                } else if let slots {
+                    ForEach(limits) { LimitsView(limits: [$0], design: design, large: large).cardSlot(slots, design: design) }
                 } else {
                     LimitsView(limits: limits, design: design, large: large)
                 }
                 // the third bar while credits are on (the line under it, while they're being spent, stays as it was)
                 if let bar = credits?.bar {
                     CreditsBarView(bar: bar, large: large, stale: creditsOld || limits.contains { $0.stale })
+                        .cardSlot(slots, design: design)
+                }
+                // the row's other cards have more: blank slots, so what comes under (and the keys) stays level
+                if let slots, slots.count > own {
+                    ForEach(own..<slots.count, id: \.self) { _ in Color.clear.frame(height: 0).cardSlot(slots, design: design) }
                 }
                 if let c = credits, c.inUse(fiveHour: limits.first { $0.id == "5h" }?.p,
                                             weekly: limits.first { $0.id == "wk" }?.p, now: ctx.date) {
