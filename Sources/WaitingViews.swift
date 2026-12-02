@@ -39,10 +39,52 @@ struct WaitingRowView: View {
     }
 }
 
+/// A vertical scroll over the open list's rows (WaitingCardList): the mouse wheel moves it a row a notch, the trackpad a row
+/// per row height of its movement, what's left over carried so a slow swipe still steps. Up (a positive delta, as a page
+/// scrolls) shows the rows above. nil: the list doesn't move that way (at that end, 3 rows or fewer, a sideways scroll, no
+/// movement), so the scroll goes on to the page.
+enum WaitingListScroll {
+    struct Step: Equatable { var top: Int; var carry: CGFloat }
+
+    static func step(top: Int, count: Int, dx: CGFloat, dy: CGFloat, precise: Bool, carry: CGFloat,
+                     window: Int = WaitingCardList.window, row: CGFloat = WaitingCardList.rowHeight) -> Step? {
+        let last = max(count - window, 0)
+        guard last > 0, dy != 0, abs(dy) >= abs(dx) else { return nil }
+        let first = min(max(top, 0), last)
+        if dy > 0 ? first == 0 : first == last { return nil }
+        guard precise else { return Step(top: first + (dy > 0 ? -1 : 1), carry: 0) }
+        // the trackpad: added up (a turn the other way starts afresh), a row per row height of it
+        var c = (carry > 0) == (dy > 0) ? carry + dy : dy
+        let rows = Int(c / row)
+        c -= CGFloat(rows) * row
+        let next = min(max(first - rows, 0), last)
+        return Step(top: next, carry: next == first - rows ? c : 0)        // (stopped at an end: nothing carried)
+    }
+}
+
+/// Catches scroll-wheel events over what it covers and nothing else (clicks go through to the rows): `take` says whether it
+/// used one; one it didn't goes on up the responder chain, to the dashboard's own scroll.
+struct ScrollWheelCatcher: NSViewRepresentable {
+    let take: (NSEvent) -> Bool
+
+    final class Catcher: NSView {
+        var take: (NSEvent) -> Bool = { _ in false }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            NSApp?.currentEvent?.type == .scrollWheel ? super.hitTest(point) : nil
+        }
+        override func scrollWheel(with event: NSEvent) {
+            if !take(event) { super.scrollWheel(with: event) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Catcher { let v = Catcher(); v.take = take; return v }
+    func updateNSView(_ v: Catcher, context: Context) { v.take = take }
+}
+
 /// The card's list: collapsed by default to "› WAITING ON YOU" and the count (no rows, no hairline), opened by a click
 /// (remembered per profile). Open, a window of at most 3 rows, those that need you first (WaitingWatch.order); with more, the up and down keys
-/// move it a row at a time, "1–3 of 5" says where it is, and a fade says there's more that way. The card never grows past
-/// 3 rows. Nothing at all with no rows.
+/// or a scroll over the rows (WaitingListScroll) move it a row at a time, "1–3 of 5" says where it is, and a fade says there's
+/// more that way. The card never grows past 3 rows. Nothing at all with no rows.
 struct WaitingCardList: View {
     let lines: [WaitingLine]
     let now: Date
@@ -50,6 +92,7 @@ struct WaitingCardList: View {
     var forcedOpen: Bool? = nil
     @AppStorage private var remembered: Bool
     @State private var top: Int
+    @State private var carry: CGFloat = 0           // a trackpad's movement not yet a row (WaitingListScroll)
     @Environment(\.face) private var face
 
     static let rowHeight: CGFloat = 20
@@ -128,6 +171,15 @@ struct WaitingCardList: View {
                              startPoint: .top, endPoint: .bottom))
         .padding(.leading, 14)
         .clipped()
+        // a scroll over the rows moves them as the keys do; at an end (or with 3 rows or fewer) it scrolls the page
+        .overlay(more ? ScrollWheelCatcher(take: scrolled) : nil)
+    }
+
+    private func scrolled(_ e: NSEvent) -> Bool {
+        guard let s = WaitingListScroll.step(top: first, count: lines.count, dx: e.scrollingDeltaX, dy: e.scrollingDeltaY,
+                                             precise: e.hasPreciseScrollingDeltas, carry: carry) else { carry = 0; return false }
+        top = s.top; carry = s.carry
+        return true
     }
 }
 
