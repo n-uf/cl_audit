@@ -342,7 +342,8 @@ struct ProfileCards: View {
     @State private var width: CGFloat? = ProfileCards.lastWidth
     private static var lastWidth: CGFloat?
     /// Each card's head as drawn, so a row's strips start level (CardSlots.header).
-    @State private var headers: [String: CGFloat] = [:]
+    @State private var headers: [String: CGFloat] = ProfileCards.lastHeaders
+    private static var lastHeaders: [String: CGFloat] = [:]       // the last ones measured, for a grid made again
     @Environment(\.face) private var face
     /// Offscreen renders only: a card shown mid-drag (never saved).
     static var renderDrag: ProfileDrag?
@@ -371,7 +372,7 @@ struct ProfileCards: View {
                                      overOwnClicks: false)
             }
         }
-        .onPreferenceChange(CardHeaderHeights.self) { headers = $0 }
+        .onPreferenceChange(CardHeaderHeights.self) { headers = $0; Self.lastHeaders = $0 }
         .coordinateSpace(name: CardSlots.space)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0; Self.lastWidth = $0 }
         .animation(.easeOut(duration: 0.16), value: d)
