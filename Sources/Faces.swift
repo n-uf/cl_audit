@@ -337,13 +337,13 @@ struct WellShape: View {
 /// translucent well (the windows and tracks of Std and Black), the lip showed through the well's fill and lifted its whole
 /// inside to about the plate's own colour; Black's even a touch lighter than the plate. Drawn as the shape and its lowered
 /// copy filled even-odd (what only one of them covers: a sliver below, and one along the top edge inside the well), cut to
-/// the lower half so only the sliver below is left. (Path.subtracting needs macOS 14; the app builds for 13.)
+/// the lower half and 2 pt below the frame (where the sliver lies) so only the sliver below is left. (Path.subtracting needs macOS 14; the app builds for 13.)
 struct WellLip: View {
     var radius: CGFloat
     var color: Color
     var body: some View {
         WellLipPath(radius: radius).fill(color, style: FillStyle(eoFill: true))
-            .mask(VStack(spacing: 0) { Color.clear; Color.black })
+            .mask(VStack(spacing: 0) { Color.clear; Color.black }.padding(.bottom, -2))     // (the sliver lies below the frame)
     }
 }
 

@@ -702,6 +702,15 @@ if ProcessInfo.processInfo.environment["PROFILE_LED_ONLY"] != nil { print("done"
         else if face.light ? ratio < 1.06 : ratio > 0.92 {
             bad.append("\(f.rawValue): the chip's inside (\(String(format: "%.1f", inside))) is \(String(format: "%.2f", ratio)) of the card's surface (\(String(format: "%.1f", card))), the well is gone (a dark face needs at most 0.92, a light one at least 1.06)")
         }
+        // the lip: the 1 pt row just under the chip's bottom edge is the well's light lip (the well's shape lowered by 1 pt, only
+        // what sticks out below it), lighter than the card's surface beside it on the same row. Std and Black's old lip read about
+        // 1.28 and 1.5 of the card, Silver's 1.17 (1.26, 1.33 and 1.10 as this window averages them); a lip cut away (a mask that stops at the well's frame) reads 1.0 or less.
+        let chipBottom = 31 + Int(measured(ProfileControls(row: cardRow(e), actions: acts), in: 430).taken.height.rounded())
+        let lip = mean(140, 180, chipBottom, chipBottom + 1), plate = mean(20, 28, chipBottom, chipBottom + 1)
+        print(String(format: "chipwell %@: lip row (y %d) %.1f, the card beside it %.1f, ratio %.2f", f.rawValue, chipBottom, lip, plate, lip / max(plate, 1)))
+        if lip / max(plate, 1) < 1.05 {
+            bad.append("\(f.rawValue): the row under the chip (\(String(format: "%.1f", lip))) is \(String(format: "%.2f", lip / max(plate, 1))) of the card's surface beside it (\(String(format: "%.1f", plate))): the well's light lip is gone (at least 1.05)")
+        }
     }
     for b in bad { print("chipwell: FAIL \(b)") }
     if !bad.isEmpty { exit(1) }
