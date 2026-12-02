@@ -43,6 +43,10 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 - [shared-account-sketch.html](shared-account-sketch.html): Settings ▸ Accounts when this profile's account is also in
   use (or on standby) in another profile (2026-12-01): one line inside the IN USE box under its numbers, in an info cyan
   (not amber, not the links' blue), instead of the amber lines under the list. Approved 2026-12-01, being built.
+- [waiting-filter-slots-sketch.html](waiting-filter-slots-sketch.html): two proposals (2026-12-01). A filter on the
+  card's open WAITING ON YOU list (All · Needs you · Finished with counts, the existing segmented control, shown whenever
+  Notify when is + Finished), and fixed slots so the bars and keys of the cards in one dashboard row line up (one slot per
+  limit, as many as the row's card with the most; fewer leaves a slot empty). Awaiting the operator's go.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
