@@ -3573,14 +3573,18 @@ do {
           && entry(#""clickAction":"open","opensFromDock":false,"peekSeconds":0.5"#)?.peekSeconds == 0.5
           && entry(#""dockOpensClaude":true,"clickAction":"open","peekSeconds":0.5"#)?.peekSeconds == 0.5 && entry("")?.peekSeconds == 3,
           "Usage shows for kept: Usage, then Claude, Details panel, Only when asked, and any file with Open Claude stored")
-    // Dock app runs: kept, With Claude as it was; without a Claude window With Claude is When you start it
+    // Dock app runs: kept, With Claude as it was, also without a Claude window (shown and run as When you start it there,
+    // With Claude again once the window is back on)
     check(entry(#""dockRuns":"whenStarted","clickAction":"details""#)?.dockRuns == .whenStarted && entry(#""dockRuns":"withWindow""#)?.dockRuns == .withWindow
           && entry(#""dockRuns":"atLogin","claudeWindow":false"#)?.dockRuns == .atLogin
-          && entry(#""dockRuns":"withWindow","claudeWindow":false"#)?.dockRuns == .whenStarted,
-          "Dock app runs kept; With Claude without a Claude window becomes When you start it")
-    if let e = entry(#""dockRuns":"withWindow","claudeWindow":false"#), let d = try? JSONEncoder().encode(e),
+          && entry(#""dockRuns":"withWindow","claudeWindow":false"#)?.dockRuns == .withWindow,
+          "Dock app runs kept as saved, With Claude also without a Claude window")
+    if var e = entry(#""dockRuns":"withWindow","claudeWindow":false"#), let d = try? JSONEncoder().encode(e),
        let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
-        check(o["dockRuns"] as? String == "whenStarted", "…written with the agent's raw value whenStarted")
+        check(o["dockRuns"] as? String == "withWindow" && AccountSettings.runsShown(e) == .whenStarted && !e.runs.withWindow && !e.runs.atLogin,
+              "…written as withWindow; without the window it shows as When you start it, and runs only when started")
+        e.claudeWindow = true
+        check(AccountSettings.runsShown(e) == .withWindow && e.runs.withWindow, "…the window back on: With Claude again")
     } else { check(false, "Dock app runs: an entry encoded") }
     // Open Claude on: a click opens the window after the usage, and the window opens and quits with the Dock icon; only
     // with a Dock icon and a Claude window

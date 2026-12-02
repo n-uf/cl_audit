@@ -4456,7 +4456,8 @@ do {
           && PeekDuration.down(0.25, none: true) == PeekDuration.none && PeekDuration.down(0.25, none: false) == 0.25
           && PeekDuration.down(PeekDuration.none, none: true) == PeekDuration.none && PeekDuration.up(PeekDuration.none) == 0.25
           && PeekDuration.shown(PeekDuration.none, none: false) == 0.25 && PeekDuration.shown(PeekDuration.none, none: true) == PeekDuration.none
-          && PeekDuration.shown(0.75, none: true) == 0.75 && PeekDuration.shown(40, none: true) == 15,
+          && PeekDuration.shown(0.75, none: true) == 0.75 && PeekDuration.shown(40, none: true) == 15
+          && PeekDuration.shown(0.1, none: true) == 0.25 && PeekDuration.shown(0.1, none: false) == 0.25 && PeekDuration.text(0.25) == "0.25 s",
           "Usage shows for: none below 0.25 s only while Open Claude is on; off, a stored none shows and works as 0.25 s")
     var peek = AccountEntry(id: "pk", name: "Pk", label: "PK", configDir: "~/.claude-pk")
     peek.peekSeconds = PeekDuration.none

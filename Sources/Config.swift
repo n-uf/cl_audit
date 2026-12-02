@@ -202,9 +202,8 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
             dockOpensClaude = Self.oldOpensClaude(legacy)
             if dockOpensClaude, Self.oldOpensAtOnce(legacy) { peekSeconds = PeekDuration.none }
         }
-        // Dock app runs ▸ With Claude isn't offered without a Claude window: a saved one is When you start it, which is what
-        // it did there
-        if !claudeWindow, dockRuns == .withWindow { dockRuns = .whenStarted }
+        // (Dock app runs ▸ With Claude kept as saved without a Claude window: it shows and runs as When you start it there,
+        // Settings' runsShown and `runs`, and is With Claude again once the window is back on)
         showFable = try c.decodeIfPresent(Bool.self, forKey: .showFable) ?? true
         menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? false
         menuBarLook = (try? c.decodeIfPresent(MenuBarLook.self, forKey: .menuBarLook)) ?? MenuBarLook()
@@ -300,9 +299,9 @@ enum PeekDuration {
     static let range: ClosedRange<Double> = 0.25...15
     /// Usage shows for ▸ none: no usage first, Claude at once. Offered only while a click opens Claude (`none`).
     static let none: Double = 0
-    /// A stored value as it applies: none only where offered, else within the range.
+    /// A stored value as it applies: 0 is none, only where offered; anything else within the range (0.1 is 0.25 s).
     static func shown(_ v: Double, none offered: Bool) -> Double {
-        offered && v < range.lowerBound ? none : min(range.upperBound, max(range.lowerBound, v))
+        offered && v == none ? none : min(range.upperBound, max(range.lowerBound, v))
     }
     static func up(_ v: Double) -> Double {
         v < range.lowerBound ? range.lowerBound : min(range.upperBound, v < 3 ? v + 0.25 : v.rounded(.down) + 1)
@@ -318,7 +317,7 @@ enum PeekDuration {
     }
     /// "0.75 s", "2 s", "1.5 s"; "none".
     static func text(_ v: Double) -> String {
-        if v < range.lowerBound { return "none" }
+        if v == none { return "none" }
         let s = v == v.rounded() ? "\(Int(v))" : String(format: "%g", v)
         return s + " s"
     }
