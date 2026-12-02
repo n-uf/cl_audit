@@ -48,9 +48,10 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   Notify when is + Finished), and fixed slots so the bars and keys of the cards in one dashboard row line up (one slot per
   limit, as many as the row's card with the most; fewer leaves a slot empty). Approved 2026-12-01; being built.
 - [credits-bar-sketch.html](credits-bar-sketch.html): two proposals (2026-12-01). Credits drawn in the card's own look as a
-  third limit row (pills at a limit, segments in Segmented, a third ring or number in the other looks), and while credits
-  are being spent the Credits row in an amber zone ("Spending credits · while the 5-hour is full") instead of the separate
-  amber line under the bars. Awaiting the operator's go.
+  third limit row (pills at a limit, segments in Segmented, a third ring or number in the other looks). Spending credits,
+  round 2 (round 1's amber zone read as a panel): a lit amber lamp with "spending", the amount in an amber display window
+  ("SPENDING $20.60 / $164", recommended), or a light running along the lit pills; each instead of the amber line under the
+  bars. Awaiting the operator's pick.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
