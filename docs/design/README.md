@@ -51,7 +51,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   third limit row (pills at a limit, segments in Segmented, a third ring or number in the other looks). Round 3, the
   operator's pick "Running" (2026-12-01): while spending, an amber lamp, "spending this month" and a light running along the
   lit part, instead of the amber line under the bars; then near the cap ("$16 left", the segments past 80% red) and used up
-  (all red, the lamp red and steady, no motion). Awaiting the operator's go.
+  (all red, the lamp red and steady, no motion). Round 4: amber from the first cent (never green), Credits always a
+  full-width bar (also under the FULL panel), "of $164" left and the amount right, and three ways to say which one pays now
+  (lamps on the paying rows, "on credits" in the FULL panel, the plan badge). Awaiting the operator's pick.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
