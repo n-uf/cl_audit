@@ -8,6 +8,15 @@ the notes before updating.
 
 ## Unreleased
 
+- **Credits look like the limits**: on the dashboard card and the Dock icon's panel, Credits is a third row drawn in the
+  card's own look (a bar, segments, a third ring or a third number), across the whole card, also under a FULL panel.
+  - It reads "of $164" and then what's spent this month, where a limit's percent sits. Any amount spent is amber from the first cent, never green; $0 is grey.
+  - While the plan pays, a small blue "P" (parked) stands before "Credits"; the same spot shows the amber lamp while spending and the red one once used up.
+  - The bar fills to the exact amount: $20.60 of $164 fills one and a half segments, never rounded up. While parked it's a calm half-strength amber with no glow; full amber only while credits pay.
+  - Credits are spent only once a plan limit is used up, so only then does the row say "spending this month": an amber lamp before "Credits" and the bar's next segment breathe, and the FULL panel ends with "on credits". From 80% of the cap it says what's left ("spending · $16 left"), and the segments past 80% turn red.
+  - Used up (the cap reached, or out of credits): all red, a steady red lamp, and the FULL panel says "credits used up". Nothing moves.
+  - Only Credits ever moves, never the 5-hour or the week, and not with Reduce motion or while cl_audit isn't the active app.
+  - The amber "Using usage credits" line under the bars is gone from the card and the panel. The menu bar's menu keeps its line.
 - **Settings shows the version and build at the top**: while nothing is being saved, the display in the top strip reads
   them as About's Version row has them ("26.12.0 · build 1735"), so a glance tells which build is open; it can be selected
   and copied. After a change it still shows "Saved · …" for a moment, then the version again. Its tooltip still says
