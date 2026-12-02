@@ -12,6 +12,11 @@ the notes before updating.
   them as About's Version row has them ("26.12.0 · build 1735"), so a glance tells which build is open; it can be selected
   and copied. After a change it still shows "Saved · …" for a moment, then the version again. Its tooltip still says
   settings save as you change them.
+- **The bars of a dashboard row line up**: the cards in a row now share fixed slots, the strip first (Claude window and
+  Dock icon, or the usage-only Profile strip, one height for all), then one slot per limit, Credits counting as one. A card
+  with fewer limits than its neighbours leaves the rest blank, a full week's rows take a slot each with the WEEK FULL box
+  beside them, and Waiting on you comes under the slots. One card per row (a narrow window) has no blank slots; the
+  Dock icon's panel and the widget are unchanged.
 - **Reorder profiles from the dashboard's top strip**: drag a profile's key left or right, as the tiles in Settings. The
   others move aside, a lit socket shows where it lands, and letting go saves the order, so the cards, the menu bar, the
   widget and everything else follow ("Saved · order"). A click still shows or hides the profile.
