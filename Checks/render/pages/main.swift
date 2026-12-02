@@ -1006,6 +1006,79 @@ MainActor.assumeIsolated {
 MainActor.assumeIsolated { creditsRenders() }
 if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== old numbers, said plainly (RENDER_ONLY=stale-)
+// docs/design/stale-data-sketch.html: Work's numbers 43 min old, the usage service busy, the next try in 2 min. The card
+// (Segmented and Glow, Std dark and Silver light), the Dock icon's panel and the menu bar menu's row (dark and light), and the
+// menu bar icon's bars: hatched bars, dimmed numbers, the amber age, the amber line. Then fresh (read 12 min ago) and a refresh
+// that failed with recent numbers, on the card, the panel and the menu. Files stale-<surface>-<case>.png. Sample names and
+// addresses only.
+@MainActor func staleRenders() {
+    let ann = Seat(account: uuid(44), organization: uuid(84), email: "ann@example.com")
+    var e = AccountEntry(id: "stale", name: "Work", label: "SBC", configDir: "~/.claude-stale"); e.seat = ann
+    sign(e.configDir, ann)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
+    try! Store.save([e])
+    let now = Date(), read = now.addingTimeInterval(-43 * 60)
+    var rec = StatusRecord(state: "rateLimited"); rec.loginEmail = ann.email; rec.numbersOwner = ann.email; rec.expectedEmail = ann.email
+    rec.fiveHour = 31; rec.fiveHourResets = now.addingTimeInterval(3 * 3600 + 53 * 60); rec.weekly = 20; rec.weeklyResets = now.addingTimeInterval(5 * 86400 + 21 * 3600)
+    rec.plan = "Max"; rec.updatedAt = read; rec.source = "Anthropic"; rec.nextTry = now.addingTimeInterval(110)
+    rec.credits = Credits(enabled: true, used: 20.6, cap: 164, currency: "USD", out: false); rec.creditsAt = read
+    rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: ann, loginEmail: ann.email, names: [:], now: now)
+    _ = Store.writeStatus(e.id, rec)
+    let show = ProfileShow.load(e, now: now)
+    print("old numbers:", show.old(now: now).map { "\(OldNumbers.age($0.at, now: now)) | \($0.line)" } ?? "NOT OLD")
+    func framed(_ v: some View, _ w: CGFloat, _ f: Face) -> some View {
+        let face = FaceTheme.of(f)
+        return v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    /// Where there's no face (the Dock panel, the menu): the system's light or dark appearance only.
+    func plain(_ v: some View, _ w: CGFloat, dark: Bool) -> some View {
+        v.frame(width: w, alignment: .leading).padding(16).background(dark ? Color(white: 0.17) : Color(white: 0.93))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.colorScheme, dark ? .dark : .light)
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    for d in [PanelDesign.segments, .glow] {
+        DashboardPrefs.shared.cardStyle = d
+        for f in [Face.std, .silver] {
+            snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, f),
+                     "stale-card-\(d.rawValue)-\(f.rawValue)", 384, 560)
+        }
+    }
+    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+    let dockActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
+    for dark in [true, false] {
+        let mode = dark ? "dark" : "light"
+        snapshot(plain(DetailsView(info: dockApp.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: dark), "stale-dock-\(mode)", 392, 640)
+        snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 330, dark: dark), "stale-menubar-\(mode)", 362, 260)
+        let item = MenuBarGlyph.Item(label: "SBC", accent: .systemOrange, five: 31, week: 20, stale: true)
+        let img = MenuBarGlyph(look: { var l = MenuBarLook(); l.label = true; return l }(), item: item).image(dark: dark)
+        snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                 "stale-menubar-icon-\(mode)", img.size.width + 16, 34)
+    }
+    // the two other cases, Segmented on Std and the dark panel and menu: fresh (read 12 min ago: "Updated 14:02 · 12 min
+    // ago", the badge "UPDATED 14:02", no line) and a refresh that failed while the numbers are recent (the muted "Last
+    // refresh failed: usage service busy · next try in 2 min")
+    DashboardPrefs.shared.cardStyle = .segments
+    for (name, state) in [("fresh", "ok"), ("failed", "rateLimited")] {
+        var r = rec; r.state = state; r.updatedAt = now.addingTimeInterval(-12 * 60); r.creditsAt = r.updatedAt
+        r.nextTry = state == "ok" ? nil : now.addingTimeInterval(110)
+        _ = Store.writeStatus(e.id, r)
+        let s = ProfileShow.load(e, now: now)
+        print("\(name) numbers:", s.numbersLine(now: now).map { "\($0.old ? "old" : "muted") | \($0.text)" } ?? "no line")
+        snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, .std),
+                 "stale-card-\(name)-segments-std", 384, 560)
+        let app = AppDelegate(); app.entry = e; app.show = s
+        snapshot(plain(DetailsView(info: app.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: true), "stale-dock-\(name)-dark", 392, 640)
+        snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: 330), 330, dark: true), "stale-menubar-\(name)-dark", 362, 260)
+    }
+}
+MainActor.assumeIsolated { staleRenders() }
+if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== Waiting on you (RENDER_ONLY=waiting-)
 // The card's list: collapsed (2 need you, 1 finished), open, only finished (no count), 5 waiting collapsed, open at the top
 // and moved to the end (3–5 of 5); the menu bar icons with the count (bars, number, the system's colours, 9+) and the menu's
