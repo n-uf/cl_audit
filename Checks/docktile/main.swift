@@ -402,13 +402,79 @@ do {
     // the menu bar's problem line: a few fixed words for a failed read or a busy service, none of the system's own
     var troubled = record(); troubled.state = "rateLimited"; troubled.problem = "Usage service busy, retrying later"
     let troubledBar = DockTileMenu.lines(DockTileMenu.rows(win, ProfileShow.of(win, raw: troubled, now: now), windowOpen: false, header: false, now: now), blur: false)
-    check(Array(troubledBar.prefix(2)) == ["✓ ann@example.com", "Usage service busy · retrying later"]
+    // (with numbers, the menu bar row's muted line under the bars says it, "Last refresh failed: …"; without any, this line)
+    var bare = troubled; bare.fiveHour = nil; bare.weekly = nil
+    let bareBar = DockTileMenu.lines(DockTileMenu.rows(win, ProfileShow.of(win, raw: bare, now: now), windowOpen: false, header: false, now: now), blur: false)
+    check(Array(bareBar.prefix(2)) == ["✓ ann@example.com", "Usage service busy · retrying later"]
+          && !troubledBar.contains("Usage service busy · retrying later") && troubledBar.first == "✓ ann@example.com"
           && DockTileMenu.lines(DockTileMenu.rows(win, ProfileShow.of(win, raw: troubled, now: now), windowOpen: false, now: now), blur: false) == dockItems,
-          "the busy service: a short grey line under the menu bar's account in use, never in the Dock menu (got \(troubledBar))")
+          "the busy service with no numbers: a short grey line under the menu bar's account in use; with numbers the row's own line says it; never in the Dock menu (got \(bareBar), \(troubledBar))")
     check(DockTileMenu.problemLine(state: "failed(\"The network connection was lost.\")") == "Couldn't update · retrying"
           && ["expired", "noLogin", "denied", "unreadable", "ok", "idle"].allSatisfy { DockTileMenu.problemLine(state: $0) == nil }
           && ["Couldn't update · retrying", "Usage service busy · retrying later"].allSatisfy { $0.count <= DockTileMenu.rowCharacters },
           "the problem line: a few fixed words for a failed read or a busy service, none of the system's own; none for a sign-in state")
+    // old numbers, said plainly (OldNumbers): how old, the time they're from and why, the same words on every surface
+    check(OldNumbers.span(43) == "43 min" && OldNumbers.span(130) == "2 h 10 min" && OldNumbers.span(-5) == "0 min"
+          && OldNumbers.age(now.addingTimeInterval(-43 * 60), now: now) == "43 min old"
+          && OldNumbers.age(now.addingTimeInterval(-130 * 60), now: now) == "2 h 10 min old",
+          "old numbers: their age in minutes, then hours and minutes")
+    check(StripState.age(Date().addingTimeInterval(-130 * 60)) == "numbers 2 h 10 min old" && StripState.age(Date()) == "numbers just read",
+          "the strip's age reads the same span")
+    let soon = now.addingTimeInterval(110), later = now.addingTimeInterval(5 * 60)
+    check(OldNumbers.reason(state: "rateLimited", nextTry: soon, now: now) == "the usage service is busy, next try in 2 min"
+          && OldNumbers.reason(state: "rateLimited", nextTry: nil, now: now) == "the usage service is busy"
+          && OldNumbers.reason(state: "rateLimited", nextTry: now.addingTimeInterval(-60), now: now) == "the usage service is busy"
+          && OldNumbers.reason(state: "expired", nextTry: soon, now: now) == "the sign-in needs renewing"
+          && OldNumbers.reason(state: "noLogin", nextTry: nil, now: now) == "no Claude Code sign-in"
+          && OldNumbers.reason(state: "denied", nextTry: nil, now: now) == "the sign-in can't be read yet"
+          && OldNumbers.reason(state: "failed(\"offline\")", nextTry: later, now: now) == "no internet, next try in 5 min"
+          && OldNumbers.reason(state: "failed(\"HTTP 500\")", nextTry: nil, now: now) == "the last read failed"
+          && OldNumbers.reason(state: "ok", nextTry: later, now: now) == "next read in 5 min"
+          && OldNumbers.reason(state: "ok", nextTry: nil, now: now) == nil,
+          "old numbers: why, in plain words, with the next try when the agent said it")
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let noon = utc.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 14, minute: 45))!
+    let from = noon.addingTimeInterval(-43 * 60)
+    check(OldNumbers.time(from, now: noon, calendar: utc) == "14:02"
+          && OldNumbers.time(noon.addingTimeInterval(-2 * 86400), now: noon, calendar: utc) == "Sun 14:45"
+          && OldNumbers.time(noon.addingTimeInterval(-9 * 86400), now: noon, calendar: utc) == "22 Nov 14:45"
+          && OldNumbers.line(from: from, state: "rateLimited", nextTry: noon.addingTimeInterval(110), now: noon, calendar: utc)
+             == "Numbers from 14:02 · the usage service is busy, next try in 2 min"
+          && OldNumbers.line(from: from, state: "ok", nextTry: nil, now: noon, calendar: utc) == "Numbers from 14:02",
+          "old numbers' line: the time they're from (a weekday or a date when not today), then why")
+    // fresh numbers: when they were read, always ("Updated 14:02 · 12 min ago"; the badge "Updated 14:02", its age in the help)
+    check(OldNumbers.ago(now, now: now) == "just now" && OldNumbers.ago(now.addingTimeInterval(-12 * 60), now: now) == "12 min ago"
+          && OldNumbers.updated(from, now: noon, calendar: utc) == "Updated 14:02"
+          && OldNumbers.updatedAgo(noon.addingTimeInterval(-12 * 60), now: noon, calendar: utc) == "Updated 14:33 · 12 min ago"
+          && OldNumbers.updatedAgo(noon.addingTimeInterval(-20), now: noon, calendar: utc) == "Updated 14:44 · just now",
+          "fresh numbers: the time read, then how long ago")
+    // a refresh that failed while the numbers are recent: muted, the short reason and the next try
+    check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, now: now) == "Last refresh failed: usage service busy · next try in 2 min"
+          && OldNumbers.failedLine(state: "failed(\"offline\")", nextTry: nil, now: now) == "Last refresh failed: no internet"
+          && OldNumbers.failedLine(state: "failed(\"HTTP 500\")", nextTry: later, now: now) == "Last refresh failed · next try in 5 min"
+          && ["ok", "idle", "expired", "noLogin", "denied", "unreadable"].allSatisfy { OldNumbers.failedLine(state: $0, nextTry: soon, now: now) == nil },
+          "a failed refresh: its short reason and next try; nothing for a good read or a sign-in state (the card says those)")
+    // the three cases, by the tier and the last read: fresh (no line), refresh failed but recent (the muted line), old (amber)
+    var fresh = record(); fresh.updatedAt = now.addingTimeInterval(-12 * 60)
+    var recentFail = troubled; recentFail.updatedAt = now.addingTimeInterval(-12 * 60); recentFail.nextTry = soon
+    var oldRec = troubled; oldRec.updatedAt = now.addingTimeInterval(-43 * 60); oldRec.nextTry = soon
+    let oldShow = ProfileShow.of(win, raw: oldRec, now: now)
+    let failLine = ProfileShow.of(win, raw: recentFail, now: now).numbersLine(now: now)
+    check(ProfileShow.of(win, raw: fresh, now: now).numbersLine(now: now) == nil && ProfileShow.of(win, raw: fresh, now: now).old(now: now) == nil
+          && failLine?.old == false && failLine?.text == "Last refresh failed: usage service busy · next try in 2 min"
+          && ProfileShow.of(win, raw: recentFail, now: now).old(now: now) == nil
+          && oldShow.numbersLine(now: now)?.old == true
+          && oldShow.old(now: now)?.line.hasPrefix("Numbers from ") == true && oldShow.old(now: now)?.line.hasSuffix("the usage service is busy, next try in 2 min") == true,
+          "fresh: no line; a failed refresh with recent numbers: the muted line; past the grey threshold: old, the amber line")
+    let oldBar = DockTileMenu.lines(DockTileMenu.rows(win, oldShow, windowOpen: false, header: false, now: now), blur: false)
+    check(!oldBar.contains("Usage service busy · retrying later") && oldBar.first == "✓ ann@example.com",
+          "old numbers: no grey busy line in the menu bar's accounts (the row's amber line says it) (got \(oldBar))")
+    // the record carries the agent's next try; a broken one is dropped as any time is
+    var nextRec = record(); nextRec.nextTry = soon
+    let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970
+    check(StatusCodec.decode(try! enc.encode(nextRec))?.nextTry.map { abs($0.timeIntervalSince(soon)) < 1 } == true
+          && StatusCodec.drawable({ var r = nextRec; r.nextTry = Date(timeIntervalSince1970: 1e12); return r }()).nextTry == nil,
+          "the record keeps the next try; a time past 100 years is dropped")
     // (a row with words after its address, " · Terminal": only the address is cut, its words whole, within 40)
     let termRow = DockTileMenu.AddressRow(address: "ann@example.com", suffix: " · Terminal")
     let longTerm = DockTileMenu.AddressRow(address: "a.very.long.address@subdomain.example", suffix: " · Terminal")
