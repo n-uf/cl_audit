@@ -845,6 +845,22 @@ if ProcessInfo.processInfo.environment["TWONAMES_ONLY"] != nil { print("done"); 
 }
 MainActor.assumeIsolated { dockClickRenders() }
 
+// ==================================================================== the Settings display at rest (RENDER_ONLY=hdr-)
+// The whole window at its least width (940) on Settings ▸ Dashboard, with a long made-up version and build: idle, the
+// display reads "26.12.10 · BUILD 12345" inside its own width; just after a save, "SAVED · ORDER" as before.
+MainActor.assumeIsolated {
+    DashboardSettings.versionPreview = ("26.12.10", "12345")
+    defer { DashboardSettings.versionPreview = nil }
+    let nav = WindowNav(); nav.page = .settings
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    let settings = SettingsModel(); settings.selection = SettingsModel.dashboardID
+    snapshot(MainWindowView(nav: nav, model: LauncherModel(), stats: StatsModel(), settings: settings, actions: acts),
+             "hdr-settings-idle-version-long-w940", 940, 600)
+    settings.savedNote = "order"
+    snapshot(MainWindowView(nav: nav, model: LauncherModel(), stats: StatsModel(), settings: settings, actions: acts),
+             "hdr-settings-saved-w940", 940, 600)
+}
+
 // ==================================================================== usage credits (RENDER_ONLY=credits-)
 // The Credits bar under the two limits: a cap at 64%, 85% and reached, and no cap; the dashboard card (340), both Dock panels
 // (the large one and the 234 pt compact one), the menu bar row (330), in each of the five designs, and the limits alone at the
