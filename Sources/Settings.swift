@@ -784,7 +784,7 @@ final class SettingsModel: ObservableObject {
         var hidden = UserDefaults.standard.stringArray(forKey: "dashboardHidden") ?? []
         hidden.removeAll { $0 == e.id }
         UserDefaults.standard.set(hidden, forKey: "dashboardHidden")
-        UserDefaults.standard.removeObject(forKey: "waitingOpen.\(e.id)")    // its card's Waiting on you list, open or not
+        WaitingCardList.forget(e.id)                     // its card's Waiting on you list: open or not, and its filter
         apply {
             self.message = deleteFolders ? "Removed \(e.name); deleting its folders…" : "Removed \(e.name)"
             DispatchQueue.global(qos: .userInitiated).async {
