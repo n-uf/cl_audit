@@ -54,8 +54,8 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   (all red, the lamp red and steady, no motion). Round 4: amber from the first cent (never green), Credits always a
   full-width bar (also under the FULL panel), "of $164" left and the amount right, and three ways to say which one pays now
   (lamps on the paying rows, "on credits" in the FULL panel, the plan badge). Round 5, the operator's pick: B, the FULL
-  panel's "on credits", plus the next segment of the bar being used breathing (the limits' while the plan pays, Credits'
-  while credits pay), replacing the running light. Awaiting the operator's go.
+  panel's "on credits", plus the Credits bar's next segment breathing while credits pay (only Credits ever pulses),
+  replacing the running light. Approved 2026-12-01; being built.
 - [stale-data-sketch.html](stale-data-sketch.html): old numbers said plainly (2026-12-01): hatched bars, dimmed numbers, an amber
   "43 min old" in the menu's header and the card's badge, and one amber line "Numbers from 14:02 · the usage service is busy,
   next try in 2 min"; today's grey bars and faint busy line for comparison. Approved 2026-12-01; being built.
