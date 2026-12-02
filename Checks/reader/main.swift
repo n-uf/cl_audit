@@ -235,6 +235,75 @@ do {
           "a negative or non-finite amount counts as absent")
     check(bar(5, 10, currency: nil)?.value == "On" && bar(5, 10, currency: "dollars")?.value == "On", "no currency code: \"On\", never a guessed $")
     check(bar(nil, nil, out: true) == CreditsBar(value: "Out of credits", percent: nil, level: .crimson, period: nil), "out with no amounts: \"Out of credits\"")
+    // the Credits row on the card and the Dock panel (credits sketch round 5): amber from the first cent, spending only with a
+    // plan limit full, red past 80% of the cap while spending near it, used up all red
+    func row(_ used: Double?, _ cap: Double?, full: Bool, out: Bool = false, enabled: Bool = true) -> CreditsRow? {
+        Credits(enabled: enabled, used: used, cap: cap, currency: "USD", out: out).row(limitFull: full)
+    }
+    check(row(0, 164, full: false) == CreditsRow(state: .nothingSpent, words: "none spent this month", amount: "$0", capWords: "of $164", percent: 0, tone: .grey)
+          && CreditsRow.fill(0, 0) == 0, "credits row: $0, grey, \"none spent this month\", an empty bar")
+    // the exact fill: a partly spent segment fills partly, never rounded up
+    let seg = 100.0 / 12
+    func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+    check(CreditsRow.fill(0, 0) == 0 && near(CreditsRow.fill(seg / 2, 0), 0.5) && near(CreditsRow.fill(seg / 2, 1), 0)
+          && near(CreditsRow.fill(seg, 0), 1) && near(CreditsRow.fill(seg, 1), 0)
+          && abs(CreditsRow.fill(seg * 2 - 0.01, 1) - (1 - 0.0012)) < 0.0001 && CreditsRow.fill(seg * 2 - 0.01, 2) == 0,
+          "credits row: exact fill: 0, half a segment, one segment, a share just under the 2nd segment's end (its 2nd 99.9% full, the 3rd empty)")
+    let sample = row(20.6, 164, full: false)!.percent
+    check(CreditsRow.fill(sample, 0) == 1 && abs(CreditsRow.fill(sample, 1) - 0.507) < 0.001 && CreditsRow.fill(sample, 2) == 0
+          && (2..<12).allSatisfy { CreditsRow.fill(sample, $0) == 0 } && CreditsRow.fill(150, 11) == 1 && CreditsRow.fill(-5, 0) == 0,
+          "credits row: $20.60 of $164 (12.6%) fills 1.5 of 12 segments, the second half full; clamped outside 0–100")
+    let cent = row(0.01, 164, full: false)
+    check(cent?.state == .spent && cent?.tone == .amber && cent?.amount == "$0.01" && cent?.words == "spent this month" && CreditsRow.fill(cent?.percent, 0) > 0,
+          "credits row: amber from the first cent, never green, its first segment a sliver filled: \(String(describing: cent))")
+    let earlier = row(20.6, 164, full: false)
+    check(earlier?.state == .spent && earlier?.mark == .parked && earlier?.breathing() == nil && earlier?.panelLine == nil && earlier?.spending == false,
+          "credits row: spent earlier with no limit full: parked (the blue P), nothing breathing (the plan pays)")
+    check(row(0, 164, full: false)?.mark == .parked && row(nil, nil, full: false)?.mark == .parked && row(85, 100, full: false)?.mark == .parked
+          && CreditsLamp.parkedHelp == "Parked: the plan pays now",
+          "credits row: parked whenever the plan pays (credits on, no limit full): $0 spent, no amount known, past 80% too")
+    // dimmed only while parked: half-strength amber, no glow, the amount in a muted amber; full amber while credits pay
+    let std = FaceTheme.of(.std), pays = row(20.6, 164, full: true), gone = row(164, 164, full: true, out: true)
+    check(earlier?.dimmed == true && earlier?.litOpacity == 0.5 && earlier?.textColor(std) == .hex(0xd9a54a)
+          && pays?.dimmed == false && pays?.litOpacity == 1 && pays?.textColor(std) == CreditsRow.color(.amber, std)
+          && gone?.dimmed == false && gone?.textColor(std) == CreditsRow.color(.red, std)
+          && row(0, 164, full: false)?.textColor(std) == CreditsRow.color(.grey, std)
+          && CreditsRow.parkedAmber(light: true) != CreditsRow.parkedAmber(light: false),
+          "credits row: dimmed only while parked (half strength, no glow, the amount #d9a54a); spending full amber; used up red; $0 grey")
+    let darkP = CreditsLamp.parkedColors(light: false)
+    check(darkP.fill == .hex(0x2f5d9a) && darkP.letter == .hex(0xcfe3ff) && CreditsLamp.parkedColors(light: true).fill != darkP.fill,
+          "credits row: the parked P in parking-sign blue (#2f5d9a, its letter #cfe3ff), a pair of its own on the light faces")
+    let paying = row(20.6, 164, full: true)
+    check(paying == CreditsRow(state: .spending, words: "spending this month", amount: "$20.60", capWords: "of $164", percent: 20.6 / 164 * 100, tone: .amber)
+          && paying?.mark == .spending && paying?.breathing()?.index == 1 && paying?.breathing()?.tone == .amber
+          && paying?.panelLine?.text == "on credits" && paying?.panelLine?.tone == .amber,
+          "credits row: a limit full: spending, the amber lamp, the next segment breathing amber, the FULL panel's \"on credits\"")
+    check(row(20.6, 164, full: true, enabled: false) == nil && row(5, 10, full: false, enabled: false) == nil, "credits row: credits off: no row")
+    // the 80% boundary, only while spending
+    let under = row(79.99, 100, full: true), at = row(80, 100, full: true), atNotFull = row(85, 100, full: false)
+    check(under?.state == .spending && at?.state == .nearCap && at?.words == "spending · $20 left" && at?.breathing()?.tone == .red,
+          "credits row: 79.99% spending, 80% near the cap (\"spending · $20 left\", the next segment breathing red)")
+    check(at.map { r in (0..<12).map { r.segmentTone($0) } } == Array(repeating: CreditsRow.Tone.amber, count: 9) + Array(repeating: .red, count: 3)
+          && atNotFull?.state == .spent && atNotFull.map { r in (0..<12).allSatisfy { r.segmentTone($0) == .amber } } == true,
+          "credits row: near the cap the segments past 80% red; spent past 80% with no limit full stays amber")
+    // used up: the cap reached, or out of credits
+    let usedUp = row(164, 164, full: true, out: true)
+    check(usedUp?.state == .usedUp && usedUp?.words == "used up this month" && usedUp?.tone == .red && usedUp?.mark == .usedUp && usedUp?.spending == false
+          && usedUp?.breathing() == nil && usedUp?.panelLine?.text == "credits used up" && usedUp?.panelLine?.tone == .red
+          && usedUp.map { r in (0..<12).allSatisfy { r.segmentTone($0) == .red } } == true,
+          "credits row: used up: all red, a red steady lamp, nothing breathing, the panel's \"credits used up\"")
+    check(row(40, 164, full: true, out: true, enabled: false)?.words == "out of credits" && row(9.996, 10, full: true)?.state == .usedUp
+          && row(10, 10, full: false)?.state == .usedUp,
+          "credits row: out under the cap: \"out of credits\"; rounded to cents first ($9.996 of $10 is used up); the cap reached without a limit full too")
+    // no cap, no amount, and the alerts' own rule
+    let noCapRow = row(6.4, nil, full: true)
+    check(noCapRow?.state == .spending && noCapRow?.percent == nil && noCapRow?.capWords == nil && noCapRow?.amount == "$6.40" && noCapRow?.breathing() == nil,
+          "credits row: no cap: the amount alone, no bar, nothing to breathe in")
+    check(row(nil, nil, full: false)?.state == .on && row(nil, nil, full: false)?.amount == "On" && row(nil, 164, full: false)?.amount == "–",
+          "credits row: no amount known: \"On\", or \"–\" beside the cap; nothing made up")
+    let lately = Credits(enabled: true, used: 5, cap: 10, currency: "USD", out: false, spentAt: t0)
+    check(lately.inUse(fiveHour: 10, weekly: 10, now: t0) && lately.row(limitFull: false)?.spending == false,
+          "credits row: spent within the hour with no limit full: the alerts' rule still says in use, the row doesn't say spending")
     // old credits: grey (the bar and the value), past the bars' own grey threshold for the read interval
     let grey = bar(6.4, 10)!
     check(grey.color(stale: true) == Painter.grey && grey.color(stale: false) == Painter.green, "old credits: the bar in grey")
