@@ -326,6 +326,20 @@ do {
     let noCapRow = row(6.4, nil, full: true)
     check(noCapRow?.state == .spending && noCapRow?.percent == nil && noCapRow?.capWords == nil && noCapRow?.amount == "$6.40" && noCapRow?.breathing() == nil,
           "credits row: no cap: the amount alone, no bar, nothing to breathe in")
+    check(noCapRow?.tone == .amber && noCapRow?.wordsTone == .amber && noCapRow?.lamp == .amber && noCapRow?.words == "in use now"
+          && noCapRow?.panelLine?.text == "on credits" && noCapRow?.barTone == .amber && noCapRow?.help == "Spent $6.40 this month",
+          "credits row: no cap while in use: in use in amber (words, amount, lamp, the panel's \"on credits\"), no bar to breathe in")
+    // a cap of 0: nothing can be spent, so used up, all red, whatever else
+    let zero = row(0, 0, full: true), zeroIdle = row(nil, 0, full: false)
+    check(zero?.state == .usedUp && zero?.percent == 100 && zero?.tone == .red && zero?.words == "used up this month" && zero?.amount == "$0"
+          && zero?.capWords == "of $0" && zero?.breathing() == nil && zeroIdle?.state == .usedUp && zeroIdle?.lamp == .red,
+          "credits row: a cap of $0: used up, all red, nothing breathing, in use or not")
+    // old credits: every colour of the row the dimmed old-numbers grey (OldLook), whatever its state
+    for r in [row(20.6, 164, full: false), row(20.6, 164, full: true), row(148, 164, full: true), row(164, 164, full: true, out: true)].compactMap({ $0 }) {
+        check(r.textColor(std, stale: true) == OldLook.dim(std) && CreditsRow.color(r.wordsTone, std, stale: true) == OldLook.dim(std)
+              && CreditsRow.color(r.barTone, std, stale: true) == OldLook.dim(std),
+              "credits row: old credits (\(r.state)): the amount, the words and the bar in the old-numbers grey")
+    }
     check(row(nil, nil, full: false)?.state == .on && row(nil, nil, full: false)?.amount == "On" && row(nil, 164, full: false)?.amount == "–",
           "credits row: no amount known: \"On\", or \"–\" beside the cap; nothing made up")
     let lately = Credits(enabled: true, used: 5, cap: 10, currency: "USD", out: false, spentAt: t0)
