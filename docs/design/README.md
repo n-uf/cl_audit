@@ -53,7 +53,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   lit part, instead of the amber line under the bars; then near the cap ("$16 left", the segments past 80% red) and used up
   (all red, the lamp red and steady, no motion). Round 4: amber from the first cent (never green), Credits always a
   full-width bar (also under the FULL panel), "of $164" left and the amount right, and three ways to say which one pays now
-  (lamps on the paying rows, "on credits" in the FULL panel, the plan badge). Awaiting the operator's pick.
+  (lamps on the paying rows, "on credits" in the FULL panel, the plan badge). Round 5, the operator's pick: B, the FULL
+  panel's "on credits", plus the next segment of the bar being used breathing (the limits' while the plan pays, Credits'
+  while credits pay), replacing the running light. Awaiting the operator's go.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
