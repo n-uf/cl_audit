@@ -1007,14 +1007,14 @@ MainActor.assumeIsolated { creditsRenders() }
 if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== old numbers, said plainly (RENDER_ONLY=stale-)
-// docs/design/stale-data-sketch.html: Work's numbers 43 min old, the usage service busy, the next try in 2 min. The card
+// docs/design/stale-data-sketch.html: Lab's numbers 43 min old, the usage service busy, the next try in 2 min. The card
 // (Segmented and Glow, Std dark and Silver light), the Dock icon's panel and the menu bar menu's row (dark and light), and the
 // menu bar icon's bars: hatched bars, dimmed numbers, the amber age, the amber line. Then fresh (read 12 min ago) and a refresh
 // that failed with recent numbers, on the card, the panel and the menu. Files stale-<surface>-<case>.png. Sample names and
 // addresses only.
 @MainActor func staleRenders() {
     let ann = Seat(account: uuid(44), organization: uuid(84), email: "ann@example.com")
-    var e = AccountEntry(id: "stale", name: "Work", label: "SBC", configDir: "~/.claude-stale"); e.seat = ann
+    var e = AccountEntry(id: "stale", name: "Lab", label: "LAB", configDir: "~/.claude-stale"); e.seat = ann
     sign(e.configDir, ann)
     let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
     defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
@@ -1054,7 +1054,7 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         let mode = dark ? "dark" : "light"
         snapshot(plain(DetailsView(info: dockApp.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: dark), "stale-dock-\(mode)", 392, 640)
         snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 330, dark: dark), "stale-menubar-\(mode)", 362, 260)
-        let item = MenuBarGlyph.Item(label: "SBC", accent: .systemOrange, five: 31, week: 20, stale: true)
+        let item = MenuBarGlyph.Item(label: "LAB", accent: .systemOrange, five: 31, week: 20, stale: true)
         let img = MenuBarGlyph(look: { var l = MenuBarLook(); l.label = true; return l }(), item: item).image(dark: dark)
         snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
                  "stale-menubar-icon-\(mode)", img.size.width + 16, 34)
@@ -1074,6 +1074,25 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         let app = AppDelegate(); app.entry = e; app.show = s
         snapshot(plain(DetailsView(info: app.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: true), "stale-dock-\(name)-dark", 392, 640)
         snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: 330), 330, dark: true), "stale-menubar-\(name)-dark", 362, 260)
+    }
+    // a limit full on fresh numbers: the menu's header still says when they were read (beside the full words, or under)
+    // (read a minute ago: a full limit shows only while its read is fresh)
+    var fullRec = rec; fullRec.state = "ok"; fullRec.updatedAt = now.addingTimeInterval(-60); fullRec.creditsAt = fullRec.updatedAt
+    fullRec.fiveHour = 100; fullRec.nextTry = nil
+    _ = Store.writeStatus(e.id, fullRec)
+    snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: ProfileShow.load(e, now: now)), now: now).frame(width: 330), 330, dark: true),
+             "stale-menubar-full-fresh-dark", 362, 260)
+    // two days old: the badge says days ("2 D OLD"), within it
+    var longRec = rec; longRec.updatedAt = now.addingTimeInterval(-50 * 3600); longRec.creditsAt = longRec.updatedAt
+    _ = Store.writeStatus(e.id, longRec)
+    snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, .std),
+             "stale-card-2d-segments-std", 384, 560)
+    // the menu bar icon in the system's colours (a template, one ink): its old bars hatched at half strength
+    for dark in [true, false] {
+        var look = MenuBarLook(); look.label = true; look.colours = .system
+        let img = MenuBarGlyph(look: look, item: MenuBarGlyph.Item(label: "LAB", accent: .systemOrange, five: 31, week: 20, stale: true)).image(dark: dark)
+        snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                 "stale-menubar-icon-system-\(dark ? "dark" : "light")", img.size.width + 16, 34)
     }
 }
 MainActor.assumeIsolated { staleRenders() }
