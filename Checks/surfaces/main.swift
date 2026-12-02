@@ -4802,5 +4802,50 @@ MainActor.assumeIsolated {
           "key drag, narrower keys: 60 right it lands after the next key's drawn width: \(String(describing: part.socket))")
 }
 
+// The dashboard's slots (CardSlots): every card in a visual row gets as many limit slots as the card in it with the most,
+// a slot as tall as the tallest thing any of them puts in one; the rows are the grid's at the window's width.
+MainActor.assumeIsolated {
+    func c(_ id: String, _ n: Int, credits: Bool = false, full: Bool = false) -> CardSlots {
+        CardSlots(count: n, credits: credits, fullRows: full, card: id)
+    }
+    // the sketch's row: Main one limit (and Waiting on you, not a slot), Work two, Lab the full week's two rows
+    let sketch = [c("main", 1), c("work", 2), c("lab", 2, full: true)]
+    let three = CardSlots.rows(sketch, cols: 3)
+    check(three.map(\.count) == [2, 2, 2] && three.allSatisfy { $0.fullRows && !$0.credits } && three.map(\.card) == ["main", "work", "lab"],
+          "slots: one row of three: two limit slots each, as tall as a full limit's row; Main's second blank: \(three)")
+    // two per row: Main and Work together, Lab alone in the second row with its own
+    let two = CardSlots.rows(sketch, cols: 2)
+    check(two.map(\.count) == [2, 2, 2] && two.map(\.fullRows) == [false, false, true],
+          "slots: rows of two: the full week's rows only make its own row's slots taller: \(two)")
+    // a narrow window, one card per row: each card its own, no blank slots
+    let one = CardSlots.rows(sketch, cols: 1)
+    check(one.map(\.count) == [1, 2, 2] && one.map(\.fullRows) == [false, false, true], "slots: one card per row: each its own: \(one)")
+    // Credits counts as one limit, and makes its row's slots as tall as its bar
+    let credits = CardSlots.rows([c("a", 2), c("b", 3, credits: true), c("c", 1), c("d", 1)], cols: 2)
+    check(credits.map(\.count) == [3, 3, 1, 1] && credits.map(\.credits) == [true, true, false, false],
+          "slots: Credits is a slot, in its own row only: \(credits)")
+    // the heads above the strips: each card's as tall as its row's tallest (a note line under one card's account), so the
+    // strips start level; a row without it keeps its own
+    var noted = c("b", 2); noted.header = 63
+    var plain = c("a", 1); plain.header = 48
+    let heads = CardSlots.rows([plain, noted, plain], cols: 2).map(\.header)
+    check(heads == [63, 63, 48], "slots: the head as tall as its row's tallest, the next row its own: \(heads)")
+    // a last row that isn't full, no cards, and a column count of 0 or less (one per row)
+    check(CardSlots.rows([c("a", 1), c("b", 3), c("c", 2)], cols: 2).map(\.count) == [3, 3, 2], "slots: the last row, one card: its own")
+    check(CardSlots.rows([], cols: 3).isEmpty, "slots: no cards, no slots")
+    check(CardSlots.rows([c("a", 1), c("b", 2)], cols: 0).map(\.count) == [1, 2], "slots: 0 columns counts as one per row")
+    // the rows are the grid's: 352 pt cards 12 apart
+    let w = ProfileCards.minWidth, s = ProfileCards.spacing
+    check(CardGrid.columns(3 * w + 2 * s, count: 3, minWidth: w, spacing: s) == 3
+          && CardGrid.columns(3 * w + 2 * s - 1, count: 3, minWidth: w, spacing: s) == 2
+          && CardGrid.columns(w - 1, count: 3, minWidth: w, spacing: s) == 1,
+          "slots: a row holds three cards at 1080 pt, two at 1079, one under 352")
+    check(CardGrid.columns(nil, count: 2, minWidth: w, spacing: s) == 2 && CardGrid.columns(.infinity, count: 5, minWidth: w, spacing: s) == 3,
+          "slots: no width yet: up to three cards a row, as the grid")
+    // only styles that draw their limits in rows have slots
+    check(c("a", 2).on(.segments) != nil && c("a", 2).on(.glow) != nil && c("a", 2).on(.pace) != nil
+          && c("a", 2).on(.rings) == nil && c("a", 2).on(.numbers) == nil, "slots: bars in rows only, not rings or big numbers")
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
