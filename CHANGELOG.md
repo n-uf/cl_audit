@@ -17,6 +17,14 @@ the notes before updating.
   - Used up (the cap reached, or out of credits): all red, a steady red lamp, and the FULL panel says "credits used up". Nothing moves.
   - Only Credits ever moves, never the 5-hour or the week, and not with Reduce motion or while cl_audit isn't the active app.
   - The amber "Using usage credits" line under the bars is gone from the card and the panel. The menu bar's menu keeps its line.
+- **Old numbers are said plainly**: once a profile's numbers are older than three of its reads (and at least 30 minutes),
+  their bars are hatched and the percents dimmed on the dashboard card, the Dock icon's panel, the menu bar menu and the
+  menu bar and Dock icons. The card's badge and the menu say how old in amber ("43 min old"), and an amber line under the
+  bars says when they're from and why: "Numbers from 14:02 · the usage service is busy, next try in 2 min".
+  - Fresh numbers always say when they were read: "Updated 14:02" on the card's badge, "Updated 14:02 · 12 min ago" in
+    the menu and the Dock icon's panel.
+  - A refresh that failed while the numbers are still recent says so in grey under the bars: "Last refresh failed: usage
+    service busy · next try in 2 min".
 - **Settings shows the version and build at the top**: while nothing is being saved, the display in the top strip reads
   them as About's Version row has them ("26.12.0 · build 1735"), so a glance tells which build is open; it can be selected
   and copied. After a change it still shows "Saved · …" for a moment, then the version again. Its tooltip still says
