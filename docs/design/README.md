@@ -56,6 +56,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   (lamps on the paying rows, "on credits" in the FULL panel, the plan badge). Round 5, the operator's pick: B, the FULL
   panel's "on credits", plus the next segment of the bar being used breathing (the limits' while the plan pays, Credits'
   while credits pay), replacing the running light. Awaiting the operator's go.
+- [stale-data-sketch.html](stale-data-sketch.html): old numbers said plainly (2026-12-01): hatched bars, dimmed numbers, an amber
+  "43 min old" in the menu's header and the card's badge, and one amber line "Numbers from 14:02 · the usage service is busy,
+  next try in 2 min"; today's grey bars and faint busy line for comparison. Awaiting the operator's go.
 - [accounts-dock-sketch.html](accounts-dock-sketch.html): the Accounts split in the Dock icon's panel and its six-item
   menu (option A, amber, ACCOUNTS inside the zone); approved 2026-11-22, shipped in 26.11.88.
 - [profile-shows-on-sketch.html](profile-shows-on-sketch.html): New profile with ON THIS MAC (Claude window, Dock icon,
