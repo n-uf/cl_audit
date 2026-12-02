@@ -82,7 +82,7 @@ struct LimitsView: View {
                 Text(" ")
             }
         }
-        .font(large ? .caption : .caption2).foregroundStyle(.secondary)
+        .font(large ? .caption : .caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
     }
 
     // Glow bars: bar per limit with the % on the right and the reset time under it.
@@ -169,11 +169,12 @@ struct LimitsView: View {
                 pct(l, large ? 15 : 13)
             }
             LevelBar(p: l.p, height: large ? 10 : 8, marker: l.elapsed, stale: l.stale).padding(.vertical, 4)
+            // one line, as the bars' labels (a narrow card shrinks it a little rather than wrapping: its slot keeps its height)
             if let r = l.resets, AtLimit.isFull(l.p) {
-                Text("full · \(TimeWords.back(r))").font(.caption2).foregroundStyle(.secondary)
+                Text("full · \(TimeWords.back(r))").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             } else if let r = l.resets, let e = l.elapsed {
                 Text("resets in \(DetailsFormat.short(r)) · \(Int(e.rounded()))% of the window gone")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
     }
