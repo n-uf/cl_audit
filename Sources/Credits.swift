@@ -1,7 +1,8 @@
 // Credits: usage credits, which carry a profile on past its plan limits. Read from Anthropic's usage reply ("spend",
 // or the older "extra_usage"). On the card and the Dock panel a third row in the card's own look while credits are on
-// (docs/design/credits-bar-sketch.html, round 5): what was spent this month, amber from the first cent; while they're being
-// spent (a plan limit full: Claude spends credits only then) its lamp and its next segment breathe; used up, all red. The
+// (docs/design/credits-bar-sketch.html): what was spent this month, slate grey while not in use, the amount coloured by
+// the share of the cap; while they're being spent (a plan limit full: Claude spends credits only then) amber, and its lamp
+// and the part of its bar being spent into breathe; used up, all red. The
 // agent alerts once when a profile starts spending them, and once when they run out (ProfileCore's Credits.inUse, its own
 // rule).
 
@@ -121,7 +122,8 @@ struct CreditsRow: Equatable {
     /// slate: what was spent, on the bar, while not in use.
     enum Tone: Equatable { case grey, slate, amber, red }
     static let title = "Credits"
-    /// From this share of the cap, while spending, the lit segments past it are red and the next one breathes red.
+    /// From this share of the cap the amount is red (in use or not); in use, the words too, the lit segments past it, and
+    /// the part that breathes there.
     static let nearFrom: Double = 80
     var state: State
     var words: String
@@ -135,7 +137,7 @@ struct CreditsRow: Equatable {
     /// A row for a slot's height only (CardSlots): never shown.
     static let slotSample = CreditsRow(state: .spent, words: "not in use now", amount: "$0", capWords: "of $0", percent: 0, tone: .amber)
 
-    /// Credits pay now: the lamp and the next segment breathe (only Credits ever does).
+    /// Credits pay now: the lamp and the part of the bar being spent into breathe (only Credits ever does).
     var spending: Bool { state == .spending || state == .nearCap }
     /// The lamp before "Credits": amber (breathing) while in use, red (steady) once used up; none while the plan pays.
     var lamp: Tone? { spending ? .amber : state == .usedUp ? .red : nil }
@@ -262,12 +264,18 @@ struct CreditsBar: Equatable {
     }
 }
 
-/// Fades in and out every 1.6 s while `on`: the Credits row's lamp and next segment while credits pay (only they ever
-/// breathe). Still for Reduce motion, while its window isn't visible (hidden, minimised or covered), and in a render
-/// (`still`). The Dock icon's panel, which never becomes key, breathes too while it shows.
+/// Fades in and out every 1.6 s (opacity 1 → 0.35 → 1) while `on`: the Credits row's lamp and the part of its bar being
+/// spent into while credits pay (only they ever breathe). Still for Reduce motion, while its window isn't visible (hidden,
+/// minimised or covered), and in a render (`still`). The Dock icon's panel, which never becomes key, breathes too while it
+/// shows.
 struct Breathing: ViewModifier {
     let on: Bool
-    /// Offscreen renders: drawn still, at the breath's middle.
+    /// Its opacity while it doesn't move: a filled part whole (1); an empty segment that would breathe, a little dimmer.
+    var stillOpacity: Double = 1
+    /// The other way round (1 − the breath): a track-coloured veil over a filled part, so the part under it seems to breathe
+    /// while the bar stays one piece (its glow and its round ends whole). Off or still: no veil.
+    var inverted = false
+    /// Offscreen renders: drawn still.
     nonisolated(unsafe) static var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
@@ -278,7 +286,7 @@ struct Breathing: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(WindowVisibility(visible: $visible))
-            .opacity(!on ? 1 : moving ? (low ? 0.35 : 1) : 0.65)
+            .opacity({ let a = !on ? 1 : moving ? (low ? 0.35 : 1) : stillOpacity; return inverted ? 1 - a : a }())
             .animation(moving ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : .default, value: low)
             .onAppear { low = moving }
             .onChange(of: moving) { low = $0 }
@@ -359,7 +367,7 @@ struct CreditsMeter: View {
                         shape.fill(off)
                         // on a segment boundary, the next empty segment breathes where the next spending lands
                         if let n = next, breathes, !n.partial {
-                            shape.fill(c(n.tone)).shadow(color: c(n.tone).opacity(0.6), radius: 2.5).modifier(Breathing(on: true))
+                            shape.fill(c(n.tone)).shadow(color: c(n.tone).opacity(0.6), radius: 2.5).modifier(Breathing(on: true, stillOpacity: 0.65))
                         }
                         if f > 0 {
                             // the exact share: a partly spent segment fills partly, the rest of it the track; in use that
@@ -388,19 +396,20 @@ struct CreditsMeter: View {
                         // in use amber, red past 80% of the cap near it; not in use slate grey; all red once used up
                         let split = row.state == .nearCap && frac > near
                         let base = row.barTone
-                        let bar = ZStack(alignment: .leading) {
-                            if split && !stale { Capsule().fill(c(.red)).frame(width: max(height, w * frac)) }
+                        let fillW = max(height, w * frac)
+                        ZStack(alignment: .leading) {
+                            if split && !stale { Capsule().fill(c(.red)).frame(width: fillW) }
                             Capsule().fill(lit(base)).frame(width: max(height, w * (split && !stale ? near : frac)))
                         }
                         .shadow(color: glows ? c(base).opacity(0.5) : .clear, radius: 4)
-                        // in use, the fill's last twelfth breathes (the part being spent into)
-                        let tail = next?.partial == true ? min(frac, 1 / CGFloat(Self.count)) : 0
-                        if tail > 0 {
-                            bar.mask(alignment: .leading) { Rectangle().frame(width: w * (frac - tail)) }
-                            bar.mask(alignment: .leading) { Rectangle().frame(width: w * tail).offset(x: w * (frac - tail)) }
-                                .modifier(Breathing(on: true))
-                        } else {
-                            bar
+                        // in use, the fill's last twelfth breathes (the part being spent into): a track-coloured veil
+                        // over it, inside the fill's own shape, so the bar stays one piece with its glow and round end
+                        let tailW = next?.partial == true ? min(fillW, w / CGFloat(Self.count)) : 0
+                        if tailW > 0 {
+                            Rectangle().fill(off).frame(width: tailW).offset(x: fillW - tailW)
+                                .frame(width: fillW, alignment: .leading)
+                                .mask(Capsule())
+                                .modifier(Breathing(on: true, inverted: true))
                         }
                     }
                     // on a segment boundary: a twelfth of the bar after the fill breathes, never past the track's end
@@ -410,7 +419,7 @@ struct CreditsMeter: View {
                         Capsule().fill(c(n.tone)).frame(width: room)
                             .shadow(color: c(n.tone).opacity(0.6), radius: 3)
                             .offset(x: w * frac + gap)
-                            .modifier(Breathing(on: true))
+                            .modifier(Breathing(on: true, stillOpacity: 0.65))
                     }
                 }
             }
@@ -487,13 +496,20 @@ struct CreditsRing: View {
         VStack(spacing: 4) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.12), lineWidth: w)
-                // in use, the fill's last twelfth breathes (the part being spent into)
+                // in use, the fill's last twelfth breathes (the part being spent into): the steady arc ends square at the
+                // join (its round start drawn as a dot), so its cap never covers the breathing arc; nothing steady when the
+                // whole fill is that twelfth
                 let tail = next?.partial == true ? min(frac, 1 / CGFloat(CreditsMeter.count)) : 0
-                if frac > 0 {
-                    Circle().trim(from: 0, to: frac - tail)
-                        .stroke(stale ? AnyShapeStyle(OldLook.hatch(face, scheme)) : AnyShapeStyle(tint), style: StrokeStyle(lineWidth: w, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .shadow(color: stale || row.dimmed ? .clear : tint.opacity(0.5), radius: 4)
+                let steady = frac - tail
+                if steady > 0.0005 {
+                    let style: AnyShapeStyle = stale ? AnyShapeStyle(OldLook.hatch(face, scheme)) : AnyShapeStyle(tint)
+                    ZStack {
+                        Circle().trim(from: 0, to: steady)
+                            .stroke(style, style: StrokeStyle(lineWidth: w, lineCap: tail > 0 ? .butt : .round))
+                            .rotationEffect(.degrees(-90))
+                        if tail > 0 { Circle().fill(style).frame(width: w, height: w).offset(y: -d / 2) }
+                    }
+                    .shadow(color: stale || row.dimmed ? .clear : tint.opacity(0.5), radius: 4)
                 }
                 if tail > 0 {
                     Circle().trim(from: frac - tail, to: frac)
@@ -505,7 +521,7 @@ struct CreditsRing: View {
                     let to = min(frac + 1 / CGFloat(CreditsMeter.count), 1)
                     Circle().trim(from: frac + 0.01, to: to)
                         .stroke(CreditsRow.color(n.tone, face), style: StrokeStyle(lineWidth: w, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).modifier(Breathing(on: true))
+                        .rotationEffect(.degrees(-90)).modifier(Breathing(on: true, stillOpacity: 0.65))
                 }
                 Text(row.amount).font(.system(size: large ? 15 : 11.5, weight: stale ? .semibold : .bold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(row.textColor(face, stale: stale)).lineLimit(1).minimumScaleFactor(0.6)
