@@ -13,6 +13,7 @@
 // only: example.com addresses, zero-pattern ids, made-up tokens. Nothing reads the real Keychain, runs claude or opens
 // Terminal: the tools every section starts from stop the run if called.
 import AddressPrivacy
+import AppKit
 import Foundation
 import ProfileCore
 @testable import ClaudeAuth
@@ -1397,6 +1398,58 @@ do {
     let entry = try? JSONDecoder().decode(AccountEntry.self, from: Data(#"{"id": "w", "waiting": {"notify": "bogus"}}"#.utf8))
     check(entry?.waiting == WaitingChoice(notify: .needsYou, sound: true), "waiting: a choice with an unknown word: the defaults")
     check((try? JSONDecoder().decode(AccountEntry.self, from: Data(#"{"id": "w"}"#.utf8)))?.waiting == nil, "waiting: an older profiles file: off")
+}
+
+// ── the card's open list moved by a scroll (WaitingListScroll): a wheel notch a row, the trackpad a row per row height
+// (added up), clamped like the keys; at an end, with 3 rows or fewer, or sideways, the scroll goes on to the page ──
+do {
+    typealias S = WaitingListScroll.Step
+    let row = WaitingCardList.rowHeight
+    func step(_ top: Int, _ count: Int, dy: CGFloat, dx: CGFloat = 0, precise: Bool = false, carry: CGFloat = 0) -> S? {
+        WaitingListScroll.step(top: top, count: count, dx: dx, dy: dy, precise: precise, carry: carry)
+    }
+    // the wheel: one row a notch, whatever its size
+    check(step(0, 5, dy: -1) == S(top: 1, carry: 0) && step(0, 5, dy: -7) == S(top: 1, carry: 0) && step(2, 5, dy: 3) == S(top: 1, carry: 0),
+          "waiting scroll: a wheel notch moves one row, down shows the one below, up the one above")
+    check(step(0, 5, dy: 1) == nil && step(2, 5, dy: -1) == nil && step(9, 5, dy: -1) == nil,
+          "waiting scroll: at the top an up scroll, at the bottom a down one (a top past the end too): the page's")
+    check(step(0, 3, dy: -1) == nil && step(0, 2, dy: -5, precise: true) == nil && step(0, 0, dy: -1) == nil,
+          "waiting scroll: 3 rows or fewer: every scroll is the page's")
+    check(step(1, 5, dy: 0, dx: -4) == nil && step(1, 5, dy: -2, dx: -6, precise: true) == nil && step(1, 5, dy: 0) == nil,
+          "waiting scroll: sideways (or no movement): ignored, the page's")
+    // the trackpad: added up until a row height, the rest kept
+    let a = step(0, 6, dy: -row * 0.4, precise: true)
+    let b = a.flatMap { step($0.top, 6, dy: -row * 0.4, precise: true, carry: $0.carry) }
+    let c = b.flatMap { step($0.top, 6, dy: -row * 0.4, precise: true, carry: $0.carry) }
+    check(a?.top == 0 && b?.top == 0 && c?.top == 1 && c.map { abs($0.carry + row * 0.2) < 0.001 } == true,
+          "waiting scroll: a slow swipe still steps: three small moves make a row, the rest carried (\(String(describing: c)))")
+    check(step(0, 6, dy: -row * 2.5, precise: true).map { $0.top == 2 && abs($0.carry + row * 0.5) < 0.001 } == true,
+          "waiting scroll: a long swipe moves as many rows as its height")
+    check(step(1, 6, dy: row * 0.4, precise: true, carry: -row * 0.9) == S(top: 1, carry: row * 0.4),
+          "waiting scroll: a turn the other way starts afresh (the carry the other way dropped)")
+    check(step(1, 6, dy: -row * 9, precise: true, carry: 0) == S(top: 3, carry: 0) && step(2, 6, dy: row * 5, precise: true) == S(top: 0, carry: 0),
+          "waiting scroll: clamped at the ends like the keys, nothing carried there")
+    check(step(0, 6, dy: -row * 0.3, precise: true) == S(top: 0, carry: -row * 0.3),
+          "waiting scroll: less than a row while it can move: taken (the page stays), the list waits for more")
+
+    // the catcher: clicks go through it; a scroll it doesn't use goes on up to what holds it (the dashboard's scroll)
+    MainActor.assumeIsolated {
+        final class Page: NSView { var got = 0; override func scrollWheel(with event: NSEvent) { got += 1 } }
+        let page = Page(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        let catcher = ScrollWheelCatcher.Catcher(frame: page.bounds)
+        page.addSubview(catcher)
+        func wheel(_ lines: Int32) -> NSEvent? {
+            CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0).flatMap { NSEvent(cgEvent: $0) }
+        }
+        var asked = 0
+        catcher.take = { _ in asked += 1; return true }
+        if let e = wheel(-1) { catcher.scrollWheel(with: e) }
+        check(asked == 1 && page.got == 0, "waiting scroll: a scroll the list uses stays with it (asked \(asked), page \(page.got))")
+        catcher.take = { _ in false }
+        if let e = wheel(1) { catcher.scrollWheel(with: e) }
+        check(page.got == 1, "waiting scroll: one it doesn't use goes on to the page (\(page.got))")
+        check(catcher.hitTest(NSPoint(x: 50, y: 50)) == nil, "waiting scroll: a click goes through to the rows under it")
+    }
 }
 
 print("reader checks: \(passed) passed, \(failed) failed")
