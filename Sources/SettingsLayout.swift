@@ -1,5 +1,6 @@
-// Settings layout pieces: columns that follow the window width (cards never stretch into long forms), a
-// colour row that wraps, and the small pictures some (i) explanations carry.
+// Settings layout pieces of cl_audit's own: a colour row that wraps, the Claude open dot's choice, the looks and tiles
+// pickers, a card's preview strip, and the small pictures some (i) explanations carry. The shared parts (the columns, cards,
+// rows, switches and segments) are in SettingsParts.swift.
 
 import SwiftUI
 
