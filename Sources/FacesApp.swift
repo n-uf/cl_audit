@@ -10,7 +10,7 @@ extension LevelTone {
     /// ProfileCore's level as the look draws it.
     init(_ level: Level) {
         switch level {
-        case .none: self = .none
+        case .none: self = .grey
         case .green: self = .green
         case .amber: self = .amber
         case .red: self = .red

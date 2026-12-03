@@ -46,7 +46,7 @@ struct Caption: View {
 /// The level colours: each tone as LevelInk's colour and as the face draws it for text.
 struct LevelColours: View {
     @Environment(\.face) private var face
-    let tones: [(String, LevelTone)] = [("none", .none), ("green", .green), ("amber", .amber), ("red", .red), ("crimson", .crimson)]
+    let tones: [(String, LevelTone)] = [("grey", .grey), ("green", .green), ("amber", .amber), ("red", .red), ("crimson", .crimson)]
     var body: some View {
         HStack(spacing: 10) {
             ForEach(tones.indices, id: \.self) { i in

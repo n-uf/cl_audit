@@ -32,10 +32,10 @@ public enum LevelInk {
     public static let crimson = NSColor(displayP3Red: 0xeb/255, green: 0x44/255, blue: 0x5b/255, alpha: 1)
     public static let grey = NSColor(srgbRed: 0x6b/255, green: 0x72/255, blue: 0x80/255, alpha: 1)
 
-    /// A tone's colour (none: grey).
+    /// A tone's colour.
     public static func color(_ t: LevelTone) -> NSColor {
         switch t {
-        case .none: return grey
+        case .grey: return grey
         case .green: return green
         case .amber: return amber
         case .red: return red
@@ -44,8 +44,9 @@ public enum LevelInk {
     }
 }
 
-/// A level as the look draws it: none, green, amber, red or crimson (the app maps its own levels to these).
-public enum LevelTone { case none, green, amber, red, crimson }
+/// A level as the look draws it: grey (no level), green, amber, red or crimson (the app maps its own levels to these). Not
+/// `none`: a `.none` would be ambiguous with Optional's beside an app's `levelColor(_ p: Double?)`.
+public enum LevelTone { case grey, green, amber, red, crimson }
 
 extension Color {
     /// 0xRRGGBB in sRGB.
@@ -1116,7 +1117,7 @@ extension FaceTheme {
         case .red: return levelRed
         case .amber: return levelAmber
         case .green: return levelGreen
-        case .none: return Color(nsColor: LevelInk.grey)
+        case .grey: return Color(nsColor: LevelInk.grey)
         }
     }
 
