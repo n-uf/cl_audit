@@ -9,6 +9,7 @@
 //                     closed: the same quit (only that window) and reopen as a restore, through RepointRunner. Undo takes back the last.
 
 import AppKit
+import cl_ui
 import SwiftUI
 
 // MARK: - Import: Folder not here

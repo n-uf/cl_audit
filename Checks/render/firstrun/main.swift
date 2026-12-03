@@ -3,6 +3,7 @@
 
 import AddressPrivacy
 import AppKit
+import cl_ui
 import SwiftUI
 
 // a throwaway home: no running cl_audit or agent is told (a distributed notice isn't home-scoped; a check build stops if unset)

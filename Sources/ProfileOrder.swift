@@ -6,6 +6,7 @@
 // profile file from before keeps its order. The Dock icons stay where they are in the Dock; the Dock is macOS's, and
 // they're moved there by hand.
 
+import cl_ui
 import SwiftUI
 import WidgetKit
 

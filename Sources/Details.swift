@@ -6,6 +6,7 @@ import AddressPrivacy
 import AppKit
 import ClaudeAuth
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 struct DetailsInfo {

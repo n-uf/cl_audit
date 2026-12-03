@@ -8,6 +8,7 @@
 
 import AddressPrivacy
 import AppKit
+import cl_ui
 import SwiftUI
 
 struct SessionsCard: View {

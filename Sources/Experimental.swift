@@ -6,6 +6,7 @@
 
 import AppKit
 import os
+import cl_ui
 import SwiftUI
 
 /// The amber caution panel at the top of such a page: the warning triangle, the title in bold, the body muted.

@@ -2,6 +2,7 @@
 // pickers, a card's preview strip, and the small pictures some (i) explanations carry. The shared parts (the columns, cards,
 // rows, switches and segments) are in SettingsParts.swift.
 
+import cl_ui
 import SwiftUI
 
 /// Colour swatches that wrap onto a second line when the column is narrow; optionally a "none" choice first.

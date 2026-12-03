@@ -9,6 +9,7 @@
 import AddressPrivacy
 import AppKit
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 /// Items that can be shared from ~/.claude by linking them into a new folder.

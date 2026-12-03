@@ -3,6 +3,7 @@
 // plate and the layout in the same strips, then switches for what it shows. Saved to usage-n-uf/widget.json, which the
 // widget reads; macOS redraws the widgets on the desktop straight away.
 
+import cl_ui
 import SwiftUI
 import WidgetKit
 import os

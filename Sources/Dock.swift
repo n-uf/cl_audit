@@ -6,6 +6,7 @@
 // change so it can be restored.
 
 import AppKit
+import cl_ui
 import SwiftUI
 import os
 

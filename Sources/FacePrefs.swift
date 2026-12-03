@@ -1,6 +1,7 @@
 // The chosen face: a preference of cl_audit's own, beside the look in Faces.swift.
 
 import AppKit
+import cl_ui
 import SwiftUI
 
 /// The chosen face, app-wide, kept with the other preferences.

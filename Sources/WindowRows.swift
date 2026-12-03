@@ -2,6 +2,7 @@
 // RestorePage.swift). The rules are SessionsRestoreWindow.swift's: MCP settings are left out unless asked and added only where the
 // profile has no claude_desktop_config.json; an import's tasks are left out unless asked, and come paused.
 
+import cl_ui
 import SwiftUI
 
 private struct RowText {

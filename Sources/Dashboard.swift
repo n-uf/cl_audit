@@ -3,6 +3,7 @@
 // charts to show, and the Dock (Dock.swift). Edited on Settings ▸ Dashboard.
 
 import AddressPrivacy
+import cl_ui
 import SwiftUI
 import UserNotifications
 

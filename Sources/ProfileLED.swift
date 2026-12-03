@@ -3,6 +3,7 @@
 
 import AppKit
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 /// A profile's own light, before its name in the Settings tile bar and on its dashboard card: lit in the profile's colour;

@@ -14,6 +14,7 @@
 
 import AddressPrivacy
 import AppKit
+import cl_ui
 import SwiftUI
 
 struct RestorePage: View {

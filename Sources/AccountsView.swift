@@ -3,6 +3,7 @@
 // them its limits as bars, the dashboard's, or one line saying why there are none.
 
 import AddressPrivacy
+import cl_ui
 import SwiftUI
 
 struct AccountBox<Header: View, Content: View>: View {

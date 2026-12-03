@@ -5,6 +5,7 @@
 // The default ~/.claude and the standard Claude window are never deleted.
 
 import AppKit
+import cl_ui
 import SwiftUI
 
 enum AccountRemoval {

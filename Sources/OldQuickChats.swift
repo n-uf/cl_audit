@@ -7,6 +7,7 @@
 // can't be read is taken to hold something: it is left alone.
 
 import AppKit
+import cl_ui
 import SwiftUI
 
 enum OldQuickChats {

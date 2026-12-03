@@ -14,6 +14,7 @@
 // Terminal: the tools every section starts from stop the run if called.
 import AddressPrivacy
 import AppKit
+import cl_ui
 import Foundation
 import ProfileCore
 @testable import ClaudeAuth

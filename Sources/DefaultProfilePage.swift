@@ -10,6 +10,7 @@
 // Claude window switch (Settings ▸ the profile ▸ Claude window).
 
 import AppKit
+import cl_ui
 import SwiftUI
 
 struct DefaultProfileCard: View {

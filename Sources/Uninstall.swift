@@ -9,6 +9,7 @@
 // folders.
 
 import AppKit
+import cl_ui
 import SwiftUI
 
 enum Uninstall {

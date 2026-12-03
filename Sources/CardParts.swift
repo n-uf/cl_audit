@@ -1,5 +1,6 @@
 import AppKit
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 // The dashboard card's parts (the approved UI-fixes sketch, 2026-11-15): what it says in place of its numbers, the plan

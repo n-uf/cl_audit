@@ -15,6 +15,7 @@
 import AddressPrivacy
 import AppKit
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 // MARK: - Logic (no views: the checks drive it)

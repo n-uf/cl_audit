@@ -10,6 +10,7 @@
 import AppKit
 import ClaudeAuth
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 // (the look a profile keeps, MenuBarLook with its style, colours and when-full choices, is Looks.swift's)

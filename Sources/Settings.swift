@@ -7,6 +7,7 @@ import AppKit
 import ClaudeAuth
 import Combine
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 final class SettingsModel: ObservableObject {

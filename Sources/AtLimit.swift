@@ -6,6 +6,7 @@
 
 import AppKit
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 // (TimeWords, FullLimit and AtLimit's rules are ProfileCore's: Core/TimeWords.swift, Core/Limits.swift. cl_audit's words for

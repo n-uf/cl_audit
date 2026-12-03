@@ -8,6 +8,7 @@
 
 import AppKit
 import ProfileCore
+import cl_ui
 import SwiftUI
 
 // (Credits, the data and its rules, is ProfileCore's: Core/Limits.swift. cl_audit's words for it are here.)
