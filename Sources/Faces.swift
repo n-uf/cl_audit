@@ -4,10 +4,11 @@
 //   Silver  a light brushed silver plate with dark printing, silver keys, white-lit display windows; the window
 //           takes the Mac's light appearance
 // Views read the chosen face from the environment (`\.face`). The Dock icons and their panels keep their own look.
+// The look only (the shared UI design's cl_ui): SwiftUI and AppKit, nothing of the kit's or the app's. The app's own
+// pieces sit beside it: FacePrefs (the chosen face, a preference: FacePrefs.swift), ProfileLED (a profile's light:
+// ProfileLED.swift), and the level adapter (ProfileCore's Level to LevelTone) and the address stand-ins (FacesApp.swift).
 
-import AddressPrivacy
 import AppKit
-import ProfileCore
 import SwiftUI
 
 enum Face: String, CaseIterable, Identifiable {
@@ -19,21 +20,32 @@ enum Face: String, CaseIterable, Identifiable {
     var theme: FaceTheme { FaceTheme.of(self) }
 }
 
-/// The chosen face, app-wide, kept with the other preferences.
-final class FacePrefs: ObservableObject {
-    static let shared = FacePrefs()
-    private let d = UserDefaults.standard
-    /// The cl_audit window, so a light face also gives it the light appearance (sheets, menus, popovers).
-    weak var window: NSWindow? { didSet { apply() } }
+// MARK: - Tokens
 
-    @Published var face: Face { didSet { d.set(face.rawValue, forKey: "face"); apply() } }
+/// The five level colours, as tokens: what a usage level is drawn in (green, amber, red, crimson in Display P3, and grey for
+/// none). Painter keeps its own copy, since the Dock tile plug-in compiles it and links none of this; a check keeps the two
+/// equal.
+enum LevelInk {
+    static let green = NSColor(srgbRed: 0x22/255, green: 0xc5/255, blue: 0x5e/255, alpha: 1)
+    static let amber = NSColor(srgbRed: 0xf5/255, green: 0x9e/255, blue: 0x0b/255, alpha: 1)
+    static let red = NSColor(srgbRed: 0xef/255, green: 0x44/255, blue: 0x44/255, alpha: 1)
+    static let crimson = NSColor(displayP3Red: 0xeb/255, green: 0x44/255, blue: 0x5b/255, alpha: 1)
+    static let grey = NSColor(srgbRed: 0x6b/255, green: 0x72/255, blue: 0x80/255, alpha: 1)
 
-    private init() { face = Face(rawValue: d.string(forKey: "face") ?? "") ?? .std }
-
-    func apply() { window?.appearance = face.appearance }
+    /// A tone's colour (none: grey).
+    static func color(_ t: LevelTone) -> NSColor {
+        switch t {
+        case .none: return grey
+        case .green: return green
+        case .amber: return amber
+        case .red: return red
+        case .crimson: return crimson
+        }
+    }
 }
 
-// MARK: - Tokens
+/// A level as the look draws it: none, green, amber, red or crimson (the app maps its own levels to these).
+enum LevelTone { case none, green, amber, red, crimson }
 
 extension Color {
     /// 0xRRGGBB in sRGB.
@@ -175,8 +187,8 @@ struct FaceTheme {
             text: .hex(0xececee), soft: .hex(0xececee, 0.82), muted: .hex(0x9a9aa0), faint: .hex(0x6e6e74),
             print: .white(0.5), rule: .black(0.45), ruleHi: .white(0.035),
             link: .hex(0xe8a07f), caution: .hex(0xf59e0b), danger: .hex(0xf87171), ok: .hex(0x22c55e),
-            levelGreen: Color(nsColor: Painter.green), levelAmber: Color(nsColor: Painter.amber), levelRed: Color(nsColor: Painter.red),
-            levelCrimson: Color(nsColor: Painter.crimson),
+            levelGreen: Color(nsColor: LevelInk.green), levelAmber: Color(nsColor: LevelInk.amber), levelRed: Color(nsColor: LevelInk.red),
+            levelCrimson: Color(nsColor: LevelInk.crimson),
             chassis: Finish(stops: Finish.stops((0x232325, 0), (0x1b1b1d, 0.3), (0x19191b, 1)), grain: GrainSpec(vertical: true, hi: 0.028, lo: 0.035)),
             module: Finish(stops: Finish.stops((0x29292b, 0), (0x222224, 1)), grain: GrainSpec(vertical: true, hi: 0.028, lo: 0.035),
                            hi: .white(0.07), lo: .black(0.35), ring: .hex(0x0c0c0d), shadow: .black(0.25), shadowRadius: 6, shadowY: 4),
@@ -398,48 +410,6 @@ struct LED: View {
             .shadow(color: lit ? color.opacity(0.85) : .clear, radius: 3)
             .overlay(Circle().fill(Color.clear.shadow(.inner(color: .black(lit ? 0 : 0.5), radius: 0.5, y: 0.5))))
             .overlay { if bezel { Circle().stroke(Color.black.opacity(0.6), lineWidth: 1.5).padding(-0.75) } }
-    }
-}
-
-/// A profile's own light, before its name in the Settings tile bar and on its dashboard card: lit in the profile's colour;
-/// unlit (dark, no glow) for a profile with no colour of its own (its Dock icon coloured by usage). Told from the in-use
-/// lamp (green, on the address line) by its place and its colour.
-struct ProfileLED: View {
-    let color: TileColor?
-    static let size: CGFloat = 7
-
-    /// A key that stands for a profile (its Claude or Open window key): the LED in the profile's own colour, nil for none
-    /// (a plain key, never an orange that isn't the profile's).
-    static func keyTint(_ c: TileColor?) -> Color? { lamp(c).color.map { Color(nsColor: $0) } }
-    /// A key whose LED says a state (the card's Open window: lit while the window is open) for a profile with no colour of
-    /// its own: a neutral light, so the state still shows.
-    static let neutral = Color.hex(0xd4d4d8)
-
-    /// A chart's colour per profile, where a chart needs one (labelled by name): its own colour; a profile with none a
-    /// neutral grey, a shade of its own when several have none. The shade follows the profile's id among all profiles with
-    /// none (`all`: the whole list, not the chart's shown ones; by id, not by place), so hiding or reordering one doesn't
-    /// move the others' greys. Mid
-    /// greys, legible on the dark and the light faces; a seventh profile with none repeats the first's. Never an orange
-    /// that isn't the profile's.
-    static let greys: [UInt32] = [0x9ca3af, 0x78716c, 0xa8a29e, 0x71717a, 0x8b8b94, 0xb4b4bc]
-    static func seriesColors(_ entries: [AccountEntry], among all: [AccountEntry]) -> [String: Color] {
-        let noColour = all.filter { $0.ownColor == nil }.map(\.id).sorted()
-        var out: [String: Color] = [:]
-        for e in entries {
-            if let c = keyTint(e.ownColor) { out[e.id] = c; continue }
-            let i = noColour.firstIndex(of: e.id) ?? noColour.count
-            out[e.id] = Color(nsColor: TileColor.hex(greys[i % greys.count]))
-        }
-        return out
-    }
-
-    /// The light a profile colour gives: its colour and lit, or unlit for none.
-    static func lamp(_ c: TileColor?) -> (color: NSColor?, lit: Bool) { TileColor.lamp(c) }      // (Painter.swift: the plug-in's too)
-
-    var body: some View {
-        let l = Self.lamp(color)
-        LED(color: l.color.map { Color(nsColor: $0) } ?? .clear, lit: l.lit, size: Self.size, bezel: true)
-            .accessibilityHidden(true)
     }
 }
 
@@ -840,15 +810,14 @@ struct MenuWell: View {
     /// Where a value too long for its well is cut, as a last resort: at the end, so the start of an account state,
     /// an address or a path stays readable ("not sig…d in yet" or "~/.cl…-main" from a cut in the middle read badly).
     var truncation: Text.TruncationMode = .tail
-    /// The value is this REAL address (or an account id): while addresses are hidden it is drawn as AddressPrivacy's blurred
-    /// stand-in (the address only while the pointer is on it) and read as "hidden address"; the other views of the well, its
-    /// status sign, stay readable. `text` is then ignored.
-    var address: String? = nil
+    /// A view in the value's place (the app's: an address drawn as its stand-in while addresses are hidden, FacesApp.swift);
+    /// the other views of the well, its status sign, stay readable. `text` is then ignored.
+    var standIn: AnyView? = nil
     @Environment(\.face) private var face
     var body: some View {
         HStack(spacing: 7) {
             Group {
-                if let address { BlurredAddress(address: address, size: 12) } else { Text(text) }
+                if let standIn { standIn } else { Text(text) }
             }
             .font(mono ? .system(size: 11.5, design: .monospaced) : .system(size: 12)).lineLimit(1)
             .truncationMode(truncation)
@@ -884,30 +853,32 @@ extension View {
 }
 
 /// A text field drawn as a well, like the pop-ups: the address when signing in to another account. As wide as it's
-/// given; Return submits, Esc cancels. With Show emails off, an address in it is drawn as the one stand-in (BlurredAddress)
-/// whenever the field isn't being typed in: the field's own text is not drawn then (never real text under a blur), and a
-/// click goes through to the field.
+/// given; Return submits, Esc cancels. Whenever the field isn't being typed in, `standIn` may give a view in its text's
+/// place (the app's: an address drawn as its one stand-in with Show emails off, AddressWellField): the field's own text is
+/// not drawn then (never real text under a blur), and a click goes through to the field.
 struct WellField: View {
     let placeholder: String
     @Binding var text: String
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
+    /// The view in the text's place while the field isn't being typed in, or nil for the text itself.
+    var standIn: (String) -> AnyView? = { _ in nil }
     @FocusState private var focused: Bool
-    @ObservedObject private var privacy = AddressPrivacy.shared
     @Environment(\.face) private var face
 
-    /// The stand-in shows in place of the text: an address, Show emails off, not focused.
-    private var standIn: Bool { !focused && privacy.blur && AddressSettings.hides(text) }
+    /// What shows in place of the text: the stand-in, when there is one and the field isn't focused.
+    private var shown: AnyView? { focused ? nil : standIn(text) }
 
     var body: some View {
+        let shown = shown
         TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Color.white.opacity(0.32)))
             .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Color.hex(0xececee))
             .environment(\.colorScheme, .dark)             // the well is dark on every face: a light caret
-            .opacity(standIn ? 0 : 1)
-            .accessibilityHidden(standIn)          // (the stand-in speaks "hidden address" for it, never the text)
+            .opacity(shown != nil ? 0 : 1)
+            .accessibilityHidden(shown != nil)     // (the stand-in speaks for it, never the text)
             .overlay(alignment: .leading) {
-                if standIn {
-                    BlurredAddress(address: text, size: 12).font(.system(size: 12)).foregroundStyle(Color.hex(0xececee))
+                if let shown {
+                    shown.font(.system(size: 12)).foregroundStyle(Color.hex(0xececee))
                         .allowsHitTesting(false)
                 }
             }
@@ -1010,16 +981,17 @@ struct FacePicture: View {
     }
 }
 
-/// Settings ▸ General ▸ Face: a picture of each face over its key; the chosen one latched.
+/// Settings ▸ General ▸ Face: a picture of each face over its key; the chosen one latched. `chosen` is the app's (its
+/// FacePrefs: FacePrefsPicker).
 struct FacePicker: View {
-    @ObservedObject private var prefs = FacePrefs.shared
+    @Binding var chosen: Face
     @Environment(\.face) private var face
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(Face.allCases) { f in
-                let on = prefs.face == f
-                Button { prefs.face = f } label: {
+                let on = chosen == f
+                Button { chosen = f } label: {
                     VStack(spacing: 7) {
                         FacePicture(face: f)
                         KeyLook(kind: .page, latched: on, height: 22, hPad: 12) { Text(f.title) }
@@ -1042,16 +1014,17 @@ struct LEDRadio: View {
 }
 
 extension FaceTheme {
-    /// A usage level's colour for text: Painter's, a little darker on the light Silver plate.
-    func levelColor(_ p: Double?) -> Color {
-        guard active && light else { return Color(nsColor: Painter.color(p, stale: false)) }
-        // the level (ProfileCore's Level) in this face's own colours
-        switch Level.of(p) {
+    /// A level's colour for text: LevelInk's, a little darker on the light Silver plate. (The app's levelColor(_ p:)
+    /// maps its usage levels to a tone: FacesApp.swift.)
+    func levelColor(_ tone: LevelTone) -> Color {
+        guard active && light else { return Color(nsColor: LevelInk.color(tone)) }
+        // the tone in this face's own colours
+        switch tone {
         case .crimson: return levelCrimson
         case .red: return levelRed
         case .amber: return levelAmber
         case .green: return levelGreen
-        case .none: return Color(nsColor: Painter.color(p, stale: false))
+        case .none: return Color(nsColor: LevelInk.grey)
         }
     }
 

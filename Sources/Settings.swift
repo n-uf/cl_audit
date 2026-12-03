@@ -1172,7 +1172,7 @@ struct AccountTile: View {
             TileKey(selected: selected, leading: 5) {
                 HStack(spacing: 9) {
                     Image(nsImage: preview(entry, status: Store.status(for: entry), tick: model.tick)).resizable().frame(width: 32, height: 32)
-                    TileText(title: entry.name.isEmpty ? "New profile" : entry.name, sub: sub, lamp: ProfileLED(color: entry.ownColor))
+                    TileText(title: entry.name.isEmpty ? "New profile" : entry.name, sub: sub, lamp: AnyView(ProfileLED(color: entry.ownColor)))
                 }
             }
             .onTapGesture { model.selection = entry.id }
@@ -1220,8 +1220,8 @@ struct TileKey<Content: View>: View {
 struct TileText: View {
     let title: String
     let sub: String
-    /// A profile's tile: its own light before the name (ProfileLED); nil for the General and New profile tiles.
-    var lamp: ProfileLED? = nil
+    /// A light before the name (the app's: a profile's ProfileLED); nil for none (the General and New profile tiles).
+    var lamp: AnyView? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
@@ -1381,7 +1381,7 @@ struct AddressRow: View {
     }
 
     private var field: some View {
-        WellField(placeholder: placeholder, text: $email, onSubmit: signIn, onCancel: cancel)
+        AddressWellField(placeholder: placeholder, text: $email, onSubmit: signIn, onCancel: cancel)
     }
     private var signInKey: some View {
         Button(signInTitle, action: signIn)

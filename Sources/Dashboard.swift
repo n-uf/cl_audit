@@ -263,7 +263,7 @@ struct DashboardSettings: View {
     var faceCard: some View {
         SCard(title: "Face") {
             VStack(alignment: .leading, spacing: 8) {
-                FacePicker()
+                FacePrefsPicker()
                 Text("The look of this window, its settings and the dashboard. Silver is a light face: the window takes the Mac's light appearance. The Dock icons keep their own designs.")
                     .font(.system(size: 11.5)).foregroundStyle(face.soft).fixedSize(horizontal: false, vertical: true)
             }
