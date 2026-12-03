@@ -49,13 +49,15 @@ fetch() {
   local r; for r in "${required[@]}"; do [ -e "$tmp/tree/$r" ] || { echo "$tag has no $r" >&2; exit 1; }; done
 }
 
-# tree_hash DIR: one hash of every file under DIR (its path and its content; a link by what it points at), the folders a run
-# makes inside a copy (.work, build) and .DS_Store left out: the same ones diff -r left out. shasum takes the files in a few
-# batches, so this is the fast way to compare a copy with its tag.
+# tree_hash DIR: one hash of every file under DIR (its path, its content and its mode; a link by what it points at). Left out:
+# the folders a run makes at the copy's top (./build, ./.work, ./Checks/.work: only there, so a folder of the library's own
+# with such a name counts) and .DS_Store anywhere. shasum and stat take the files in a few batches, so this is the fast way
+# to compare a copy with its tag.
 tree_hash() {
-  local skip=( \( -name .work -o -name build -o -name .DS_Store \) -prune -o )
+  local skip=( \( -path ./build -o -path ./.work -o -path ./Checks/.work -o -name .DS_Store \) -prune -o )
   ( cd "$1" && {
       find . "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
+      find . "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 stat -f 'M %Lp %N'
       find . "${skip[@]}" -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' l; do printf 'L %s %s\n' "$(readlink "$l")" "$l"; done
     } | shasum -a 256 | cut -d' ' -f1 )
 }
@@ -94,7 +96,7 @@ case "$mode" in
       read -r tag want _ < "$pin"
       fetch "$tag"
       [ "$commit" = "$want" ] || { echo "FAIL: $tag is $commit in $src, ${pin#"$repo"/} says $want" >&2; bad=1; continue; }
-      if diff -r -q -x .work -x build "$tmp/tree" "$repo/Vendor/$lib-$tag"; then
+      if diff -r -q -x .work -x build -x .DS_Store "$tmp/tree" "$repo/Vendor/$lib-$tag"; then
         echo "vendor: Vendor/$lib-$tag is exactly $tag ($commit)"
       else
         echo "FAIL: Vendor/$lib-$tag differs from $tag (it is never edited here)" >&2; bad=1
