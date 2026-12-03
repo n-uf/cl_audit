@@ -1601,7 +1601,7 @@ struct AccountSettings: View {
     /// them, the Dock icon beside; one column: everything in that order. What the profile is doing now is in the main
     /// display at the top.
     var body: some View {
-        // the left column: Profile, Claude Code, Claude window, Alerts, then Sessions (operator, 2026-11-15)
+        // the left column: Profile, Claude Code, Claude window, Waiting on you, Alerts, then Sessions (operator, 2026-11-15)
         // Waiting on you right after Claude window, its own card and shown with the window off too: it watches every
         // Claude Code session on the profile's folder, Terminal's included (operator, 2026-12-02)
         SettingsColumns(width: width, groups: [
