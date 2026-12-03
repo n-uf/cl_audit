@@ -22,14 +22,16 @@
 #                                                              static library and its .swiftmodule (OUT must hold what it
 #                                                              imports)
 #   build_local_modules OUT [swiftc flags...]                  builds every Modules/<name>/ in module_order into OUT, after
-#                                                              the kit's three, AddressPrivacy and MenuRows
+#                                                              the kit's three, AddressPrivacy and MenuRows; removes what
+#                                                              OUT still holds of a module whose folder is gone
 #   local_modules_link OUT                                     prints the flags that link them, one per line, a module
 #                                                              before the ones it imports: put them before the kit's
 #   module_lint NAME SRCDIR                                    what NAME may import and must not contain (module_rules)
 #
 # Every module, the kit's included, is skipped when nothing it's built from changed: a content stamp (module_stamp: a hash
-# of its sorted sources, its flags, `swiftc --version` and the stamps of the modules it imports) is kept in OUT/<stamp>.stamp
-# and compared first. The kit's own recipe isn't changed: the stamps wrap it from here.
+# of its sorted sources, its flags, the recipe (the target, this file and the kit's modules.sh), `swiftc --version` and the
+# stamps of the modules it imports) is kept in OUT/<stamp>.stamp and compared first. The kit's own recipe isn't changed:
+# the stamps wrap it from here. `build.sh --clean` and `Checks/run.sh --clean` remove the module folders first.
 
 [ -f "$repo/Vendor/CL_KIT" ] || { echo "no Vendor/CL_KIT: run scripts/vendor.sh <tag>" >&2; return 1; }
 read -r modules_tag _ < "$repo/Vendor/CL_KIT"
@@ -47,12 +49,16 @@ module_sources() { kit_sources "$@"; }
 
 # module_stamp STAMP OUT FLAGS [DEP...] < sources (one path per line): the stamp a build with these inputs gets. DEP: the
 # name of a stamp in OUT whose module this one imports (its stamp counts, so a change below rebuilds what's above).
+# The recipe counts too: the target, and this file and the kit's modules.sh as they are (an edit to either rebuilds every
+# module, so a changed recipe never leaves modules that look fresh).
 modules_swiftc_version=""
+modules_recipe=""
 module_stamp() {
   local name="$1" out="$2" flags="$3"; shift 3
   [ -n "$modules_swiftc_version" ] || modules_swiftc_version="$(swiftc --version 2>&1)"
+  [ -n "$modules_recipe" ] || modules_recipe="target $kit_target app $(shasum -a 256 < "$repo/scripts/modules.sh" | cut -d' ' -f1) kit $(shasum -a 256 < "$modules_kit/scripts/modules.sh" | cut -d' ' -f1)"
   {
-    printf 'module %s\nflags %s\nswiftc %s\n' "$name" "$flags" "$modules_swiftc_version"
+    printf 'module %s\nflags %s %s\nswiftc %s\n' "$name" "$flags" "$modules_recipe" "$modules_swiftc_version"
     local d; for d in "$@"; do printf 'imports %s %s\n' "$d" "$(cat "$out/$d.stamp" 2>/dev/null)"; done
     local f; sort | while IFS= read -r f; do
       [ -n "$f" ] && printf 'source %s %s\n' "${f#"$repo"/}" "$(shasum -a 256 < "$f" | cut -d' ' -f1)"
@@ -106,7 +112,7 @@ build_menurows() {
 
 # The order they're built in: each may import only those before it (and the kit's). A Modules/<name>/ not named here
 # fails the build until it's added, with its rules in module_rules.
-module_order=(cl_ui cl_audit_ui)
+module_order=(cl_ui audit_ui)
 
 # module_rules NAME: sets module_imports (what NAME may import), module_deny (an extended regex no source line may match,
 # comments left out) and module_flags (flags of its own); fails for a module with no rules (docs: the shared UI design, §1b).
@@ -118,7 +124,7 @@ module_rules() {
       module_imports="SwiftUI AppKit Foundation"
       module_deny="$plumbing|(^|[^A-Za-z_])NSApp([^A-Za-z_]|$)|NSLog|os_log|Logger\\(|^[[:space:]]*#if[[:space:]].*(CL_AUDIT|CL_QUICK|STAGE3)|cl_audit|cl_quick|UsageDock"
       module_flags=(-application-extension) ;;
-    cl_audit_ui)
+    audit_ui)
       # screens: draw values and call closures; never Runs or ClaudeAuth, no app state, no panels, no background work, no
       # singletons but the kit's own views' (BlurredAddress observing AddressPrivacy)
       module_imports="SwiftUI AppKit Foundation Charts cl_ui ProfileCore AddressPrivacy MenuRows"
@@ -148,8 +154,10 @@ module_lint() {
       mod="$(printf '%s\n' "$line" | sed -E 's/^[[:space:]]*(@testable[[:space:]]+)?import[[:space:]]+(class |struct |enum |protocol |func |var |let |typealias )?([A-Za-z_][A-Za-z0-9_]*).*/\3/')"
       case " $module_imports " in *" $mod "*) ;; *) echo "$name: ${f#"$repo"/} imports $mod, which $name may not" >&2; bad=1 ;; esac
     done < <(grep -E '^[[:space:]]*(@testable[[:space:]]+)?import[[:space:]]' "$f")
-    if grep -nE "$module_deny" "$f" | grep -vE '^[0-9]+:[[:space:]]*//' >/dev/null; then
-      grep -nE "$module_deny" "$f" | grep -vE '^[0-9]+:[[:space:]]*//' | sed "s|^|$name: ${f#"$repo"/}:|" | head -20 >&2
+    # comments left out, whole-line and trailing ("// …" to the line's end; a "//" inside a string cuts it short too, which
+    # only ever hides a match)
+    if sed -E 's|//.*$||' "$f" | grep -nE "$module_deny" >/dev/null; then
+      sed -E 's|//.*$||' "$f" | grep -nE "$module_deny" | sed "s|^|$name: ${f#"$repo"/}:|" | head -20 >&2
       bad=1
     fi
   done
@@ -191,8 +199,16 @@ local_modules() {
 
 build_local_modules() {
   local out="$1"; shift
-  local names n
+  local names n st
   names="$(local_modules)" || return 1
+  # a module whose Modules/<name>/ is gone: its stamp and library go too, so nothing compiles against what's left of it
+  for st in "$out"/*.stamp; do
+    [ -e "$st" ] || continue
+    n="$(basename "$st" .stamp)"
+    case " kit privacy menurows $(echo $names) " in *" $n "*) continue ;; esac
+    echo "  $n: no longer in Modules/, removed"
+    rm -rf "$out/$n.stamp" "$out/lib$n.a" "$out/$n.swiftmodule" "$out/$n.swiftdoc" "$out/$n.swiftsourceinfo" "$out/$n.abi.json"
+  done
   for n in $names; do
     echo "compiling $n…"
     build_module "$n" "$repo/Modules/$n" "$out" "$@" || return 1
