@@ -3614,5 +3614,177 @@ do {
           "calm: …in their own words, as before")
 }
 
+// MARK: usage-credits alerts through the reader: the cap's 50, 80 and 100%, and the spend going up while the plan has room
+// (CreditAlerts; UsageReader.noteCredits sends them, here into UsageReader.testPoster)
+do {
+    let lock = NSLock()
+    var got: [(title: String, body: String)] = []
+    UsageReader.testPoster = { _, title, body, _, _ in lock.lock(); got.append((title, body)); lock.unlock(); return 0 }
+    defer { UsageReader.testPoster = nil }
+    func reader(_ n: String) -> (UsageReader, String) {
+        let dir = home + "/.claude-zz-cr-\(n)"
+        let me = seat("cr-\(n)", "cr-\(n)@example.com")
+        writeClaudeJSON(dir, me)
+        var p = AccountEntry(id: "zz-cr-\(n)", name: "Work", label: "W", configDir: dir)
+        p.seat = me; p.notify = true; p.notifyPercent = 90
+        let suite = "cl-audit-credits-\(n)-\(getpid())"
+        return (UsageReader(p, defaults: UserDefaults(suiteName: suite)!, startIn: 3600), suite)
+    }
+    /// One reading, its alerts collected: the titles and bodies sent by it.
+    @discardableResult
+    func read(_ r: UsageReader, five: Double?, week: Double?, used: Double, cap: Double?, out: Bool = false,
+              at: Date = Date()) -> [(title: String, body: String)] {
+        lock.lock(); got.removeAll(); lock.unlock()
+        var u = Usage(fiveHour: five, fiveHourResets: Date().addingTimeInterval(3600), weekly: week,
+                      weeklyResets: Date().addingTimeInterval(86400), fetchedAt: at, source: "Anthropic")
+        u.credits = Credits(enabled: true, used: used, cap: cap, currency: "USD", out: out)
+        r.apply(u)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        lock.lock(); defer { lock.unlock() }; return got
+    }
+    func titles(_ a: [(title: String, body: String)]) -> [String] { a.map(\.title) }
+
+    // the cap: a level already past at the first read is never alerted; then each level once, as the spend crosses it
+    let (cap, s1) = reader("cap")
+    var a = read(cap, five: 100, week: 50, used: 60, cap: 100)
+    check(!titles(a).contains { $0.contains("of $100.00 in usage credits") } && titles(a).contains("Claude Work is using usage credits"),
+          "credits cap: 60% at the first read: no 50% alert (already past), only the start alert: \(titles(a))")
+    a = read(cap, five: 100, week: 50, used: 85, cap: 100)
+    check(titles(a) == ["Claude Work has spent $85.00 of $100.00 in usage credits (85%)"] && a.first?.body == "$15.00 left before the cap this month",
+          "credits cap: crossing 80%: one alert, in its words: \(a)")
+    a = read(cap, five: 100, week: 50, used: 90, cap: 100)
+    check(a.isEmpty, "credits cap: still past 80%: nothing again: \(titles(a))")
+    a = read(cap, five: 100, week: 50, used: 100, cap: 100, out: true)
+    check(titles(a) == ["Claude Work reached its usage-credits cap ($100.00)"],
+          "credits cap: 100%: the cap's alert, standing for \"out of usage credits\" at the same read: \(titles(a))")
+    a = read(cap, five: 100, week: 50, used: 100, cap: 100, out: true)
+    check(a.isEmpty, "credits cap: at the cap again: nothing more this month: \(titles(a))")
+    cap.stop(); UserDefaults.standard.removePersistentDomain(forName: s1)
+
+    // two levels crossed between two reads: one alert, for the higher
+    let (jump, s2) = reader("jump")
+    read(jump, five: 100, week: 50, used: 10, cap: 100)
+    a = read(jump, five: 100, week: 50, used: 90, cap: 100)
+    check(titles(a) == ["Claude Work has spent $90.00 of $100.00 in usage credits (90%)"], "credits cap: 10% to 90%: one alert, for 80%: \(titles(a))")
+    jump.stop(); UserDefaults.standard.removePersistentDomain(forName: s2)
+
+    // no cap: running out keeps its own alert
+    let (nocap, s3) = reader("nocap")
+    read(nocap, five: 100, week: 50, used: 40, cap: nil)
+    a = read(nocap, five: 100, week: 50, used: 40, cap: nil, out: true)
+    check(titles(a) == ["Claude Work is out of usage credits"], "credits: no cap, run out: the run-out alert, as before: \(titles(a))")
+    nocap.stop(); UserDefaults.standard.removePersistentDomain(forName: s3)
+
+    // the spend going up while neither limit is full: one alert per episode, again only after a read with no rise
+    let (room, s4) = reader("room")
+    let t1 = Date()
+    a = read(room, five: 42, week: 61, used: 10, cap: 1000, at: t1)
+    check(a.isEmpty, "credits room: the first read only notes the spend: \(titles(a))")
+    a = read(room, five: 42, week: 61, used: 13.10, cap: 1000)
+    check(titles(a) == ["Claude Work is spending usage credits while its plan has room"]
+          && a.first?.body == "5-hour at 42%, week at 61% · $3.10 spent since \(TimeWords.when(t1))",
+          "credits room: the spend went up with room in both limits: one alert (standing for the start alert), its words: \(a)")
+    a = read(room, five: 42, week: 61, used: 15, cap: 1000)
+    check(a.isEmpty, "credits room: still going up: the same episode, nothing again: \(titles(a))")
+    a = read(room, five: 43, week: 61, used: 15, cap: 1000)
+    check(a.isEmpty, "credits room: a read with no rise ends the episode, and sends nothing: \(titles(a))")
+    a = read(room, five: 44, week: 62, used: 16.5, cap: 1000)
+    check(titles(a) == ["Claude Work is spending usage credits while its plan has room"], "credits room: a new rise after it: alerted again: \(titles(a))")
+    room.stop(); UserDefaults.standard.removePersistentDomain(forName: s4)
+
+    // a limit full: spending credits is what it's for, no room alert
+    let (full, s5) = reader("full")
+    read(full, five: 100, week: 61, used: 10, cap: 1000)
+    a = read(full, five: 100, week: 61, used: 12, cap: 1000)
+    check(!titles(a).contains { $0.contains("while its plan has room") }, "credits room: the 5-hour full: no room alert: \(titles(a))")
+    full.stop(); UserDefaults.standard.removePersistentDomain(forName: s5)
+
+    // numbers older than the read interval: no alert of either kind
+    let (old, s6) = reader("old")
+    read(old, five: 42, week: 61, used: 10, cap: 100)
+    a = read(old, five: 42, week: 61, used: 90, cap: 100, at: Date().addingTimeInterval(-3600))
+    check(a.isEmpty, "credits: an hour-old reading (past 50% and 80%, the spend up with room): nothing sent: \(titles(a))")
+    old.stop(); UserDefaults.standard.removePersistentDomain(forName: s6)
+}
+
+// MARK: the Terminal sign-in's health alert through the reader (SignInHealth; UsageReader.noteSignIn sends it): signed out
+// always, expired only when it won't come back by itself, never at the first read nor for the routine lapse; armed again
+// once it reads. The sign-in reads are handed to the reader (sendForChecks): no Keychain, and no request leaves (no token is
+// kept, so its usage and account asks end at once as failures)
+do {
+    let lock = NSLock()
+    var got: [(title: String, body: String)] = []
+    UsageReader.testPoster = { _, title, body, _, _ in lock.lock(); got.append((title, body)); lock.unlock(); return 0 }
+    let keepSecurity = Login.runSecurity, keepLocator = ClaudeLocator.current
+    Login.runSecurity = { _ in (44, Data()) }        // a sign-in read the reader starts by itself finds none (never the Keychain)
+    ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { [] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
+    defer { UsageReader.testPoster = nil; Login.runSecurity = keepSecurity; ClaudeLocator.current = keepLocator }
+    let dir = home + "/.claude-zz-health"
+    let me = seat("health", "health@example.com")
+    writeClaudeJSON(dir, me)
+    var p = AccountEntry(id: "zz-health", name: "Work", label: "W", configDir: dir)
+    p.seat = me; p.notify = true; p.notifyPercent = 90
+    let suite = "cl-audit-health-\(getpid())"
+    let r = UsageReader(p, defaults: UserDefaults(suiteName: suite)!, startIn: 3600)
+    func sent(_ step: () -> Void) -> [(title: String, body: String)] {
+        lock.lock(); got.removeAll(); lock.unlock()
+        step()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        lock.lock(); defer { lock.unlock() }; return got
+    }
+    func signInRead(_ read: SignInRead, at: Date = Date()) { r.sendForChecks(.signInRead(read, generation: r.generation, now: at)) }
+    func works() {
+        r.apply(Usage(fiveHour: 10, fiveHourResets: Date().addingTimeInterval(3600), weekly: 20,
+                      weeklyResets: Date().addingTimeInterval(86400), fetchedAt: Date(), source: "Anthropic"))
+        r.save()
+    }
+    func rejected(_ key: String) {
+        r.finish(data: nil, response: HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 401, httpVersion: nil, headerFields: nil),
+                 error: nil, asked: Date(), gen: r.generation, key: key)
+    }
+    let signedOut = "Claude Work's Claude Code is signed out", expired = "Claude Work's Claude Code sign-in expired"
+    func titles(_ a: [(title: String, body: String)]) -> [String] { a.map(\.title) }
+
+    var a = sent { signInRead(.notFound) }
+    check(a.isEmpty && r.state == .noLogin, "sign-in health: signed out at the first read: nothing (only a change seen alerts): \(titles(a))")
+    a = sent { works() }
+    check(a.isEmpty && r.state == .ok, "sign-in health: it reads: nothing")
+    a = sent { signInRead(.notFound) }
+    check(titles(a) == [signedOut] && a.first?.body == "Sign in again from cl_audit to keep reading its usage",
+          "sign-in health: working, then signed out: one alert, in its words: \(a)")
+    a = sent { signInRead(.notFound) }
+    check(a.isEmpty, "sign-in health: still signed out: nothing again: \(titles(a))")
+    a = sent { works() }
+    check(a.isEmpty, "sign-in health: it reads again: nothing, and armed again")
+
+    // an idle profile: its access token lapses (Claude Code renews it at its next use): nothing, also when Anthropic then
+    // refuses the lapsed token
+    a = sent { signInRead(.token(key: "k-lapse", expiresAt: Date().addingTimeInterval(-60), plan: nil)) }
+    check(a.isEmpty && r.state == .expired, "sign-in health: the routine lapse of an idle profile's token: nothing: \(titles(a))")
+    a = sent { rejected("k-lapse") }
+    check(a.isEmpty, "sign-in health: …a 401 on the lapsed token: nothing either: \(titles(a))")
+    a = sent { works() }
+
+    // a token that hadn't lapsed, refused: nothing yet (Claude Code may have swapped it); read again, the same token refused
+    // again: expired
+    a = sent { signInRead(.token(key: "k-gone", expiresAt: Date().addingTimeInterval(3600), plan: nil)); rejected("k-gone") }
+    check(a.isEmpty && r.state == .expired, "sign-in health: a 401 on a token that hadn't lapsed: nothing yet: \(titles(a))")
+    a = sent { signInRead(.token(key: "k-gone", expiresAt: Date().addingTimeInterval(3600), plan: nil), at: Date().addingTimeInterval(1))
+               rejected("k-gone") }
+    check(titles(a) == [expired], "sign-in health: …read again, the same token refused again: one alert, expired: \(titles(a))")
+    a = sent { works() }
+    check(a.isEmpty, "sign-in health: it reads again: armed again")
+
+    // the routine lapse, then cl_audit's own renewal fails (no claude found here): expired
+    a = sent { signInRead(.token(key: "k-lapse2", expiresAt: Date().addingTimeInterval(-60), plan: nil)) }
+    check(a.isEmpty, "sign-in health: lapsed again: nothing")
+    _ = sent { r.renewLogin() }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.6))         // (the renewal ends off the main thread)
+    lock.lock(); let all = got; lock.unlock()
+    check(titles(all) == [expired], "sign-in health: …cl_audit's renewal failed: one alert, expired: \(titles(all))")
+    r.stop()
+    UserDefaults.standard.removePersistentDomain(forName: suite)
+}
+
 print("\(checks - failures) of \(checks) checks passed")
 exit(failures == 0 ? 0 : 1)
