@@ -366,7 +366,8 @@ run_gallery() {
   local bin="$dir/cl_audit-checks-gallery"
   if [[ $build -eq 1 ]]; then
     rm -f "$bin"
-    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -o "$bin" "$APP/Modules/cl_ui/Gallery/main.swift" \
+    # (at the apps' target, macOS 13, as cl_ui itself is built: a control needing macOS 14 fails here)
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target "$kit_target" -o "$bin" "$APP/Modules/cl_ui/Gallery/main.swift" \
       -I "$MODS" -L "$MODS" -lcl_ui -framework AppKit -framework SwiftUI 2>&1 | grep -E "error" || true
   fi
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
