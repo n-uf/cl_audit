@@ -12,7 +12,7 @@
 import AddressPrivacy
 import AppKit
 import ClaudeAuth
-import cl_ui
+@testable import cl_ui
 import MenuRows
 import ProfileCore
 import Runs
