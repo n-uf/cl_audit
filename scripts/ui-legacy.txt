@@ -1,0 +1,242 @@
+# The UI guard's baseline (scripts/ui-guard.sh): every view type in Sources/*.swift, and every file that imports SwiftUI,
+# as of 2026-12-02, when new UI began going to the UI module (Modules/audit_ui/, see CLAUDE.md). It only ever shrinks: a type that
+# leaves Sources/ is dropped with `scripts/ui-guard.sh --update-baseline`, which never adds a line. Do not add to it by hand:
+# Checks/uiguard.sh fails when this file has a line the main branch's copy has not, and the guard fails on a line that is
+# no longer in Sources/ (run --update-baseline).
+file Sources/AccountsView.swift
+file Sources/AddressSettings.swift
+file Sources/AppIcon.swift
+file Sources/AtLimit.swift
+file Sources/CardParts.swift
+file Sources/Credits.swift
+file Sources/Dashboard.swift
+file Sources/DefaultProfilePage.swift
+file Sources/Details.swift
+file Sources/Dock.swift
+file Sources/Experimental.swift
+file Sources/ExportPage.swift
+file Sources/Faces.swift
+file Sources/FirstRun.swift
+file Sources/ImportPage.swift
+file Sources/Launcher.swift
+file Sources/MenuBar.swift
+file Sources/NewAccount.swift
+file Sources/OldQuickChats.swift
+file Sources/PanelDesigns.swift
+file Sources/ProfileOrder.swift
+file Sources/Removal.swift
+file Sources/RestorePage.swift
+file Sources/SessionsCard.swift
+file Sources/SessionsRepointViews.swift
+file Sources/SessionsSideViews.swift
+file Sources/SettingNotes.swift
+file Sources/Settings.swift
+file Sources/SettingsLayout.swift
+file Sources/SetupRow.swift
+file Sources/Stats.swift
+file Sources/StatsView.swift
+file Sources/Style.swift
+file Sources/SwitchAccountMenu.swift
+file Sources/SwitchPage.swift
+file Sources/SwitchView.swift
+file Sources/Uninstall.swift
+file Sources/WaitingViews.swift
+file Sources/WidgetCard.swift
+file Sources/WindowRows.swift
+type Sources/AccountsView.swift AccountBox
+type Sources/AccountsView.swift AccountBoxTitle
+type Sources/AccountsView.swift AgainEndedLine
+type Sources/AccountsView.swift BoxNote
+type Sources/AccountsView.swift BoxTap
+type Sources/AccountsView.swift SwitchStripLine
+type Sources/AddressSettings.swift AccountValue
+type Sources/AppIcon.swift AppIconPicker
+type Sources/AtLimit.swift CardLimits
+type Sources/AtLimit.swift FullLimitsView
+type Sources/CardParts.swift FaceKeyLabel
+type Sources/CardParts.swift FaceKeyStyle
+type Sources/CardParts.swift LineLink
+type Sources/CardParts.swift NumbersLine
+type Sources/CardParts.swift Pinstripes
+type Sources/CardParts.swift PlanBadge
+type Sources/CardParts.swift UsageNoticeView
+type Sources/Credits.swift Breathing
+type Sources/Credits.swift CreditsLamp
+type Sources/Credits.swift CreditsLine
+type Sources/Credits.swift CreditsMeter
+type Sources/Credits.swift CreditsNumber
+type Sources/Credits.swift CreditsRing
+type Sources/Credits.swift CreditsRowHead
+type Sources/Credits.swift CreditsRowView
+type Sources/Credits.swift Probe
+type Sources/Credits.swift WindowVisibility
+type Sources/Dashboard.swift DashboardSettings
+type Sources/Dashboard.swift DashboardTile
+type Sources/DefaultProfilePage.swift DefaultProfileCard
+type Sources/DefaultProfilePage.swift DefaultProfilePage
+type Sources/DefaultProfilePage.swift OwnWindowMark
+type Sources/Details.swift AgoButton
+type Sources/Details.swift CloseButton
+type Sources/Details.swift CompactView
+type Sources/Details.swift DetailsPanel
+type Sources/Details.swift DetailsView
+type Sources/Details.swift LevelBar
+type Sources/Details.swift PanelHostingView
+type Sources/Details.swift PeekPanel
+type Sources/Dock.swift DockCard
+type Sources/Dock.swift DockStrip
+type Sources/Experimental.swift ConsentSheet
+type Sources/Experimental.swift ExperimentalConsent
+type Sources/Experimental.swift ExperimentalPanel
+type Sources/ExportPage.swift ExportPage
+type Sources/ExportPage.swift WellSecure
+type Sources/Faces.swift ChassisBackground
+type Sources/Faces.swift DisplayGlass
+type Sources/Faces.swift DisplayWindow
+type Sources/Faces.swift EngravedRule
+type Sources/Faces.swift FacePicker
+type Sources/Faces.swift FacePicture
+type Sources/Faces.swift FailingLED
+type Sources/Faces.swift GrainView
+type Sources/Faces.swift KeyLook
+type Sources/Faces.swift KeyPicker
+type Sources/Faces.swift LED
+type Sources/Faces.swift LEDRadio
+type Sources/Faces.swift LEDSwitchKey
+type Sources/Faces.swift LEDSwitchStyle
+type Sources/Faces.swift LampStrip
+type Sources/Faces.swift LitDisplay
+type Sources/Faces.swift MenuWell
+type Sources/Faces.swift MintRow
+type Sources/Faces.swift ModuleBackground
+type Sources/Faces.swift PageKeys
+type Sources/Faces.swift PressableKey
+type Sources/Faces.swift Printed
+type Sources/Faces.swift ProfileLED
+type Sources/Faces.swift PulsingLED
+type Sources/Faces.swift PulsingSymbol
+type Sources/Faces.swift RaisedShape
+type Sources/Faces.swift StripDivider
+type Sources/Faces.swift SurfaceShape
+type Sources/Faces.swift TopBandFill
+type Sources/Faces.swift TopRounded
+type Sources/Faces.swift WellField
+type Sources/Faces.swift WellLip
+type Sources/Faces.swift WellLipPath
+type Sources/Faces.swift WellShape
+type Sources/Faces.swift WindowBackground
+type Sources/FirstRun.swift ClaudeInstallCard
+type Sources/FirstRun.swift ClaudeInstallSheet
+type Sources/FirstRun.swift ClaudeMissingLine
+type Sources/FirstRun.swift FirstRunPage
+type Sources/ImportPage.swift ImportHappens
+type Sources/ImportPage.swift ImportPage
+type Sources/ImportPage.swift MoveSteps
+type Sources/Launcher.swift AccountCard
+type Sources/Launcher.swift AccountChips
+type Sources/Launcher.swift BusySwitch
+type Sources/Launcher.swift CardGrid
+type Sources/Launcher.swift Kbd
+type Sources/Launcher.swift MainScreenView
+type Sources/Launcher.swift MainWindowView
+type Sources/Launcher.swift MiniLimit
+type Sources/Launcher.swift OpenBadge
+type Sources/Launcher.swift PaletteView
+type Sources/Launcher.swift ProfileControls
+type Sources/Launcher.swift RefreshKey
+type Sources/Launcher.swift StripDisplay
+type Sources/Launcher.swift TopStrip
+type Sources/MenuBar.swift MenuBarCard
+type Sources/MenuBar.swift MenuBarRow
+type Sources/NewAccount.swift FlowLayout
+type Sources/NewAccount.swift NewAccountView
+type Sources/NewAccount.swift Segments
+type Sources/NewAccount.swift WrapChips
+type Sources/OldQuickChats.swift OldQuickChatsLine
+type Sources/Painter.swift TileView
+type Sources/PanelDesigns.swift LimitsView
+type Sources/PanelDesigns.swift PaceChip
+type Sources/PanelDesigns.swift SegmentBar
+type Sources/ProfileOrder.swift DropSocket
+type Sources/ProfileOrder.swift ProfileCards
+type Sources/ProfileOrder.swift ProfileDragAttach
+type Sources/ProfileOrder.swift ProfileOrderInfo
+type Sources/ProfileOrder.swift ProfileTiles
+type Sources/ProfileOrder.swift ProfileTilesLayout
+type Sources/ProfileOrder.swift SavedOrderDisplay
+type Sources/ProfileOrder.swift Watch
+type Sources/Removal.swift RemoveAccountSheet
+type Sources/RestorePage.swift RestorePage
+type Sources/RestorePage.swift RestoreTileDisplay
+type Sources/SessionsCard.swift SessionsCard
+type Sources/SessionsRepointViews.swift CodeCard
+type Sources/SessionsRepointViews.swift FoldersRow
+type Sources/SessionsRepointViews.swift MissingFoldersRow
+type Sources/SessionsSideViews.swift SideExportRow
+type Sources/SessionsSideViews.swift SideRows
+type Sources/SettingNotes.swift SettingNoteBanner
+type Sources/Settings.swift AccountSettings
+type Sources/Settings.swift AccountTile
+type Sources/Settings.swift AddressRow
+type Sources/Settings.swift IconGallery
+type Sources/Settings.swift InSettingsColumn
+type Sources/Settings.swift InfoDot
+type Sources/Settings.swift KeyCap
+type Sources/Settings.swift NewTile
+type Sources/Settings.swift NoneSwatch
+type Sources/Settings.swift SCard
+type Sources/Settings.swift SField
+type Sources/Settings.swift SRow
+type Sources/Settings.swift SectionHeader
+type Sources/Settings.swift SettingNoteOverlay
+type Sources/Settings.swift SettingsPage
+type Sources/Settings.swift SettingsStatus
+type Sources/Settings.swift Swatch
+type Sources/Settings.swift SwatchRing
+type Sources/Settings.swift TileKey
+type Sources/Settings.swift TileLaneShape
+type Sources/Settings.swift TileText
+type Sources/Settings.swift ValueStepper
+type Sources/SettingsLayout.swift ColumnHead
+type Sources/SettingsLayout.swift DotChoice
+type Sources/SettingsLayout.swift PreviewStrip
+type Sources/SettingsLayout.swift SLooks
+type Sources/SettingsLayout.swift SRowLine
+type Sources/SettingsLayout.swift SSegments
+type Sources/SettingsLayout.swift SSwitch
+type Sources/SettingsLayout.swift STiles
+type Sources/SettingsLayout.swift SettingsColumns
+type Sources/SettingsLayout.swift SwatchRow
+type Sources/SetupRow.swift SetupRow
+type Sources/Stats.swift DashboardCard
+type Sources/Stats.swift WeekSpark
+type Sources/StatsView.swift ChartCard
+type Sources/StatsView.swift Heatmap
+type Sources/StatsView.swift ShareList
+type Sources/StatsView.swift StatsLegend
+type Sources/StatsView.swift StatsSection
+type Sources/StatsView.swift TokenChart
+type Sources/Style.swift KeyBody
+type Sources/Style.swift PillButtonStyle
+type Sources/Style.swift PillPicker
+type Sources/SwitchAccountMenu.swift MenuAnchorView
+type Sources/SwitchAccountMenu.swift MenuPopButton
+type Sources/SwitchPage.swift BoxText
+type Sources/SwitchPage.swift SwitchPage
+type Sources/SwitchView.swift RunnerTileDisplay
+type Sources/SwitchView.swift SwitchTileDisplay
+type Sources/SwitchView.swift TileDisplayGlass
+type Sources/Uninstall.swift UninstallSheet
+type Sources/WaitingViews.swift Catcher
+type Sources/WaitingViews.swift FoldLine
+type Sources/WaitingViews.swift ScrollWheelCatcher
+type Sources/WaitingViews.swift WaitingApproval
+type Sources/WaitingViews.swift WaitingBadge
+type Sources/WaitingViews.swift WaitingCard
+type Sources/WaitingViews.swift WaitingCardList
+type Sources/WaitingViews.swift WaitingMenuHeader
+type Sources/WaitingViews.swift WaitingMenuRow
+type Sources/WaitingViews.swift WaitingRowView
+type Sources/WidgetCard.swift WidgetCard
+type Sources/WindowRows.swift McpRow
+type Sources/WindowRows.swift TasksRow

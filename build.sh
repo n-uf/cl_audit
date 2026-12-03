@@ -38,6 +38,8 @@ if [ "$clean" = 1 ]; then echo "removing the built modules ($mods)…"; rm -rf "
 # the cleaned environment of a `claude` run; the app only) and ClaudeAuth (Auth/: a profile's one folder's Claude Code
 # sign-in; the app only: never the widget or the plug-in). The read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
 repo="$here"
+# New UI goes in Modules/audit_ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
+"$here/scripts/ui-guard.sh"
 . "$here/scripts/modules.sh"
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
@@ -53,7 +55,7 @@ build_privacy "$mods" -O
 # AddressPrivacy's, as cl_kit says
 echo "compiling MenuRows…"
 build_menurows "$mods" -O
-# and cl_audit's own modules (Modules/<name>/, in module_order; today cl_ui, the look), over the kit's
+# and cl_audit's own modules (Modules/<name>/, in module_order; today cl_ui, and audit_ui), over the kit's
 build_local_modules "$mods" -O
 echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
 local_link=(); while IFS= read -r f; do local_link+=("$f"); done < <(local_modules_link "$mods")
