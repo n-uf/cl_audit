@@ -470,6 +470,7 @@ final class UsageReader {
         let a = Headline.of(resolved.owner(reading: nil, unconfirmed: unconfirmed), signedIn: true, readAt: u.fetchedAt,
                             now: now, ages: Store.ages(entry, resolved: resolved))
         if !machine.onOtherAccount, a.acts, a.numbers() {
+            noteLimitHistory(u, now: now)
             noteBack(u)
             // the account in use as the resolver says it now (the record is saved after this)
             var view = StatusRecord(state: "ok"); view.resolved = resolved
@@ -477,6 +478,24 @@ final class UsageReader {
             noteCredits(u, before: before, now: now)
         }
         // (then the machine's .planResetRead: the read at the next reset)
+    }
+
+    /// A good reading goes into the limit history (LimitHistory.swift); a week that rose 15 points within an hour sends one
+    /// alert (at the profile's alerts switch), with the likely drivers read off the main thread. Tried once.
+    private func noteLimitHistory(_ u: Usage, now: Date) {
+        let k = "spike.\(id)"
+        let last = (defaults.object(forKey: k) as? Double).map { Date(timeIntervalSince1970: $0) }
+        guard let spike = LimitHistory.record(u, profile: id, owner: machine.numbersAccount, lastSpike: last, now: now) else { return }
+        defaults.set(spike.to.timeIntervalSince1970, forKey: k)
+        guard entry.notify else { return }
+        let e = entry, name = account.name
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let body = LimitHistory.alertBody(spike, entry: e)
+            DispatchQueue.main.async {
+                self?.sendOnce(title: LimitHistory.alertTitle(spike, name: name), body: body, slot: "spike",
+                               stamp: String(Int(spike.to.timeIntervalSince1970)))
+            }
+        }
     }
 
     // MARK: renewing an expired sign-in
@@ -732,9 +751,10 @@ final class UsageReader {
 
     /// Everything the agent keeps for a removed profile.
     static func forget(_ id: String, in d: UserDefaults) {
-        for k in ["lastRenewAttempt", "adopted", "loginItemForgotten", "dockPlace", "waitingNotified"] {
+        for k in ["lastRenewAttempt", "adopted", "loginItemForgotten", "dockPlace", "waitingNotified", "spike"] {
             d.removeObject(forKey: "\(k).\(id)")
         }
+        LimitHistory.forget(id)
         forgetLimitMarks(id, in: d)
     }
 

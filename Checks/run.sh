@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -38,6 +38,10 @@
 #   claudestatus Claude's own service status (Sources/ClaudeStatus.swift, ClaudeStatusPoller.swift) on fixture JSON, no network: all
 #             operational, a degraded component, a major outage with an incident, a renamed component (unknown), malformed JSON, a
 #             failed fetch keeping the last state, staleness, the poll's timing and backoff, the record's field, the failure reason
+#   limithistory  "what used my limit" (Sources/LimitHistory.swift): the percent snapshots per profile (rotation to two weeks, the
+#             quiet-stretch record, owner-only files with no address or token), the join of a window's percent change with the
+#             replies in it (likely drivers by token share), the pace line, and the spike alert through the reader (once per
+#             spike; none at the first read, for stale numbers or with alerts off)
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
 #   gallery   the look library's own pictures (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree): every
@@ -47,7 +51,7 @@
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, render, scan, uiguard, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, render, scan, uiguard, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -73,8 +77,8 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus render scan uiguard audit_ui) ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
@@ -355,6 +359,13 @@ run_sidefiles() {
   fresh_home "$dir/b/home"
   rm -rf "$dir/shared" "$dir/code"
   run_binary "$dir" "$dir/cl_audit-checks-sidefiles"
+}
+
+# the limit history (Checks/limithistory/main.swift): snapshots, the join, pace and the spike alert, in a throwaway home
+run_limithistory() {
+  local dir="$WORK/limithistory"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-limithistory" "$HERE/limithistory/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-limithistory"
 }
 
 run_render() {

@@ -23,6 +23,13 @@ the notes before updating.
   - The background agent reads the public status page at most every 5 minutes, once for all profiles (and once right after a
     failed refresh), with no cookies and nothing about you or your accounts in the request.
   - Settings ▸ General ▸ Privacy ▸ "Show Claude's status problems" turns all of it off (on by default); off, the page isn't read.
+- **A week that jumps gets an alert**: when a profile's week rises 15 points or more within an hour, cl_audit sends one
+  Mac alert, at the profile's alerts switch: "Claude Work's week rose 18% in the last hour", with the likely drivers
+  under it ("Likely: project atlas · Opus 5.5"). The drivers are the projects and models that used the most tokens in
+  that hour, an estimate: Anthropic gives the percent and Claude Code's session files the tokens, so they don't match
+  exactly. One alert per spike, none for old numbers or at a profile's first reading, With Usage history off there are
+  no drivers to name, and the alert says where the week is now. cl_audit keeps a small record of each profile's
+  percents for this (two weeks at most, in its own folder, no addresses and no message text).
 - **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
   WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
   every Claude Code session on the profile, the ones in Terminal included.
