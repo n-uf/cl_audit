@@ -445,8 +445,8 @@ struct FirstRunPage: View {
             Text(model.firstRun.signInDir == nil ? "Sign in to a Claude account" : "Sign in again").font(.system(size: 11, weight: .semibold)).foregroundStyle(face.muted)
             HStack(spacing: 6) {
                 AddressWellField(placeholder: "Address (optional)", text: Binding(get: { model.firstRun.email },
-                                                                                   set: { model.firstRun.email = $0; model.firstRun.problem = nil }),
-                          onSubmit: { model.firstRunSignIn() }, onCancel: {})
+                                                                                          set: { model.firstRun.email = $0; model.firstRun.problem = nil }),
+                                 onSubmit: { model.firstRunSignIn() }, onCancel: {})
                 Button("Sign in") { model.firstRunSignIn() }
                     .buttonStyle(.pill(FaceTheme.ledOn, compact: true)).fixedSize()
             }
