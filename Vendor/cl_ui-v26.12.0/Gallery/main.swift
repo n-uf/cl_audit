@@ -1,0 +1,264 @@
+// The cl_ui gallery: every main control of the look, drawn in each face (Std, Black, Silver) into PNGs, to look at in seconds
+// without building an app. It imports cl_ui only (what it can't reach here, the library doesn't offer an app), takes the
+// folder to write into as its one argument, and draws offscreen the way the app's render checks do: a hosting view in a
+// borderless window that is never shown. Run it with `Checks/run.sh gallery` (pictures in Checks/.work/gallery/out).
+//
+// One picture per control per face: <nn>-<control>-<face>.png. The sample words are made up.
+
+import AppKit
+import cl_ui
+import SwiftUI
+
+let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : FileManager.default.currentDirectoryPath
+try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+
+/// A sheet of one control in one face: the face's chassis behind it, the face's environment inside.
+@MainActor func snapshot<V: View>(_ name: String, face: Face, width: CGFloat = 460, @ViewBuilder _ content: () -> V) {
+    let sheet = VStack(alignment: .leading, spacing: 14) { content() }
+        .padding(16)
+        .frame(width: width, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(ChassisBackground())
+        .face(face)
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: sheet)
+    host.frame = NSRect(x: 0, y: 0, width: width, height: 2000)
+    let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    win.contentView = host
+    win.appearance = face.appearance
+    host.layoutSubtreeIfNeeded()
+    let size = host.fittingSize
+    host.frame = NSRect(x: 0, y: 0, width: width, height: max(size.height, 40))
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name)-\(face.rawValue).png"))
+    print("\(name)-\(face.rawValue)")
+}
+
+/// A caption in small print above a row of samples.
+struct Caption: View {
+    let text: String
+    var body: some View { Printed(text: text) }
+}
+
+/// The level colours: each tone as LevelInk's colour and as the face draws it for text.
+struct LevelColours: View {
+    @Environment(\.face) private var face
+    let tones: [(String, LevelTone)] = [("grey", .grey), ("green", .green), ("amber", .amber), ("red", .red), ("crimson", .crimson)]
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(tones.indices, id: \.self) { i in
+                let (name, tone) = tones[i]
+                VStack(spacing: 4) {
+                    HStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: LevelInk.color(tone))).frame(width: 22, height: 22)
+                        RoundedRectangle(cornerRadius: 3).fill(face.levelColor(tone)).frame(width: 22, height: 22)
+                    }
+                    Text(name).font(.system(size: 9.5)).foregroundStyle(face.muted)
+                }
+            }
+        }
+    }
+}
+
+/// Meter segments in the face's colours: lit green and amber, unlit sunk into the plate.
+struct Meter: View {
+    @Environment(\.face) private var face
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<12, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(i < 5 ? AnyShapeStyle(face.levelGreen) : i < 7 ? AnyShapeStyle(face.levelAmber) : face.meterOff)
+                    .frame(width: 14, height: 8)
+            }
+        }
+    }
+}
+
+@MainActor func gallery() {
+    for face in Face.allCases {
+        snapshot("01-led", face: face) {
+            Caption(text: "LED: lit, unlit, sizes, bezel")
+            HStack(spacing: 12) {
+                LED(color: FaceTheme.led); LED(color: FaceTheme.led, lit: false)
+                LED(color: FaceTheme.ledOn); LED(color: FaceTheme.ledOn, lit: false)
+                LED(color: FaceTheme.ledAmber); LED(color: FaceTheme.ledRed)
+                LED(color: FaceTheme.mint, size: 9); LED(color: FaceTheme.ledOn, size: 4)
+                LED(color: .hex(0x38bdf8), bezel: true); LED(color: .hex(0x38bdf8), lit: false, bezel: true)
+            }
+            HStack(spacing: 12) {
+                LEDRadio(on: true); LEDRadio(on: false)
+                LEDSwitchKey(on: true) {}; LEDSwitchKey(on: false) {}
+            }
+        }
+
+        snapshot("02-keylook", face: face) {
+            Caption(text: "KeyLook: plain, pressed, latched, page")
+            HStack(spacing: 8) {
+                KeyLook { Text("Plain") }
+                KeyLook(pressed: true) { Text("Pressed") }
+                KeyLook(latched: true) { Text("Latched") }
+                KeyLook(held: true) { Text("Held") }
+            }
+            HStack(spacing: 8) {
+                KeyLook(kind: .page) { Text("Page") }
+                KeyLook(kind: .page, latched: true) { Text("Page on") }
+                KeyLook(kind: .primary) { Text("Apply") }
+                KeyLook(latched: true, lamp: .hex(0x38bdf8)) { Text("Blue") }
+            }
+            Caption(text: "PageKeys, KeyPicker, StripDivider")
+            PageKeys(options: ["Dashboard", "Settings"], selection: .constant("Settings"), title: { $0 })
+            HStack(spacing: 8) {
+                KeyPicker(options: ["Day", "Week", "Month"], selection: .constant("Week"), title: { $0 })
+                StripDivider().frame(height: 22)
+            }
+        }
+
+        snapshot("03-pillbutton", face: face) {
+            Caption(text: "PillButtonStyle: tinted, primary, sentence")
+            HStack(spacing: 8) {
+                Button("Plain") {}.buttonStyle(.pill)
+                Button("Green") {}.buttonStyle(.pill(FaceTheme.ledOn))
+                Button("Unlit") {}.buttonStyle(.pill(FaceTheme.ledOn, lit: false))
+                Button("Compact") {}.buttonStyle(.pill(nil, compact: true))
+            }
+            HStack(spacing: 8) {
+                Button("Apply") {}.buttonStyle(.primaryKey())
+                Button("Apply") {}.buttonStyle(.primaryKey(compact: true))
+                Button("Disabled") {}.buttonStyle(.pill).disabled(true)
+                Button("Disabled") {}.buttonStyle(.pill(FaceTheme.ledOn)).disabled(true)
+            }
+            HStack(spacing: 8) {
+                Button("Switch…") {}.buttonStyle(.sentenceKey())
+                Button("Next step") {}.buttonStyle(.sentenceKey(next: true))
+            }
+        }
+
+        snapshot("04-pillpicker", face: face) {
+            Caption(text: "PillPicker: compact, fill, size, equal width")
+            PillPicker(options: ["a", "b", "c"], selection: .constant("b"), title: { $0.uppercased() })
+            PillPicker(options: ["Std", "Black", "Silver"], selection: .constant("Black"), compact: true, title: { $0 })
+            PillPicker(options: ["Std", "Black", "Silver"], selection: .constant("Std"), compact: true, fill: true, title: { $0 })
+            PillPicker(options: ["Small", "Medium", "Large"], selection: .constant("Medium"), size: 11, title: { $0 })
+            let titles = ["Short", "A longer one", "Mid"]
+            PillPicker(options: titles, selection: .constant("Mid"), compact: true, size: 9,
+                       segmentWidth: PillPicker<String>.equalWidth(titles, size: 9, padding: 8), animates: false, title: { $0 })
+        }
+
+        snapshot("05-sswitch", face: face) {
+            Caption(text: "SSwitch: on, off, no words, short, failed")
+            SSwitch(isOn: .constant(true), on: "shown and alerted", off: "left out")
+            SSwitch(isOn: .constant(false), on: "shown and alerted", off: "left out")
+            SSwitch(isOn: .constant(true), on: "", off: "")
+            SSwitch(isOn: .constant(true), on: "a long phrase that may not fit a narrow column", off: "off", onShort: "on")
+            SSwitch(isOn: .constant(false), on: "on", off: "off", moment: .failed(why: "The app could not be removed"))
+        }
+
+        snapshot("06-ssegments", face: face) {
+            Caption(text: "SSegments: two and three choices, one unavailable")
+            SSegments(options: ["On", "Off"], selection: .constant("On"), title: { $0 })
+            SSegments(options: ["System", "Std", "Black"], selection: .constant("Std"), title: { $0 })
+            SSegments(options: ["One", "Two", "Three"], selection: .constant("One"), enabled: { $0 != "Three" }, title: { $0 })
+        }
+
+        snapshot("07-srow-in-scard", face: face, width: 400) {
+            SCard(title: "Sample card", info: "What this card is about.") {
+                SRow(label: "Switch", info: "An on/off setting.", first: true) { SSwitch(isOn: .constant(true), on: "on", off: "off") }
+                SRow(label: "Choice") { SSegments(options: ["A", "B"], selection: .constant("A"), title: { $0 }) }
+                SRowLine(text: "What the current choice means, in one grey line.")
+                SRow(label: "Menu") { MenuWell(text: "Sample value", fill: true) }
+                SRow(label: "Field") { SField(placeholder: "Name", text: .constant("Sample"), width: nil) }
+                SRow(label: "Stacked wide control", stacked: true) { MenuWell(text: "~/Sample/folder/path", mono: true, fill: true) }
+            }
+            SCard(title: "With a sentence", line: "One plain sentence under the label.") {
+                SRow(label: "Switch", first: true) { SSwitch(isOn: .constant(false), on: "on", off: "off") }
+            }
+        }
+
+        snapshot("08-menuwell", face: face) {
+            Caption(text: "MenuWell: plain, mono, tint, icon, fill, stand-in")
+            HStack(spacing: 8) {
+                MenuWell(text: "Sample")
+                MenuWell(text: "~/sample/path", mono: true)
+                MenuWell(text: "Signed in", tint: FaceTheme.ledOn)
+                MenuWell(text: "Other account", tint: FaceTheme.ledRed, icon: "exclamationmark.triangle")
+            }
+            MenuWell(text: "Fills the width it's given", fill: true)
+            MenuWell(text: "", standIn: AnyView(Text("•••••@•••••").foregroundStyle(.secondary)))
+        }
+
+        snapshot("09-wellfield", face: face) {
+            Caption(text: "WellField: text, placeholder, stand-in")
+            WellField(placeholder: "name@example.com", text: .constant("sample@example.com"))
+            WellField(placeholder: "name@example.com", text: .constant(""))
+            WellField(placeholder: "name@example.com", text: .constant("sample@example.com"),
+                      standIn: { _ in AnyView(Text("•••••@•••••")) })
+        }
+
+        snapshot("10-displaywindow", face: face) {
+            Caption(text: "DisplayWindow: tones, dim, divider, black")
+            HStack(spacing: 8) {
+                DisplayWindow(text: "Normal"); DisplayWindow(text: "Amber", tone: .amber); DisplayWindow(text: "In use", tone: .ok)
+            }
+            HStack(spacing: 8) {
+                DisplayWindow(text: "Failed", tone: .warn); DisplayWindow(text: "Switching", tone: .mint)
+                DisplayWindow(text: "Running", dim: "hidden")
+            }
+            HStack(spacing: 8) {
+                DisplayWindow(text: "Terminal", dim: "app", divider: true)
+                DisplayWindow(text: "Running", dim: "hidden", dimTone: .amber)
+                DisplayWindow(text: "Black glass", black: true)
+            }
+            DisplayWindow(text: "Fill", fill: true)
+            LitDisplay(text: "Switch account")
+            HStack(spacing: 8) {
+                DisplayGlass(radius: 4).frame(width: 60, height: 22)
+                Text("DisplayGlass").foregroundStyle(.secondary)
+            }
+        }
+
+        snapshot("11-valuestepper", face: face) {
+            Caption(text: "ValueStepper")
+            HStack(spacing: 24) {
+                ValueStepper(text: "5", values: ["1", "5", "10"], down: {}, up: {})
+                ValueStepper(text: "30 min", values: ["5 min", "30 min", "1 hour"], down: {}, up: {})
+            }
+        }
+
+        snapshot("12-keysegments", face: face) {
+            Caption(text: "KeySegments")
+            KeySegments(choices: [.init(id: "a", title: "Option"), .init(id: "b", title: "Command"), .init(id: "c", title: "Other…")],
+                        selected: "b", pick: { _ in })
+            KeySegments(choices: [.init(id: "a", title: "Auto"), .init(id: "b", title: "Fast")], selected: nil, pick: { _ in })
+            KeySegments(choices: [.init(id: "a", title: "Disabled"), .init(id: "b", title: "Choice")], selected: "a", pick: { _ in })
+                .disabled(true)
+        }
+
+        snapshot("13-segtabs", face: face) {
+            Caption(text: "SegTabs (the site's tabs; the same on every face)")
+            SegTabs(options: ["Chat", "Keys", "Models"], selection: .constant("Keys"), title: { $0 })
+            SegTabs(options: ["One", "Two"], selection: .constant("One"), title: { $0 })
+        }
+
+        snapshot("14-levels", face: face) {
+            Caption(text: "Level colours: LevelInk, then the face's")
+            LevelColours()
+            Meter()
+            Caption(text: "Printed, EngravedRule, FacePicker, SplitAmber")
+            EngravedRule()
+            HStack(spacing: 8) {
+                Text("Muted").foregroundStyle(face.theme.muted); Text("Faint").foregroundStyle(face.theme.faint)
+                Text("Link").foregroundStyle(face.theme.link); Text("Caution").foregroundStyle(face.theme.caution)
+                Text("Danger").foregroundStyle(face.theme.danger); Text("Ok").foregroundStyle(face.theme.ok)
+            }
+            .font(.system(size: 11))
+            FacePicker(chosen: .constant(face))
+        }
+    }
+}
+
+MainActor.assumeIsolated { gallery() }
+print("done")
+exit(0)
