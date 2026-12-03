@@ -657,5 +657,15 @@ do {
     }
 }
 
+// the look's level colours (LevelInk, Faces.swift) are Painter's, which the Dock tile plug-in draws with (it links no look):
+// the two copies the same, colour for colour
+check(Painter.green == LevelInk.green && Painter.amber == LevelInk.amber && Painter.red == LevelInk.red
+      && Painter.crimson == LevelInk.crimson && Painter.grey == LevelInk.grey,
+      "the look's level colours (LevelInk) are Painter's, all five")
+let levelSamples: [Double?] = [nil, 0, 10, 49, 50, 70, 79, 80, 90, 94, 95, 99, 100]
+check(levelSamples.allSatisfy { LevelInk.color(LevelTone(Level.of($0))) == Painter.color($0, stale: false) }
+      && Set(levelSamples.map { "\(LevelTone(Level.of($0)))" }).count == 5,
+      "each usage level's tone draws Painter's colour for it (every level among the samples)")
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
