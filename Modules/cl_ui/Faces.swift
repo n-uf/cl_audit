@@ -11,13 +11,13 @@
 import AppKit
 import SwiftUI
 
-enum Face: String, CaseIterable, Identifiable {
+public enum Face: String, CaseIterable, Identifiable {
     case std, black, silver
-    var id: String { rawValue }
-    var title: String { self == .std ? "Std" : self == .black ? "Black" : "Silver" }
-    var isLight: Bool { self == .silver }
-    var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
-    var theme: FaceTheme { FaceTheme.of(self) }
+    public var id: String { rawValue }
+    public var title: String { self == .std ? "Std" : self == .black ? "Black" : "Silver" }
+    public var isLight: Bool { self == .silver }
+    public var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
+    public var theme: FaceTheme { FaceTheme.of(self) }
 }
 
 // MARK: - Tokens
@@ -25,15 +25,15 @@ enum Face: String, CaseIterable, Identifiable {
 /// The five level colours, as tokens: what a usage level is drawn in (green, amber, red, crimson in Display P3, and grey for
 /// none). Painter keeps its own copy, since the Dock tile plug-in compiles it and links none of this; a check keeps the two
 /// equal.
-enum LevelInk {
-    static let green = NSColor(srgbRed: 0x22/255, green: 0xc5/255, blue: 0x5e/255, alpha: 1)
-    static let amber = NSColor(srgbRed: 0xf5/255, green: 0x9e/255, blue: 0x0b/255, alpha: 1)
-    static let red = NSColor(srgbRed: 0xef/255, green: 0x44/255, blue: 0x44/255, alpha: 1)
-    static let crimson = NSColor(displayP3Red: 0xeb/255, green: 0x44/255, blue: 0x5b/255, alpha: 1)
-    static let grey = NSColor(srgbRed: 0x6b/255, green: 0x72/255, blue: 0x80/255, alpha: 1)
+public enum LevelInk {
+    public static let green = NSColor(srgbRed: 0x22/255, green: 0xc5/255, blue: 0x5e/255, alpha: 1)
+    public static let amber = NSColor(srgbRed: 0xf5/255, green: 0x9e/255, blue: 0x0b/255, alpha: 1)
+    public static let red = NSColor(srgbRed: 0xef/255, green: 0x44/255, blue: 0x44/255, alpha: 1)
+    public static let crimson = NSColor(displayP3Red: 0xeb/255, green: 0x44/255, blue: 0x5b/255, alpha: 1)
+    public static let grey = NSColor(srgbRed: 0x6b/255, green: 0x72/255, blue: 0x80/255, alpha: 1)
 
     /// A tone's colour (none: grey).
-    static func color(_ t: LevelTone) -> NSColor {
+    public static func color(_ t: LevelTone) -> NSColor {
         switch t {
         case .none: return grey
         case .green: return green
@@ -45,123 +45,139 @@ enum LevelInk {
 }
 
 /// A level as the look draws it: none, green, amber, red or crimson (the app maps its own levels to these).
-enum LevelTone { case none, green, amber, red, crimson }
+public enum LevelTone { case none, green, amber, red, crimson }
 
 extension Color {
     /// 0xRRGGBB in sRGB.
-    static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
+    public static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
         Color(.sRGB, red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255, opacity: a)
     }
-    static func white(_ a: Double) -> Color { Color.white.opacity(a) }
-    static func black(_ a: Double) -> Color { Color.black.opacity(a) }
+    public static func white(_ a: Double) -> Color { Color.white.opacity(a) }
+    public static func black(_ a: Double) -> Color { Color.black.opacity(a) }
 }
 
 /// Fine brushing: alternating 1 pt light and dark lines.
-struct GrainSpec: Hashable {
-    var vertical: Bool
-    var hi: Double
-    var lo: Double
+public struct GrainSpec: Hashable {
+    public var vertical: Bool
+    public var hi: Double
+    public var lo: Double
+
+    public init(vertical: Bool, hi: Double, lo: Double) {
+        self.vertical = vertical; self.hi = hi; self.lo = lo
+    }
 }
 
 /// A raised surface: a top-to-bottom gradient, brushing, a bevel (light top edge, dark bottom edge), an outline,
 /// a hard bottom edge (keys) and a drop shadow.
-struct Finish {
-    var stops: [Gradient.Stop]
-    var grain: GrainSpec? = nil
-    var hi: Color = .clear
-    var lo: Color = .clear
-    var ring: Color? = nil
-    var edge: Color? = nil
-    var shadow: Color = .clear
-    var shadowRadius: CGFloat = 0
-    var shadowY: CGFloat = 0
+public struct Finish {
+    public var stops: [Gradient.Stop]
+    public var grain: GrainSpec? = nil
+    public var hi: Color = .clear
+    public var lo: Color = .clear
+    public var ring: Color? = nil
+    public var edge: Color? = nil
+    public var shadow: Color = .clear
+    public var shadowRadius: CGFloat = 0
+    public var shadowY: CGFloat = 0
 
-    static func stops(_ c: (UInt32, Double)...) -> [Gradient.Stop] { c.map { .init(color: .hex($0.0), location: $0.1) } }
+    public init(stops: [Gradient.Stop], grain: GrainSpec? = nil, hi: Color = .clear, lo: Color = .clear, ring: Color? = nil,
+                edge: Color? = nil, shadow: Color = .clear, shadowRadius: CGFloat = 0, shadowY: CGFloat = 0) {
+        self.stops = stops; self.grain = grain; self.hi = hi; self.lo = lo; self.ring = ring; self.edge = edge
+        self.shadow = shadow; self.shadowRadius = shadowRadius; self.shadowY = shadowY
+    }
+
+    public static func stops(_ c: (UInt32, Double)...) -> [Gradient.Stop] { c.map { .init(color: .hex($0.0), location: $0.1) } }
 }
 
 /// A recess in the plate: its fill, an inner shadow, an inner outline and a light lip under it.
-struct Well {
-    var stops: [Gradient.Stop]
-    var grain: GrainSpec? = nil
-    var inner: Color = .black(0.75)
-    var innerRadius: CGFloat = 1.5
-    var innerY: CGFloat = 1
-    var ring: Color? = nil        // inside the edge
-    var outerRing: Color? = nil   // around it
-    var lip: Color = .white(0.05)
+public struct Well {
+    public var stops: [Gradient.Stop]
+    public var grain: GrainSpec? = nil
+    public var inner: Color = .black(0.75)
+    public var innerRadius: CGFloat = 1.5
+    public var innerY: CGFloat = 1
+    public var ring: Color? = nil        // inside the edge
+    public var outerRing: Color? = nil   // around it
+    public var lip: Color = .white(0.05)
 
-    static func flat(_ c: Color) -> [Gradient.Stop] { [.init(color: c, location: 0), .init(color: c, location: 1)] }
+    public init(stops: [Gradient.Stop], grain: GrainSpec? = nil, inner: Color = .black(0.75), innerRadius: CGFloat = 1.5,
+                innerY: CGFloat = 1, ring: Color? = nil, outerRing: Color? = nil, lip: Color = .white(0.05)) {
+        self.stops = stops; self.grain = grain; self.inner = inner; self.innerRadius = innerRadius; self.innerY = innerY
+        self.ring = ring; self.outerRing = outerRing; self.lip = lip
+    }
+
+    public static func flat(_ c: Color) -> [Gradient.Stop] { [.init(color: c, location: 0), .init(color: c, location: 1)] }
 }
 
-enum Surface {
+public enum Surface {
     case raised(Finish)
     case recessed(Well)
 }
 
-struct FaceTheme {
-    let face: Face
+public struct FaceTheme {
+    public let face: Face
     /// False for the default value outside the cl_audit window (the Dock icons' panels keep their own look).
-    var active = true
-    var light: Bool { face.isLight }
+    public var active = true
+    public var light: Bool { face.isLight }
 
     // printing
-    var text: Color
-    var soft: Color
-    var muted: Color
-    var faint: Color
-    var print: Color           // printed uppercase labels
-    var rule: Color            // engraved line, dark part
-    var ruleHi: Color          // and its light lip
-    var link: Color
-    var caution: Color
-    var danger: Color
-    var ok: Color
-    var levelGreen: Color
-    var levelAmber: Color
-    var levelRed: Color
-    var levelCrimson: Color
+    public var text: Color
+    public var soft: Color
+    public var muted: Color
+    public var faint: Color
+    public var print: Color           // printed uppercase labels
+    public var rule: Color            // engraved line, dark part
+    public var ruleHi: Color          // and its light lip
+    public var link: Color
+    public var caution: Color
+    public var danger: Color
+    public var ok: Color
+    public var levelGreen: Color
+    public var levelAmber: Color
+    public var levelRed: Color
+    public var levelCrimson: Color
 
     // surfaces
-    var chassis: Finish
-    var module: Finish
-    var moduleRadius: CGFloat
-    var strip: Surface         // key strips and the profile strip
-    var win: Well              // content windows inside a module
-    var chart: Well
-    var track: Well
-    var trackLegend: Color
-    var segOff: Color
+    public var chassis: Finish
+    public var module: Finish
+    public var moduleRadius: CGFloat
+    public var strip: Surface         // key strips and the profile strip
+    public var win: Well              // content windows inside a module
+    public var chart: Well
+    public var track: Well
+    public var trackLegend: Color
+    public var segOff: Color
 
     // keys
-    var key: Finish
-    var keyDown: Finish
-    var legend: Color
-    var legendShadow: Color
-    var legendShadowY: CGFloat
-    var pageKey: Finish
-    var pageKeyDown: Finish
-    var pageLegend: Color
-    var primary: Finish
-    var ledOff: Color
+    public var key: Finish
+    public var keyDown: Finish
+    public var legend: Color
+    public var legendShadow: Color
+    public var legendShadowY: CGFloat
+    public var pageKey: Finish
+    public var pageKeyDown: Finish
+    public var pageLegend: Color
+    public var primary: Finish
+    public var ledOff: Color
 
     // display windows
-    var display: Well
-    var displayText: Color
-    var displayGlow: Bool
-    var displaySheen: Bool
+    public var display: Well
+    public var displayText: Color
+    public var displayGlow: Bool
+    public var displaySheen: Bool
 
     // menus stay dark recesses in every face
-    var menuFill: Color
+    public var menuFill: Color
 
-    static let led = Color(.sRGB, red: 1, green: 122 / 255, blue: 61 / 255, opacity: 1)          // the orange LED / strip
-    static let ledOn = Color(.sRGB, red: 74 / 255, green: 222 / 255, blue: 128 / 255, opacity: 1) // a switch that is on
+    public static let led = Color(.sRGB, red: 1, green: 122 / 255, blue: 61 / 255, opacity: 1)          // the orange LED / strip
+    public static let ledOn = Color(.sRGB, red: 74 / 255, green: 222 / 255, blue: 128 / 255, opacity: 1) // a switch that is on
     /// The display's own print, lit full: switching, and the account switched to.
-    static let mint = Color(.sRGB, red: 127 / 255, green: 249 / 255, blue: 234 / 255, opacity: 1)
-    static let glow = Color(.sRGB, red: 127 / 255, green: 249 / 255, blue: 234 / 255, opacity: 1)
+    public static let mint = Color(.sRGB, red: 127 / 255, green: 249 / 255, blue: 234 / 255, opacity: 1)
+    public static let glow = Color(.sRGB, red: 127 / 255, green: 249 / 255, blue: 234 / 255, opacity: 1)
 
-    static let std = FaceTheme.of(.std)
+    public static let std = FaceTheme.of(.std)
 
-    static func of(_ face: Face) -> FaceTheme {
+    public static func of(_ face: Face) -> FaceTheme {
         let gunmetal = Finish(stops: Finish.stops((0x74746f, 0), (0x52524e, 1)), grain: GrainSpec(vertical: true, hi: 0.06, lo: 0.06),
                               hi: .white(0.28), lo: .black(0.35), ring: .hex(0x2e2e2c), edge: .hex(0x121211),
                               shadow: .black(0.45), shadowRadius: 3.5, shadowY: 3)
@@ -263,7 +279,7 @@ private struct FaceKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    var face: FaceTheme {
+    public var face: FaceTheme {
         get { self[FaceKey.self] }
         set { self[FaceKey.self] = newValue }
     }
@@ -271,7 +287,7 @@ extension EnvironmentValues {
 
 extension View {
     /// The chosen face for everything inside, and the matching light or dark scheme.
-    func face(_ f: Face) -> some View {
+    public func face(_ f: Face) -> some View {
         environment(\.face, f.theme).environment(\.colorScheme, f.isLight ? .light : .dark)
     }
 }
@@ -303,12 +319,16 @@ struct GrainView: View {
 }
 
 /// A raised plate, key or module.
-struct RaisedShape: View {
-    let finish: Finish
-    var radius: CGFloat
-    var pressed = false
+public struct RaisedShape: View {
+    public let finish: Finish
+    public var radius: CGFloat
+    public var pressed = false
 
-    var body: some View {
+    public init(finish: Finish, radius: CGFloat, pressed: Bool = false) {
+        self.finish = finish; self.radius = radius; self.pressed = pressed
+    }
+
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let outer = RoundedRectangle(cornerRadius: radius + 1, style: .continuous)
         ZStack {
@@ -328,11 +348,15 @@ struct RaisedShape: View {
 }
 
 /// A recess in the plate.
-struct WellShape: View {
-    let well: Well
-    var radius: CGFloat
+public struct WellShape: View {
+    public let well: Well
+    public var radius: CGFloat
 
-    var body: some View {
+    public init(well: Well, radius: CGFloat) {
+        self.well = well; self.radius = radius
+    }
+
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
             WellLip(radius: radius, color: well.lip)
@@ -369,10 +393,13 @@ private struct WellLipPath: Shape {
     }
 }
 
-struct SurfaceShape: View {
-    let surface: Surface
-    var radius: CGFloat
-    var body: some View {
+public struct SurfaceShape: View {
+    public let surface: Surface
+    public var radius: CGFloat
+    public init(surface: Surface, radius: CGFloat) {
+        self.surface = surface; self.radius = radius
+    }
+    public var body: some View {
         switch surface {
         case .raised(let f): RaisedShape(finish: f, radius: radius)
         case .recessed(let w): WellShape(well: w, radius: radius)
@@ -381,11 +408,14 @@ struct SurfaceShape: View {
 }
 
 /// The orange light strip along the top edge of a latched key (or another colour: a profile's).
-struct LampStrip: View {
-    var color: Color = FaceTheme.led
+public struct LampStrip: View {
+    public var color: Color = FaceTheme.led
     /// false: the strip is there but dark (a profile with no colour of its own): no glow.
-    var lit = true
-    var body: some View {
+    public var lit = true
+    public init(color: Color = FaceTheme.led, lit: Bool = true) {
+        self.color = color; self.lit = lit
+    }
+    public var body: some View {
         Capsule().fill(color).frame(height: 2)
             .shadow(color: lit ? color.opacity(0.8) : .clear, radius: 1.5)
             .shadow(color: lit ? color.opacity(0.45) : .clear, radius: 4)
@@ -396,15 +426,18 @@ struct LampStrip: View {
 }
 
 /// A small round LED.
-struct LED: View {
-    let color: Color
-    var lit = true
-    var size: CGFloat = 6
+public struct LED: View {
+    public let color: Color
+    public var lit = true
+    public var size: CGFloat = 6
     /// A dark bezel around it (a profile's own light): unlit on a light face it is a deeper off colour, so it reads as
     /// off, not grey-lit.
-    var bezel = false
+    public var bezel = false
     @Environment(\.face) private var face
-    var body: some View {
+    public init(color: Color, lit: Bool = true, size: CGFloat = 6, bezel: Bool = false) {
+        self.color = color; self.lit = lit; self.size = size; self.bezel = bezel
+    }
+    public var body: some View {
         let off = bezel && face.light ? Color.hex(0x4a4744) : face.ledOff
         Circle().fill(lit ? color : off).frame(width: size, height: size)
             .shadow(color: lit ? color.opacity(0.85) : .clear, radius: 3)
@@ -453,11 +486,14 @@ struct FailingLED: View {
 }
 
 /// A key's symbol lit like an LED and pulsing while something is under way (the refresh arrow while updating).
-struct PulsingSymbol: View {
-    let name: String
-    var size: CGFloat = 10
-    var color: Color = FaceTheme.ledOn
-    var body: some View {
+public struct PulsingSymbol: View {
+    public let name: String
+    public var size: CGFloat = 10
+    public var color: Color = FaceTheme.ledOn
+    public init(name: String, size: CGFloat = 10, color: Color = FaceTheme.ledOn) {
+        self.name = name; self.size = size; self.color = color
+    }
+    public var body: some View {
         TimelineView(.animation) { ctx in
             let phase = (sin(ctx.date.timeIntervalSinceReferenceDate * 2 * .pi / 1.1) + 1) / 2
             Image(systemName: name).font(.system(size: size, weight: .bold))
@@ -468,27 +504,34 @@ struct PulsingSymbol: View {
     }
 }
 
-enum KeyKind { case plain, page, primary }
+public enum KeyKind { case plain, page, primary }
 
 /// The face of a key, around any content: up, pressed, or latched (held down, its strip lit).
-struct KeyLook<Content: View>: View {
-    var kind: KeyKind = .plain
-    var pressed = false
-    var latched = false
-    var held = false              // the down face without a strip (an on/off key with its own LED)
-    var lamp: Color = FaceTheme.led
+public struct KeyLook<Content: View>: View {
+    public var kind: KeyKind = .plain
+    public var pressed = false
+    public var latched = false
+    public var held = false              // the down face without a strip (an on/off key with its own LED)
+    public var lamp: Color = FaceTheme.led
     /// false: a latched key's strip is dark, no glow (a profile key for a profile with no colour of its own).
-    var lampLit = true
-    var height: CGFloat = 24
-    var radius: CGFloat = 3
-    var hPad: CGFloat = 10
+    public var lampLit = true
+    public var height: CGFloat = 24
+    public var radius: CGFloat = 3
+    public var hPad: CGFloat = 10
     /// true: in a row with too little room the key gets narrower, its legend a touch smaller and then cut short
     /// (the dashboard's profile keys in a narrow window); false: always its legend's width.
-    var squeeze = false
+    public var squeeze = false
     @ViewBuilder let content: Content
     @Environment(\.face) private var face
 
-    var body: some View {
+    public init(kind: KeyKind = .plain, pressed: Bool = false, latched: Bool = false, held: Bool = false, lamp: Color = FaceTheme.led,
+                lampLit: Bool = true, height: CGFloat = 24, radius: CGFloat = 3, hPad: CGFloat = 10, squeeze: Bool = false,
+                @ViewBuilder content: () -> Content) {
+        self.kind = kind; self.pressed = pressed; self.latched = latched; self.held = held; self.lamp = lamp; self.lampLit = lampLit
+        self.height = height; self.radius = radius; self.hPad = hPad; self.squeeze = squeeze; self.content = content()
+    }
+
+    public var body: some View {
         let down = pressed || latched || held
         let finish: Finish = {
             switch kind {
@@ -519,21 +562,27 @@ struct KeyLook<Content: View>: View {
 }
 
 /// A printed label on the plate: small, spaced capitals.
-struct Printed: View {
-    let text: String
-    var size: CGFloat = 9.5
+public struct Printed: View {
+    public let text: String
+    public var size: CGFloat = 9.5
     @Environment(\.face) private var face
-    var body: some View {
+    public init(text: String, size: CGFloat = 9.5) {
+        self.text = text; self.size = size
+    }
+    public var body: some View {
         Text(text).font(.system(size: size, weight: .semibold)).tracking(size * 0.16).textCase(.uppercase)
             .foregroundStyle(face.print).lineLimit(1).fixedSize()
     }
 }
 
 /// An engraved line: a dark line with a light lip under it.
-struct EngravedRule: View {
-    var dark: Color? = nil
+public struct EngravedRule: View {
+    public var dark: Color? = nil
     @Environment(\.face) private var face
-    var body: some View {
+    public init(dark: Color? = nil) {
+        self.dark = dark
+    }
+    public var body: some View {
         VStack(spacing: 0) {
             Rectangle().fill(dark ?? face.rule).frame(height: 1)
             Rectangle().fill(face.ruleHi).frame(height: 1)
@@ -543,22 +592,28 @@ struct EngravedRule: View {
 }
 
 /// A display window: recessed glass with glowing monospaced capitals (on Silver, lit white with dark printing).
-struct DisplayWindow: View {
-    let text: String
-    var dim: String? = nil
-    var tone: Tone = .normal
-    var height: CGFloat = 22
-    var size: CGFloat = 10
-    var width: CGFloat? = nil       // a fixed width keeps it still while its text changes
-    var fill = false                // take the whole width it's given (still the same whatever the text)
-    var dimTone: Tone? = nil        // the second part in its own colour at full strength (RUNNING · HIDDEN)
-    var black = false               // black glass with light printing on every face (the history totals)
-    var divider = false             // a hairline between the two parts (the split's TERMINAL | APP)
+public struct DisplayWindow: View {
+    public let text: String
+    public var dim: String? = nil
+    public var tone: Tone = .normal
+    public var height: CGFloat = 22
+    public var size: CGFloat = 10
+    public var width: CGFloat? = nil       // a fixed width keeps it still while its text changes
+    public var fill = false                // take the whole width it's given (still the same whatever the text)
+    public var dimTone: Tone? = nil        // the second part in its own colour at full strength (RUNNING · HIDDEN)
+    public var black = false               // black glass with light printing on every face (the history totals)
+    public var divider = false             // a hairline between the two parts (the split's TERMINAL | APP)
     @Environment(\.face) private var outer
+
+    public init(text: String, dim: String? = nil, tone: Tone = .normal, height: CGFloat = 22, size: CGFloat = 10, width: CGFloat? = nil,
+                fill: Bool = false, dimTone: Tone? = nil, black: Bool = false, divider: Bool = false) {
+        self.text = text; self.dim = dim; self.tone = tone; self.height = height; self.size = size; self.width = width
+        self.fill = fill; self.dimTone = dimTone; self.black = black; self.divider = divider
+    }
 
     /// One meaning each: ok (green) = in use; mint = switching, and the account switched to; amber = waiting or a
     /// warning; warn (red) = something failed.
-    enum Tone { case normal, amber, ok, warn, mint }
+    public enum Tone { case normal, amber, ok, warn, mint }
 
     private func toneColor(_ t: Tone) -> Color {
         switch t {
@@ -577,7 +632,7 @@ struct DisplayWindow: View {
         return t
     }
 
-    var body: some View {
+    public var body: some View {
         let color = toneColor(tone)
         HStack(spacing: 7) {
             Text(text).foregroundStyle(color)
@@ -609,14 +664,18 @@ struct DisplayWindow: View {
 /// A display window switched on: its glass lit solid in the display's mint (127 249 234), dark teal print, the first
 /// word a step lighter, a faint glow. As a key ("Switch account", the site's Login badge) or as a readout ("Switching
 /// to"). The one colour for switching and the account switched to.
-struct LitDisplay: View {
-    let text: String
-    var height: CGFloat = 18
-    var size: CGFloat = 9.5
-    var action: (() -> Void)? = nil
+public struct LitDisplay: View {
+    public let text: String
+    public var height: CGFloat = 18
+    public var size: CGFloat = 9.5
+    public var action: (() -> Void)? = nil
     @State private var hover = false
 
-    var body: some View {
+    public init(text: String, height: CGFloat = 18, size: CGFloat = 9.5, action: (() -> Void)? = nil) {
+        self.text = text; self.height = height; self.size = size; self.action = action
+    }
+
+    public var body: some View {
         let words = text.split(separator: " ", maxSplits: 1).map(String.init)
         let face = HStack(spacing: size * 0.5) {
             Text(words.first ?? "").foregroundStyle(Color(.sRGB, red: 4 / 255, green: 48 / 255, blue: 43 / 255, opacity: 0.55))
@@ -681,7 +740,7 @@ struct MintRow: ViewModifier {
 }
 
 extension View {
-    func mintRow(_ on: Bool, red: Bool = false, reach: CGFloat = 12, barOffset: CGFloat = 6) -> some View {
+    public func mintRow(_ on: Bool, red: Bool = false, reach: CGFloat = 12, barOffset: CGFloat = 6) -> some View {
         modifier(MintRow(on: on, reach: reach, barOffset: barOffset, red: red))
     }
 }
@@ -702,15 +761,15 @@ struct TopBandFill: View {
 
 /// The split's amber (the Claude app and Terminal on different accounts): a warning, not a failure, since Terminal's
 /// numbers still work. The app's warning amber (FaceTheme.caution's #f59e0b) and its lighter print.
-enum SplitAmber {
+public enum SplitAmber {
     /// The band's fill and lines, the header's hairline.
-    static let base = Color.hex(0xf59e0b)
+    public static let base = Color.hex(0xf59e0b)
     /// The band's headline.
-    static func headline(_ f: FaceTheme) -> Color { f.light ? .hex(0xa85f00) : .hex(0xfbbf24) }
+    public static func headline(_ f: FaceTheme) -> Color { f.light ? .hex(0xa85f00) : .hex(0xfbbf24) }
     /// The band's two lines under it.
-    static func sub(_ f: FaceTheme) -> Color { f.light ? f.muted : .hex(0xb4b1ab) }
+    public static func sub(_ f: FaceTheme) -> Color { f.light ? f.muted : .hex(0xb4b1ab) }
     /// The linked line on the card, the menu bar row and the Dock panel.
-    static func link(_ f: FaceTheme) -> Color { f.light ? .hex(0xa85f00) : .hex(0xf5b54a) }
+    public static func link(_ f: FaceTheme) -> Color { f.light ? .hex(0xa85f00) : .hex(0xf5b54a) }
 }
 
 /// A rectangle with only its top corners rounded (continuous enough at a panel's 4–10 pt radius): macOS 13 has no
@@ -732,10 +791,13 @@ struct TopRounded: Shape {
 }
 
 /// The glass of a display window, for other content too.
-struct DisplayGlass: View {
-    var radius: CGFloat = 4
+public struct DisplayGlass: View {
+    public var radius: CGFloat = 4
     @Environment(\.face) private var face
-    var body: some View {
+    public init(radius: CGFloat = 4) {
+        self.radius = radius
+    }
+    public var body: some View {
         WellShape(well: face.display, radius: radius)
             .overlay {
                 if face.displaySheen {
@@ -749,11 +811,14 @@ struct DisplayGlass: View {
 }
 
 /// The on/off switch: a small key with an LED, latched down with the LED green while on.
-struct LEDSwitchStyle: ToggleStyle {
+public struct LEDSwitchStyle: ToggleStyle {
     /// A change under way (SSwitch): the LED pulses in this colour, or blinks red when it failed.
-    var pulse: Color? = nil
-    var failing = false
-    func makeBody(configuration: Configuration) -> some View {
+    public var pulse: Color? = nil
+    public var failing = false
+    public init(pulse: Color? = nil, failing: Bool = false) {
+        self.pulse = pulse; self.failing = failing
+    }
+    public func makeBody(configuration: Configuration) -> some View {
         LEDSwitchKey(on: configuration.isOn, pulse: pulse, failing: failing) { configuration.isOn.toggle() }
     }
 }
@@ -761,15 +826,19 @@ struct LEDSwitchStyle: ToggleStyle {
 /// The one on/off key (SSwitch, the dashboard cards' switches, every Toggle with .smallSwitch()). While a change is
 /// under way it takes no clicks and its LED pulses: green turning on, red turning off. A failed change blinks red
 /// twice. Not faded while busy: it's busy, not unavailable.
-struct LEDSwitchKey: View {
-    let on: Bool
+public struct LEDSwitchKey: View {
+    public let on: Bool
     /// Working on a change: the colour the LED pulses in (FaceTheme.changing(to:)).
-    var pulse: Color? = nil
-    var failing = false
-    let action: () -> Void
+    public var pulse: Color? = nil
+    public var failing = false
+    public let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
-    var body: some View {
+    public init(on: Bool, pulse: Color? = nil, failing: Bool = false, action: @escaping () -> Void) {
+        self.on = on; self.pulse = pulse; self.failing = failing; self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             KeyLook(pressed: on, height: 22, radius: 4, hPad: 0) {
                 Group {
@@ -793,28 +862,33 @@ struct LEDSwitchKey: View {
 
 extension FaceTheme {
     /// The amber of an LED waiting on something (a sign-in under way, an expired one).
-    static let ledAmber = Color(.sRGB, red: 1, green: 178 / 255, blue: 74 / 255, opacity: 1)
+    public static let ledAmber = Color(.sRGB, red: 1, green: 178 / 255, blue: 74 / 255, opacity: 1)
     /// The red of an LED turning something off, or of a change that failed.
-    static let ledRed = Color(.sRGB, red: 1, green: 86 / 255, blue: 86 / 255, opacity: 1)
+    public static let ledRed = Color(.sRGB, red: 1, green: 86 / 255, blue: 86 / 255, opacity: 1)
     /// The colour a switch's LED pulses in while it changes: green turning on, red turning off.
-    static func changing(to on: Bool) -> Color { on ? ledOn : ledRed }
+    public static func changing(to on: Bool) -> Color { on ? ledOn : ledRed }
 }
 
 /// A menu's button: a dark recess with the value and small arrows; the list that opens is macOS's own.
-struct MenuWell: View {
-    let text: String
-    var mono = false
-    var tint: Color? = nil          // the value's own colour (the Login pop-up: green signed in, red another account)
-    var icon: String? = nil         // a status sign after the value, inside the well (a warning, a clock)
-    var fill = false                // as wide as it's given (a settings row's value column), arrows at the right end
+public struct MenuWell: View {
+    public let text: String
+    public var mono = false
+    public var tint: Color? = nil          // the value's own colour (the Login pop-up: green signed in, red another account)
+    public var icon: String? = nil         // a status sign after the value, inside the well (a warning, a clock)
+    public var fill = false                // as wide as it's given (a settings row's value column), arrows at the right end
     /// Where a value too long for its well is cut, as a last resort: at the end, so the start of an account state,
     /// an address or a path stays readable ("not sig…d in yet" or "~/.cl…-main" from a cut in the middle read badly).
-    var truncation: Text.TruncationMode = .tail
+    public var truncation: Text.TruncationMode = .tail
     /// A view in the value's place (the app's: an address drawn as its stand-in while addresses are hidden, FacesApp.swift);
     /// the other views of the well, its status sign, stay readable. `text` is then ignored.
-    var standIn: AnyView? = nil
+    public var standIn: AnyView? = nil
     @Environment(\.face) private var face
-    var body: some View {
+    public init(text: String, mono: Bool = false, tint: Color? = nil, icon: String? = nil, fill: Bool = false,
+                truncation: Text.TruncationMode = .tail, standIn: AnyView? = nil) {
+        self.text = text; self.mono = mono; self.tint = tint; self.icon = icon; self.fill = fill
+        self.truncation = truncation; self.standIn = standIn
+    }
+    public var body: some View {
         HStack(spacing: 7) {
             Group {
                 if let standIn { standIn } else { Text(text) }
@@ -837,7 +911,7 @@ struct MenuWell: View {
 
 extension View {
     /// A Menu drawn with a MenuWell (or another custom) label.
-    func faceMenu() -> some View { menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize() }
+    public func faceMenu() -> some View { menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize() }
 
     /// A face menu whose value may get shorter (with "…") when its column is narrow, instead of pushing the card wider.
     func faceMenuShrinking() -> some View {
@@ -846,7 +920,7 @@ extension View {
 
     /// A face menu as wide as a settings row's value column (its MenuWell drawn with `fill`), so the right edges of
     /// the pop-ups and fields on a card line up.
-    func faceMenuFill() -> some View {
+    public func faceMenuFill() -> some View {
         menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
     }
@@ -856,20 +930,25 @@ extension View {
 /// given; Return submits, Esc cancels. Whenever the field isn't being typed in, `standIn` may give a view in its text's
 /// place (the app's: an address drawn as its one stand-in with Show emails off, AddressWellField): the field's own text is
 /// not drawn then (never real text under a blur), and a click goes through to the field.
-struct WellField: View {
-    let placeholder: String
-    @Binding var text: String
-    var onSubmit: () -> Void = {}
-    var onCancel: () -> Void = {}
+public struct WellField: View {
+    public let placeholder: String
+    @Binding public var text: String
+    public var onSubmit: () -> Void = {}
+    public var onCancel: () -> Void = {}
     /// The view in the text's place while the field isn't being typed in, or nil for the text itself.
-    var standIn: (String) -> AnyView? = { _ in nil }
+    public var standIn: (String) -> AnyView? = { _ in nil }
     @FocusState private var focused: Bool
     @Environment(\.face) private var face
+
+    public init(placeholder: String, text: Binding<String>, onSubmit: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {},
+                standIn: @escaping (String) -> AnyView? = { _ in nil }) {
+        self.placeholder = placeholder; self._text = text; self.onSubmit = onSubmit; self.onCancel = onCancel; self.standIn = standIn
+    }
 
     /// What shows in place of the text: the stand-in, when there is one and the field isn't focused.
     private var shown: AnyView? { focused ? nil : standIn(text) }
 
-    var body: some View {
+    public var body: some View {
         let shown = shown
         TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Color.white.opacity(0.32)))
             .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Color.hex(0xececee))
@@ -894,10 +973,10 @@ struct WellField: View {
 
 extension View {
     /// A module: the raised plate of a card.
-    func module(padding: CGFloat = 14) -> some View { modifier(ModuleBackground(pad: padding)) }
+    public func module(padding: CGFloat = 14) -> some View { modifier(ModuleBackground(pad: padding)) }
 
     /// A content window: a recess in a module.
-    func faceWindow(radius: CGFloat = 6, chart: Bool = false) -> some View { modifier(WindowBackground(radius: radius, chart: chart)) }
+    public func faceWindow(radius: CGFloat = 6, chart: Bool = false) -> some View { modifier(WindowBackground(radius: radius, chart: chart)) }
 }
 
 private struct ModuleBackground: ViewModifier {
@@ -918,9 +997,10 @@ private struct WindowBackground: ViewModifier {
 }
 
 /// The window's chassis, filling it under the title bar.
-struct ChassisBackground: View {
+public struct ChassisBackground: View {
     @Environment(\.face) private var face
-    var body: some View {
+    public init() {}
+    public var body: some View {
         ZStack {
             LinearGradient(stops: face.chassis.stops, startPoint: .top, endPoint: .bottom)
             if let g = face.chassis.grain { GrainView(spec: g) }
@@ -932,13 +1012,17 @@ struct ChassisBackground: View {
 // MARK: - Page keys and the face picture
 
 /// Dashboard / Settings: black anodised keys (silver on Silver), the current page latched with the orange strip.
-struct PageKeys<Value: Hashable>: View {
-    let options: [Value]
-    @Binding var selection: Value
-    var height: CGFloat = 28
-    let title: (Value) -> String
+public struct PageKeys<Value: Hashable>: View {
+    public let options: [Value]
+    @Binding public var selection: Value
+    public var height: CGFloat = 28
+    public let title: (Value) -> String
 
-    var body: some View {
+    public init(options: [Value], selection: Binding<Value>, height: CGFloat = 28, title: @escaping (Value) -> String) {
+        self.options = options; self._selection = selection; self.height = height; self.title = title
+    }
+
+    public var body: some View {
         HStack(spacing: 6) {
             ForEach(options, id: \.self) { o in
                 Button { selection = o } label: {
@@ -951,8 +1035,9 @@ struct PageKeys<Value: Hashable>: View {
 }
 
 /// A plain button whose label draws its own key; it only adds the hand cursor area.
-struct PressableKey: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct PressableKey: ButtonStyle {
+    public init() {}
+    public func makeBody(configuration: Configuration) -> some View {
         configuration.label.brightness(configuration.isPressed ? -0.04 : 0).contentShape(Rectangle())
     }
 }
@@ -983,11 +1068,15 @@ struct FacePicture: View {
 
 /// Settings ▸ General ▸ Face: a picture of each face over its key; the chosen one latched. `chosen` is the app's (its
 /// FacePrefs: FacePrefsPicker).
-struct FacePicker: View {
-    @Binding var chosen: Face
+public struct FacePicker: View {
+    @Binding public var chosen: Face
     @Environment(\.face) private var face
 
-    var body: some View {
+    public init(chosen: Binding<Face>) {
+        self._chosen = chosen
+    }
+
+    public var body: some View {
         HStack(spacing: 8) {
             ForEach(Face.allCases) { f in
                 let on = chosen == f
@@ -1008,15 +1097,18 @@ struct FacePicker: View {
 }
 
 /// A radio choice's mark: a small LED, lit orange when chosen.
-struct LEDRadio: View {
-    let on: Bool
-    var body: some View { LED(color: FaceTheme.led, lit: on, size: 7).frame(width: 12, height: 12) }
+public struct LEDRadio: View {
+    public let on: Bool
+    public init(on: Bool) {
+        self.on = on
+    }
+    public var body: some View { LED(color: FaceTheme.led, lit: on, size: 7).frame(width: 12, height: 12) }
 }
 
 extension FaceTheme {
     /// A level's colour for text: LevelInk's, a little darker on the light Silver plate. (The app's levelColor(_ p:)
     /// maps its usage levels to a tone: FacesApp.swift.)
-    func levelColor(_ tone: LevelTone) -> Color {
+    public func levelColor(_ tone: LevelTone) -> Color {
         guard active && light else { return Color(nsColor: LevelInk.color(tone)) }
         // the tone in this face's own colours
         switch tone {
@@ -1029,20 +1121,24 @@ extension FaceTheme {
     }
 
     /// An unlit meter segment or an empty bar: sunk into the plate (outside the window: the panels' own grey).
-    var meterOff: AnyShapeStyle {
+    public var meterOff: AnyShapeStyle {
         active ? AnyShapeStyle(segOff.shadow(.inner(color: .black(light ? 0.12 : 0.5), radius: 0.6, y: 0.6)))
                : AnyShapeStyle(Color.primary.opacity(0.1))
     }
 }
 
 /// A picker drawn as separate keys in a strip, the chosen one latched with its strip lit (the history period).
-struct KeyPicker<Value: Hashable>: View {
-    let options: [Value]
-    @Binding var selection: Value
-    let title: (Value) -> String
+public struct KeyPicker<Value: Hashable>: View {
+    public let options: [Value]
+    @Binding public var selection: Value
+    public let title: (Value) -> String
     @Environment(\.face) private var face
 
-    var body: some View {
+    public init(options: [Value], selection: Binding<Value>, title: @escaping (Value) -> String) {
+        self.options = options; self._selection = selection; self.title = title
+    }
+
+    public var body: some View {
         HStack(spacing: 5) {
             ForEach(options, id: \.self) { o in
                 Button { selection = o } label: {
@@ -1057,9 +1153,10 @@ struct KeyPicker<Value: Hashable>: View {
 }
 
 /// A thin engraved upright line between groups of keys in a strip.
-struct StripDivider: View {
+public struct StripDivider: View {
     @Environment(\.face) private var face
-    var body: some View {
+    public init() {}
+    public var body: some View {
         HStack(spacing: 0) {
             Rectangle().fill(face.light ? Color.black(0.28) : Color.black(0.5)).frame(width: 1)
             Rectangle().fill(face.light ? Color.white(0.5) : Color.white(0.07)).frame(width: 1)
