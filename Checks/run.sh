@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -37,6 +37,9 @@
 #             images; a second fresh home (Checks/.work/sidefiles/b/home), projects in Checks/.work/sidefiles/code
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
+#   gallery   the look library's own pictures (Modules/cl_ui/Gallery/main.swift): every main control of cl_ui in Std, Black and Silver,
+#             into Checks/.work/gallery/out. It builds only cl_ui (Checks/.work/gallery/modules, the same stamped recipe) and the
+#             gallery program, no kit module and no app source, so it takes seconds. Not part of `all`: ask for it by name
 #   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, render, scan (the default)
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
@@ -63,11 +66,11 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan) suites+=("$a") ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery) suites+=("$a") ;;
     all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,53p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -111,7 +114,23 @@ build_kit() {
   echo "modules ready in $(( $(date +%s) - t0 )) s"
   return $st
 }
-build_kit || exit 1
+# The gallery alone needs cl_ui and nothing else: its own folder, only that module built (the same stamped recipe)
+if [[ ${#suites[@]} -eq 1 && "${suites[0]}" == gallery ]]; then
+  MODS="$WORK/gallery/modules"
+  build_gallery_modules() {
+    [[ $build -eq 1 ]] || { [[ -f "$MODS/libcl_ui.a" ]] || { echo "no cl_ui at $MODS (run without --no-build)" >&2; return 1; }; return 0; }
+    local t0; t0="$(date +%s)"
+    if [[ $clean -eq 1 ]]; then echo "removing the built cl_ui ($MODS)…"; /usr/bin/lockf -k "$LOCK" rm -rf "$MODS"; fi
+    /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" || exit 1
+      echo "compiling cl_ui…"; build_module cl_ui "$1/Modules/cl_ui" "$2" -Onone -enable-testing' _ "$APP" "$MODS" 2>&1 \
+      | grep -E "error|skipped|compiling|lint|imports" || true
+    [[ -f "$MODS/libcl_ui.a" && -f "$MODS/cl_ui.stamp" ]] || { echo "compile failed: cl_ui" >&2; return 1; }
+    echo "cl_ui ready in $(( $(date +%s) - t0 )) s"
+  }
+  build_gallery_modules || exit 1
+else
+  build_kit || exit 1
+fi
 local_lib=(); while IFS= read -r f; do local_lib+=("$f"); done < <(local_modules_link "$MODS")   # (before the kit's)
 
 # compile BIN MAIN...: through the build lock; a failed compile must not leave the last binary to run
@@ -338,6 +357,23 @@ run_render() {
     run_binary "$dir" "$dir/cl_audit-checks-render-firstrun" "$dir/out" || status=$?
   else status=1; fi
   echo "pictures: $WORK/render/pages/raw ($(ls "$WORK/render/pages/raw" 2>/dev/null | wc -l | tr -d ' ')), $WORK/render/firstrun/out ($(ls "$WORK/render/firstrun/out" 2>/dev/null | wc -l | tr -d ' '))"
+  return $status
+}
+
+# the gallery: cl_ui's controls in every face (Modules/cl_ui/Gallery/main.swift), built against cl_ui alone
+run_gallery() {
+  local dir="$WORK/gallery"; mkdir -p "$dir"
+  local bin="$dir/cl_audit-checks-gallery"
+  if [[ $build -eq 1 ]]; then
+    rm -f "$bin"
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -o "$bin" "$APP/Modules/cl_ui/Gallery/main.swift" \
+      -I "$MODS" -L "$MODS" -lcl_ui -framework AppKit -framework SwiftUI 2>&1 | grep -E "error" || true
+  fi
+  [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
+  rm -rf "$dir/out"; mkdir -p "$dir/out"
+  local status=0
+  run_binary "$dir" "$bin" "$dir/out" || status=$?
+  echo "pictures: $dir/out ($(ls "$dir/out" 2>/dev/null | wc -l | tr -d ' '))"
   return $status
 }
 
