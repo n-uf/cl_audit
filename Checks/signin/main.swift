@@ -3626,7 +3626,9 @@ do {
         let me = seat("cr-\(n)", "cr-\(n)@example.com")
         writeClaudeJSON(dir, me)
         var p = AccountEntry(id: "zz-cr-\(n)", name: "Work", label: "W", configDir: dir)
-        p.seat = me; p.notify = true; p.notifyPercent = 90
+        // (no Claude window: the Claude app's own account, whatever an earlier section left, is never "the account in use"
+        // here, which would split the numbers from the sign-in's and keep them from alerting, as the surfaces suite's reader tests do)
+        p.seat = me; p.notify = true; p.notifyPercent = 90; p.claudeWindow = false
         let suite = "cl-audit-credits-\(n)-\(getpid())"
         return (UsageReader(p, defaults: UserDefaults(suiteName: suite)!, startIn: 3600), suite)
     }
