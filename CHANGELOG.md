@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
+  WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
+  every Claude Code session on the profile, the ones in Terminal included.
 - **Credits look like the limits**: on the dashboard card and the Dock icon's panel, Credits is a third row drawn in the
   card's own look (a bar, segments, a third ring or a third number), across the whole card, also under a FULL panel.
   - It reads "of $164" and then what's spent this month, where a limit's percent sits. The amount's colour follows how much of the cap is used: grey at $0, amber under 80%, red from 80%.
