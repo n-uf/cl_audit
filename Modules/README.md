@@ -3,9 +3,11 @@
 cl_audit's own internal modules, one folder each (`Modules/<name>/*.swift`), built as static libraries before the app by
 the generic recipe in `scripts/modules.sh` (`build_module`), in the order of its `module_order`:
 
-- `cl_ui`: the look library (its controls in every face: `Checks/run.sh gallery`), until it moves to its own repo.
-- `audit_ui`: the screens. It holds `Feed` and takes the app's new UI (see `CLAUDE.md`); the build's UI guard,
-  `scripts/ui-guard.sh`, fails when a view type lands in `Sources/` instead.
+- `cl_ui`: the look library (tokens, shapes, controls, a leaf over SwiftUI and AppKit; its controls in every face:
+  `Checks/run.sh gallery`), until it moves to its own repo.
+- `audit_ui`: the screens. It holds `Feed` and takes the app's new UI (see `CLAUDE.md`); it may import `cl_ui` and the kit's
+  ProfileCore, AddressPrivacy and MenuRows. The build's UI guard, `scripts/ui-guard.sh`, fails when a view type lands in
+  `Sources/` instead (its baseline is `scripts/ui-legacy.txt`).
 
 - Each module is linted before it compiles: `module_rules` in `scripts/modules.sh` says what it may import and what it must
   not contain. A folder with no rules there, or not in `module_order`, fails the build.

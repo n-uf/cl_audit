@@ -15,7 +15,8 @@ file Sources/Details.swift
 file Sources/Dock.swift
 file Sources/Experimental.swift
 file Sources/ExportPage.swift
-file Sources/Faces.swift
+file Sources/FacePrefs.swift
+file Sources/FacesApp.swift
 file Sources/FirstRun.swift
 file Sources/ImportPage.swift
 file Sources/Launcher.swift
@@ -23,6 +24,7 @@ file Sources/MenuBar.swift
 file Sources/NewAccount.swift
 file Sources/OldQuickChats.swift
 file Sources/PanelDesigns.swift
+file Sources/ProfileLED.swift
 file Sources/ProfileOrder.swift
 file Sources/Removal.swift
 file Sources/RestorePage.swift
@@ -35,7 +37,6 @@ file Sources/SettingsLayout.swift
 file Sources/SetupRow.swift
 file Sources/Stats.swift
 file Sources/StatsView.swift
-file Sources/Style.swift
 file Sources/SwitchAccountMenu.swift
 file Sources/SwitchPage.swift
 file Sources/SwitchView.swift
@@ -90,41 +91,8 @@ type Sources/Experimental.swift ExperimentalConsent
 type Sources/Experimental.swift ExperimentalPanel
 type Sources/ExportPage.swift ExportPage
 type Sources/ExportPage.swift WellSecure
-type Sources/Faces.swift ChassisBackground
-type Sources/Faces.swift DisplayGlass
-type Sources/Faces.swift DisplayWindow
-type Sources/Faces.swift EngravedRule
-type Sources/Faces.swift FacePicker
-type Sources/Faces.swift FacePicture
-type Sources/Faces.swift FailingLED
-type Sources/Faces.swift GrainView
-type Sources/Faces.swift KeyLook
-type Sources/Faces.swift KeyPicker
-type Sources/Faces.swift LED
-type Sources/Faces.swift LEDRadio
-type Sources/Faces.swift LEDSwitchKey
-type Sources/Faces.swift LEDSwitchStyle
-type Sources/Faces.swift LampStrip
-type Sources/Faces.swift LitDisplay
-type Sources/Faces.swift MenuWell
-type Sources/Faces.swift MintRow
-type Sources/Faces.swift ModuleBackground
-type Sources/Faces.swift PageKeys
-type Sources/Faces.swift PressableKey
-type Sources/Faces.swift Printed
-type Sources/Faces.swift ProfileLED
-type Sources/Faces.swift PulsingLED
-type Sources/Faces.swift PulsingSymbol
-type Sources/Faces.swift RaisedShape
-type Sources/Faces.swift StripDivider
-type Sources/Faces.swift SurfaceShape
-type Sources/Faces.swift TopBandFill
-type Sources/Faces.swift TopRounded
-type Sources/Faces.swift WellField
-type Sources/Faces.swift WellLip
-type Sources/Faces.swift WellLipPath
-type Sources/Faces.swift WellShape
-type Sources/Faces.swift WindowBackground
+type Sources/FacePrefs.swift FacePrefsPicker
+type Sources/FacesApp.swift AddressWellField
 type Sources/FirstRun.swift ClaudeInstallCard
 type Sources/FirstRun.swift ClaudeInstallSheet
 type Sources/FirstRun.swift ClaudeMissingLine
@@ -157,6 +125,7 @@ type Sources/Painter.swift TileView
 type Sources/PanelDesigns.swift LimitsView
 type Sources/PanelDesigns.swift PaceChip
 type Sources/PanelDesigns.swift SegmentBar
+type Sources/ProfileLED.swift ProfileLED
 type Sources/ProfileOrder.swift DropSocket
 type Sources/ProfileOrder.swift ProfileCards
 type Sources/ProfileOrder.swift ProfileDragAttach
@@ -179,33 +148,18 @@ type Sources/Settings.swift AccountSettings
 type Sources/Settings.swift AccountTile
 type Sources/Settings.swift AddressRow
 type Sources/Settings.swift IconGallery
-type Sources/Settings.swift InSettingsColumn
-type Sources/Settings.swift InfoDot
-type Sources/Settings.swift KeyCap
 type Sources/Settings.swift NewTile
 type Sources/Settings.swift NoneSwatch
-type Sources/Settings.swift SCard
-type Sources/Settings.swift SField
-type Sources/Settings.swift SRow
-type Sources/Settings.swift SectionHeader
 type Sources/Settings.swift SettingNoteOverlay
 type Sources/Settings.swift SettingsPage
 type Sources/Settings.swift SettingsStatus
 type Sources/Settings.swift Swatch
 type Sources/Settings.swift SwatchRing
-type Sources/Settings.swift TileKey
 type Sources/Settings.swift TileLaneShape
-type Sources/Settings.swift TileText
-type Sources/Settings.swift ValueStepper
-type Sources/SettingsLayout.swift ColumnHead
 type Sources/SettingsLayout.swift DotChoice
 type Sources/SettingsLayout.swift PreviewStrip
 type Sources/SettingsLayout.swift SLooks
-type Sources/SettingsLayout.swift SRowLine
-type Sources/SettingsLayout.swift SSegments
-type Sources/SettingsLayout.swift SSwitch
 type Sources/SettingsLayout.swift STiles
-type Sources/SettingsLayout.swift SettingsColumns
 type Sources/SettingsLayout.swift SwatchRow
 type Sources/SetupRow.swift SetupRow
 type Sources/Stats.swift DashboardCard
@@ -216,9 +170,6 @@ type Sources/StatsView.swift ShareList
 type Sources/StatsView.swift StatsLegend
 type Sources/StatsView.swift StatsSection
 type Sources/StatsView.swift TokenChart
-type Sources/Style.swift KeyBody
-type Sources/Style.swift PillButtonStyle
-type Sources/Style.swift PillPicker
 type Sources/SwitchAccountMenu.swift MenuAnchorView
 type Sources/SwitchAccountMenu.swift MenuPopButton
 type Sources/SwitchPage.swift BoxText
