@@ -87,20 +87,27 @@ auth_lib=(-I "$MODS" -L "$MODS" -lClaudeAuth "${runs_lib[@]}")
 # (MenuRows before AddressPrivacy, as cl_kit says; ProfileCore is earlier on the compile line, which Apple's linker takes:
 # it searches every static library given for what's still missing)
 addr_lib=(); while IFS= read -r f; do addr_lib+=("$f"); done < <(menurows_link "$MODS"; privacy_link "$MODS")   # (with its frameworks)
+# The modules are kept between runs: each is skipped while its content stamp matches (scripts/modules.sh), so a run builds
+# only what changed. cl_audit's own modules (Modules/<name>/) are built at -Onone -enable-testing with the suites' -D flags,
+# so a suite can reach their internals with @testable import.
 build_kit() {
   [[ $build -eq 1 ]] || { [[ -f "$MODS/libClaudeAuth.a" && -f "$MODS/libAddressPrivacy.a" && -f "$MODS/libMenuRows.a" ]] || { echo "no modules at $MODS (run without --no-build)" >&2; return 1; }; return 0; }
-  rm -rf "$MODS"
-  /usr/bin/lockf -k "$LOCK" bash -c '. "$1/scripts/modules.sh"; kit_build "$2" -Onone -enable-testing' _ "$modules_kit" "$MODS" 2>&1 \
-    | grep -E "error" || true
-  [[ -f "$MODS/libProfileCore.a" && -f "$MODS/libRuns.a" && -f "$MODS/libClaudeAuth.a" ]] || { echo "compile failed: the shared modules" >&2; return 1; }
-  /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh"; build_privacy "$2" -Onone -enable-testing' _ "$APP" "$MODS" 2>&1 \
-    | grep -E "error" || true
-  [[ -f "$MODS/libAddressPrivacy.a" ]] || { echo "compile failed: AddressPrivacy" >&2; return 1; }
-  /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh"; build_menurows "$2" -Onone -enable-testing' _ "$APP" "$MODS" 2>&1 \
-    | grep -E "error" || true
-  [[ -f "$MODS/libMenuRows.a" ]] || { echo "compile failed: MenuRows" >&2; return 1; }
+  local t0 st=0; t0="$(date +%s)"
+  /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" || exit 1
+    build_modules "$2" -Onone -enable-testing || exit 1
+    build_privacy "$2" -Onone -enable-testing || exit 1
+    build_menurows "$2" -Onone -enable-testing || exit 1
+    build_local_modules "$2" -Onone -enable-testing -D STAGE3 -D CL_AUDIT_CHECKS -D CL_AUDIT_TESTING' _ "$APP" "$MODS" 2>&1 \
+    | grep -E "error|skipped|compiling|lint|imports|not in module_order|no rules" || true
+  [[ -f "$MODS/libProfileCore.a" && -f "$MODS/libRuns.a" && -f "$MODS/libClaudeAuth.a" ]] || { echo "compile failed: the shared modules" >&2; st=1; }
+  [[ -f "$MODS/libAddressPrivacy.a" ]] || { echo "compile failed: AddressPrivacy" >&2; st=1; }
+  [[ -f "$MODS/libMenuRows.a" ]] || { echo "compile failed: MenuRows" >&2; st=1; }
+  local n; for n in $(local_modules); do [[ -f "$MODS/lib$n.a" && -f "$MODS/$n.stamp" ]] || { echo "compile failed: $n" >&2; st=1; }; done
+  echo "modules ready in $(( $(date +%s) - t0 )) s"
+  return $st
 }
 build_kit || exit 1
+local_lib=(); while IFS= read -r f; do local_lib+=("$f"); done < <(local_modules_link "$MODS")   # (before the kit's)
 
 # compile BIN MAIN...: through the build lock; a failed compile must not leave the last binary to run
 # (-D CL_AUDIT_CHECKS: Store.announce / announceStatus stop the suite unless it silences them, so no suite can post the real
@@ -110,7 +117,7 @@ compile() {
   [[ $build -eq 1 ]] || { [[ -x "$bin" ]] || { echo "no binary at $bin (run without --no-build)" >&2; return 1; }; return 0; }
   rm -f "$bin"
   /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 \
-    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" "${core_lib[@]}" "${auth_lib[@]}" "${addr_lib[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
+    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" ${local_lib[@]+"${local_lib[@]}"} "${core_lib[@]}" "${auth_lib[@]}" "${addr_lib[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
 }
 
