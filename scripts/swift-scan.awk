@@ -55,8 +55,9 @@ function strip_mods(line) {
 
 # a parent that makes a type a view type by itself
 function seed(p) {
-  if (p ~ /^(View|ViewModifier|Shape|InsettableShape|Layout|NSViewRepresentable|NSViewControllerRepresentable|NSHostingView|NSHostingController|NSSlider|NSStepper|NSSwitch|NSPopover)$/) return 1
-  if (p ~ /^[A-Za-z]*Style$/ && p != "ShapeStyle") return 1
+  if (p ~ /^(View|ViewModifier|Shape|InsettableShape|Layout|GeometryEffect|Transition|Scene|Commands|ToolbarContent|PreviewProvider|NSViewRepresentable|NSViewControllerRepresentable|NSHostingView|NSHostingController|NSSlider|NSStepper|NSSwitch|NSPopover|NSMenu)$/) return 1
+  # SwiftUI's own style protocols, by name (a generic *Style also catches Foundation's FormatStyle, ShapeStyle and the like)
+  if (p ~ /^(ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|MenuStyle|PickerStyle|TextFieldStyle|ListStyle|GroupBoxStyle|ProgressViewStyle|GaugeStyle|FormStyle|LabeledContentStyle|DatePickerStyle|ControlGroupStyle|DisclosureGroupStyle|TableStyle)$/) return 1
   if (p ~ /^NS[A-Za-z]*(View|Panel|Window|Button|Control|TextField|Cell|ViewController|WindowController)$/) return 1
   if (p ~ /^CA[A-Za-z]*Layer$/) return 1
   return 0
@@ -75,11 +76,14 @@ function decl(text, i,   j, name, rest, np, k, parts, p, hit) {
   sub(/[[:space:]]+where[[:space:]].*$/, "", rest); sub(/\{.*$/, "", rest)
   if (rest !~ /^[[:space:]]*:/) return
   sub(/^[[:space:]]*:/, "", rest)
+  gsub(/&/, ",", rest)                                   # `View & Equatable`: each is a parent
   np = split(rest, parts, ",")
   hit = 0; dn++
   dpar[dn] = ""
   for (k = 1; k <= np; k++) {
-    p = parts[k]; gsub(/[[:space:]]/, "", p); sub(/^(SwiftUI|AppKit|QuartzCore|Foundation)\./, "", p)
+    p = parts[k]
+    while (sub(/^[[:space:]]*@[A-Za-z_][A-Za-z0-9_]*(\([^)]*\))?[[:space:]]*/, "", p)) {}   # `@MainActor View`: the attribute is not the parent
+    gsub(/[[:space:]]/, "", p); sub(/^(SwiftUI|AppKit|QuartzCore|Foundation)\./, "", p)
     if (p == "") continue
     dpar[dn] = dpar[dn] "," p
     if (seed(p)) hit = 1

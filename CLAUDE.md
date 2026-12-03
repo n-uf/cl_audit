@@ -16,9 +16,16 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   redesigning. A type already in `Sources/` that you touch for UI reasons moves in first, in its own commit.
 - The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh`) fails the build for a view type or a SwiftUI-importing file
   in `Sources/` that is not in `scripts/ui-legacy.txt` (a subclass of a view type, a `*Style`, a `Layout`, a CALayer count
-  too). That baseline only shrinks: never add a line (`Checks/uiguard.sh` fails when it has a line main's copy lacks). It
-  always equals the tree: when a type leaves `Sources/`, the guard fails on the stale entry until
-  `scripts/ui-guard.sh --update-baseline` drops it. `Checks/run.sh uiguard` proves the guard, with no compile.
+  too). That baseline only shrinks: never add a line (the guard itself fails the build, in a git checkout, on a line the
+  copy at the merge-base with main lacks). It always equals the tree: when a type leaves `Sources/`, the guard fails on the
+  stale entry until `scripts/ui-guard.sh --update-baseline` drops it. `Checks/run.sh uiguard` proves the guard, with no
+  compile. `scripts/ui-guard.sh --list` prints what the tree holds, without the prefixes, so it can't be pasted in as a baseline.
+- Moving or splitting a legacy type inside `Sources/` fails the build on purpose (the new place is a new baseline line): move
+  it into `Modules/audit_ui/` instead.
+- What the guard can't see: new UI added as an extension, a computed property or a `some View` function on a legacy view
+  is not counted; review catches it, not the build. It still belongs in `audit_ui`.
+- Not scanned, exempt: `Widget/WidgetViews.swift` and `DockTile/Plugin.swift`. They are separate targets (the widget
+  extension, the Dock tile plug-in that runs in the Dock's process) and can't take `audit_ui` views.
 - The shared look files (`Faces.swift`, `Style.swift`, `Settings.swift`, `SettingsLayout.swift`) are being cut down for the
   shared UI library (cl_ui): check with the hub before editing them.
 

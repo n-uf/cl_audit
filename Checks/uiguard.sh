@@ -108,17 +108,39 @@ fresh
 if [ -z "$(grown "$work/scripts/ui-legacy.txt" "$work.standin.txt")" ]; then pass "an unchanged baseline is not growth"; else fail "an unchanged baseline reads as growth"; fi
 printf 'type Sources/StatsView.swift PlantedByHand\n' >> "$work/scripts/ui-legacy.txt"
 if guard > /dev/null 2>&1; then fail "the guard accepted a baseline line for a type that is not in Sources/"; else pass "the guard fails on a hand-added baseline line (no such type in Sources/)"; fi
-# the real baseline against main (origin/main, else main): this branch's own copy may only be smaller
-ref=""
-for r in origin/main main; do git -C "$repo" rev-parse --verify -q "$r^{commit}" > /dev/null 2>&1 && { ref="$r"; break; }; done
-if [ -z "$ref" ]; then pass "baseline vs main: no origin/main or main ref here, nothing to compare"
-elif ! git -C "$repo" cat-file -e "$ref:scripts/ui-legacy.txt" 2> /dev/null; then pass "baseline vs $ref: $ref has no scripts/ui-legacy.txt yet (the branch that adds it), nothing to compare"
+# the real baseline against main's copy at the merge-base (the guard itself does this on every build): this branch's own copy
+# may only be smaller
+ref="$(git -C "$repo" merge-base HEAD main 2> /dev/null || true)"
+if [ -z "$ref" ]; then pass "baseline vs main: no main here, nothing to compare"
+elif ! git -C "$repo" cat-file -e "$ref:scripts/ui-legacy.txt" 2> /dev/null; then pass "baseline vs the merge-base with main: main has no scripts/ui-legacy.txt yet (the branch that adds it), nothing to compare"
 else
   git -C "$repo" show "$ref:scripts/ui-legacy.txt" > "$work.ref.txt"
   added="$(grown "$repo/scripts/ui-legacy.txt" "$work.ref.txt")"
-  if [ -z "$added" ]; then pass "scripts/ui-legacy.txt has no line that $ref's copy lacks"; else fail "scripts/ui-legacy.txt has lines $ref lacks (the baseline only shrinks): $added"; fi
+  if [ -z "$added" ]; then pass "scripts/ui-legacy.txt has no line that main's copy at the merge-base lacks"; else fail "scripts/ui-legacy.txt has lines main lacks (the baseline only shrinks): $added"; fi
   rm -f "$work.ref.txt"
 fi
+# the build's own growth check: a git checkout of its own whose main has a baseline; a branch that adds a line fails, one that
+# only drops a line passes (a scratch repo: Sources/ and the scripts of the real tree)
+fresh
+gr="$work.gitrepo"; rm -rf "$gr"; mkdir -p "$gr"
+cp -R "$work/Sources" "$work/scripts" "$gr/"
+git_() { git -C "$gr" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+gline='type Sources/Credits.swift CreditsLamp'
+grep -v -x -F "$gline" "$work/scripts/ui-legacy.txt" > "$gr/scripts/ui-legacy.txt"       # main's baseline lacks one line
+git_ init -q -b main && git_ add -A && git_ commit -q -m main
+git_ checkout -q -b feature && cp "$work/scripts/ui-legacy.txt" "$gr/scripts/ui-legacy.txt" && git_ commit -q -a -m grow
+out="$("$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "has 1 lines that main's copy (at the merge-base) lacks" <<< "$out" && grep -q CreditsLamp <<< "$out"; then
+  pass "a baseline line that main's copy at the merge-base lacks fails the build, naming it"; else fail "a grown baseline was not caught: rc=$rc out=$out"; fi
+rm -rf "$gr"; mkdir -p "$gr"                                    # the same tree with main's baseline equal to the branch's
+cp -R "$work/Sources" "$work/scripts" "$gr/"
+git_ init -q -b main && git_ add -A && git_ commit -q -m main && git_ checkout -q -b feature
+out="$("$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
+if [ "$rc" = 0 ]; then pass "a baseline equal to main's copy at the merge-base passes"; else fail "an unchanged baseline fails: rc=$rc out=$out"; fi
+rm -rf "$gr"
+# --list prints bare entries, never in the baseline's own form
+bare="$("$repo/scripts/ui-guard.sh" --list)"
+if [ -n "$bare" ] && ! grep -qE '^(type|file) ' <<< "$bare"; then pass "--list prints bare entries, which can't be pasted in as a baseline"; else fail "--list prints the baseline's form"; fi
 
 # 7c. what the guard used to miss
 fresh
@@ -161,6 +183,40 @@ done
 fresh
 printf 'import AppKit\n// import SwiftUI in a comment\nlet plantedText = "import SwiftUI"\n' > "$work/Sources/PlantedQuiet.swift"
 if guard > /dev/null 2>&1; then pass "AppKit alone, and SwiftUI named in a comment or a string, are no SwiftUI import"; else fail "a comment or string was read as an import"; fi
+
+# 7c2. the parents the scanner reads: Foundation's FormatStyle is no view; an attribute or a composition in front of a view
+#      parent, and the other SwiftUI and AppKit view parents, are
+fresh
+cat > "$work/Sources/PlantedFormat.swift" <<'EOF'
+import Foundation
+struct PlantedFormat: FormatStyle {
+    func format(_ value: Int) -> String { "x" }
+}
+struct PlantedStyleNotView: ParseableFormatStyle, ShapeStyle {}
+EOF
+if guard > /dev/null 2>&1; then pass "a Foundation FormatStyle (and a ShapeStyle) is no view type"; else fail "a FormatStyle was read as a view type: $(guard 2>&1)"; fi
+fresh
+cat > "$work/Sources/PlantedParents.swift" <<'EOF'
+import SwiftUI
+struct PlantedActorView: @MainActor View { var body: some View { Text("x") } }
+struct PlantedEquatableView: View & Equatable { var body: some View { Text("x") } }
+struct PlantedSendable: Equatable & View { var body: some View { Text("x") } }
+struct PlantedEffect: GeometryEffect { var animatableData: Double = 0; func effectValue(size: CGSize) -> ProjectionTransform { .init() } }
+struct PlantedTransition: Transition { func body(content: Content, phase: TransitionPhase) -> some View { content } }
+struct PlantedScene: Scene { var body: some Scene { WindowGroup { Text("x") } } }
+struct PlantedCommands: Commands { var body: some Commands { EmptyCommands() } }
+struct PlantedToolbar: ToolbarContent { var body: some ToolbarContent { ToolbarItem { Text("x") } } }
+struct PlantedPreview: PreviewProvider { static var previews: some View { Text("x") } }
+final class PlantedMenu: NSMenu {}
+struct PlantedToggle: ToggleStyle { func makeBody(configuration: Configuration) -> some View { Text("x") } }
+EOF
+out="$(guard 2>&1)"; rc=$?
+ok=1
+for t in PlantedActorView PlantedEquatableView PlantedSendable PlantedEffect PlantedTransition PlantedScene PlantedCommands PlantedToolbar PlantedPreview PlantedMenu PlantedToggle; do
+  grep -q "view type $t in Sources/PlantedParents.swift" <<< "$out" || { ok=0; echo "  missed $t"; }
+done
+if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "an attribute before a parent (@MainActor View), a composition (View & Equatable), GeometryEffect, Transition, Scene, Commands, ToolbarContent, PreviewProvider, NSMenu and a SwiftUI style are all view types"
+else fail "planted parents: rc=$rc ok=$ok out=$out"; fi
 
 # 7d. the module stamp (scripts/modules.sh, module_stamp): steady for the same inputs, different for another flag, another source,
 #     or a changed stamp of a module it imports
