@@ -1,7 +1,12 @@
-# Vendored: cl_kit, the modules shared with cl_quick
+# Vendored: cl_kit and cl_ui, shared with cl_quick
 
-`cl_kit-<tag>/` is a tagged release of [n-uf/cl_kit](https://github.com/n-uf/cl_kit), exactly as the tag has it (without
-cl_kit's own `.github/`). `CL_KIT` names the tag and its commit; `scripts/modules.sh` builds from the folder it names.
+Two libraries are copied in, each as a tag exactly as the library has it (without its own `.github/`), and each named by a one-line
+pin file: `<tag> <commit> <hash>` (the hash is of every file in the copy, which `scripts/vendor.sh --check` compares). `scripts/modules.sh`
+builds from the folders the pins name.
+
+## cl_kit, the modules (logic)
+
+`cl_kit-<tag>/` is a tagged release of [n-uf/cl_kit](https://github.com/n-uf/cl_kit). `CL_KIT` is its pin.
 
 | Folder | Module | Layer |
 | --- | --- | --- |
@@ -12,15 +17,33 @@ cl_kit's own `.github/`). `CL_KIT` names the tag and its commit; `scripts/module
 
 Until 26.11.70 these were cl_audit's own `Core/`, `Run/` and `Auth/`; their history is in cl_kit.
 
+## cl_ui, the look
+
+`cl_ui-<tag>/` is a tagged release of [n-uf/cl_ui](https://github.com/n-uf/cl_ui). `CL_UI` is its pin.
+
+| Folder | Module | What it holds |
+| --- | --- | --- |
+| `Sources/` | cl_ui | the look: the faces as tokens, the shapes, lights, keys, wells and displays, the settings parts. SwiftUI, AppKit and Foundation only; imports nothing of ours; names no app |
+| `Gallery/` | | a program that draws every main control in every face (`Checks/run.sh gallery`) |
+
+The app builds it with cl_ui's own recipe (`scripts/modules.sh` in the copy: `ui_build`, `ui_link`), linted first. Until it moved out (stage L4 of the shared UI design) it was cl_audit's own `Modules/cl_ui/`; its history up to then is in this repository.
+
 ## The rule
 
-**Never edit these files here.** A change is a pull request to cl_kit, then a new tag there, then here:
+**Never edit these files here.** A change is a pull request to cl_kit or cl_ui, then a new tag there, then here:
 
 ```bash
-scripts/vendor.sh v26.11.2   # copies the tag, removes the old folder, rewrites CL_KIT; then commit Vendor/
-scripts/vendor.sh --check    # the copy is exactly its tag, and the tag still names the recorded commit
+scripts/vendor.sh kit v26.11.2   # copies the tag, removes the old folder, rewrites CL_KIT; then commit Vendor/ (`vendor.sh v26.11.2` is the same)
+scripts/vendor.sh ui v26.12.1    # the same for cl_ui and CL_UI
+scripts/vendor.sh --check        # each copy is exactly what its pin recorded (a hash; offline, under a second); every build runs it
+scripts/vendor.sh --check-remote # and each tag still names the recorded commit and is exactly the copy (network)
 ```
 
+To try a cl_ui change before it has a tag, point the build at a cl_ui worktree instead of the copy: `CL_UI_LOCAL=<worktree> ./build.sh --no-install`
+(or the checks). It prints `cl_ui: LOCAL <path> <describe>`; `./build.sh` won't install and `scripts/release.sh` won't release while it is set,
+and `--check` leaves the copy out meanwhile. Nothing that gets committed changes, so a path can't be committed by accident.
+
 `build.sh` and `Checks/run.sh` build the three with `Auth/Keychain.swift` (cl_audit reads the Keychain, read only), and
-AddressPrivacy (`build_privacy` in `scripts/modules.sh`: cl_kit's `kit_build_privacy`; `privacy_link` its link flags).
+AddressPrivacy (`build_privacy` in `scripts/modules.sh`: cl_kit's `kit_build_privacy`; `privacy_link` its link flags), and cl_ui
+(`build_ui`: cl_ui's `ui_build`; its flags come with `local_modules_link`).
 `Checks/run.sh kit` runs cl_kit's own suites on the copy (`cl_kit-<tag>/Checks/run.sh`), AddressPrivacy's among them.

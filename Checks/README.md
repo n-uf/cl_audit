@@ -3,7 +3,7 @@
 The check suites of cl_audit: programs that compile the app's own sources (without its `main.swift`) together with a suite's
 `main.swift`, run in a throwaway home and print `ok:` or `FAIL:` per check. They are not part of the app and not built by
 `build.sh`. `run.sh` first builds the shared modules (ProfileCore, Runs, ClaudeAuth, AddressPrivacy and MenuRows, from the vendored cl_kit tag in
-`Vendor/cl_kit-<tag>/`, with testing on) into `Checks/.work/kit-modules`, which every app suite links. The modules' own
+`Vendor/cl_kit-<tag>/`, and cl_ui, the vendored tag in `Vendor/cl_ui-<tag>/`, with testing on) into `Checks/.work/kit-modules`, which every app suite links. The modules' own
 suites are cl_kit's: the `kit` suite runs the vendored copy's `Checks/run.sh` (its README lists them). What cl_audit took
 back from the kit (26.11.10: the reader, the status record, the usage replies, the account book, finding accounts, the
 Keychain read) is checked by the `reader` suite. Every app suite applies Show emails "on" at its start (AddressPrivacy's default is
