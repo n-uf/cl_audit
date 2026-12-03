@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -40,7 +40,10 @@
 #   gallery   the look library's own pictures (Modules/cl_ui/Gallery/main.swift): every main control of cl_ui in Std, Black and Silver,
 #             into Checks/.work/gallery/out. It builds only cl_ui (Checks/.work/gallery/modules, the same stamped recipe) and the
 #             gallery program, no kit module and no app source, so it takes seconds. Not part of `all`: ask for it by name
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, render, scan (the default)
+#   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
+#             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
+#   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, render, scan, uiguard, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -66,15 +69,15 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery) suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan) ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
-[[ ${#suites[@]} -gt 0 ]] || suites=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move render scan)
+[[ ${#suites[@]} -gt 0 ]] || suites=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move render scan uiguard audit_ui)
 
 # the app's sources without its own main.swift, plus the widget views the app compiles in
 srcs=()
@@ -376,6 +379,24 @@ run_gallery() {
   run_binary "$dir" "$bin" "$dir/out" || status=$?
   echo "pictures: $dir/out ($(ls "$dir/out" 2>/dev/null | wc -l | tr -d ' '))"
   return $status
+}
+
+# the UI guard's own checks (Checks/uiguard.sh): plants views in a copy of Sources/, no compile and no home
+run_uiguard() {
+  "$HERE/uiguard.sh"
+}
+
+# the screens module on its own (Checks/audit_ui/main.swift): built like the app's modules, linked without the app's sources
+run_audit_ui() {
+  local dir="$WORK/audit_ui"; mkdir -p "$dir"
+  local bin="$dir/cl_audit-checks-audit_ui"
+  if [[ $build -eq 1 ]]; then
+    rm -f "$bin"
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -o "$bin" "$HERE/audit_ui/main.swift" \
+      ${local_lib[@]+"${local_lib[@]}"} "${core_lib[@]}" "${addr_lib[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
+  fi
+  [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
+  run_binary "$dir" "$bin"
 }
 
 run_scan() {

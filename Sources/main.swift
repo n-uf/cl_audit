@@ -1,6 +1,7 @@
 import AppKit
 import UserNotifications
 import WidgetKit
+import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, not in Sources/ (CLAUDE.md)
 
 // Command-line modes, used by build.sh and for checking icon styles:
 //   --sync                       install/update one icon app per account in accounts.json, then exit
