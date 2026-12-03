@@ -58,6 +58,21 @@ the notes before updating.
     own, in the time zone it is in now.
   - It counts this Mac's session files only: sessions on another Mac or in claude.ai aren't in them, so a streak here can be
     shorter than yours.
+- **Usage credits alerts at 50%, 80% and the cap**: with a spending cap, a profile with alerts on tells you as its spend
+  crosses half the cap ("Claude Work has spent $82 of $164 in usage credits (50%)"), 80%, and the cap itself ("Claude Work
+  reached its usage-credits cap ($164)", which stands in for "out of usage credits"). Each comes once a month, as the spend
+  crosses it; a level already passed when cl_audit first reads the profile isn't alerted.
+- **An alert when credits are spent while the plan has room**: Claude should spend usage credits only once the 5-hour or
+  the weekly limit is used up. If the spend goes up while neither is full, you get one alert: "Claude Work is spending
+  usage credits while its plan has room", with "5-hour at 42%, week at 61% · $3.10 spent since 14:02". It comes again only
+  after a read in which the spend didn't go up.
+- **An alert when Terminal's sign-in is lost**: a profile whose Terminal sign-in was working tells you once when it signs
+  out ("Claude Work's Claude Code is signed out"), or when its sign-in expired and won't come back by itself ("Claude Work's
+  Claude Code sign-in expired"): Anthropic refused it before its time, or cl_audit couldn't renew it. The everyday lapse of
+  an unused profile's sign-in, which Claude Code renews the next time it runs, sends nothing. Sign in again from cl_audit
+  to keep reading its usage.
+- These come under the profile's own alerts switch, like the others, never for numbers older than the read interval, and
+  once for profiles that share an account.
 - **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
   WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
   every Claude Code session on the profile, the ones in Terminal included.
