@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|all] [--volume] [--no-build]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|all] [--volume] [--no-build] [--clean]
+#
+#   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
+#             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
 #
 #   kit       the shared modules' own suites (ProfileCore, Runs, ClaudeAuth, ClaudeSignIn, AddressPrivacy: how a hidden address is
 #             drawn, spoken and put in a sentence, and MenuRows): the vendored cl_kit tag's Checks/run.sh, on Vendor/cl_kit-<tag>/
@@ -56,14 +59,15 @@ APP="${APP:-$REPO}"
 WORK="$HERE/.work"
 LOCK=/private/tmp/cl_audit-build.lock
 
-suites=(); volume=0; build=1
+suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
+    --clean) clean=1 ;;
     kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan) suites+=("$a") ;;
     all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,50p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,53p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -93,6 +97,7 @@ addr_lib=(); while IFS= read -r f; do addr_lib+=("$f"); done < <(menurows_link "
 build_kit() {
   [[ $build -eq 1 ]] || { [[ -f "$MODS/libClaudeAuth.a" && -f "$MODS/libAddressPrivacy.a" && -f "$MODS/libMenuRows.a" ]] || { echo "no modules at $MODS (run without --no-build)" >&2; return 1; }; return 0; }
   local t0 st=0; t0="$(date +%s)"
+  if [[ $clean -eq 1 ]]; then echo "removing the built modules ($MODS)…"; /usr/bin/lockf -k "$LOCK" rm -rf "$MODS"; fi
   /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" || exit 1
     build_modules "$2" -Onone -enable-testing || exit 1
     build_privacy "$2" -Onone -enable-testing || exit 1

@@ -3,6 +3,7 @@
 # per-account Dock icon apps up to date from the local account list.
 #   ./build.sh               build, install, update the icons
 #   ./build.sh --no-install  build into ./build only
+#   ./build.sh --clean       (with either) remove the built modules first (build/modules), so every module is compiled again
 # Signed ad hoc, unless CL_SIGN_ID names a Developer ID identity (scripts/signing.sh, docs/signing.md).
 # Accounts are set up in the app's window and saved on this Mac in
 # ~/Library/Application Support/usage-n-uf/accounts.json (see accounts.example.json).
@@ -13,9 +14,16 @@ out="$here/build"
 dest="/Applications"   # Spotlight finds apps here; earlier versions used ~/Applications
 name="cl_audit"
 install=1
-[ "${1:-}" = "--no-install" ] && install=0
-# --check-signing: the signing plan (identity, notary profile, what it would sign in order), building and signing nothing
-if [ "${1:-}" = "--check-signing" ]; then . "$here/scripts/signing.sh"; check_signing; exit 0; fi
+clean=0
+for a in "$@"; do
+  case "$a" in
+    --no-install) install=0 ;;
+    --clean) clean=1 ;;
+    # --check-signing: the signing plan (identity, notary profile, what it would sign in order), building and signing nothing
+    --check-signing) . "$here/scripts/signing.sh"; check_signing; exit 0 ;;
+    *) echo "unknown argument: $a (--no-install, --clean, --check-signing)" >&2; exit 64 ;;
+  esac
+done
 # YY.M.R from VERSION (set by scripts/release.sh); the build number counts commits, so it only grows.
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
@@ -23,6 +31,7 @@ build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 # (everything but the built modules, which their content stamps keep or rebuild: scripts/modules.sh)
 mkdir -p "$out"; find "$out" -mindepth 1 -maxdepth 1 ! -name modules -exec rm -rf {} +
 mods="$out/modules"
+if [ "$clean" = 1 ]; then echo "removing the built modules ($mods)…"; rm -rf "$mods"; fi
 # The shared modules, from the vendored cl_kit tag (Vendor/CL_KIT; scripts/vendor.sh copies a tag), built first as static
 # libraries in their layers by cl_kit's own recipe (scripts/modules.sh): ProfileCore (Core/: the rules, Foundation only,
 # built as an app extension may use it, so the widget and the Dock tile plug-in link it too), Runs (Run/: the one runner and
