@@ -55,6 +55,9 @@ struct StatusRecord: Codable, Equatable {
     /// When the agent reads (or tries) next, as its reader set it at this write: old numbers say "next try in 2 min"
     /// (OldNumbers). nil: not known (a record from before the field, or a read waiting on something else).
     var nextTry: Date? = nil
+    /// Claude's own service status (ClaudeStatus.swift), as the agent's one poll last got it and every reader wrote it into its
+    /// record at this save. nil: not known yet (no good fetch since the agent started), or a record from before the field.
+    var claudeStatus: ClaudeStatus? = nil
 
     init(state: String) { self.state = state }
 
@@ -285,23 +288,38 @@ enum OldNumbers {
     }
 
     /// "Numbers from 14:02 · the usage service is busy, next try in 2 min"; without a reason, "Numbers from 14:02".
-    static func line(from at: Date, state: String, nextTry: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
-        "Numbers from " + time(at, now: now, calendar: calendar) + (reason(state: state, nextTry: nextTry, now: now).map { " · " + $0 } ?? "")
+    static func line(from at: Date, state: String, nextTry: Date?, claude: ClaudeStatus? = nil, now: Date = Date(),
+                     calendar: Calendar = .current) -> String {
+        "Numbers from " + time(at, now: now, calendar: calendar)
+            + (reason(state: state, nextTry: nextTry, claude: claude, now: now).map { " · " + $0 } ?? "")
     }
 
     /// "Last refresh failed: usage service busy · next try in 2 min" while a read failed and the numbers are still recent;
-    /// nil when the last read didn't fail (a sign-in state says itself where the numbers go).
-    static func failedLine(state: String, nextTry: Date?, now: Date = Date()) -> String? {
+    /// nil when the last read didn't fail (a sign-in state says itself where the numbers go). While Claude reports a problem
+    /// with the API or Claude Code (`claude`), that is the reason: "Last refresh failed · Claude reports a problem: Elevated
+    /// errors on Claude Code · next try in 2 min".
+    static func failedLine(state: String, nextTry: Date?, claude: ClaudeStatus? = nil, now: Date = Date()) -> String? {
         guard state == "rateLimited" || state.hasPrefix("failed") else { return nil }
+        let tail = next(nextTry, now: now).map { " · next try in \(span($0))" } ?? ""
+        if let said = claudeReason(state, claude, now: now) { return "Last refresh failed · " + said + tail }
         let short = cause(state)?.short
-        return "Last refresh failed" + (short.map { ": " + $0 } ?? "") + (next(nextTry, now: now).map { " · next try in \(span($0))" } ?? "")
+        return "Last refresh failed" + (short.map { ": " + $0 } ?? "") + tail
     }
 
-    /// Why, in plain words, from the record's reading state (FetchState as written) and the agent's next try.
-    static func reason(state: String, nextTry: Date?, now: Date = Date()) -> String? {
+    /// Why, in plain words, from the record's reading state (FetchState as written), Claude's own status and the agent's next try.
+    static func reason(state: String, nextTry: Date?, claude: ClaudeStatus? = nil, now: Date = Date()) -> String? {
         let n = next(nextTry, now: now)
+        if let said = claudeReason(state, claude, now: now) { return said + (n.map { ", next try in \(span($0))" } ?? "") }
         guard let c = cause(state) else { return n.map { "next read in \(span($0))" } }
         return c.long + (c.retries ? n.map { ", next try in \(span($0))" } ?? "" : "")
+    }
+
+    /// "Claude reports a problem: Elevated errors on Claude Code": the reason for a read that failed for the service's side (busy,
+    /// an HTTP error or an unexpected reply, not a lost connection or a sign-in) while Claude's status, fetched in the last half
+    /// hour, says the API or Claude Code has a problem. nil otherwise.
+    private static func claudeReason(_ state: String, _ claude: ClaudeStatus?, now: Date) -> String? {
+        guard state == "rateLimited" || (state.hasPrefix("failed") && state != "failed(\"\(offline)\")") else { return nil }
+        return claude?.failureReason(now: now)
     }
 
     /// A state's words: the amber line's sentence, the failed line's short form, and whether a next try belongs after it.
@@ -409,6 +427,7 @@ enum StatusCodec {
         s.fiveHour = percent(s.fiveHour); s.weekly = percent(s.weekly)
         s.fiveHourResets = time(s.fiveHourResets); s.weeklyResets = time(s.weeklyResets); s.updatedAt = time(s.updatedAt)
         s.nextTry = time(s.nextTry)
+        s.claudeStatus = s.claudeStatus.flatMap { $0.drawable(now: now) }
         s.scoped = s.scoped?.map { ScopedLimit(name: $0.name, percent: percent($0.percent), resets: time($0.resets)) }
         s.resolved = s.resolved.map(migrated)
         s.waiting = s.waiting.flatMap { w in

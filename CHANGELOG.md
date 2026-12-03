@@ -8,6 +8,11 @@ the notes before updating.
 
 ## Unreleased
 
+- **A failed refresh says when Claude itself has a problem**: when a usage read fails and Claude's own status page reports a
+  problem with the API or Claude Code, the line under the bars gives that as the reason instead of "usage service busy":
+  "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min". Old numbers' amber
+  line says it the same way. The background agent checks status.claude.com once every 5 minutes at most, for the whole
+  Mac, with no cookies and nothing of yours in the request.
 - **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
   WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
   every Claude Code session on the profile, the ones in Terminal included.

@@ -776,6 +776,9 @@ final class UsageReader {
         status.waiting = waitWatch.lines.isEmpty ? nil : WaitingLines(Array(waitWatch.lines.prefix(WaitingLines.cap)))
         // when it reads next, for old numbers' "next try in 2 min" (none while it waits for something else: read at once)
         status.nextTry = m.nextFetch > Date() && m.nextFetch < .distantFuture ? m.nextFetch : nil
+        // Claude's own service status, from the agent's one poll (ClaudeStatusPoller): the same for every profile, so the
+        // app, the Dock tile and the widget read it from the record they already read
+        status.claudeStatus = ClaudeStatusPoller.shared.status
         // the one answer about the account (AccountResolver), written here once for every surface to read: the numbers
         // stay, labelled with the account they were read for (no "otherAccount" state for the profile's own folder)
         var r = answer()

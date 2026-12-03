@@ -96,7 +96,7 @@ clang -O2 -arch arm64 -mmacosx-version-min=13.0 -c -o "$out/docktile_load.o" "$h
 # (the status record, its codec and the face are cl_audit's own now: Sources/StatusRecord.swift, Sources/StatusFace.swift)
 plugin_sources=(DockTile/Plugin.swift Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
   Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
-  Sources/StatusRecord.swift Sources/StatusFace.swift)
+  Sources/StatusRecord.swift Sources/StatusFace.swift Sources/ClaudeStatus.swift)
 swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-name DockTile -o "$out/DockTile" \
   "${plugin_sources[@]/#/$here/}" "$out/docktile_load.o" -I "$mods" -L "$mods" -lProfileCore -framework AppKit \
   -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
@@ -198,7 +198,7 @@ mkdir -p "$wx/Contents/MacOS"
 echo "compiling the widget…"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Sources/TileCountdown.swift" \
-  "$here/Sources/StatusRecord.swift" \
+  "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
   -I "$mods" -L "$mods" -lProfileCore \
   -framework WidgetKit -framework SwiftUI -Xlinker -e -Xlinker _NSExtensionMain
 cat > "$wx/Contents/Info.plist" <<PLIST

@@ -52,14 +52,14 @@ struct ProfileShow {
     /// line with the time and why. nil while the numbers aren't old.
     func old(now: Date = Date()) -> (at: Date, line: String)? {
         guard display.tier == .stale, let r = record, let at = r.updatedAt else { return nil }
-        return (at, OldNumbers.line(from: at, state: r.state, nextTry: r.nextTry, now: now))
+        return (at, OldNumbers.line(from: at, state: r.state, nextTry: r.nextTry, claude: r.claudeStatus, now: now))
     }
 
     /// The line under the bars: old numbers' amber line (`old` true), else, while a refresh failed and the numbers are still
     /// recent, the muted "Last refresh failed: …"; nil with no numbers or nothing to say.
     func numbersLine(now: Date = Date()) -> (text: String, old: Bool)? {
         if let o = old(now: now) { return (o.line, true) }
-        guard usage != nil, let r = record, let f = OldNumbers.failedLine(state: r.state, nextTry: r.nextTry, now: now) else { return nil }
+        guard usage != nil, let r = record, let f = OldNumbers.failedLine(state: r.state, nextTry: r.nextTry, claude: r.claudeStatus, now: now) else { return nil }
         return (f, false)
     }
     var needsLogin: Bool { display.needsLogin }

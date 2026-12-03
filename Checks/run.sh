@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -35,6 +35,9 @@
 #   sidefiles a moved session's side files (format 6): task lists, plans, prompt history with pasted text, a folder's trust in .claude.json
 #             (spliced byte for byte), Rewind's backups and paths; the key scan, caps, Undo, a session picked later, hostile side.json and
 #             images; a second fresh home (Checks/.work/sidefiles/b/home), projects in Checks/.work/sidefiles/code
+#   claudestatus Claude's own service status (Sources/ClaudeStatus.swift, ClaudeStatusPoller.swift) on fixture JSON, no network: all
+#             operational, a degraded component, a major outage with an incident, a renamed component (unknown), malformed JSON, a
+#             failed fetch keeping the last state, staleness, the poll's timing and backoff, the record's field, the failure reason
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
 #   gallery   the look library's own pictures (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree): every
@@ -44,7 +47,7 @@
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, render, scan, uiguard, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, render, scan, uiguard, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -70,15 +73,15 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan uiguard audit_ui) ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
-[[ ${#suites[@]} -gt 0 ]] || suites=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move render scan uiguard audit_ui)
+[[ ${#suites[@]} -gt 0 ]] || suites=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move claudestatus render scan uiguard audit_ui)
 
 # the app's sources without its own main.swift, plus the widget views the app compiles in
 srcs=()
@@ -172,7 +175,7 @@ fresh_home() {
 # The checks' preference suites land in the real ~/Library/Preferences whatever CFFIXED_USER_HOME says (cfprefsd writes them,
 # sometimes a moment after the run ends). Only these names are ever removed, and only when no run of ours is alive:
 #  - cl-audit-{signin,hide,switch,plan,surfaces}-test-<pid>.plist, when that pid is dead (the suites' own domains, pid in the name);
-#  - <binary name>.plist for the binaries this script builds (cl_audit-checks-signin, -backup, -surfaces, -docktile, -accounts, -firstrun, -retention, -setup, -window, -move, -resume, -sidefiles, -render-pages,
+#  - <binary name>.plist for the binaries this script builds (cl_audit-checks-signin, -backup, -surfaces, -docktile, -accounts, -firstrun, -retention, -setup, -window, -move, -resume, -sidefiles, -claudestatus, -render-pages,
 #    -render-firstrun, -scan): a process's name is its preference domain, and these names belong to no other program;
 #  - cl_audit-backwatch-test.plist and cl_audit-reader-switch-test.plist (named by the suites' own code, no pid), only when
 #    they were not there before this run.
@@ -280,6 +283,13 @@ run_reader() {
   local dir="$WORK/reader"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-reader" "$HERE/reader/main.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-reader"
+}
+
+# Claude's service status on fixture JSON (Checks/claudestatus/main.swift): the app's sources, no network
+run_claudestatus() {
+  local dir="$WORK/claudestatus"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-claudestatus" "$HERE/claudestatus/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-claudestatus"
 }
 
 run_accounts() {

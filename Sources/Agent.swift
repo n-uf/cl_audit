@@ -371,6 +371,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             Uninstall.offerTrashCleanup(defaults: defaults, where: p.components(separatedBy: "/Contents/").first ?? p)
         }
         for id in order { readers[id]?.tick() }
+        // Claude's service status: the Mac's one poll (at most every 5 minutes), only while there is a profile to read for
+        if !order.isEmpty { ClaudeStatusPoller.shared.tick() }
         claudeUpdates.tick(order.compactMap { readers[$0]?.entry })
         rules?.tick()
         menuBar?.update()
