@@ -30,6 +30,9 @@ final class UsageReader {
     private var lastStatus: Data?
     private var alerting: Set<String> = []       // alerts being handed to macOS
     private let limitMarker = LimitMarker()      // the paces and the newest jump for the card (LimitHistory.swift)
+    private var lastSpend: CreditAlerts.Spend?   // the last reading that gave the credits spent (noteCredits)
+    private var signInHealth = SignInHealth()     // the Terminal sign-in seen working, and its loss alerted (noteSignIn)
+    private var renewFailed = false               // cl_audit's own renewal failed since the sign-in last worked
     private var resetRead: DispatchWorkItem?     // reads again the moment a full limit resets
     // Claude Code signed in to another account in this folder: .claude.json names another seat
     private var signIn = SignInWatch()
@@ -98,9 +101,12 @@ final class UsageReader {
             case .startedOver:
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code is signed in to another account; reading the new sign-in")
                 resetRead?.cancel(); resetRead = nil
+                lastSpend = nil                           // another account's spend: its first reading only notes where it is
+                signInHealth = SignInHealth(); renewFailed = false   // another account's sign-in: only a change seen alerts
                 Self.forgetLimitMarks(id, in: defaults)   // no "is back" or "full" alert from the switch itself
             case .lookAfresh:
-                signIn = SignInWatch(); lookAtFolder(follow: false)
+                signIn = SignInWatch(); lookAtFolder(follow: false); lastSpend = nil
+                signInHealth = SignInHealth(); renewFailed = false
                 adoptSaved()
                 agentLog.log("reader \(self.id, privacy: .public): the profile works on another account; reading it")
             case .signInNotThereYet:
@@ -547,6 +553,7 @@ final class UsageReader {
                 // machine drops them; else it reads the sign-in again now)
                 let note = claude == nil ? "Couldn't renew: Claude Code isn't installed"
                     : ok ? "Sign-in renewed at \(Self.when(Date()))" : "Couldn't renew the sign-in: run Claude Code for this profile once"
+                if !ok, gen == self.machine.generation { self.renewFailed = true }   // (noteSignIn: it won't come back by itself)
                 self.send(.renewEnded(note: note, generation: gen))
             }
         }
@@ -700,26 +707,75 @@ final class UsageReader {
 
     /// Usage credits: one alert when the profile starts spending them ("Claude Work is using usage credits"), again
     /// only after it stopped; one when they run out, seen happen (not when they were already out at the first read).
-    /// At the profile's alerts switch; tried once.
+    /// With a cap, one at 50, 80 and 100% of it, each once a month as the spend crosses it (CreditAlerts.capStep); and one
+    /// when the spend goes up while neither plan limit is full, once until a reading sees it no longer going up. At 100%
+    /// the cap's alert stands for "out of usage credits", and the one about the plan's room for "is using usage credits",
+    /// when both would come at the same reading. The marks are kept whatever the switch says; the alerts are sent at the
+    /// profile's alerts switch, tried once.
     private func noteCredits(_ u: Usage, before: Credits?, now: Date = Date()) {
         guard let c = u.credits else { return }
+        // the cap's levels
+        var capReached = false
+        let capKey = "crcap.\(id)", step = CreditAlerts.capStep(c, kept: defaults.string(forKey: capKey), now: now)
+        if let mark = step.mark, mark != defaults.string(forKey: capKey) { defaults.set(mark, forKey: capKey) }
+        if let level = step.alert, entry.notify {
+            capReached = level >= 100
+            sendOnce(title: CreditAlerts.capTitle(account.name, c, level: level), body: CreditAlerts.capBody(c, level: level),
+                     slot: "crcap\(level)", stamp: CreditAlerts.month(now))
+        }
+        // the spend going up while the plan has room: only from readings that gave the credits (a status line carries the
+        // last ones on, which says nothing about the spend)
+        var roomSent = false
+        if machine.creditsAt == u.fetchedAt, let used = c.used {
+            let roomKey = "crroom.\(id)"
+            if let rise = CreditAlerts.spendingWithRoom(u, last: lastSpend) {
+                if defaults.object(forKey: roomKey) == nil {
+                    defaults.set(Int(u.fetchedAt.timeIntervalSince1970), forKey: roomKey)
+                    if entry.notify {
+                        roomSent = true
+                        sendOnce(title: CreditAlerts.roomTitle(account.name),
+                                 body: CreditAlerts.roomBody(u, c, amount: rise.amount, since: rise.since, now: now),
+                                 slot: "crroom", stamp: String(Int(u.fetchedAt.timeIntervalSince1970)))
+                    }
+                }
+            } else if let last = lastSpend, used <= last.used + 0.001 {
+                defaults.removeObject(forKey: roomKey)          // a read cycle with no spend: the next rise alerts again
+            }
+            lastSpend = CreditAlerts.Spend(at: u.fetchedAt, used: used)
+        }
         let k = "cr.\(id)"
         if c.inUse(fiveHour: u.fiveHour, weekly: u.weekly, now: now) {
-            guard defaults.object(forKey: k) == nil else { return }
-            defaults.set(Int(now.timeIntervalSince1970), forKey: k)
-            guard entry.notify else { return }
-            let why = AtLimit.isFull(u.fiveHour) ? "The 5-hour limit is full" : AtLimit.isFull(u.weekly) ? "The weekly limit is full" : nil
-            let body = [why, c.spentWords.map { "\($0) so far" }].compactMap { $0 }.joined(separator: " · ")
-            sendOnce(title: "Claude \(account.name) is using usage credits", body: body.isEmpty ? "Usage credits are paid for" : body,
-                     slot: "credits", stamp: String(Int(now.timeIntervalSince1970)))
+            if defaults.object(forKey: k) == nil {
+                defaults.set(Int(now.timeIntervalSince1970), forKey: k)
+                if entry.notify, !roomSent {
+                    let why = AtLimit.isFull(u.fiveHour) ? "The 5-hour limit is full" : AtLimit.isFull(u.weekly) ? "The weekly limit is full" : nil
+                    let body = [why, c.spentWords.map { "\($0) so far" }].compactMap { $0 }.joined(separator: " · ")
+                    sendOnce(title: "Claude \(account.name) is using usage credits", body: body.isEmpty ? "Usage credits are paid for" : body,
+                             slot: "credits", stamp: String(Int(now.timeIntervalSince1970)))
+                }
+            }
         } else {
             defaults.removeObject(forKey: k)
         }
-        if c.out, let before, !before.out, entry.notify {
+        if c.out, let before, !before.out, entry.notify, !capReached {
             sendOnce(title: "Claude \(account.name) is out of usage credits",
                      body: "Past a full limit, Claude stops until credits are added or the limit resets",
                      slot: "creditsOut", stamp: String(Int(now.timeIntervalSince1970)))
         }
+    }
+
+    /// The Terminal sign-in seen working and then lost in a way that won't come back by itself (SignInHealth: signed out;
+    /// expired only when a token that hadn't lapsed was rejected, read again and rejected again, or cl_audit's renewal
+    /// failed): one alert, at the profile's alerts switch, tried once; armed again once it reads.
+    private func noteSignIn() {
+        let m = machine
+        var rejectedKey: String?
+        if m.loginRejected, case let .token(key, expiresAt, _)? = m.kept, let lapses = expiresAt, lapses > Date() { rejectedKey = key }
+        if m.state == .ok { renewFailed = false }
+        guard let lost = signInHealth.look(state: m.state, rejectedKey: rejectedKey, signInRead: m.lastLoginRead, renewFailed: renewFailed),
+              entry.notify else { return }
+        sendOnce(title: SignInHealth.title(account.name, lost), body: SignInHealth.body,
+                 slot: "signin", stamp: String(Int(Date().timeIntervalSince1970)))
     }
 
     /// Tests only: takes the alerts instead of macOS (id, title, body, thread).
@@ -766,7 +822,7 @@ final class UsageReader {
 
     /// What the alerts remember about the limits (levels reached, full, credits), as when the profile is new.
     static func forgetLimitMarks(_ id: String, in d: UserDefaults) {
-        for k in ["n5h", "nwk", "f5h", "fwk", "full5h", "fullwk", "cr"] {
+        for k in ["n5h", "nwk", "f5h", "fwk", "full5h", "fullwk", "cr", "crcap", "crroom"] {
             d.removeObject(forKey: "\(k).\(id)")
         }
         // a model's own limit: nm…, fm…, fullm… ("nmfable.<id>")
@@ -783,6 +839,7 @@ final class UsageReader {
     func save() {
         let m = machine, usage = m.usage, state = m.state
         guard !m.stopped else { return }
+        noteSignIn()
         var status = StatusRecord(state: "\(state)")
         status.loginEmail = m.loginEmail; status.expectedEmail = expectedEmail
         status.fiveHour = usage?.fiveHour; status.weekly = usage?.weekly; status.updatedAt = usage?.fetchedAt
@@ -889,6 +946,9 @@ final class UsageReader {
         cachedLogin = .token(token, expiresAt: nil, plan: nil)
         keepForChecks(key: Account.sha8(token))
     }
+    /// For the checks: one event to the machine, its actions performed as the reader performs them (a sign-in read without
+    /// the Keychain; with no token kept, no request leaves).
+    func sendForChecks(_ event: ReaderMachine.Event) { send(event) }
 #endif
 
     /// The organisation's name in Anthropic's profile reply (organization.name), when it gives one.
