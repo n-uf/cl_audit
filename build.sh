@@ -4,6 +4,9 @@
 #   ./build.sh               build, install, update the icons
 #   ./build.sh --no-install  build into ./build only
 #   ./build.sh --clean       (with either) remove the built modules first (build/modules), so every module is compiled again
+# Every build first checks that the vendored cl_kit and cl_ui are exactly their tags (scripts/vendor.sh --check: a hash compare,
+# no network). CL_UI_LOCAL=<a cl_ui worktree> builds against that checkout instead of the tag (for a try: scripts/modules.sh);
+# such a build is never installed: ./build.sh refuses, only --no-install builds.
 # Signed ad hoc, unless CL_SIGN_ID names a Developer ID identity (scripts/signing.sh, docs/signing.md).
 # Accounts are set up in the app's window and saved on this Mac in
 # ~/Library/Application Support/usage-n-uf/accounts.json (see accounts.example.json).
@@ -27,6 +30,16 @@ done
 # YY.M.R from VERSION (set by scripts/release.sh); the build number counts commits, so it only grows.
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
+
+# An install carries what a tag has, never a try: with CL_UI_LOCAL set the build would hold a cl_ui no tag names. Found out now,
+# not after the build.
+if [ $install = 1 ] && [ -n "${CL_UI_LOCAL:-}" ]; then
+  echo "refusing to install: CL_UI_LOCAL is set ($CL_UI_LOCAL), so this build would carry a cl_ui that no tag has. Unset it, or build with --no-install." >&2
+  exit 1
+fi
+# The vendored copies are exactly their tags (cl_ui's left out while it's LOCAL), so code that needs an unreleased cl_kit or
+# cl_ui fails here, in any normal build, and never ships.
+"$here/scripts/vendor.sh" --check
 
 # (everything but the built modules, which their content stamps keep or rebuild: scripts/modules.sh)
 mkdir -p "$out"; find "$out" -mindepth 1 -maxdepth 1 ! -name modules -exec rm -rf {} +
@@ -55,7 +68,11 @@ build_privacy "$mods" -O
 # AddressPrivacy's, as cl_kit says
 echo "compiling MenuRows…"
 build_menurows "$mods" -O
-# and cl_audit's own modules (Modules/<name>/, in module_order; today cl_ui, and audit_ui), over the kit's
+# and cl_ui (the look: the vendored tag Vendor/CL_UI names, or CL_UI_LOCAL's worktree), over nothing of ours: it imports
+# SwiftUI and AppKit only; the app and cl_audit's own modules link it
+echo "compiling cl_ui…"
+build_ui "$mods" -O
+# and cl_audit's own modules (Modules/<name>/, in module_order; today audit_ui), over the kit's and cl_ui
 build_local_modules "$mods" -O
 echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
 local_link=(); while IFS= read -r f; do local_link+=("$f"); done < <(local_modules_link "$mods")
@@ -227,6 +244,7 @@ PLIST
 sign "$tile"
 sign "$app" ${ent[@]+"${ent[@]}"}
 echo "built $name $version ($build)"
+[ -z "${CL_UI_LOCAL:-}" ] || echo "cl_ui: LOCAL $ui_root $ui_describe: this build is a try, not installable"
 
 if [ $install = 1 ]; then
   pkill -f "$dest/$name.app/Contents/MacOS/UsageDock" 2>/dev/null || true

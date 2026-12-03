@@ -37,9 +37,10 @@
 #             images; a second fresh home (Checks/.work/sidefiles/b/home), projects in Checks/.work/sidefiles/code
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
-#   gallery   the look library's own pictures (Modules/cl_ui/Gallery/main.swift): every main control of cl_ui in Std, Black and Silver,
-#             into Checks/.work/gallery/out. It builds only cl_ui (Checks/.work/gallery/modules, the same stamped recipe) and the
-#             gallery program, no kit module and no app source, so it takes seconds. Not part of `all`: ask for it by name
+#   gallery   the look library's own pictures (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree): every
+#             main control of cl_ui in Std, Black and Silver, into Checks/.work/gallery/out. It builds only cl_ui (Checks/.work/gallery/
+#             modules, the same stamped recipe) and the gallery program, no kit module and no app source, so it takes seconds.
+#             Not part of `all`: ask for it by name (cl_ui's own scripts/gallery.sh draws the same, in its own repository)
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
@@ -73,7 +74,7 @@ for a in "$@"; do
     all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -98,8 +99,9 @@ auth_lib=(-I "$MODS" -L "$MODS" -lClaudeAuth "${runs_lib[@]}")
 # it searches every static library given for what's still missing)
 addr_lib=(); while IFS= read -r f; do addr_lib+=("$f"); done < <(menurows_link "$MODS"; privacy_link "$MODS")   # (with its frameworks)
 # The modules are kept between runs: each is skipped while its content stamp matches (scripts/modules.sh), so a run builds
-# only what changed. cl_audit's own modules (Modules/<name>/) are built at -Onone -enable-testing with the suites' -D flags,
-# so a suite can reach their internals with @testable import.
+# only what changed. cl_ui (the vendored tag, or CL_UI_LOCAL's worktree) is built at -Onone -enable-testing and, as it is the
+# look only, with no -D flag of an app's; cl_audit's own modules (Modules/<name>/) at -Onone -enable-testing with the suites'
+# -D flags: so a suite can reach their internals with @testable import.
 build_kit() {
   [[ $build -eq 1 ]] || { [[ -f "$MODS/libClaudeAuth.a" && -f "$MODS/libAddressPrivacy.a" && -f "$MODS/libMenuRows.a" ]] || { echo "no modules at $MODS (run without --no-build)" >&2; return 1; }; return 0; }
   local t0 st=0; t0="$(date +%s)"
@@ -108,12 +110,13 @@ build_kit() {
     build_modules "$2" -Onone -enable-testing || exit 1
     build_privacy "$2" -Onone -enable-testing || exit 1
     build_menurows "$2" -Onone -enable-testing || exit 1
+    build_ui "$2" -Onone -enable-testing || exit 1
     build_local_modules "$2" -Onone -enable-testing -D STAGE3 -D CL_AUDIT_CHECKS -D CL_AUDIT_TESTING' _ "$APP" "$MODS" 2>&1 \
-    | grep -E "error|skipped|compiling|lint|imports|not in module_order|no rules" || true
+    | grep -E "error|skipped|compiling|lint|imports|not in module_order|no rules|LOCAL" || true
   [[ -f "$MODS/libProfileCore.a" && -f "$MODS/libRuns.a" && -f "$MODS/libClaudeAuth.a" ]] || { echo "compile failed: the shared modules" >&2; st=1; }
   [[ -f "$MODS/libAddressPrivacy.a" ]] || { echo "compile failed: AddressPrivacy" >&2; st=1; }
   [[ -f "$MODS/libMenuRows.a" ]] || { echo "compile failed: MenuRows" >&2; st=1; }
-  local n; for n in $(local_modules); do [[ -f "$MODS/lib$n.a" && -f "$MODS/$n.stamp" ]] || { echo "compile failed: $n" >&2; st=1; }; done
+  local n; for n in cl_ui $(local_modules); do [[ -f "$MODS/lib$n.a" && -f "$MODS/$n.stamp" ]] || { echo "compile failed: $n" >&2; st=1; }; done
   echo "modules ready in $(( $(date +%s) - t0 )) s"
   return $st
 }
@@ -125,8 +128,8 @@ if [[ ${#suites[@]} -eq 1 && "${suites[0]}" == gallery ]]; then
     local t0; t0="$(date +%s)"
     if [[ $clean -eq 1 ]]; then echo "removing the built cl_ui ($MODS)…"; /usr/bin/lockf -k "$LOCK" rm -rf "$MODS"; fi
     /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" || exit 1
-      echo "compiling cl_ui…"; build_module cl_ui "$1/Modules/cl_ui" "$2" -Onone -enable-testing' _ "$APP" "$MODS" 2>&1 \
-      | grep -E "error|skipped|compiling|lint|imports" || true
+      echo "compiling cl_ui…"; build_ui "$2" -Onone -enable-testing' _ "$APP" "$MODS" 2>&1 \
+      | grep -E "error|skipped|compiling|lint|imports|LOCAL" || true
     [[ -f "$MODS/libcl_ui.a" && -f "$MODS/cl_ui.stamp" ]] || { echo "compile failed: cl_ui" >&2; return 1; }
     echo "cl_ui ready in $(( $(date +%s) - t0 )) s"
   }
@@ -363,15 +366,18 @@ run_render() {
   return $status
 }
 
-# the gallery: cl_ui's controls in every face (Modules/cl_ui/Gallery/main.swift), built against cl_ui alone
+# the gallery: cl_ui's controls in every face (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree: $ui_root),
+# built against cl_ui alone
 run_gallery() {
   local dir="$WORK/gallery"; mkdir -p "$dir"
   local bin="$dir/cl_audit-checks-gallery"
+  [[ -f "$ui_root/Gallery/main.swift" ]] || { echo "no Gallery/main.swift in $ui_root" >&2; return 1; }
   if [[ $build -eq 1 ]]; then
+    local ui_flags=(); while IFS= read -r f; do ui_flags+=("$f"); done < <(ui_link "$MODS")
     rm -f "$bin"
     # (at the apps' target, macOS 13, as cl_ui itself is built: a control needing macOS 14 fails here)
-    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target "$kit_target" -o "$bin" "$APP/Modules/cl_ui/Gallery/main.swift" \
-      -I "$MODS" -L "$MODS" -lcl_ui -framework AppKit -framework SwiftUI 2>&1 | grep -E "error" || true
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target "$kit_target" -o "$bin" "$ui_root/Gallery/main.swift" \
+      "${ui_flags[@]}" 2>&1 | grep -E "error" || true
   fi
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
   rm -rf "$dir/out"; mkdir -p "$dir/out"

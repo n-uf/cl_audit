@@ -16,20 +16,33 @@
 #   module_sources Core|Run|Auth|Privacy|MenuRows [left-out names...]   a module's vendored sources, one path per line
 #   modules_kit, modules_tag                                   the vendored copy's folder and its tag
 #
-# cl_audit's own internal modules (Modules/<name>/*.swift; today cl_ui, the look), each built by one generic recipe:
+# cl_ui, the look shared with cl_quick (n-uf/cl_ui: SwiftUI and AppKit only), is vendored the same way: the tag Vendor/CL_UI
+# names, copied into Vendor/cl_ui-<tag>/ by scripts/vendor.sh ui <tag>, built by cl_ui's own recipe (its scripts/modules.sh:
+# ui_build, ui_link). While CL_UI_LOCAL=<a cl_ui worktree> is set, that checkout is built instead of the tag, for a try before
+# a tag exists: one loud line says so (cl_ui: LOCAL <path> <git describe --dirty>), the stamp counts the path and the commit, and
+# nothing that gets committed changes. build.sh then refuses to install, scripts/release.sh to release, and `vendor.sh --check`
+# leaves the vendored copy out meanwhile.
+#
+#   build_ui OUT [swiftc flags...]                             builds cl_ui into OUT (libcl_ui.a, cl_ui.swiftmodule), after the
+#                                                              kit's modules and before build_local_modules
+#   ui_root, ui_tag, ui_ident                                  the folder cl_ui is built from, its tag (vendored), what the stamp
+#                                                              counts ("vendored <tag>", or "local <path> <commit> <describe>")
+#
+# cl_audit's own internal modules (Modules/<name>/*.swift; none yet), each built by one generic recipe:
 #
 #   build_module NAME SRCDIR OUT [swiftc flags...]             lints SRCDIR (module_lint), then builds NAME into OUT as a
 #                                                              static library and its .swiftmodule (OUT must hold what it
 #                                                              imports)
 #   build_local_modules OUT [swiftc flags...]                  builds every Modules/<name>/ in module_order into OUT, after
-#                                                              the kit's three, AddressPrivacy and MenuRows; removes what
-#                                                              OUT still holds of a module whose folder is gone
-#   local_modules_link OUT                                     prints the flags that link them, one per line, a module
-#                                                              before the ones it imports: put them before the kit's
+#                                                              the kit's three, AddressPrivacy, MenuRows and cl_ui; removes
+#                                                              what OUT still holds of a module whose folder is gone
+#   local_modules_link OUT                                     prints the flags that link them and cl_ui, one per line, a module
+#                                                              before the ones it imports (cl_ui last of them): put them
+#                                                              before the kit's
 #   module_lint NAME SRCDIR                                    what NAME may import and must not contain (module_rules)
 #
 # Every module, the kit's included, is skipped when nothing it's built from changed: a content stamp (module_stamp: a hash
-# of its sorted sources, its flags, the recipe (the target, this file and the kit's modules.sh), `swiftc --version` and the
+# of its sorted sources, its flags, the recipe (the target, this file, the kit's modules.sh and cl_ui's), `swiftc --version` and the
 # stamps of the modules it imports) is kept in OUT/<stamp>.stamp and compared first. The kit's own recipe isn't changed:
 # the stamps wrap it from here. `build.sh --clean` and `Checks/run.sh --clean` remove the module folders first.
 
@@ -40,6 +53,25 @@ modules_kit="$repo/Vendor/cl_kit-$modules_tag"
 kit_root="$modules_kit"
 . "$modules_kit/scripts/modules.sh"
 
+# cl_ui: its recipe from the vendored copy, or from CL_UI_LOCAL's worktree (which is then what is built)
+if [ -n "${CL_UI_LOCAL:-}" ]; then
+  ui_local="$(cd "$CL_UI_LOCAL" 2>/dev/null && pwd)" || { echo "CL_UI_LOCAL=$CL_UI_LOCAL is not a folder" >&2; return 1; }
+  [ -f "$ui_local/scripts/modules.sh" ] && [ -d "$ui_local/Sources" ] \
+    || { echo "CL_UI_LOCAL=$ui_local is not a cl_ui worktree (no scripts/modules.sh or Sources/)" >&2; return 1; }
+  ui_root="$ui_local"; ui_tag=local
+  ui_describe="$(git -C "$ui_local" describe --tags --always --dirty 2>/dev/null || echo no-git)"
+  ui_ident="local $ui_local $(git -C "$ui_local" rev-parse HEAD 2>/dev/null || echo no-git) $ui_describe"
+  # said once, though a script sources this file in more than one shell (the checks do)
+  if [ -z "${CL_UI_LOCAL_SAID:-}" ]; then echo "cl_ui: LOCAL $ui_local $ui_describe" >&2; export CL_UI_LOCAL_SAID=1; fi
+else
+  [ -f "$repo/Vendor/CL_UI" ] || { echo "no Vendor/CL_UI: run scripts/vendor.sh ui <tag>" >&2; return 1; }
+  read -r ui_tag _ < "$repo/Vendor/CL_UI"
+  ui_root="$repo/Vendor/cl_ui-$ui_tag"
+  [ -f "$ui_root/scripts/modules.sh" ] || { echo "no $ui_root: run scripts/vendor.sh ui $ui_tag" >&2; return 1; }
+  ui_ident="vendored $ui_tag"
+fi
+. "$ui_root/scripts/modules.sh"
+
 modules_link() { kit_link "$1"; }
 privacy_link() { kit_privacy_link "$1"; }
 menurows_link() { kit_menurows_link "$1"; }
@@ -49,14 +81,14 @@ module_sources() { kit_sources "$@"; }
 
 # module_stamp STAMP OUT FLAGS [DEP...] < sources (one path per line): the stamp a build with these inputs gets. DEP: the
 # name of a stamp in OUT whose module this one imports (its stamp counts, so a change below rebuilds what's above).
-# The recipe counts too: the target, and this file and the kit's modules.sh as they are (an edit to either rebuilds every
+# The recipe counts too: the target, and this file, the kit's modules.sh and cl_ui's as they are (an edit to any rebuilds every
 # module, so a changed recipe never leaves modules that look fresh).
 modules_swiftc_version=""
 modules_recipe=""
 module_stamp() {
   local name="$1" out="$2" flags="$3"; shift 3
   [ -n "$modules_swiftc_version" ] || modules_swiftc_version="$(swiftc --version 2>&1)"
-  [ -n "$modules_recipe" ] || modules_recipe="target $kit_target app $(shasum -a 256 < "$repo/scripts/modules.sh" | cut -d' ' -f1) kit $(shasum -a 256 < "$modules_kit/scripts/modules.sh" | cut -d' ' -f1)"
+  [ -n "$modules_recipe" ] || modules_recipe="target $kit_target app $(shasum -a 256 < "$repo/scripts/modules.sh" | cut -d' ' -f1) kit $(shasum -a 256 < "$modules_kit/scripts/modules.sh" | cut -d' ' -f1) ui $(shasum -a 256 < "$ui_root/scripts/modules.sh" | cut -d' ' -f1)"
   {
     printf 'module %s\nflags %s %s\nswiftc %s\n' "$name" "$flags" "$modules_recipe" "$modules_swiftc_version"
     local d; for d in "$@"; do printf 'imports %s %s\n' "$d" "$(cat "$out/$d.stamp" 2>/dev/null)"; done
@@ -108,22 +140,33 @@ build_menurows() {
   printf '%s\n' "$s" > "$out/menurows.stamp"
 }
 
+# ---- cl_ui, the look (vendored, or CL_UI_LOCAL's worktree), stamped (its recipe, ui_build, untouched; it lints first)
+
+# The stamp counts where cl_ui comes from (ui_ident: the tag, or the worktree's path, commit and describe) and the flags; the
+# sources and cl_ui's modules.sh count through module_stamp. It imports nothing of ours, so it depends on no other stamp.
+build_ui() {
+  local out="$1"; shift
+  local s; s="$(ui_sources | module_stamp cl_ui "$out" "ui $ui_ident $*")"
+  if module_fresh cl_ui "$out" "$s" libcl_ui.a cl_ui.swiftmodule; then
+    echo "  cl_ui: unchanged, skipped"; return 0
+  fi
+  mkdir -p "$out"; rm -f "$out/cl_ui.stamp"
+  ui_build "$out" "$@" || return 1
+  printf '%s\n' "$s" > "$out/cl_ui.stamp"
+}
+
 # ---- cl_audit's own modules (Modules/<name>/)
 
-# The order they're built in: each may import only those before it (and the kit's). A Modules/<name>/ not named here
-# fails the build until it's added, with its rules in module_rules.
-module_order=(cl_ui audit_ui)
+# The order they're built in: each may import only those before it (and the kit's, and cl_ui). A Modules/<name>/ not named
+# here fails the build until it's added, with its rules in module_rules. (cl_ui is no Modules/ folder since it has its own
+# repository: a Modules/cl_ui/ would fail the build here.)
+module_order=(audit_ui)
 
 # module_rules NAME: sets module_imports (what NAME may import), module_deny (an extended regex no source line may match,
 # comments left out) and module_flags (flags of its own); fails for a module with no rules (docs: the shared UI design, §1b).
 module_rules() {
   local plumbing='UserDefaults|@AppStorage|FileManager|(^|[^A-Za-z_.])Process[ (.]|NSWorkspace|DistributedNotificationCenter'
   case "$1" in
-    cl_ui)
-      # the look only: SwiftUI and AppKit, no kit or app module, no app state, no logging, no check flags, no app words
-      module_imports="SwiftUI AppKit Foundation"
-      module_deny="$plumbing|(^|[^A-Za-z_])NSApp([^A-Za-z_]|$)|NSLog|os_log|Logger\\(|^[[:space:]]*#if[[:space:]].*(CL_AUDIT|CL_QUICK|STAGE3)|cl_audit|cl_quick|UsageDock"
-      module_flags=(-application-extension) ;;
     audit_ui)
       # screens: draw values and call closures; never Runs or ClaudeAuth, no app state, no panels, no background work, no
       # singletons but the kit's own views' (BlurredAddress observing AddressPrivacy)
@@ -202,10 +245,11 @@ build_local_modules() {
   local names n st
   names="$(local_modules)" || return 1
   # a module whose Modules/<name>/ is gone: its stamp and library go too, so nothing compiles against what's left of it
+  # (cl_ui is no folder of Modules/ but build_ui's, and stays)
   for st in "$out"/*.stamp; do
     [ -e "$st" ] || continue
     n="$(basename "$st" .stamp)"
-    case " kit privacy menurows $(echo $names) " in *" $n "*) continue ;; esac
+    case " kit privacy menurows cl_ui $(echo $names) " in *" $n "*) continue ;; esac
     echo "  $n: no longer in Modules/, removed"
     rm -rf "$out/$n.stamp" "$out/lib$n.a" "$out/$n.swiftmodule" "$out/$n.swiftdoc" "$out/$n.swiftsourceinfo" "$out/$n.abi.json"
   done
@@ -219,7 +263,7 @@ local_modules_link() {
   local names n list=()
   names="$(local_modules)" || return 1
   for n in $names; do list=("$n" ${list[@]+"${list[@]}"}); done      # a module before the ones it imports
-  [ "${#list[@]}" -gt 0 ] || return 0
   printf '%s\n' -I "$1" -L "$1"
-  for n in "${list[@]}"; do printf '%s\n' "-l$n"; done
+  for n in ${list[@]+"${list[@]}"}; do printf '%s\n' "-l$n"; done
+  ui_link "$1"      # cl_ui after them: they import it (it comes with AppKit and SwiftUI)
 }
