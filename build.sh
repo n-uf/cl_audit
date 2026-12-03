@@ -20,7 +20,9 @@ if [ "${1:-}" = "--check-signing" ]; then . "$here/scripts/signing.sh"; check_si
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 
-rm -rf "$out"; mkdir -p "$out"
+# (everything but the built modules, which their content stamps keep or rebuild: scripts/modules.sh)
+mkdir -p "$out"; find "$out" -mindepth 1 -maxdepth 1 ! -name modules -exec rm -rf {} +
+mods="$out/modules"
 # The shared modules, from the vendored cl_kit tag (Vendor/CL_KIT; scripts/vendor.sh copies a tag), built first as static
 # libraries in their layers by cl_kit's own recipe (scripts/modules.sh): ProfileCore (Core/: the rules, Foundation only,
 # built as an app extension may use it, so the widget and the Dock tile plug-in link it too), Runs (Run/: the one runner and
@@ -31,27 +33,32 @@ repo="$here"
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
 ent=(); while IFS= read -r f; do ent+=("$f"); done < <(dev_entitlements "$here")   # (none for an ad hoc build)
+modules_t0="$(date +%s)"
 echo "compiling the shared modules (cl_kit $modules_tag)…"
-build_modules "$out" -O
+build_modules "$mods" -O
 # and AddressPrivacy (cl_kit's Privacy/: how an account address is hidden on screen), a fourth, standalone one: the app
 # links it; the widget and the Dock tile plug-in (which draw no address) don't
 echo "compiling AddressPrivacy…"
-build_privacy "$out" -O
+build_privacy "$mods" -O
 # and MenuRows (cl_kit's MenuRows/: the menu bar menu's account rows, over AddressPrivacy only). Its flags go before
 # AddressPrivacy's, as cl_kit says
 echo "compiling MenuRows…"
-build_menurows "$out" -O
-privacy=(); while IFS= read -r f; do privacy+=("$f"); done < <(menurows_link "$out"; privacy_link "$out")
+build_menurows "$mods" -O
+# and cl_audit's own modules (Modules/<name>/, in module_order; none yet), over the kit's
+build_local_modules "$mods" -O
+echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
+local_link=(); while IFS= read -r f; do local_link+=("$f"); done < <(local_modules_link "$mods")
+privacy=(); while IFS= read -r f; do privacy+=("$f"); done < <(menurows_link "$mods"; privacy_link "$mods")
 echo "compiling…"
 # One compile for the app (its Dock tile plug-in's sources included, so the app and the checks have its code too); the plug-in
 # itself is compiled on its own below, from its few sources and ProfileCore.
 mkdir -p "$out/obj"
 (cd "$out/obj" && swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
-  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$out")
+  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)
 swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
-  -L "$out" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${frameworks[@]}"
+  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${frameworks[@]}"
 # The Dock tile plug-in runs inside the Dock's shared process: it is built from its own few sources (what the tile draws
 # and its menu needs, each file saying so at its top) with ProfileCore and AppKit only, never the app's other code (no
 # sign-in, Keychain, process or network code is even linked in). A file here that reaches the app's other code fails this
@@ -63,7 +70,7 @@ plugin_sources=(DockTile/Plugin.swift Sources/PluginProfile.swift Sources/DockTi
   Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
   Sources/StatusRecord.swift Sources/StatusFace.swift)
 swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-name DockTile -o "$out/DockTile" \
-  "${plugin_sources[@]/#/$here/}" "$out/docktile_load.o" -I "$out" -L "$out" -lProfileCore -framework AppKit \
+  "${plugin_sources[@]/#/$here/}" "$out/docktile_load.o" -I "$mods" -L "$mods" -lProfileCore -framework AppKit \
   -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
 # and it stays that way: the built plug-in links nothing but the system's own libraries, and carries no Keychain, process,
 # network, sign-in (ClaudeAuth), runner (Runs) or Keychain-read (cl_audit's KeychainSignIn) code. Anything else fails the build.
@@ -164,7 +171,7 @@ echo "compiling the widget…"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Sources/TileCountdown.swift" \
   "$here/Sources/StatusRecord.swift" \
-  -I "$out" -L "$out" -lProfileCore \
+  -I "$mods" -L "$mods" -lProfileCore \
   -framework WidgetKit -framework SwiftUI -Xlinker -e -Xlinker _NSExtensionMain
 cat > "$wx/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
