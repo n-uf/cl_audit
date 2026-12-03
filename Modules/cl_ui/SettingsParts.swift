@@ -53,8 +53,9 @@ public struct TileText: View {
 // MARK: - Cards and rows
 
 /// A settings card: a raised module with a printed label, an engraved rule after it, and its rows. An empty title
-/// leaves the label out (a page whose heading names it already); `line`: one plain sentence under the label, in
-/// place of an (i).
+/// leaves the label out (a page whose heading names it already), and its `info` with it; `line`: one plain sentence under
+/// the label, in place of an (i). With `top:` set (a band from the card's top edge, the header inside it), `line` is
+/// ignored and the header is drawn as given, an empty title too.
 public struct SCard<Content: View>: View {
     public let title: String
     public var info: String? = nil
