@@ -16,7 +16,7 @@
 #   module_sources Core|Run|Auth|Privacy|MenuRows [left-out names...]   a module's vendored sources, one path per line
 #   modules_kit, modules_tag                                   the vendored copy's folder and its tag
 #
-# cl_audit's own internal modules (Modules/<name>/*.swift; none yet), each built by one generic recipe:
+# cl_audit's own internal modules (Modules/<name>/*.swift; today cl_ui, the look), each built by one generic recipe:
 #
 #   build_module NAME SRCDIR OUT [swiftc flags...]             lints SRCDIR (module_lint), then builds NAME into OUT as a
 #                                                              static library and its .swiftmodule (OUT must hold what it

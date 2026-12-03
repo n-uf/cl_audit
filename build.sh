@@ -53,7 +53,7 @@ build_privacy "$mods" -O
 # AddressPrivacy's, as cl_kit says
 echo "compiling MenuRows…"
 build_menurows "$mods" -O
-# and cl_audit's own modules (Modules/<name>/, in module_order; none yet), over the kit's
+# and cl_audit's own modules (Modules/<name>/, in module_order; today cl_ui, the look), over the kit's
 build_local_modules "$mods" -O
 echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
 local_link=(); while IFS= read -r f; do local_link+=("$f"); done < <(local_modules_link "$mods")

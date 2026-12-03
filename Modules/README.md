@@ -1,8 +1,9 @@
 # Modules
 
 cl_audit's own internal modules, one folder each (`Modules/<name>/*.swift`), built as static libraries before the app by
-the generic recipe in `scripts/modules.sh` (`build_module`), in the order of its `module_order`. None yet: the look
-library (`cl_ui`) and the screens (`audit_ui`) come here in later stages of the shared UI design.
+the generic recipe in `scripts/modules.sh` (`build_module`), in the order of its `module_order`. Today: `cl_ui`, the look
+library (its controls in every face: `Checks/run.sh gallery`), until it moves to its own repo; the screens (`audit_ui`)
+come here in a later stage of the shared UI design.
 
 - Each module is linted before it compiles: `module_rules` in `scripts/modules.sh` says what it may import and what it must
   not contain. A folder with no rules there, or not in `module_order`, fails the build.
