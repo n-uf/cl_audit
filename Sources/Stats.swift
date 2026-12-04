@@ -49,6 +49,14 @@ enum StatsScanner {
     /// Usage history turned off: everything read so far goes.
     static func forget() {
         lock.lock(); cache = [:]; epoch += 1; lock.unlock()
+        StatsFactsScanner.forget()
+    }
+
+    /// Runs `body` while no history scan is under way (and none starts): StatsFactsScanner reads one file at a time under
+    /// it, so a scan the dashboard asked for goes first and never waits for a whole history.
+    static func underScanLock<T>(_ body: () -> T) -> T {
+        scanLock.lock(); defer { scanLock.unlock() }
+        return body()
     }
 
     /// All replies of the given accounts since `since` (none while Usage history is off). Call off the main thread.
@@ -103,7 +111,7 @@ enum StatsScanner {
             p.head = Data([UInt8](data.prefix(64)))        // a copy: a slice would keep the whole mapped file
         }
         var start = data.startIndex + p.offset
-        var session = ""            // the last session id: a file's replies share one string, not 36 bytes each
+        var session = p.replies.last?.session ?? ""     // the last session id: a file's replies share one string, not 36 bytes each
         while let end = data[start...].firstIndex(of: 0x0A) {
             let line = data[start..<end]
             start = data.index(after: end)
@@ -122,6 +130,13 @@ enum StatsScanner {
 
     /// The reply one line records, or nil (not an assistant reply, synthetic, or a part of a response already seen).
     private static func reply(_ line: Data, account: String, seen: inout Set<String>, session: inout String) -> Reply? {
+        guard let p = parse(line, account: account, session: &session), seen.insert(p.id).inserted else { return nil }
+        return p.reply
+    }
+
+    /// The reply one line records with its response id, whether or not that response was seen before (the caller says: the
+    /// history keeps the ids as strings, StatsFactsScanner as hashes), or nil (not an assistant reply, or synthetic).
+    static func parse(_ line: Data, account: String, session: inout String) -> (id: String, reply: Reply)? {
         guard line.range(of: assistantTag) != nil,
               let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               j["type"] as? String == "assistant",
@@ -131,7 +146,6 @@ enum StatsScanner {
         let model = msg["model"] as? String ?? ""
         if model.hasPrefix("<") { return nil }                         // synthetic entries
         let id = (msg["id"] as? String) ?? (j["requestId"] as? String) ?? (j["uuid"] as? String) ?? ts
-        if !seen.insert(id).inserted { return nil }
         func n(_ k: String) -> Int { (usage[k] as? NSNumber)?.intValue ?? 0 }
         // cache writes: the 5-minute and 1-hour ones apart when the line has them, else all as 5-minute
         let writes = n("cache_creation_input_tokens"), split = usage["cache_creation"] as? [String: Any]
@@ -139,15 +153,16 @@ enum StatsScanner {
         let w1h = split == nil ? 0 : w("ephemeral_1h_input_tokens")
         let w5m = split == nil ? writes : w("ephemeral_5m_input_tokens")
         if let s = j["sessionId"] as? String, s != session { session = s }
-        return Reply(account: account, date: date, model: modelName(model),
-                     project: projectName(j["cwd"] as? String),
-                     surface: surfaceName(j["entrypoint"] as? String),
-                     tokens: n("input_tokens") + writes + n("output_tokens"),
-                     modelID: model, input: n("input_tokens"), output: n("output_tokens"),
-                     cacheWrite5m: w5m, cacheWrite1h: w1h, cacheRead: n("cache_read_input_tokens"),
-                     fast: (usage["speed"] as? String) == "fast",
-                     usOnly: (usage["inference_geo"] as? String) == "us",
-                     session: session)
+        let r = Reply(account: account, date: date, model: modelName(model),
+                      project: projectName(j["cwd"] as? String),
+                      surface: surfaceName(j["entrypoint"] as? String),
+                      tokens: n("input_tokens") + writes + n("output_tokens"),
+                      modelID: model, input: n("input_tokens"), output: n("output_tokens"),
+                      cacheWrite5m: w5m, cacheWrite1h: w1h, cacheRead: n("cache_read_input_tokens"),
+                      fast: (usage["speed"] as? String) == "fast",
+                      usOnly: (usage["inference_geo"] as? String) == "us",
+                      session: session)
+        return (id, r)
     }
 
     /// "claude-opus-5-5" → "Opus 5.5".
