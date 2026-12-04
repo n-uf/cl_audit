@@ -44,6 +44,17 @@ the notes before updating.
   - With Usage history off there are no drivers to name, and the alert says where the week is now.
   - cl_audit keeps a small record of each profile's percents for this (two weeks at most, in its own folder, readable
     only by you, no addresses and no message text).
+- **An Overview of your Claude use in the usage history**: the first chart, with its own key beside the others, shows for 7 d,
+  30 d or all time: sessions, replies, tokens, active days, your streak (and your best), the hour and weekday you use Claude most
+  and your favourite model, with a 26-week map of replies per day (point at a day for its count). It counts the profiles the keys
+  above it leave on.
+  - "All" starts at the oldest session Claude Code still keeps on this Mac and says so ("since 3 Nov"). Days before it are shown
+    as a small grey dot in the map, not as quiet days, because Claude Code's own clean-up deletes the terminal's old sessions.
+  - It is worked out on this Mac from the session files cl_audit already reads (time, model, token counts and session id of each
+    reply; never your messages), only while the Overview is showing, and never leaves the Mac. Days and hours are your Mac's
+    own, in the time zone it is in now.
+  - It counts this Mac's session files only: sessions on another Mac or in claude.ai aren't in them, so a streak here can be
+    shorter than yours.
 - **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
   WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
   every Claude Code session on the profile, the ones in Terminal included.

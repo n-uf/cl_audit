@@ -13,6 +13,7 @@ final class DashboardPrefs: ObservableObject {
 
     @Published var cardStyle: PanelDesign { didSet { d.set(cardStyle.rawValue, forKey: "dashboardCardStyle") } }
     @Published var range: StatsRange { didSet { d.set(range.rawValue, forKey: "dashboardRange") } }
+    @Published var showOverview: Bool { didSet { d.set(showOverview, forKey: "dashboardShowOverview") } }
     @Published var showHeatmap: Bool { didSet { d.set(showHeatmap, forKey: "dashboardShowHeatmap") } }
     @Published var showTokens: Bool { didSet { d.set(showTokens, forKey: "dashboardShowTokens") } }
     @Published var showShares: Bool { didSet { d.set(showShares, forKey: "dashboardShowShares") } }
@@ -26,6 +27,7 @@ final class DashboardPrefs: ObservableObject {
     private init() {
         cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments
         range = StatsRange(rawValue: d.string(forKey: "dashboardRange") ?? "") ?? .week
+        showOverview = d.object(forKey: "dashboardShowOverview") as? Bool ?? true
         showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true
         showTokens = d.object(forKey: "dashboardShowTokens") as? Bool ?? true
         showShares = d.object(forKey: "dashboardShowShares") as? Bool ?? true

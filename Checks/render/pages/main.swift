@@ -22,6 +22,52 @@ let fm = FileManager.default
 SettingsModel.followsDock = false
 RunsMonitor.preview = []
 
+// ==================================================================== the usage history's Overview card (STATS_ONLY=1: this alone)
+// The card through the real path: made-up replies → the facts (StatsFactsCompute) → StatsFacts.overview → UsageOverviewCard, in
+// Std and Silver: 30 d and All at the window's usual width and a narrow one, the card while the files are still being read, an
+// empty history, and an All whose oldest session is 100 days back (the days before it greyed). Pictures stats-overview-*.
+MainActor.assumeIsolated {
+    let cal = Calendar.current
+    let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 15))!
+    var seed: UInt64 = 7
+    func rnd(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+    func replies(daysBack: Int) -> [Reply] {
+        var rs: [Reply] = []
+        for back in 0..<daysBack {
+            if back >= 9 && rnd(10) < 3 { continue }                                  // a streak of nine, gaps before it
+            let day = cal.date(byAdding: .day, value: -back, to: cal.startOfDay(for: now))!
+            for k in 0..<(1 + rnd(8) * rnd(8)) {
+                let model = rnd(10) < 7 ? "Opus 5.5" : rnd(3) == 0 ? "Haiku 5.5" : "Sonnet 5.5"
+                let t = cal.date(byAdding: .minute, value: 9 * 60 + (rnd(5) == 0 ? rnd(600) : rnd(120)) + k, to: day)!
+                if t > now { continue }
+                rs.append(Reply(account: "a", date: t, model: model, project: "p", surface: "Terminal", tokens: 2_000 + rnd(40_000), session: "s\(back)-\(k / 6)"))
+            }
+        }
+        return rs
+    }
+    let full = StatsFactsCompute.facts(days: ["a": StatsFactsCompute.digest(of: replies(daysBack: 400), calendar: cal)], accounts: ["a"], now: now, calendar: cal, retentionDays: 30)
+    seed = 7
+    let young = StatsFactsCompute.facts(days: ["a": StatsFactsCompute.digest(of: replies(daysBack: 100), calendar: cal)], accounts: ["a"], now: now, calendar: cal, retentionDays: 30)
+    let none = StatsFactsCompute.facts(days: [:], accounts: ["a"], now: now, calendar: cal)
+    print("overview 30 d:", full.overview(.month).replies, "replies,", full.overview(.month).sessions, "sessions, streak", full.overview(.month).streak,
+          "best", full.overview(.month).bestStreak, "; all:", full.overview(.all).replies, "since", String(describing: full.overview(.all).since))
+    for f in [Face.std, .silver] {
+        let face = FaceTheme.of(f)
+        func framed(_ v: some View, _ w: CGFloat) -> some View {
+            v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+        }
+        snapshot(framed(UsageOverviewCard(values: full.overview(.month), who: "All profiles", period: .constant(.month)), 940), "stats-overview-30d-\(f.rawValue)-w940", 972, 430)
+        snapshot(framed(UsageOverviewCard(values: full.overview(.all), who: "All profiles", period: .constant(.all)), 940), "stats-overview-all-\(f.rawValue)-w940", 972, 430)
+        snapshot(framed(UsageOverviewCard(values: young.overview(.all), who: "Work", period: .constant(.all)), 940), "stats-overview-young-\(f.rawValue)-w940", 972, 430)
+        snapshot(framed(UsageOverviewCard(values: full.overview(.week), who: "2 profiles", period: .constant(.week)), 560), "stats-overview-7d-\(f.rawValue)-w560", 592, 520)
+        snapshot(framed(UsageOverviewCard(values: nil, who: "All profiles", period: .constant(.month)), 700), "stats-overview-reading-\(f.rawValue)-w700", 732, 430)
+        snapshot(framed(UsageOverviewCard(values: none.overview(.month), who: "All profiles", period: .constant(.month)), 700), "stats-overview-empty-\(f.rawValue)-w700", 732, 430)
+    }
+}
+if ProcessInfo.processInfo.environment["STATS_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== a hidden address (PRIVACY_ONLY=1: this alone)
 // With emails hidden an address is drawn as AddressPrivacy's one blurred stand-in, never as itself blurred: addresses of any
 // length (shorter and much longer than the stand-in) draw the very same pixels, inside the real container too (the account

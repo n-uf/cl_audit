@@ -34,5 +34,50 @@ check(PaceTick.position(99.9) < 1 && PaceTick.position(100) == 1, "the pace tick
 // the jump's drivers: shares as whole percents, never past 0…100
 check(LimitDriversView.percent(0.62) == "62%" && LimitDriversView.percent(1.4) == "100%" && LimitDriversView.percent(-1) == "0%", "a driver's share reads as a whole percent")
 
+// ---- the usage history's Overview card (Modules/audit_ui/UsageOverview.swift): its words and the map's maths
+let week = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+check(OverviewText.peak(hour: 10, weekday: 3, symbols: week) == ("10:00", "· Tue"), "peak hour reads 10:00 · Tue")
+check(OverviewText.peak(hour: 9, weekday: nil, symbols: week) == ("09:00", nil) && OverviewText.peak(hour: 0, weekday: 1, symbols: week) == ("00:00", "· Sun"),
+      "peak hour has two digits, and no weekday is no suffix")
+check(OverviewText.peak(hour: nil, weekday: 3, symbols: week) == ("–", nil), "no replies: a dash")
+check(OverviewText.peak(hour: 5, weekday: 9, symbols: week) == ("05:00", nil), "a weekday out of range is left out, not a crash")
+check(OverviewText.favourite("Opus 5.5", share: 71) == ("Opus 5.5", "· 71%") && OverviewText.favourite(nil, share: 0) == ("–", nil), "favourite model and its share")
+check(OverviewText.streak(9, best: 12) == ("9 d", "· best 12") && OverviewText.active(23, of: 30) == ("23", "· of 30") && OverviewText.active(0, of: 0) == ("0", nil),
+      "streak and active days")
+var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!; utc.locale = Locale(identifier: "en_US_POSIX")
+func utcDate(_ y: Int, _ m: Int, _ d: Int) -> Date { utc.date(from: DateComponents(year: y, month: m, day: d, hour: 12))! }
+let nowD = utcDate(2026, 12, 3)
+let sameYear = OverviewText.since(utcDate(2026, 11, 3), now: nowD, calendar: utc), otherYear = OverviewText.since(utcDate(2025, 11, 3), now: nowD, calendar: utc)
+check(sameYear.hasPrefix("since ") && sameYear.contains("Nov") && !sameYear.contains("2026"), "since: this year's date has no year (\(sameYear))")
+check(otherYear.hasPrefix("since ") && otherYear.contains("2025"), "since: another year's date has its year (\(otherYear))")
+let oneDay = OverviewDay(date: utcDate(2026, 12, 1), column: 25, row: 1, replies: 1), manyDay = OverviewDay(date: utcDate(2026, 12, 1), column: 25, row: 1, replies: 1234)
+let greyDay = OverviewDay(date: utcDate(2026, 12, 1), column: 0, row: 1, replies: 0, beforeHistory: true)
+check(OverviewText.day(oneDay).hasSuffix("· 1 reply") && OverviewText.day(manyDay).hasSuffix(" replies") && OverviewText.day(manyDay).contains("1"),
+      "a day reads as its count, singular for one")
+check(OverviewText.day(greyDay).hasSuffix("before the oldest session kept here"), "a day before the oldest session says so, not '0 replies'")
+// the map's four steps, as the sketch's examples (130 replies in the busiest day)
+let steps = [0, 8, 14, 22, 30, 41, 55, 70, 96, 130].map { ActivityMap.level($0, max: 130) }
+check(steps == [0, 1, 1, 2, 2, 2, 3, 3, 4, 4], "the four colour steps follow the sketch (\(steps))")
+check(ActivityMap.level(1, max: 1000) == 1 && ActivityMap.level(5, max: 0) == 4, "one reply always shows; an empty maximum doesn't divide by zero")
+// month names over the map: the columns that start a month
+func column(_ c: Int, from start: Date) -> OverviewDay { OverviewDay(date: utc.date(byAdding: .day, value: 7 * c, to: start)!, column: c, row: 0, replies: 0) }
+let juneStart = utcDate(2026, 6, 8)
+let labels = ActivityMap.monthLabels((0..<26).map { column($0, from: juneStart) }, calendar: utc)
+check(labels.map(\.name) == ["Jun", "Jul", "Aug", "Sep", "Oct", "Nov"] && labels.map(\.column) == [0, 4, 8, 13, 17, 21],
+      "month names sit over the week that starts them (\(labels.map { "\($0.name)@\($0.column)" }))")
+let lateStart = ActivityMap.monthLabels((0..<26).map { column($0, from: utcDate(2026, 6, 29)) }, calendar: utc)
+check(lateStart.first?.name == "Jul" && lateStart.first?.column == 1, "a first column one week before a new month gives its label to the new month (\(lateStart.prefix(2).map(\.name)))")
+check(ActivityMap.monthLabels([], calendar: utc).isEmpty, "no days: no month names")
+// the map keeps its cells square at any width and never grows past its cap
+let m520 = ActivityMap.metrics(width: 520), m5000 = ActivityMap.metrics(width: 5000), m10 = ActivityMap.metrics(width: 10)
+check(abs(m520.height - (ActivityMap.monthHeight + 7 * m520.cellHeight + 6 * m520.gap)) < 0.001 && m520.cell > 12 && m520.cell < 16 && m520.cellHeight == m520.cell,
+      "the map at 520 wide: square cells of \(m520.cell)")
+check(m5000.cellHeight == ActivityMap.maxCellHeight && m5000.cell > m5000.cellHeight && m10.cell == 4, "a wide window gets wider cells, not taller ones (\(m5000.cell) × \(m5000.cellHeight)), and the cell has a floor (\(m10.cell))")
+for w in [300.0, 520, 940, 5000] {
+    let m = ActivityMap.metrics(width: CGFloat(w))
+    check(Double(ActivityMap.labelWidth) + 26 * Double(m.cell) + 25 * Double(m.gap) <= w + 0.001 || m.cell == 4, "the 26 weeks fill the width, not past it (at \(w): \(m.cell))")
+}
+check(OverviewPeriod.allCases.map(\.title) == ["7 d", "30 d", "All"], "the card's periods")
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

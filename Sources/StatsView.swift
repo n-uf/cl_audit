@@ -17,6 +17,9 @@ struct StatsSection: View {
     @ObservedObject var stats: StatsModel
     @ObservedObject private var prefs = DashboardPrefs.shared
     @Environment(\.face) private var face
+    // the Overview card's facts: this view owns them, and asks for them only while the card is shown (never the agent)
+    @StateObject private var facts = StatsFactsModel()
+    @State private var overviewPeriod = OverviewPeriod.month
 
     var names: [String: String] { Dictionary(uniqueKeysWithValues: stats.accounts.map { ($0.id, $0.name) }) }
 
@@ -30,14 +33,15 @@ struct StatsSection: View {
     /// Which charts to show (kept between launches): a key each, latched while shown.
     private var chartKeys: some View {
         HStack(spacing: 6) {
-            ForEach(0..<3, id: \.self) { i in
-                let (name, on): (String, Bool) = [("When you use Claude", prefs.showHeatmap),
+            ForEach(0..<4, id: \.self) { i in
+                let (name, on): (String, Bool) = [("Overview", prefs.showOverview), ("When you use Claude", prefs.showHeatmap),
                                                   (stats.range == .day ? "Tokens per hour" : "Tokens per day", prefs.showTokens),
                                                   ("Where it goes", prefs.showShares)][i]
                 Button {
                     switch i {
-                    case 0: prefs.showHeatmap.toggle()
-                    case 1: prefs.showTokens.toggle()
+                    case 0: prefs.showOverview.toggle()
+                    case 1: prefs.showHeatmap.toggle()
+                    case 2: prefs.showTokens.toggle()
                     default: prefs.showShares.toggle()
                     }
                 } label: { KeyLook(latched: on, height: 22, hPad: 10) { Text(name) } }
@@ -99,10 +103,13 @@ struct StatsSection: View {
                     chartKeys
                 }
             }
-            if !prefs.showHeatmap && !prefs.showTokens && !prefs.showShares {
+            if !prefs.showOverview && !prefs.showHeatmap && !prefs.showTokens && !prefs.showShares {
                 Text("All charts are hidden; pick one above.").font(.callout).foregroundStyle(face.muted)
                     .frame(maxWidth: .infinity).padding(.vertical, 18)
                     .faceWindow(radius: 6)
+            }
+            if prefs.showOverview {
+                UsageOverviewCard(values: facts.loaded ? facts.facts.overview(overviewPeriod) : nil, who: whose, period: $overviewPeriod)
             }
             if prefs.showHeatmap {
             ChartCard(title: "When you use Claude", note: "replies per hour · colour mixes the accounts") {
@@ -133,8 +140,19 @@ struct StatsSection: View {
             .font(.caption).foregroundStyle(face.muted)
         }
         // the period is remembered between launches
-        .onAppear { if stats.range != prefs.range { stats.range = prefs.range } }
+        .onAppear { if stats.range != prefs.range { stats.range = prefs.range }; overviewPeriod = OverviewPeriod(stats.range); reloadFacts() }
         .onChange(of: prefs.range) { r in if stats.range != r { stats.range = r } }
+        .onChange(of: stats.range) { overviewPeriod = OverviewPeriod($0) }
+        .onChange(of: stats.loading) { if !$0 { reloadFacts() } }          // each time the history was read again (a minute, a profile key)
+        .onChange(of: prefs.showOverview) { if $0 { reloadFacts() } }
+    }
+
+    /// The Overview's facts are read only while the card is shown (the files' digests make a read after the first cheap).
+    private func reloadFacts() { if prefs.history && prefs.showOverview { facts.reload(hidden: stats.hidden) } }
+
+    /// Whose numbers the Overview shows: the profiles the keys above leave on.
+    private var whose: String {
+        stats.hidden.isEmpty || stats.accounts.isEmpty ? "All profiles" : stats.accounts.count == 1 ? stats.accounts[0].name : "\(stats.accounts.count) profiles"
     }
 }
 
