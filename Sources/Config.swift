@@ -526,7 +526,13 @@ enum ClaudeCLI {
     /// profile's seat; when the folder's record names another (or nobody), nothing runs. Blocks (at most 2 minutes); call
     /// off the main thread.
     static func renew(_ claude: String, account: Account, expecting seat: Seat? = nil) -> Bool {
-        Authenticator(account.authFolder, tools: authTools).renew(claude: claude, expecting: seat.map(SignedInAccount.init)) == .done
+        renewOutcome(claude, account: account, expecting: seat) == .done
+    }
+
+    /// The same, saying how it ended: done, never started (the folder not ready, or signed in to another account), or ran
+    /// and failed.
+    static func renewOutcome(_ claude: String, account: Account, expecting seat: Seat? = nil) -> Authenticator.Outcome {
+        Authenticator(account.authFolder, tools: authTools).renew(claude: claude, expecting: seat.map(SignedInAccount.init))
     }
 }
 

@@ -547,7 +547,8 @@ final class UsageReader {
         DispatchQueue.global(qos: .utility).async {
             let claude = ClaudeCLI.find()
             // (ClaudeAuth checks the folder's account again as it runs: never another account's sign-in renewed)
-            let ok = claude.map { Self.renewSeam?($0) ?? ClaudeCLI.renew($0, account: acct, expecting: seat) } ?? false
+            let outcome = claude.map { Self.renewSeam?($0) ?? ClaudeCLI.renewOutcome($0, account: acct, expecting: seat) }
+            let ok = outcome == .done
             // (asked once it ended: the Mac may have come online meanwhile, e.g. just after waking)
             let online = Self.online()
             DispatchQueue.main.async { [weak self] in
@@ -558,7 +559,8 @@ final class UsageReader {
                     : ok ? "Sign-in renewed at \(Self.when(Date()))" : "Couldn't renew the sign-in: run Claude Code for this profile once"
                 // a renewal that ran and failed while the Mac is online counts towards "expired" (noteSignIn: two in a row);
                 // offline, or no claude to run, says nothing about the sign-in
-                if !ok, claude != nil, online, gen == self.machine.generation { self.renewFailures += 1 }
+                // (one that never started, its folder not ready or signed in to another account, isn't the sign-in failing)
+                if outcome == .failed, online, gen == self.machine.generation { self.renewFailures += 1 }
                 self.send(.renewEnded(note: note, generation: gen))
             }
         }
@@ -713,8 +715,8 @@ final class UsageReader {
     /// Usage credits: one alert when the profile starts spending them ("Claude Work is using usage credits"), again
     /// only after it stopped; one when they run out, seen happen (not when they were already out at the first read).
     /// With a cap, one at 50, 80 and 100% of it, each once a month as the spend crosses it (CreditAlerts.capStep); and one
-    /// when the spend goes up twice in a row while no plan limit is full (CreditAlerts.RoomWatch), once until a reading sees
-    /// it no longer going up. The cap reached stands for "out of usage credits" (at that reading or a later one); credits
+    /// when the spend goes up twice in a row while no plan limit is full (CreditAlerts.RoomWatch), once until the episode
+    /// is over. The cap's 100% alert, once sent, stands for "out of usage credits" (at that reading or a later one); credits
     /// spent while the plan has room are the room alert's, never "is using usage credits" (that one comes with a full
     /// limit). The marks are kept whatever the switch says; the alerts are sent at the profile's alerts switch, tried once.
     private func noteCredits(_ u: Usage, before: Credits?, now: Date = Date()) {
@@ -752,7 +754,8 @@ final class UsageReader {
             if defaults.object(forKey: k) == nil, !CreditAlerts.room(u) {
                 defaults.set(Int(now.timeIntervalSince1970), forKey: k)
                 if entry.notify {
-                    let why = AtLimit.isFull(u.fiveHour) ? "The 5-hour limit is full" : AtLimit.isFull(u.weekly) ? "The weekly limit is full" : nil
+                    let why = AtLimit.isFull(u.fiveHour) ? "The 5-hour limit is full" : AtLimit.isFull(u.weekly) ? "The weekly limit is full"
+                        : u.scoped.first { AtLimit.isFull($0.percent) }.map { "The \($0.name) weekly limit is full" }
                     let body = [why, c.spentWords.map { "\($0) so far" }].compactMap { $0 }.joined(separator: " · ")
                     sendOnce(title: "Claude \(account.name) is using usage credits", body: body.isEmpty ? "Usage credits are paid for" : body,
                              slot: "credits", stamp: String(Int(now.timeIntervalSince1970)))
@@ -761,8 +764,9 @@ final class UsageReader {
         } else {
             defaults.removeObject(forKey: k)
         }
-        // (the cap reached: its own alert said it, at this reading or an earlier one this month)
-        if c.out, let before, !before.out, entry.notify, CreditAlerts.level(c) != 100 {
+        // (the cap's 100% alert went out, at this reading or an earlier one this month: it said it already. A 100% only
+        // noted, at a first reading or a cap change, said nothing)
+        if c.out, let before, !before.out, entry.notify, !step.capAlerted {
             sendOnce(title: "Claude \(account.name) is out of usage credits",
                      body: "Past a full limit, Claude stops until credits are added or the limit resets",
                      slot: "creditsOut", stamp: String(Int(now.timeIntervalSince1970)))
@@ -793,9 +797,9 @@ final class UsageReader {
     nonisolated(unsafe) static var online: () -> Bool = { Online.now }
 #if CL_AUDIT_CHECKS
     /// For the checks: a renewal's outcome without running claude (given the claude found).
-    nonisolated(unsafe) static var renewSeam: ((String) -> Bool)?
+    nonisolated(unsafe) static var renewSeam: ((String) -> Authenticator.Outcome)?
 #else
-    static let renewSeam: ((String) -> Bool)? = nil
+    static let renewSeam: ((String) -> Authenticator.Outcome)? = nil
 #endif
 
     /// Tests only: takes the alerts instead of macOS (id, title, body, thread).
