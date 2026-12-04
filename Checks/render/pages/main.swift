@@ -402,6 +402,25 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
     var off = none; off.historyOff = true
     snapshot(framed(LimitDriversView(info: LimitJumpWords.info(off, now: now)), 332), "limit-drivers-historyoff", 364, 220)
     print("limit: the line while history is off:", LimitJumpWords.info(off, now: now).headline)
+    // the usage history's Limit card: the week's jumps, newest first, the first one selected; and while reading, and with none
+    func step(_ ago: Double, _ len: Double, _ from: Double, _ to: Double, _ project: String?, _ model: String, _ sessions: Int?, _ tokens: Int) -> LimitStepRow {
+        var m = jump
+        m.from = now.addingTimeInterval(-ago * 3600); m.to = now.addingTimeInterval((-ago + len) * 3600); m.fromPercent = from; m.toPercent = to
+        m.projects = project.map { [JumpShare(name: $0, share: 0.7), JumpShare(name: "notes-site", share: 0.3)] } ?? []
+        m.models = project == nil ? [] : [JumpShare(name: model, share: 1)]; m.sessions = sessions; m.tokens = tokens
+        let i = LimitJumpWords.info(m, now: now)
+        return LimitStepRow(id: "\(Int(ago * 10))", when: i.when, points: "+\(LimitJumpWords.points(m))",
+                            summary: project == nil ? "No session on this Mac" : i.headline.components(separatedBy: " · ").dropFirst().joined(separator: " · "),
+                            tokens: tokens > 0 ? "≈ \(StatsFormat.tokens(tokens))" : "", info: i)
+    }
+    let steps = [step(3, 1.2, 63, 78, "atlas", "Opus 5.5", 3, 9_200_000), step(9, 1.8, 51, 63, "atlas", "Opus 5.5", 3, 7_400_000),
+                 step(20, 2.7, 42, 51, "billing-api", "Sonnet 5.5", 2, 11_800_000), step(26, 0.7, 36, 42, nil, "", nil, 0)]
+    for f in [Face.std, .silver] {
+        snapshot(framed(LimitHistoryCard(profile: "Work", rows: steps, selected: steps[0].id, loading: false, select: { _ in }), 760, f),
+                 "limit-history-\(f.rawValue)", 792, 420)
+    }
+    snapshot(framed(LimitHistoryCard(profile: "Work", rows: [], selected: nil, loading: true, select: { _ in }), 760), "limit-history-reading", 792, 140)
+    snapshot(framed(LimitHistoryCard(profile: "Work", rows: [], selected: nil, loading: false, select: { _ in }), 760), "limit-history-none", 792, 140)
 }
 MainActor.assumeIsolated { limitRenders() }
 if ProcessInfo.processInfo.environment["LIMIT_ONLY"] != nil { print("done"); exit(0) }

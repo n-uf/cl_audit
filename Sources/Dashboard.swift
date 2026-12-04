@@ -17,6 +17,8 @@ final class DashboardPrefs: ObservableObject {
     @Published var showHeatmap: Bool { didSet { d.set(showHeatmap, forKey: "dashboardShowHeatmap") } }
     @Published var showTokens: Bool { didSet { d.set(showTokens, forKey: "dashboardShowTokens") } }
     @Published var showShares: Bool { didSet { d.set(showShares, forKey: "dashboardShowShares") } }
+    /// The Limit card (the week's jumps and what likely ran): off until a card's jump line asks for it, or its key is pressed.
+    @Published var showLimit: Bool { didSet { d.set(showLimit, forKey: "dashboardShowLimit") } }
     /// Settings ▸ General ▸ Privacy ▸ Usage history: whether cl_audit reads Claude Code's session files at all (on by
     /// default). Off, what was read is let go (StatsScanner.forget).
     @Published var history: Bool {
@@ -31,6 +33,7 @@ final class DashboardPrefs: ObservableObject {
         showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true
         showTokens = d.object(forKey: "dashboardShowTokens") as? Bool ?? true
         showShares = d.object(forKey: "dashboardShowShares") as? Bool ?? true
+        showLimit = d.object(forKey: "dashboardShowLimit") as? Bool ?? false
         history = d.object(forKey: Self.historyKey) as? Bool ?? true
     }
 }

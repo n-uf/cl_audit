@@ -45,6 +45,16 @@ enum LimitJumpWords {
             caveat: LimitDrivers.caveat)
     }
 
+    /// A jump as a row of the history's Limit card: when, the points, what ran here in that time, the tokens, and its drivers.
+    /// nil when a number isn't finite.
+    static func row(_ d: LimitDrivers, run: LimitBurst, now: Date = Date()) -> LimitStepRow? {
+        guard let mark = JumpMark(d, run: run) else { return nil }
+        let i = info(mark, now: now)
+        let ran = mark.projects.isEmpty ? "No session on this Mac" : i.headline.components(separatedBy: " · ").dropFirst().joined(separator: " · ")
+        return LimitStepRow(id: String(Int(run.from.timeIntervalSince1970)), when: i.when, points: "+\(points(mark))", summary: ran,
+                            tokens: mark.tokens > 0 ? "≈ " + StatsFormat.tokens(mark.tokens) : "", info: i)
+    }
+
     /// The words under a limit's bar for its pace: "100% by Fri 06:20" when it fills before the reset, "100% at reset" when it
     /// gets there only at the reset, "≈61% at reset" when it won't. `over` is the mark's own rule (PaceMark.over), the same as
     /// the tick's red.

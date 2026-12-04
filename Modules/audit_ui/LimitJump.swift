@@ -39,20 +39,21 @@ public struct LimitJumpInfo: Equatable {
 }
 
 /// The card's line under the limits: the newest jump and what likely drove it, a link in the card's own colour with " ›";
-/// on hover the pointing hand and an underline. A click opens the drivers beside it.
+/// on hover the pointing hand and an underline. A click opens the usage history on the Limit card, at that jump (`open`).
 public struct LimitJumpLine: View {
     let info: LimitJumpInfo
     let color: Color
-    @State private var open = false
+    let open: () -> Void
     @State private var hover = false
 
-    public init(info: LimitJumpInfo, color: Color) {
+    public init(info: LimitJumpInfo, color: Color, open: @escaping () -> Void) {
         self.info = info
         self.color = color
+        self.open = open
     }
 
     public var body: some View {
-        Button { open.toggle() } label: {
+        Button(action: open) {
             Text(info.headline + " ›").font(.system(size: 11)).foregroundStyle(color).underline(hover, color: color)
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,10 +64,9 @@ public struct LimitJumpLine: View {
             if on { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
         .onDisappear { if hover { NSCursor.pop(); hover = false } }
-        .popover(isPresented: $open, arrowEdge: .bottom) { LimitDriversView(info: info) }
-        .help("What likely used it: the projects and models that ran while the week rose")
+        .help("What likely used it: open the usage history at this jump")
         .accessibilityLabel(info.headline)
-        .accessibilityHint("Shows what likely used the limit")
+        .accessibilityHint("Opens the usage history at this jump")
     }
 }
 

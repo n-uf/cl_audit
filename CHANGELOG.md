@@ -30,13 +30,16 @@ the notes before updating.
   - Past the end the tick sits at the end in red, and the line says when the bar fills: "100% by 22:29".
   - The tick is drawn on the Glow bars; the other looks show the words only.
   - While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15 points since 16:29 ·
-    atlas · 3 sessions · Opus 5.5 ›"); a click opens the likely drivers, the projects and models by their share of the
-    tokens in that time. It is an estimate: the percent is Anthropic's and the tokens are Claude Code's session files',
-    so the card says "likely" and never "used 15%". With no session on this Mac in that time (claude.ai, the Claude app or
-    another Mac), it says that instead of naming a project.
+    atlas · 3 sessions · Opus 5.5 ›"); a click opens the usage history on a new Limit card at that jump. The card lists the
+    week's jumps, newest first (when, how many points, what ran on this Mac in that time, the tokens), and beside the
+    chosen one the likely drivers: the projects and models by their share of the tokens. A Limit key beside the other
+    charts' turns the card on or off; it starts off.
+  - It is an estimate: the percent is Anthropic's and the tokens are Claude Code's session files', so the card says
+    "likely" and never "used 15%". With no session on this Mac in that time (claude.ai, the Claude app or another Mac), it
+    says that instead of naming a project.
 - **A week that jumps gets an alert**: when a profile's week rises 15 points or more within an hour, cl_audit sends one
   Mac alert, at the profile's alerts switch: "Claude Work's week rose 18 points in the last hour", with the likely
-  drivers under it ("Likely: project atlas · Opus 5.5"). The drivers are the projects and models that used the most
+  drivers under it ("Likely: project atlas · Opus 5.5 · 3 sessions"). The drivers are the projects and models that used the most
   tokens in that hour, an estimate: Anthropic gives the percent and Claude Code's session files the tokens, so they
   don't match exactly.
   - One alert per spike: a week that goes on rising is the same spike, and the next one needs the week to have been quiet

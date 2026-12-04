@@ -20,6 +20,9 @@ struct StatsSection: View {
     // the Overview card's facts: this view owns them, and asks for them only while the card is shown (never the agent)
     @StateObject private var facts = StatsFactsModel()
     @State private var overviewPeriod = OverviewPeriod.month
+    // the Limit card's jumps: asked for only while the card is shown, for the profile a card's jump line named
+    @StateObject private var limit = LimitStepsModel()
+    @ObservedObject private var limitFocus = LimitFocus.shared
 
     var names: [String: String] { Dictionary(uniqueKeysWithValues: stats.accounts.map { ($0.id, $0.name) }) }
 
@@ -33,16 +36,17 @@ struct StatsSection: View {
     /// Which charts to show (kept between launches): a key each, latched while shown.
     private var chartKeys: some View {
         HStack(spacing: 6) {
-            ForEach(0..<4, id: \.self) { i in
+            ForEach(0..<5, id: \.self) { i in
                 let (name, on): (String, Bool) = [("Overview", prefs.showOverview), ("When you use Claude", prefs.showHeatmap),
                                                   (stats.range == .day ? "Tokens per hour" : "Tokens per day", prefs.showTokens),
-                                                  ("Where it goes", prefs.showShares)][i]
+                                                  ("Where it goes", prefs.showShares), ("Limit", prefs.showLimit)][i]
                 Button {
                     switch i {
                     case 0: prefs.showOverview.toggle()
                     case 1: prefs.showHeatmap.toggle()
                     case 2: prefs.showTokens.toggle()
-                    default: prefs.showShares.toggle()
+                    case 3: prefs.showShares.toggle()
+                    default: prefs.showLimit.toggle()
                     }
                 } label: { KeyLook(latched: on, height: 22, hPad: 10) { Text(name) } }
                 .buttonStyle(PressableKey())
@@ -103,13 +107,18 @@ struct StatsSection: View {
                     chartKeys
                 }
             }
-            if !prefs.showOverview && !prefs.showHeatmap && !prefs.showTokens && !prefs.showShares {
+            if !prefs.showOverview && !prefs.showLimit && !prefs.showHeatmap && !prefs.showTokens && !prefs.showShares {
                 Text("All charts are hidden; pick one above.").font(.callout).foregroundStyle(face.muted)
                     .frame(maxWidth: .infinity).padding(.vertical, 18)
                     .faceWindow(radius: 6)
             }
             if prefs.showOverview {
                 UsageOverviewCard(values: facts.loaded ? facts.facts.overview(overviewPeriod) : nil, who: whose, period: $overviewPeriod)
+            }
+            // the week's jumps and what likely ran (the card's jump line opens it at its jump)
+            if prefs.showLimit {
+                LimitHistoryCard(profile: limit.profile, rows: limit.rows, selected: limit.selected, loading: limit.loading) { limit.selected = $0 }
+                    .id(LimitFocus.anchor)
             }
             if prefs.showHeatmap {
             ChartCard(title: "When you use Claude", note: "replies per hour · colour mixes the accounts") {
@@ -145,10 +154,15 @@ struct StatsSection: View {
         .onChange(of: stats.range) { overviewPeriod = OverviewPeriod($0) }
         .onChange(of: stats.loading) { if !$0 { reloadFacts() } }          // each time the history was read again (a minute, a profile key)
         .onChange(of: prefs.showOverview) { if $0 { reloadFacts() } }
+        .onChange(of: prefs.showLimit) { if $0 { reloadLimit() } }
+        .onChange(of: limitFocus.request) { _ in reloadLimit() }
     }
 
     /// The Overview's facts are read only while the card is shown (the files' digests make a read after the first cheap).
-    private func reloadFacts() { if prefs.history && prefs.showOverview { facts.reload(hidden: stats.hidden) } }
+    private func reloadFacts() { if prefs.history && prefs.showOverview { facts.reload(hidden: stats.hidden) }; reloadLimit() }
+
+    /// The Limit card's jumps are read only while the card is shown, for the profile asked for (else the first shown).
+    private func reloadLimit() { if prefs.history && prefs.showLimit { limit.reload(entries: stats.accounts, request: limitFocus.request) } }
 
     /// Whose numbers the Overview shows: the profiles the keys above leave on, counted among the profiles there are (a hidden id
     /// of a profile that was removed leaves none out).

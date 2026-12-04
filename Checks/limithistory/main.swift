@@ -223,12 +223,14 @@ do {
     // the drivers the alerts name, read from the "session files" (a seam): atlas on Opus around the first spike, docs on Sonnet
     // around the second
     let real = Date()
-    func rep(_ ago: Double, _ model: String, _ project: String, _ tokens: Int) -> Reply {
-        Reply(account: "zz-limit", date: real.addingTimeInterval(-ago * 60), model: model, project: project, surface: "Terminal", tokens: tokens)
+    func rep(_ ago: Double, _ model: String, _ project: String, _ tokens: Int, _ session: String) -> Reply {
+        var r = Reply(account: "zz-limit", date: real.addingTimeInterval(-ago * 60), model: model, project: project, surface: "Terminal", tokens: tokens)
+        r.session = session
+        return r
     }
     LimitHistory.repliesSource = { _, since in
-        [rep(178, "Opus 5.5", "atlas", 5000), rep(170, "Opus 5.5", "atlas", 3000), rep(166, "Sonnet 5.5", "notes", 500),
-         rep(92, "Sonnet 5.5", "docs", 2000)].filter { $0.date >= since }
+        [rep(178, "Opus 5.5", "atlas", 5000, "s1"), rep(170, "Opus 5.5", "atlas", 3000, "s2"), rep(166, "Sonnet 5.5", "notes", 500, "s2"),
+         rep(92, "Sonnet 5.5", "docs", 2000, "s3")].filter { $0.date >= since }
     }
     var e = AccountEntry(id: "zz-limit", name: "Spike", label: "SP", configDir: dir)
     e.seat = mine; e.notify = true; e.notifyPercent = 99
@@ -262,7 +264,7 @@ do {
     var s = spikes()
     check(s.count == 1, "a week up 18 points in the hour: one alert (got \(s.count))")
     check(s.first?.title == "Claude Spike's week rose 18 points in the last hour", "the title: \(s.first?.title ?? "nil")")
-    check(s.first?.body == "Likely: project atlas · Opus 5.5", "the body names the likely drivers: \(s.first?.body ?? "nil")")
+    check(s.first?.body == "Likely: project atlas · Opus 5.5 · 2 sessions", "the body names the likely drivers: \(s.first?.body ?? "nil")")
     check(!(s.first.map { ($0.title + $0.body + $0.id).contains("@") } ?? true), "no address in it")
     // it goes on rising, a long way: still that one spike
     read(29, agoMin: 163); read(32, agoMin: 161); read(36, agoMin: 159); spin(1.5)
@@ -274,7 +276,7 @@ do {
     read(52, agoMin: 90); spin(2)
     s = spikes()
     check(s.count == 2 && s.last?.title == "Claude Spike's week rose 16 points in the last hour", "a new spike after a quiet spell: a second alert (\(s.count): \(s.last?.title ?? "-"))")
-    check(s.last?.body == "Likely: project docs · Sonnet 5.5", "its own drivers: \(s.last?.body ?? "nil")")
+    check(s.last?.body == "Likely: project docs · Sonnet 5.5 · 1 session", "its own drivers: \(s.last?.body ?? "nil")")
     // alerts off: the history is kept and the spike is marked, nothing is sent
     e.notify = false; r.update(e)
     let kept = LimitHistory.load("zz-limit").count
@@ -450,6 +452,56 @@ do {
     marker.update(entry: entry, now: now.addingTimeInterval(60)) { told += 1 }
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     check(told == 1 && marker.marks?.jump != nil, "the same run a minute later is not read again")
+    LimitHistory.forget(id)
+    LimitHistory.repliesSource = { StatsScanner.replies(for: [$0], since: $1) }
+}
+
+// MARK: 6. the Limit card: sessions from the replies' own ids, the rows, the steps the card reads
+do {
+    func rp(_ m: Double, _ project: String, _ model: String, _ tokens: Int, _ session: String) -> Reply {
+        var r = Reply(account: "p", date: min(m), model: model, project: project, surface: "Terminal", tokens: tokens)
+        r.session = session
+        return r
+    }
+    let none = Reply(account: "p", date: min(1), model: "Opus 5.5", project: "x", surface: "Terminal", tokens: 1)
+    check(LimitHistory.sessionID(none) == nil && LimitHistory.sessionID(rp(1, "x", "m", 1, "abc")) == "abc", "a reply's session is its id; none when the line gave none")
+    let snaps = [snap(0, week: 10), snap(5, week: 14), snap(10, week: 25)]
+    let reps = [rp(3, "atlas", "Opus 5.5", 6000, "s1"), rp(5, "atlas", "Opus 5.5", 2000, "s2"), rp(8, "notes", "Haiku 5.5", 1000, "s2")]
+    let d = LimitHistory.drivers(limit: .week, from: min(0), to: min(10), snapshots: snaps, replies: reps)       // (no closure: the replies' own ids)
+    check(d.sessionCount == 2 && d.summary == "project atlas · Opus 5.5 · 2 sessions", "sessions counted from the replies' own ids by default: \(d.summary ?? "nil")")
+    let run = LimitHistory.bursts(snaps, limit: .week, minRise: 5).last!
+    let row = LimitJumpWords.row(d, run: run, now: min(10))!
+    check(row.id == String(Int(min(0).timeIntervalSince1970)) && row.points == "+15" && row.summary == "atlas · 2 sessions · Opus 5.5" && row.tokens == "≈ 9K",
+          "the Limit card's row: \(row.points) · \(row.summary) · \(row.tokens)")
+    check(row.info.title == "The week rose 15 points" && row.info.caveat == LimitDrivers.caveat, "its drivers carry the caveat")
+    let quietRow = LimitJumpWords.row(LimitHistory.drivers(limit: .week, from: min(0), to: min(10), snapshots: snaps, replies: []), run: run, now: min(10))!
+    check(quietRow.summary == "No session on this Mac" && quietRow.tokens.isEmpty, "a jump nothing here ran in says so")
+
+    // the steps the card reads: the profile's jumps of 5 points or more, newest first, the one a request names selected
+    let id = "zz-steps"
+    let entry = AccountEntry(id: id, name: "Steps", label: "ST", configDir: home + "/.claude-zz-steps")
+    let now = Date()
+    func at(_ m: Double, _ week: Double) -> LimitSnapshot {
+        LimitSnapshot(at: now.addingTimeInterval(-m * 60), five: 10, fiveResets: now.addingTimeInterval(120 * 60), week: week,
+                      weekResets: now.addingTimeInterval(2 * 86400), who: "a")
+    }
+    // two jumps: 5 → 22 (from 200 to 130 minutes ago) and, after a quiet half hour, 22 → 44 (from 100 to 10 minutes ago)
+    LimitHistory.save([at(200, 5), at(150, 10), at(130, 22), at(100, 22), at(60, 25), at(30, 30), at(10, 44)], for: id)
+    LimitHistory.repliesSource = { _, since in
+        var a = Reply(account: id, date: now.addingTimeInterval(-140 * 60), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 4000)
+        a.session = "s1"
+        var b = Reply(account: id, date: now.addingTimeInterval(-15 * 60), model: "Sonnet 5.5", project: "docs", surface: "Terminal", tokens: 2000)
+        b.session = "s2"
+        return [a, b].filter { $0.date >= since }
+    }
+    let model = LimitStepsModel()
+    let asked = LimitFocus.Request(profile: id, from: now.addingTimeInterval(-100 * 60))
+    model.reload(entries: [entry], request: asked)
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    check(model.profile == "Steps" && !model.loading && model.rows.count == 2, "the card reads the profile's jumps (\(model.rows.count))")
+    check(model.rows.first?.points == "+22" && model.rows.last?.points == "+17" && model.rows.first?.summary.hasPrefix("docs") == true, "newest first, with what ran then: \(model.rows.first?.summary ?? "nil")")
+    check(model.selected == model.rows.first?.id, "the jump the card's line named is the selected one")
+    check(model.rows.last?.summary.hasPrefix("atlas") == true, "the older jump has its own drivers: \(model.rows.last?.summary ?? "nil")")
     LimitHistory.forget(id)
     LimitHistory.repliesSource = { StatsScanner.replies(for: [$0], since: $1) }
 }

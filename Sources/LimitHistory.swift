@@ -362,11 +362,14 @@ enum LimitHistory {
     /// Where the replies come from: Stats.swift's scanner. A check's seam (the session files are real files).
     nonisolated(unsafe) static var repliesSource: (AccountEntry, Date) -> [Reply] = { historyOn() ? StatsScanner.replies(for: [$0], since: $1) : [] }
 
+    /// A reply's session: its id, or nil when the line gave none (no session figures from replies that don't know theirs).
+    static func sessionID(_ r: Reply) -> String? { r.session.isEmpty ? nil : r.session }
+
     /// The likely drivers of a window: its percent change, and the replies in it ranked by token share. `replies` are the
     /// profile's own (any range: only those after `from`, up to `to`, count). `session` names a reply's session when the
-    /// reply knows it (nil: no session figures); the app passes `{ $0.session }` once Reply has one.
+    /// reply knows it (nil: no session figures); by default the reply's own session id (`sessionID`).
     static func drivers(limit k: LimitKind, from: Date, to: Date, snapshots: [LimitSnapshot], replies: [Reply],
-                        account: String? = nil, session: (Reply) -> String? = { _ in nil }) -> LimitDrivers {
+                        account: String? = nil, session: (Reply) -> String? = LimitHistory.sessionID) -> LimitDrivers {
         let c = change(snapshots, limit: k, from: from, to: to)
         let start = c?.from ?? from
         // (`account`: the profile whose numbers these are; replies of another profile, in a list that holds several, are no driver)
@@ -393,14 +396,14 @@ enum LimitHistory {
 
     /// The same, reading the profile's session files (off the main thread; nothing while Usage history is off).
     static func drivers(for entry: AccountEntry, limit k: LimitKind, from: Date, to: Date,
-                        session: (Reply) -> String? = { _ in nil }, in folder: URL = defaultFolder) -> LimitDrivers {
+                        session: (Reply) -> String? = LimitHistory.sessionID, in folder: URL = defaultFolder) -> LimitDrivers {
         drivers(limit: k, from: from, to: to, snapshots: load(entry.id, in: folder),
                 replies: repliesSource(entry, from), account: entry.id, session: session)
     }
 
     /// A spike's drivers, as the alert's body says them: "Likely: project atlas · Opus 5.5 · 3 sessions". Without replies
     /// (Usage history off, or none in the window) it says where the week is now instead.
-    static func alertBody(_ spike: LimitSpike, entry: AccountEntry, session: (Reply) -> String? = { _ in nil },
+    static func alertBody(_ spike: LimitSpike, entry: AccountEntry, session: (Reply) -> String? = LimitHistory.sessionID,
                           in folder: URL = defaultFolder) -> String {
         let d = drivers(for: entry, limit: .week, from: spike.from, to: spike.to, session: session, in: folder)
         if let s = d.summary { return "Likely: \(s)" }
