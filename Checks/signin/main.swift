@@ -3632,19 +3632,22 @@ do {
         let suite = "cl-audit-credits-\(n)-\(getpid())"
         return (UsageReader(p, defaults: UserDefaults(suiteName: suite)!, startIn: 3600), suite)
     }
-    /// One reading, its alerts collected: the titles and bodies sent by it.
+    /// One reading, its alerts collected: the titles and bodies sent by it. (`fable`: a model's own weekly limit, Fable's;
+    /// `fiveResets`: when the 5-hour resets, an hour on by default.)
     @discardableResult
     func read(_ r: UsageReader, five: Double?, week: Double?, used: Double, cap: Double?, out: Bool = false,
-              at: Date = Date()) -> [(title: String, body: String)] {
+              at: Date = Date(), fable: Double? = nil, fiveResets: Date? = nil, currency: String? = "USD") -> [(title: String, body: String)] {
         lock.lock(); got.removeAll(); lock.unlock()
-        var u = Usage(fiveHour: five, fiveHourResets: Date().addingTimeInterval(3600), weekly: week,
-                      weeklyResets: Date().addingTimeInterval(86400), fetchedAt: at, source: "Anthropic")
-        u.credits = Credits(enabled: true, used: used, cap: cap, currency: "USD", out: out)
+        var u = Usage(fiveHour: five, fiveHourResets: fiveResets ?? Date().addingTimeInterval(3600), weekly: week,
+                      weeklyResets: Date().addingTimeInterval(86400), fetchedAt: at, source: "Anthropic",
+                      scoped: fable.map { [ScopedLimit(name: "Fable", percent: $0, resets: Date().addingTimeInterval(3 * 86400))] } ?? [])
+        u.credits = Credits(enabled: true, used: used, cap: cap, currency: currency, out: out)
         r.apply(u)
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         lock.lock(); defer { lock.unlock() }; return got
     }
     func titles(_ a: [(title: String, body: String)]) -> [String] { a.map(\.title) }
+    let roomTitle = "Claude Work is spending usage credits while its plan has room"
 
     // the cap: a level already past at the first read is never alerted; then each level once, as the spend crosses it
     let (cap, s1) = reader("cap")
@@ -3670,6 +3673,46 @@ do {
     check(titles(a) == ["Claude Work has spent $90.00 of $100.00 in usage credits (90%)"], "credits cap: 10% to 90%: one alert, for 80%: \(titles(a))")
     jump.stop(); UserDefaults.standard.removePersistentDomain(forName: s2)
 
+    // "out" a reading after the cap was reached: the cap's alert said it, nothing more
+    let (late, s7) = reader("late")
+    read(late, five: 100, week: 50, used: 50, cap: 100)
+    a = read(late, five: 100, week: 50, used: 100, cap: 100)
+    check(titles(a) == ["Claude Work reached its usage-credits cap ($100.00)"], "credits cap: 100%, not out yet: the cap's alert: \(titles(a))")
+    a = read(late, five: 100, week: 50, used: 100, cap: 100, out: true)
+    check(a.isEmpty, "credits cap: …\"out\" a reading later: no second alert: \(titles(a))")
+    late.stop(); UserDefaults.standard.removePersistentDomain(forName: s7)
+
+    // a refund (the spend down a little) keeps the levels alerted; a drop like Anthropic's new month arms them again
+    let (refund, s8) = reader("refund")
+    read(refund, five: 100, week: 50, used: 10, cap: 100)
+    a = read(refund, five: 100, week: 50, used: 60, cap: 100)
+    check(titles(a) == ["Claude Work has spent $60.00 of $100.00 in usage credits (60%)"], "credits refund: crossing 50%: alerted: \(titles(a))")
+    a = read(refund, five: 100, week: 50, used: 45, cap: 100)
+    check(a.isEmpty, "credits refund: down to $45 (a refund): nothing: \(titles(a))")
+    a = read(refund, five: 100, week: 50, used: 62, cap: 100)
+    check(a.isEmpty, "credits refund: …past 50% again: not alerted again: \(titles(a))")
+    a = read(refund, five: 100, week: 50, used: 2, cap: 100)
+    check(a.isEmpty, "credits refund: down to $2 (a new month at Anthropic): nothing: \(titles(a))")
+    a = read(refund, five: 100, week: 50, used: 55, cap: 100)
+    check(titles(a) == ["Claude Work has spent $55.00 of $100.00 in usage credits (55%)"], "credits refund: …then past 50%: alerted again: \(titles(a))")
+    refund.stop(); UserDefaults.standard.removePersistentDomain(forName: s8)
+
+    // the cap changed: that reading only notes the level; the next crossing alerts
+    let (capchg, s9) = reader("capchg")
+    read(capchg, five: 100, week: 50, used: 30, cap: 100)
+    a = read(capchg, five: 100, week: 50, used: 30, cap: 50)
+    check(a.isEmpty, "credits cap changed ($100 to $50, so 60%): no alert at that reading: \(titles(a))")
+    a = read(capchg, five: 100, week: 50, used: 41, cap: 50)
+    check(titles(a) == ["Claude Work has spent $41.00 of $50.00 in usage credits (82%)"], "credits cap changed: …then crossing 80%: alerted: \(titles(a))")
+    capchg.stop(); UserDefaults.standard.removePersistentDomain(forName: s9)
+
+    // no currency given: the amounts without "$"
+    let (nocur, s10) = reader("nocur")
+    read(nocur, five: 100, week: 50, used: 10, cap: 100, currency: nil)
+    a = read(nocur, five: 100, week: 50, used: 60, cap: 100, currency: nil)
+    check(titles(a) == ["Claude Work has spent 60.00 of 100.00 in usage credits (60%)"], "credits: no currency: no \"$\": \(titles(a))")
+    nocur.stop(); UserDefaults.standard.removePersistentDomain(forName: s10)
+
     // no cap: running out keeps its own alert
     let (nocap, s3) = reader("nocap")
     read(nocap, five: 100, week: 50, used: 40, cap: nil)
@@ -3677,29 +3720,89 @@ do {
     check(titles(a) == ["Claude Work is out of usage credits"], "credits: no cap, run out: the run-out alert, as before: \(titles(a))")
     nocap.stop(); UserDefaults.standard.removePersistentDomain(forName: s3)
 
-    // the spend going up while neither limit is full: one alert per episode, again only after a read with no rise
+    // the spend going up while no limit is full: two rises in a row, one alert per episode, again only after a read with no
+    // rise; never "is using usage credits" for it
     let (room, s4) = reader("room")
     let t1 = Date()
     a = read(room, five: 42, week: 61, used: 10, cap: 1000, at: t1)
     check(a.isEmpty, "credits room: the first read only notes the spend: \(titles(a))")
     a = read(room, five: 42, week: 61, used: 13.10, cap: 1000)
-    check(titles(a) == ["Claude Work is spending usage credits while its plan has room"]
-          && a.first?.body == "5-hour at 42%, week at 61% · $3.10 spent since \(TimeWords.when(t1))",
-          "credits room: the spend went up with room in both limits: one alert (standing for the start alert), its words: \(a)")
+    check(a.isEmpty, "credits room: one rise with room: nothing yet, and no start alert: \(titles(a))")
     a = read(room, five: 42, week: 61, used: 15, cap: 1000)
+    check(titles(a) == [roomTitle] && a.first?.body == "5-hour at 42%, week at 61% · $5.00 spent since \(TimeWords.when(t1))",
+          "credits room: a second rise in a row: one alert, its words: \(a)")
+    a = read(room, five: 42, week: 61, used: 16, cap: 1000)
     check(a.isEmpty, "credits room: still going up: the same episode, nothing again: \(titles(a))")
-    a = read(room, five: 43, week: 61, used: 15, cap: 1000)
+    a = read(room, five: 43, week: 61, used: 16, cap: 1000)
     check(a.isEmpty, "credits room: a read with no rise ends the episode, and sends nothing: \(titles(a))")
     a = read(room, five: 44, week: 62, used: 16.5, cap: 1000)
-    check(titles(a) == ["Claude Work is spending usage credits while its plan has room"], "credits room: a new rise after it: alerted again: \(titles(a))")
+    check(a.isEmpty, "credits room: …one rise after it: nothing yet: \(titles(a))")
+    a = read(room, five: 44, week: 62, used: 17, cap: 1000)
+    check(titles(a) == [roomTitle], "credits room: …a second: alerted again: \(titles(a))")
     room.stop(); UserDefaults.standard.removePersistentDomain(forName: s4)
 
     // a limit full: spending credits is what it's for, no room alert
     let (full, s5) = reader("full")
     read(full, five: 100, week: 61, used: 10, cap: 1000)
-    a = read(full, five: 100, week: 61, used: 12, cap: 1000)
-    check(!titles(a).contains { $0.contains("while its plan has room") }, "credits room: the 5-hour full: no room alert: \(titles(a))")
+    read(full, five: 100, week: 61, used: 12, cap: 1000)
+    a = read(full, five: 100, week: 61, used: 14, cap: 1000)
+    check(!titles(a).contains(roomTitle), "credits room: the 5-hour full: no room alert: \(titles(a))")
     full.stop(); UserDefaults.standard.removePersistentDomain(forName: s5)
+
+    // the reading just after a reset: the 5-hour was full (credits rightly spent), now it has room and the spend is higher;
+    // that rise doesn't count, so the next one alone sends nothing
+    let (reset, s11) = reader("reset")
+    read(reset, five: 100, week: 61, used: 10, cap: 1000)
+    a = read(reset, five: 3, week: 61, used: 12, cap: 1000)
+    check(!titles(a).contains(roomTitle), "credits room: the reading after the 5-hour reset: no room alert: \(titles(a))")
+    a = read(reset, five: 4, week: 61, used: 13, cap: 1000)
+    check(a.isEmpty, "credits room: …one rise with room after it: nothing yet: \(titles(a))")
+    reset.stop(); UserDefaults.standard.removePersistentDomain(forName: s11)
+
+    // a limit that reset between two readings with room (full meanwhile, unseen): that rise doesn't count either
+    let (between, s12) = reader("between")
+    read(between, five: 40, week: 61, used: 10, cap: 1000, fiveResets: Date().addingTimeInterval(0.5))
+    read(between, five: 2, week: 61, used: 12, cap: 1000, at: Date().addingTimeInterval(1))
+    a = read(between, five: 3, week: 61, used: 14, cap: 1000, at: Date().addingTimeInterval(2))
+    check(a.isEmpty, "credits room: a rise across a reset, then one more: nothing (the first didn't count): \(titles(a))")
+    between.stop(); UserDefaults.standard.removePersistentDomain(forName: s12)
+
+    // Fable's own week full: the plan has no room for it, so credits spent are rightly spent: the start alert, no room alert
+    let (fable, s13) = reader("fable")
+    var fab: [String] = []
+    for used in [10.0, 12, 14] { fab += titles(read(fable, five: 40, week: 50, used: used, cap: 1000, fable: 100)) }
+    check(!fab.contains(roomTitle) && fab.contains("Claude Work is using usage credits"),
+          "credits room: Fable's week full: no room alert, the start alert: \(fab)")
+    fable.stop(); UserDefaults.standard.removePersistentDomain(forName: s13)
+
+    // two profiles on one account, given the same readings: the room alert once, not once each (its stamp is the reading's
+    // time); the account known from Anthropic's reply, as the reader learns it
+    do {
+        let me = seat("cr-two", "cr-two@example.com")
+        let ok200 = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 200, httpVersion: nil, headerFields: nil)
+        var pair: [(UsageReader, String)] = []
+        for n in ["A", "B"] {
+            let dir = home + "/.claude-zz-cr-two\(n)"
+            writeClaudeJSON(dir, me)
+            var p = AccountEntry(id: "zz-cr-two\(n)", name: "Work", label: "W", configDir: dir)
+            p.seat = me; p.notify = true; p.notifyPercent = 90; p.claudeWindow = false
+            let suite = "cl-audit-credits-two\(n)-\(getpid())"
+            pair.append((UsageReader(p, defaults: UserDefaults(suiteName: suite)!, startIn: 3600), suite))
+        }
+        lock.lock(); got.removeAll(); lock.unlock()
+        for (i, cents) in [1000, 1300, 1600].enumerated() {
+            let reply = Data(#"{"five_hour":{"utilization":42,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":{"utilization":61,"resets_at":"2099-01-02T00:00:00Z"},"spend":{"enabled":true,"used":{"amount_minor":\#(cents),"currency":"USD","exponent":2},"limit":{"amount_minor":100000,"currency":"USD","exponent":2}}}"#.utf8)
+            for (j, (r, _)) in pair.enumerated() {
+                let key = "k-two-\(j)"
+                r.finish(data: reply, response: ok200, error: nil, asked: Date(), gen: r.generation, key: key)
+                if i == 0 { r.profileFound(me.email!, key: key, account: me.account, organization: me.organization) }
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        }
+        lock.lock(); let both = got; lock.unlock()
+        check(titles(both).filter { $0 == roomTitle }.count == 1, "credits room: two profiles on one account: one room alert between them: \(titles(both))")
+        for (r, suite) in pair { r.stop(); UserDefaults.standard.removePersistentDomain(forName: suite) }
+    }
 
     // numbers older than the read interval: no alert of either kind
     let (old, s6) = reader("old")
@@ -3744,18 +3847,29 @@ do {
         r.finish(data: nil, response: HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 401, httpVersion: nil, headerFields: nil),
                  error: nil, asked: Date(), gen: r.generation, key: key)
     }
-    let signedOut = "Claude Work's Claude Code is signed out", expired = "Claude Work's Claude Code sign-in expired"
+    let signedOut = "Claude Work's Terminal sign-in is gone", expired = "Claude Work's Terminal sign-in expired"
     func titles(_ a: [(title: String, body: String)]) -> [String] { a.map(\.title) }
 
     var a = sent { signInRead(.notFound) }
-    check(a.isEmpty && r.state == .noLogin, "sign-in health: signed out at the first read: nothing (only a change seen alerts): \(titles(a))")
+    a += sent { signInRead(.notFound, at: Date().addingTimeInterval(61)) }
+    check(a.isEmpty && r.state == .noLogin, "sign-in health: no sign-in from the first read on: nothing (only a change seen alerts): \(titles(a))")
     a = sent { works() }
     check(a.isEmpty && r.state == .ok, "sign-in health: it reads: nothing")
+    // one read that finds none (the moment of a /login, a profile being removed), then it reads: nothing
     a = sent { signInRead(.notFound) }
+    check(a.isEmpty, "sign-in health: a single read finding no sign-in: nothing: \(titles(a))")
+    a = sent { works() }
+    check(a.isEmpty, "sign-in health: …then it reads: nothing")
+    // none at two reads a sign-in retry apart (one sooner, as a changed record makes, doesn't confirm it): gone
+    let gone = Date()
+    a = sent { signInRead(.notFound, at: gone) }
+    a += sent { signInRead(.notFound, at: gone.addingTimeInterval(30)) }
+    check(a.isEmpty, "sign-in health: none at two reads 30 s apart: nothing yet: \(titles(a))")
+    a = sent { signInRead(.notFound, at: gone.addingTimeInterval(61)) }
     check(titles(a) == [signedOut] && a.first?.body == "Sign in again from cl_audit to keep reading its usage",
-          "sign-in health: working, then signed out: one alert, in its words: \(a)")
-    a = sent { signInRead(.notFound) }
-    check(a.isEmpty, "sign-in health: still signed out: nothing again: \(titles(a))")
+          "sign-in health: …and a minute on: one alert, in its words: \(a)")
+    a = sent { signInRead(.notFound, at: gone.addingTimeInterval(130)) }
+    check(a.isEmpty, "sign-in health: still none: nothing again: \(titles(a))")
     a = sent { works() }
     check(a.isEmpty, "sign-in health: it reads again: nothing, and armed again")
 
@@ -3765,6 +3879,13 @@ do {
     check(a.isEmpty && r.state == .expired, "sign-in health: the routine lapse of an idle profile's token: nothing: \(titles(a))")
     a = sent { rejected("k-lapse") }
     check(a.isEmpty, "sign-in health: …a 401 on the lapsed token: nothing either: \(titles(a))")
+    a = sent { works() }
+    // a token 3 minutes from its lapse, refused twice (a Mac's clock a little off): taken as lapsing, nothing
+    for s in [0.0, 1] {
+        a = sent { signInRead(.token(key: "k-soon", expiresAt: Date().addingTimeInterval(180), plan: nil), at: Date().addingTimeInterval(s))
+                   rejected("k-soon") }
+        check(a.isEmpty, "sign-in health: a token 3 minutes from its lapse refused (read \(Int(s) + 1)): nothing: \(titles(a))")
+    }
     a = sent { works() }
 
     // a token that hadn't lapsed, refused: nothing yet (Claude Code may have swapped it); read again, the same token refused
@@ -3777,13 +3898,28 @@ do {
     a = sent { works() }
     check(a.isEmpty, "sign-in health: it reads again: armed again")
 
-    // the routine lapse, then cl_audit's own renewal fails (no claude found here): expired
-    a = sent { signInRead(.token(key: "k-lapse2", expiresAt: Date().addingTimeInterval(-60), plan: nil)) }
+    // the routine lapse, then cl_audit's own renewals fail (a claude found, its renewal answered by the seam, nothing runs):
+    // offline, or no claude, they say nothing; online, the second in a row: expired. After each, the reader reads the
+    // sign-in again (none here, the fake Keychain), so the lapsed token is handed back before the next
+    let keepOnline = UsageReader.online
+    ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { ["/usr/bin/false"] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
+    UsageReader.renewSeam = { _ in false }
+    defer { UsageReader.online = keepOnline; UsageReader.renewSeam = nil }
+    func lapsed() { signInRead(.token(key: "k-lapse2", expiresAt: Date().addingTimeInterval(-60), plan: nil)) }
+    func renew() -> [String] {
+        let s = titles(sent { r.renewLogin() })
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))         // (the renewal ends off the main thread)
+        lock.lock(); let all = got; lock.unlock()
+        lapsed()
+        return s.isEmpty ? titles(all) : s
+    }
+    a = sent { lapsed() }
     check(a.isEmpty, "sign-in health: lapsed again: nothing")
-    _ = sent { r.renewLogin() }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.6))         // (the renewal ends off the main thread)
-    lock.lock(); let all = got; lock.unlock()
-    check(titles(all) == [expired], "sign-in health: …cl_audit's renewal failed: one alert, expired: \(titles(all))")
+    UsageReader.online = { false }
+    check(renew().isEmpty && renew().isEmpty, "sign-in health: two renewals failed offline (a Mac just woken): nothing")
+    UsageReader.online = { true }
+    check(renew().isEmpty, "sign-in health: online, a renewal failed once: nothing yet")
+    check(renew() == [expired], "sign-in health: …the next one failed too: one alert, expired")
     r.stop()
     UserDefaults.standard.removePersistentDomain(forName: suite)
 }
