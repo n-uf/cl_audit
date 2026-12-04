@@ -183,8 +183,32 @@ enum LimitHistory {
         return list.filter { $0.at <= last }.sorted { $0.at < $1.at }
     }
 
-    /// Waits for the writes asked for so far (the checks, and a quitting process).
+    /// Waits for the writes asked for so far (the checks, a quitting process, a SIGTERM).
     static func flush() { writer.sync {} }
+
+    /// Has the profile's file read into memory on the writer queue, once (the reader asks as it starts, so its first reading
+    /// finds the history there and does no file work itself).
+    static func preload(_ id: String, in folder: URL = defaultFolder) {
+        writer.async { _ = ensureLoaded(id, in: folder, now: Date()) }
+    }
+
+    /// The profile's list in memory: at once when it is there; else read on the writer queue (waited for), and kept.
+    private static func loaded(_ id: String, in folder: URL, now: Date) -> [LimitSnapshot] {
+        lock.lock(); let hit = cache[key(id, folder)]; lock.unlock()
+        return hit ?? writer.sync { ensureLoaded(id, in: folder, now: now) }
+    }
+
+    /// On the writer queue only.
+    private static func ensureLoaded(_ id: String, in folder: URL, now: Date) -> [LimitSnapshot] {
+        let k = key(id, folder)
+        lock.lock(); let hit = cache[k]; lock.unlock()
+        if let hit { return hit }
+        let read = readFile(id, in: folder, now: now)
+        lock.lock(); defer { lock.unlock() }
+        if let raced = cache[k] { return raced }
+        cache[k] = read
+        return read
+    }
 
     /// Has `list` written (on the writer queue, whole, never over a newer one asked for meanwhile).
     private static func schedule(_ list: [LimitSnapshot], id: String, folder: URL) {
@@ -199,16 +223,18 @@ enum LimitHistory {
     /// Owner-only, made the repo's careful way: the folder 0700 (an existing one set to it; a link or another owner's is
     /// refused), the new file made create-only at 0600 under a private name and put over the old one by a rename.
     private static func writeFile(_ list: [LimitSnapshot], id: String, folder: URL) {
-        var st = stat()
-        if lstat(folder.path, &st) != 0 {
+        // the folder opened first (never through a link), then checked and set on the descriptor, so what is checked is what is written to
+        var dir = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        if dir < 0, errno == ENOENT {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            guard lstat(folder.path, &st) == 0 else { return }
+            dir = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         }
-        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else { return }
-        if st.st_mode & 0o777 != 0o700 { chmod(folder.path, 0o700) }
-        let dir = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-        guard dir >= 0, let data = try? coder().0.encode(list) else { if dir >= 0 { Darwin.close(dir) }; return }
+        guard dir >= 0 else { return }
         defer { Darwin.close(dir) }
+        var st = stat()
+        guard fstat(dir, &st) == 0, st.st_uid == getuid() else { return }
+        if st.st_mode & 0o777 != 0o700, fchmod(dir, 0o700) != 0 { return }
+        guard let data = try? coder().0.encode(list) else { return }
         let name = fileName(id), next = name + ".next"
         unlinkat(dir, next, 0)
         unlinkat(dir, name + ".tmp", 0)
@@ -228,8 +254,11 @@ enum LimitHistory {
     /// The reading as a snapshot (the limits as they are now: none past its reset).
     static func snapshot(_ u: Usage, owner: String?, now: Date) -> LimitSnapshot {
         let c = u.current(now: now)
-        return LimitSnapshot(at: min(u.fetchedAt, now), five: c.fiveHour, fiveResets: c.fiveHourResets,
-                             week: c.weekly, weekResets: c.weeklyResets, who: owner.flatMap { $0.isEmpty ? nil : Account.sha8($0) })
+        // (a number that isn't finite is none: the file's encoder would refuse the whole list)
+        func ok(_ p: Double?) -> Double? { p.flatMap { $0.isFinite ? $0 : nil } }
+        func at(_ d: Date?) -> Date? { d.flatMap { $0.timeIntervalSince1970.isFinite ? $0 : nil } }
+        return LimitSnapshot(at: min(u.fetchedAt, now), five: ok(c.fiveHour), fiveResets: at(c.fiveHourResets),
+                             week: ok(c.weekly), weekResets: at(c.weeklyResets), who: owner.flatMap { $0.isEmpty ? nil : Account.sha8($0) })
     }
 
     /// `s` added to `list` (oldest first), pure. A reading with the same numbers as the last two replaces the last one's
@@ -262,13 +291,12 @@ enum LimitHistory {
     @discardableResult
     static func record(_ u: Usage, profile id: String, owner: String?, lastSpike: Date?, now: Date = Date(),
                        in folder: URL = defaultFolder) -> LimitSpike? {
+        let before = loaded(id, in: folder, now: now)            // (what the file holds is read once, and kept, before any early return)
         let s = snapshot(u, owner: owner, now: now)
         guard s.five != nil || s.week != nil else { return nil }
+        if let newest = before.last, s.at < newest.at { return nil }
+        let list = adding(s, to: before)
         let k = key(id, folder)
-        lock.lock(); var before = cache[k]; lock.unlock()
-        if before == nil { before = readFile(id, in: folder, now: now) }
-        if let newest = before?.last, s.at < newest.at { return nil }
-        let list = adding(s, to: before ?? [])
         lock.lock(); cache[k] = list; lock.unlock()
         schedule(list, id: id, folder: folder)
         return spike(list, lastSpike: lastSpike, now: now)
@@ -332,7 +360,7 @@ enum LimitHistory {
     }
 
     /// Where the replies come from: Stats.swift's scanner. A check's seam (the session files are real files).
-    nonisolated(unsafe) static var repliesSource: (AccountEntry, Date) -> [Reply] = { StatsScanner.replies(for: [$0], since: $1) }
+    nonisolated(unsafe) static var repliesSource: (AccountEntry, Date) -> [Reply] = { historyOn() ? StatsScanner.replies(for: [$0], since: $1) : [] }
 
     /// The likely drivers of a window: its percent change, and the replies in it ranked by token share. `replies` are the
     /// profile's own (any range: only those after `from`, up to `to`, count). `session` names a reply's session when the
@@ -455,18 +483,32 @@ enum LimitHistory {
 
     /// The paces of the two limits as the card draws them.
     static func paceMarks(_ list: [LimitSnapshot], now: Date) -> (five: PaceMark?, week: PaceMark?) {
-        func mark(_ k: LimitKind) -> PaceMark? { pace(list, limit: k, now: now).map { PaceMark(projected: $0.projectedAtReset, reaches: $0.reachesAt) } }
+        // (a number that isn't finite never reaches the record: its encoder would refuse the whole file)
+        func mark(_ k: LimitKind) -> PaceMark? {
+            pace(list, limit: k, now: now).flatMap {
+                $0.projectedAtReset.isFinite ? PaceMark(projected: $0.projectedAtReset, reaches: $0.reachesAt, resets: $0.resets) : nil
+            }
+        }
         return (mark(.fiveHour), mark(.week))
+    }
+
+    /// Whether Usage history is on (Settings ▸ General ▸ Privacy). The setting is the cl_audit app's: the agent is another
+    /// process with its own preferences, so it reads the app's domain. Off: no session file is opened for any jump.
+    static var historyOn: () -> Bool = {
+        if Agent.isAgent { return UserDefaults(suiteName: Installer.managerID)?.object(forKey: DashboardPrefs.historyKey) as? Bool ?? true }
+        return StatsScanner.enabled
     }
 }
 
 extension JumpMark {
-    /// A jump's likely drivers as the record keeps them: the top three projects and models by token share.
-    init(_ d: LimitDrivers) {
-        self.init(from: d.from, to: d.to, fromPercent: d.fromPercent ?? 0, toPercent: d.toPercent ?? 0,
+    /// A run's jump as the record keeps it: the run's own times and percents, and its likely drivers (the top three projects
+    /// and models by token share). `historyOff`: there are none to name. nil when a number isn't finite.
+    init?(_ d: LimitDrivers, run: LimitBurst, historyOff: Bool = false) {
+        guard run.fromPercent.isFinite, run.toPercent.isFinite, d.projects.allSatisfy({ $0.share.isFinite }), d.models.allSatisfy({ $0.share.isFinite }) else { return nil }
+        self.init(from: run.from, to: run.to, fromPercent: run.fromPercent, toPercent: run.toPercent,
                   projects: d.projects.prefix(3).map { JumpShare(name: $0.name, share: $0.share) },
                   models: d.models.prefix(3).map { JumpShare(name: $0.name, share: $0.share) },
-                  sessions: d.sessionCount, replies: d.replies, tokens: d.tokens)
+                  sessions: d.sessionCount, replies: d.replies, tokens: d.tokens, historyOff: historyOff ? true : nil)
     }
 }
 
@@ -485,17 +527,24 @@ final class LimitMarker {
         let p = LimitHistory.paceMarks(list, now: now)
         var m = LimitMarks(at: now, five: p.five, week: p.week, jump: marks?.jump)
         guard let run = LimitHistory.latestJump(list, now: now) else { m.jump = nil; marks = m; jumpKey = nil; return }
+        // (the run goes on: its end and percents follow it at once, its drivers are the last scan's)
+        let key = "\(run.from.timeIntervalSince1970)"
+        if jumpKey == key, var j = m.jump { j.to = run.to; j.toPercent = run.toPercent; m.jump = j } else { m.jump = nil }
         marks = m
-        let key = "\(run.from.timeIntervalSince1970)-\(run.to.timeIntervalSince1970)"
+        // one scan per run, and again every ten minutes while it is the newest (replies keep coming)
         guard key != jumpKey || now.timeIntervalSince(jumpAt) >= 600 else { return }
         jumpKey = key; jumpAt = now; generation += 1
         let gen = generation
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let d = LimitHistory.drivers(limit: .week, from: run.from, to: run.to, snapshots: list, replies: LimitHistory.repliesSource(entry, run.from),
-                                         account: entry.id)
+            let on = LimitHistory.historyOn()
+            // only the files touched since the run began are read, and the agent lets the scanner's memory go afterwards (it keeps
+            // every reply it read: nothing else in the agent scans, so nothing is lost; the app's own scanner is another process)
+            let d = LimitHistory.drivers(limit: .week, from: run.from, to: run.to, snapshots: list,
+                                         replies: on ? LimitHistory.repliesSource(entry, run.from) : [], account: entry.id)
+            if on && Agent.isAgent { StatsScanner.forget() }
             DispatchQueue.main.async {
                 guard let self, gen == self.generation, var cur = self.marks else { return }
-                cur.jump = JumpMark(d)
+                cur.jump = JumpMark(d, run: run, historyOff: !on)
                 self.marks = cur
                 changed()
             }

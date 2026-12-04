@@ -26,13 +26,15 @@ public struct LimitJumpInfo: Equatable {
     public var models: [Share]
     /// "3 sessions ran in that time", nil when not known.
     public var sessions: String?
+    /// Usage history is off: nothing was looked at, so there is no one to name (not "no session on this Mac").
+    public var historyOff: Bool
     /// LimitDrivers.caveat: shown whenever the drivers are.
     public var caveat: String
 
     public init(headline: String, title: String, when: String, change: String, projects: [Share], models: [Share],
-                sessions: String?, caveat: String) {
+                sessions: String?, historyOff: Bool = false, caveat: String) {
         self.headline = headline; self.title = title; self.when = when; self.change = change
-        self.projects = projects; self.models = models; self.sessions = sessions; self.caveat = caveat
+        self.projects = projects; self.models = models; self.sessions = sessions; self.historyOff = historyOff; self.caveat = caveat
     }
 }
 
@@ -63,6 +65,8 @@ public struct LimitJumpLine: View {
         .onDisappear { if hover { NSCursor.pop(); hover = false } }
         .popover(isPresented: $open, arrowEdge: .bottom) { LimitDriversView(info: info) }
         .help("What likely used it: the projects and models that ran while the week rose")
+        .accessibilityLabel(info.headline)
+        .accessibilityHint("Shows what likely used the limit")
     }
 }
 
@@ -79,7 +83,10 @@ public struct LimitDriversView: View {
                 Text(info.title).font(.system(size: 13, weight: .semibold))
                 Text(info.when + " · " + info.change).font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            if info.projects.isEmpty && info.models.isEmpty {
+            if info.historyOff {
+                Text("Usage history is off, so cl_audit can't say what ran.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if info.projects.isEmpty && info.models.isEmpty {
                 Text("No session on this Mac in that time: claude.ai, the Claude app or another Mac.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -114,6 +121,9 @@ public struct LimitDriversView: View {
                         Text("≈ " + Self.percent(r.share)).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
                             .frame(width: 44, alignment: .trailing)
                     }
+                    // (one thing to a screen reader: the name and its share, not three loose pieces)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(r.name), about \(Self.percent(r.share)) of the tokens")
                 }
             }
         }

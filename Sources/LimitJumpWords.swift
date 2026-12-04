@@ -5,22 +5,25 @@ import audit_ui
 import Foundation
 
 enum LimitJumpWords {
-    /// "13:10" today, else "Thu 13:10".
+    /// The time in the person's own format ("14:20", or "2:20 PM"), with the weekday ("Thu 14:20") when it isn't `now`'s day.
     static func clock(_ d: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let f = DateFormatter()
-        f.calendar = calendar; f.locale = locale; f.timeZone = calendar.timeZone
-        f.dateFormat = calendar.isDate(d, inSameDayAs: now) ? "HH:mm" : "EEE HH:mm"
-        return f.string(from: d)
+        var time = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        if calendar.isDate(d, inSameDayAs: now) { return d.formatted(time) }
+        time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.abbreviated).hour().minute()
+        return d.formatted(time)
     }
 
-    static func points(_ j: JumpMark) -> Int { max(Int(j.points.rounded()), 0) }
+    static func points(_ j: JumpMark) -> Int { max(Int(j.points.rounded()), 1) }
 
     /// "+15 points since 13:10 · atlas · 3 sessions · Opus 5.5" (the biggest project and model; "no session on this Mac" when
-    /// none ran), and the drivers it opens.
+    /// none ran; nothing about who, while Usage history was off), and the drivers it opens.
     static func info(_ j: JumpMark, now: Date = Date()) -> LimitJumpInfo {
+        let off = j.historyOff == true
         let n = points(j)
         var parts = ["+\(n) points since \(clock(j.from, now: now))"]
-        if let p = j.projects.first {
+        if off {
+            // (no drivers to name: it was not looked at)
+        } else if let p = j.projects.first {
             parts.append(p.name)
             if let s = j.sessions { parts.append(s == 1 ? "1 session" : "\(s) sessions") }
             if let m = j.models.first { parts.append(m.name) }
@@ -28,21 +31,25 @@ enum LimitJumpWords {
             parts.append("no session on this Mac")
         }
         let sessions = j.sessions.map { $0 == 1 ? "1 session ran in that time" : "\($0) sessions ran in that time" }
+        // the end: its time alone on the start's day, else with its weekday
+        let end = clock(j.to, now: j.from)
         return LimitJumpInfo(
             headline: parts.joined(separator: " · "),
             title: "The week rose \(n) points",
-            when: "\(clock(j.from, now: now)) – \(clock(j.to, now: j.from).replacingOccurrences(of: "^[A-Za-z]{3} ", with: "", options: .regularExpression))",
+            when: "\(clock(j.from, now: now)) – \(end)",
             change: "\(Int(j.fromPercent.rounded()))% → \(Int(j.toPercent.rounded()))%",
-            projects: j.projects.map { .init(name: $0.name, share: $0.share) },
-            models: j.models.map { .init(name: $0.name, share: $0.share) },
-            sessions: j.projects.isEmpty ? nil : sessions,
+            projects: off ? [] : j.projects.map { .init(name: $0.name, share: $0.share) },
+            models: off ? [] : j.models.map { .init(name: $0.name, share: $0.share) },
+            sessions: off || j.projects.isEmpty ? nil : sessions,
+            historyOff: off,
             caveat: LimitDrivers.caveat)
     }
 
-    /// The words under a limit's bar for its pace: "100% by Fri 06:20" when it fills before the reset, "≈61% at reset" when
-    /// it won't (nil: no pace). `over` is whether it passes the end.
+    /// The words under a limit's bar for its pace: "100% by Fri 06:20" when it fills before the reset, "100% at reset" when it
+    /// gets there only at the reset, "≈61% at reset" when it won't. `over` is the mark's own rule (PaceMark.over), the same as
+    /// the tick's red.
     static func pace(_ m: PaceMark, now: Date = Date()) -> (words: String, over: Bool) {
-        if let r = m.reaches { return ("100% by \(clock(r, now: now))", true) }
+        if m.over { return (m.reaches.map { "100% by \(clock($0, now: now))" } ?? "100% at reset", true) }
         return ("≈\(Int(min(m.projected, 99.4).rounded()))% at reset", false)
     }
 }

@@ -29,7 +29,7 @@ sub.cancel()
 
 // the pace tick: where it sits and when it is red
 check(PaceTick.position(61) == 0.61 && PaceTick.position(130) == 1 && PaceTick.position(-5) == 0, "the pace tick sits at the projected percent, held inside the bar")
-check(!PaceTick.isOver(99.9) && PaceTick.isOver(100) && PaceTick.isOver(128), "the pace tick is red from 100% on")
+check(PaceTick.position(99.9) < 1 && PaceTick.position(100) == 1, "the pace tick reaches the end of the bar at 100%")
 
 // the jump's drivers: shares as whole percents, never past 0…100
 check(LimitDriversView.percent(0.62) == "62%" && LimitDriversView.percent(1.4) == "100%" && LimitDriversView.percent(-1) == "0%", "a driver's share reads as a whole percent")

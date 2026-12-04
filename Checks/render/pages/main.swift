@@ -339,7 +339,9 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
         rec.fiveHour = five; rec.fiveHourResets = now.addingTimeInterval(2 * 3600 + 600)
         rec.weekly = week; rec.weeklyResets = now.addingTimeInterval(name == "early" ? 6 * 86400 + 22 * 3600 : 17 * 3600)
         rec.plan = "Team"; rec.updatedAt = now; rec.source = "Anthropic"
-        rec.limitMarks = LimitMarks(at: now, five: fivePace, week: weekPace, jump: j)
+        // (a pace is drawn only for the reset it was worked out against)
+        func forReset(_ m: PaceMark?, _ r: Date?) -> PaceMark? { m.map { var x = $0; x.resets = r; return x } }
+        rec.limitMarks = LimitMarks(at: now, five: forReset(fivePace, rec.fiveHourResets), week: forReset(weekPace, rec.weeklyResets), jump: j)
         rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
         _ = Store.writeStatus(e.id, rec)
         for f in [Face.std, .silver] {
@@ -348,9 +350,12 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
         }
         if let j { snapshot(framed(LimitDriversView(info: LimitJumpWords.info(j, now: now)), 332), "limit-drivers-\(name)", 364, 330) }
     }
-    // a jump nothing on this Mac ran in
+    // a jump nothing on this Mac ran in, and one while Usage history is off
     var none = jump; none.projects = []; none.models = []; none.sessions = nil
     snapshot(framed(LimitDriversView(info: LimitJumpWords.info(none, now: now)), 332), "limit-drivers-none", 364, 220)
+    var off = none; off.historyOff = true
+    snapshot(framed(LimitDriversView(info: LimitJumpWords.info(off, now: now)), 332), "limit-drivers-historyoff", 364, 220)
+    print("limit: the line while history is off:", LimitJumpWords.info(off, now: now).headline)
 }
 MainActor.assumeIsolated { limitRenders() }
 if ProcessInfo.processInfo.environment["LIMIT_ONLY"] != nil { print("done"); exit(0) }

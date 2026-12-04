@@ -255,7 +255,7 @@ do {
     // the first spike: 10 → 13 slowly, then 28 (18 points from the hour's lowest reading)
     read(10, agoMin: 180); spin(0.5)
     check(spikes().isEmpty && LimitHistory.load("zz-limit").count == 1, "the first reading: kept, no alert")
-    check(LimitHistory.load("zz-limit").first?.who != nil, "the reading names its account (a hash of the id, else of the address)")
+    check(LimitHistory.load("zz-limit").first?.who == Account.sha8("limit@example.com"), "the reading names its account by a hash of its address, always the address (never flipping to an id)")
     read(12, agoMin: 175); read(13, agoMin: 170); spin(0.5)
     check(spikes().isEmpty, "a slow rise (10 → 13): no alert")
     read(28, agoMin: 165); spin(2)
@@ -365,7 +365,9 @@ do {
     let reps = [Reply(account: "p", date: min(3), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 6000),
                 Reply(account: "p", date: min(8), model: "Haiku 5.5", project: "notes", surface: "Terminal", tokens: 4000)]
     let drivers = LimitHistory.drivers(limit: .week, from: min(0), to: min(10), snapshots: run, replies: reps, session: { _ in "s" })
-    let mark = JumpMark(drivers)
+    let mark = JumpMark(drivers, run: LimitHistory.latestJump(run, now: min(60))!)!
+    check(JumpMark(drivers, run: LimitBurst(limit: .week, from: min(0), to: min(5), fromPercent: .nan, toPercent: 4), historyOff: false) == nil,
+          "a number that isn't finite never makes a mark")
     check(mark.points == 15 && mark.projects.first == JumpShare(name: "atlas", share: 0.6) && mark.models.count == 2 && mark.sessions == 1, "the jump mark: 10 → 25, atlas 60%")
     let info = LimitJumpWords.info(mark, now: min(10))
     check(info.headline.hasPrefix("+15 points since ") && info.headline.hasSuffix(" · atlas · 1 session · Opus 5.5"), "the card's line: \(info.headline)")
@@ -378,6 +380,42 @@ do {
     let back = StatusCodec.encode(rec).flatMap(StatusCodec.decode)
     check(back?.limitMarks == rec.limitMarks && back?.limitMarks?.pace(for: "wk")?.projected == 61 && back?.limitMarks?.pace(for: "mfable") == nil,
           "the marks go through the record's codec, none for a model's own limit")
+    // a record whose marks can't be read still decodes: the marks are gone, the rest stays
+    func decoded(_ marks: String) -> StatusRecord? {
+        StatusCodec.decode(Data(#"{"state":"ok","weekly":25,"limitMarks":\#(marks)}"#.utf8))
+    }
+    for bad in [#""a string""#, "42", "[1,2]", #"{"at":"yesterday","five":{"projected":"x"}}"#, #"{"at":1800000000,"jump":{"from":"x"}}"#] {
+        let r = decoded(bad)
+        check(r != nil && r?.weekly == 25 && r?.state == "ok" && r?.limitMarks?.jump == nil && r?.limitMarks?.five == nil,
+              "marks that can't be read leave the record and its numbers whole: \(bad)")
+    }
+    check(decoded(#"{"at":1800000000,"week":{"projected":"x"},"five":{"projected":70}}"#)?.limitMarks?.five?.projected == 70
+          && decoded(#"{"at":1800000000,"week":{"projected":"x"},"five":{"projected":70}}"#)?.limitMarks?.week == nil, "one field that can't be read is left out, the others stay")
+    check(decoded(#"{"at":"yesterday"}"#)?.limitMarks == nil, "marks with no readable time are dropped")
+
+    // a pace is drawn only for its own reset: not for the next window, not once the reset or the fill time has passed
+    let r0 = min(300)
+    var pm = PaceMark(projected: 130, reaches: min(200), resets: r0)
+    check(pm.holds(percent: 50, resets: r0, at: min(100)), "a pace is drawn for the reset it was worked out against")
+    check(!pm.holds(percent: nil, resets: r0, at: min(100)), "none without a percent")
+    check(!pm.holds(percent: 50, resets: r0.addingTimeInterval(5 * 3600), at: min(100)), "none for the next window (another reset)")
+    check(!pm.holds(percent: 50, resets: r0, at: min(301)), "none once its reset has passed")
+    check(!pm.holds(percent: 50, resets: r0, at: min(250)), "none once the time it named has passed")
+    pm.reaches = nil
+    check(pm.holds(percent: 50, resets: r0, at: min(100)) && pm.holds(percent: 50, resets: r0.addingTimeInterval(1), at: min(100)), "no fill time: held to the reset, a second's wobble allowed")
+    check(!PaceMark(projected: 50).holds(percent: 50, resets: r0, at: min(100)), "a pace with no reset of its own is never drawn (an older record)")
+    check(PaceMark(projected: 100).over && !PaceMark(projected: 99.9).over, "one red rule: 100% and up")
+    check(LimitJumpWords.pace(PaceMark(projected: 100), now: min(0)).words == "100% at reset" && LimitJumpWords.pace(PaceMark(projected: 100), now: min(0)).over,
+          "the words and the tick share the rule")
+
+    // usage history off: no one is named, and it says so rather than "no session on this Mac"
+    var offMark = mark; offMark.historyOff = true
+    let offInfo = LimitJumpWords.info(offMark, now: min(10))
+    check(offInfo.historyOff && offInfo.projects.isEmpty && offInfo.sessions == nil && !offInfo.headline.contains("atlas") && !offInfo.headline.contains("no session"),
+          "history off: the line drops the drivers: \(offInfo.headline)")
+    check(StatusCodec.encode({ var s = StatusRecord(state: "ok"); s.limitMarks = LimitMarks(at: min(1), jump: offMark); return s }()).flatMap(StatusCodec.decode)?.limitMarks?.jump?.historyOff == true,
+          "the flag goes through the record")
+
     // a hostile record: absurd numbers and long names are cut, never drawn
     var bad = rec
     bad.limitMarks = LimitMarks(at: Date(), five: PaceMark(projected: 1e12), week: PaceMark(projected: 50),

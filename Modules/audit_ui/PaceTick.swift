@@ -7,19 +7,19 @@ import SwiftUI
 public struct PaceTick: View {
     let projected: Double
     let barHeight: CGFloat
+    /// Past the end: the app's one rule (PaceMark.over), shared with the words under the bar, so the two never disagree.
+    let over: Bool
 
-    public init(projected: Double, barHeight: CGFloat) {
+    public init(projected: Double, barHeight: CGFloat, over: Bool) {
         self.projected = projected
         self.barHeight = barHeight
+        self.over = over
     }
 
     /// The tick's place along the bar, 0…1.
     static func position(_ projected: Double) -> Double { min(max(projected, 0), 100) / 100 }
-    /// Past the end of the bar.
-    static func isOver(_ projected: Double) -> Bool { projected >= 100 }
 
     public var body: some View {
-        let over = Self.isOver(projected)
         GeometryReader { g in
             RoundedRectangle(cornerRadius: 1)
                 .fill(over ? Color.red : Color.primary.opacity(0.75))

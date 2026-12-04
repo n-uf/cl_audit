@@ -29,6 +29,9 @@ struct Limit: Identifiable {
     /// Where the limit is heading at its present rate (LimitHistory.pace, from the record): the bar's tick and the words under
     /// it. nil: no rate yet, or a model's own limit.
     var pace: PaceMark? = nil
+    /// The pace as it may be drawn now: the limit has a percent, it is the reset the pace was worked out for and still ahead,
+    /// and the time it fills (if any) is too (a pace outlives neither its reset nor the moment it named).
+    var livePace: PaceMark? { pace.flatMap { $0.holds(percent: p, resets: resets) ? $0 : nil } }
 
     /// How much of the window has already passed, in %, from the reset time.
     var elapsed: Double? { windowElapsed(resets, window) }
@@ -93,7 +96,7 @@ struct LimitsView: View {
             if let r = l.resets, AtLimit.isFull(l.p) {
                 // a model's own limit full (the two take the full-limit box instead): when it's back
                 Text(large ? "Full · \(TimeWords.back(r))" : "full · \(TimeWords.back(r))")
-            } else if let r = l.resets, let m = l.pace {
+            } else if let r = l.resets, let m = l.livePace {
                 // at the present rate: "· 100% by Fri 06:20" (red: the bar fills before the reset) or "· ≈61% at reset"
                 let w = LimitJumpWords.pace(m)
                 Text(large ? "Resets \(DetailsFormat.until(r))" : "resets in \(DetailsFormat.short(r))")
@@ -116,7 +119,7 @@ struct LimitsView: View {
                 pct(l, large ? 15 : 13)
             }
             LevelBar(p: l.p, height: large ? 9 : 7, stale: l.stale)
-                .overlay { if let m = l.pace, !l.stale { PaceTick(projected: m.projected, barHeight: large ? 9 : 7) } }
+                .overlay { if let m = l.livePace, !l.stale { PaceTick(projected: m.projected, barHeight: large ? 9 : 7, over: m.over) } }
             resets(l)
         }
     }

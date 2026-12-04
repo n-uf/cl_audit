@@ -68,6 +68,7 @@ final class UsageReader {
         machine = ReaderMachine(timing: Self.timing(e), linked: e.seat, firstFetch: Date().addingTimeInterval(startIn))
         // (the first short ask no sooner than the profile's first read: the profiles' asks are staggered as their reads are)
         lastAsk = Date().addingTimeInterval(startIn - ShortAsk.floor)
+        LimitHistory.preload(e.id)               // its percent log read into memory, off this thread
         adoptSaved()                             // the numbers don't blank while the agent restarts
         Self.adoptOldMarks(e.id, into: defaults)
         lookAtFolder(follow: false)              // the first look: what the folder is signed in to now
@@ -486,8 +487,9 @@ final class UsageReader {
     private func noteLimitHistory(_ u: Usage, now: Date) {
         let k = "spike.\(id)"
         let last = (defaults.object(forKey: k) as? Double).map { Date(timeIntervalSince1970: $0) }
-        // (the account's id, else its address: only a hash of it is kept)
-        let spike = LimitHistory.record(u, profile: id, owner: machine.numbersAccount ?? machine.numbersOwner, lastSpike: last, now: now)
+        // (whose numbers: the address of the account they were read for, always that one so the key never flips between an id
+        // and an address; only a hash of it is kept)
+        let spike = LimitHistory.record(u, profile: id, owner: machine.numbersOwner?.lowercased(), lastSpike: last, now: now)
         limitMarker.update(entry: entry, now: now) { [weak self] in self?.save() }       // (the card's paces and jump, written with the record)
         guard let spike else { return }
         defaults.set(spike.burst.timeIntervalSince1970, forKey: k)

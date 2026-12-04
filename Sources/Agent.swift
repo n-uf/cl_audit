@@ -207,7 +207,16 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
                                                                  reason: "cl_audit reads Claude usage for every profile")
 
+    /// launchd (and a logout) ends the agent with SIGTERM, which skips applicationWillTerminate: the percent log is written
+    /// out first, then the process leaves. (The agent has no other SIGTERM handling.)
+    private var termSource: DispatchSourceSignal?
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        term.setEventHandler { LimitHistory.flush(); exit(0) }
+        term.resume()
+        termSource = term
         NSApp.setActivationPolicy(.prohibited)
         agentLog.log("agent \(self.myBuild, privacy: .public) started, pid \(getpid()), \(Bundle.main.bundlePath, privacy: .public)")
         // a switch the agent sees settled (linkReached) opens the window it closed, behind what the person is doing
@@ -439,6 +448,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
+        LimitHistory.flush()                     // the percent log's last write goes to disk before the process does
         agentLog.log("agent \(self.myBuild, privacy: .public) quitting, pid \(getpid())")
     }
 }

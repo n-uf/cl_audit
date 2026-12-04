@@ -392,6 +392,18 @@ enum StatusAges {
 struct PaceMark: Codable, Equatable {
     var projected: Double
     var reaches: Date? = nil
+    /// The reset it was worked out against: a tick is drawn only for that very reset (the next window has its own rate).
+    var resets: Date? = nil
+
+    /// The tick and its words are drawn only for the limit it was worked out for: the limit has a percent, the reset is the
+    /// same one (within ten minutes, as Anthropic's wobbles) and still ahead, and the time it fills, if any, is too.
+    func holds(percent: Double?, resets now: Date?, at date: Date = Date()) -> Bool {
+        guard percent != nil, let mine = resets, let now, now > date, abs(mine.timeIntervalSince(now)) < 600 else { return false }
+        return reaches.map { $0 > date } ?? true
+    }
+
+    /// Past the end of the bar: the one rule for the tick's red and the words' red.
+    var over: Bool { projected >= 100 }
 }
 
 /// A project or model among a jump's likely drivers, with its share of the tokens in that time.
@@ -413,16 +425,33 @@ struct JumpMark: Codable, Equatable {
     var sessions: Int? = nil
     var replies: Int
     var tokens: Int
+    /// Usage history was off when it was worked out: there is no one to name, which isn't "no session on this Mac".
+    var historyOff: Bool? = nil
     var points: Double { toPercent - fromPercent }
 }
 
 /// What the agent works out from the percent log (LimitHistory) for the card: the paces, the jump, and when. A mark
-/// older than the numbers' own grey threshold is not drawn.
+/// older than the numbers' own grey threshold is not drawn. Read tolerantly, like WaitingLines: a field that can't be read
+/// is left out, and marks that can't be read at all come out as old ones (`at` long ago, dropped by StatusCodec), never
+/// failing the whole record.
 struct LimitMarks: Codable, Equatable {
     var at: Date
     var five: PaceMark? = nil
     var week: PaceMark? = nil
     var jump: JumpMark? = nil
+
+    init(at: Date, five: PaceMark? = nil, week: PaceMark? = nil, jump: JumpMark? = nil) {
+        self.at = at; self.five = five; self.week = week; self.jump = jump
+    }
+
+    private enum Keys: String, CodingKey { case at, five, week, jump }
+
+    init(from decoder: Decoder) throws {
+        guard let c = try? decoder.container(keyedBy: Keys.self) else { self.init(at: .distantPast); return }
+        self.init(at: (try? c.decode(Date.self, forKey: .at)) ?? .distantPast,
+                  five: try? c.decode(PaceMark.self, forKey: .five), week: try? c.decode(PaceMark.self, forKey: .week),
+                  jump: try? c.decode(JumpMark.self, forKey: .jump))
+    }
 
     /// The pace of a card limit ("5h", "wk"); none for a model's own limit.
     func pace(for id: String) -> PaceMark? { id == "5h" ? five : id == "wk" ? week : nil }
@@ -493,7 +522,7 @@ enum StatusCodec {
         // the marks: only numbers a view can draw (a hostile record never traps one), names kept short
         s.limitMarks = s.limitMarks.flatMap { m in
             func pace(_ p: PaceMark?) -> PaceMark? {
-                p.flatMap { $0.projected.isFinite && $0.projected >= 0 && $0.projected <= 100_000 ? PaceMark(projected: $0.projected, reaches: time($0.reaches)) : nil }
+                p.flatMap { $0.projected.isFinite && $0.projected >= 0 && $0.projected <= 100_000 ? PaceMark(projected: $0.projected, reaches: time($0.reaches), resets: time($0.resets)) : nil }
             }
             func shares(_ l: [JumpShare]) -> [JumpShare] {
                 l.filter { $0.share.isFinite && $0.share >= 0 && $0.share <= 1 }.prefix(5).map { JumpShare(name: String($0.name.prefix(80)), share: $0.share) }
