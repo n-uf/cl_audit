@@ -66,12 +66,13 @@ the notes before updating.
 - **An alert when credits are spent while the plan has room**: Claude should spend usage credits only once a limit is
   used up (the 5-hour, the week, or a model's own week such as Fable's). If the spend goes up at two reads in a row while
   none is full, you get one alert: "Claude Work is spending usage credits while its plan has room", with "5-hour at 42%,
-  week at 61% · $3.10 spent since 14:02". The read just after a limit resets doesn't count. It comes again only after a
-  read in which the spend didn't go up. "Claude Work is using usage credits" now comes only with a limit full.
+  week at 61% · $3.10 spent since 14:02". For a quarter hour after a full limit resets, the spend going up doesn't count
+  (credits spent before the reset can show up late). It comes again only after two reads in which the spend didn't go up,
+  or a quarter hour with no rise. "Claude Work is using usage credits" now comes only with a limit full.
 - The credits alerts are never sent for numbers older than the read interval, and come once for profiles that share an
   account.
 - **An alert when Terminal's sign-in is lost**: a profile whose Terminal sign-in was working tells you once when it's gone
-  ("Claude Work's Terminal sign-in is gone"; seen at two reads a minute apart, so not in the middle of a sign-in), or when
+  ("Claude Work's Terminal sign-in is gone", once a second read a minute later still finds none), or when
   it expired and won't come back by itself ("Claude Work's Terminal sign-in expired"): Anthropic refused it before its
   time, or cl_audit's own renewal failed twice in a row while the Mac was online. The everyday lapse of an unused
   profile's sign-in, which Claude Code renews the next time it runs, sends nothing, and neither does a renewal that failed
