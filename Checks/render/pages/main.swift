@@ -1161,15 +1161,31 @@ if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exi
                      "cstatus-menu-\(name)-\(dark ? "dark" : "light")", 362, 260)
         }
     }
-    // the icon: the amber dot and the red one on the bars, on a dark and a light menu bar
-    for dark in [true, false] {
-        let item = MenuBarGlyph.Item(label: "WORK", accent: .systemOrange, five: 64, week: 78)
-        var look = MenuBarLook(); look.label = true
-        let img = MenuBarGlyph(look: look, item: item).image(dark: dark)
-        for (tone, outage) in [("amber", false), ("red", true), ("none", nil as Bool?)].map({ ($0.0, $0.1) }) {
-            let shown = outage.map { ClaudeStatusIconMark.marked(img, outage: $0) } ?? img
-            snapshot(Image(nsImage: shown).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
-                     "cstatus-icon-\(tone)-\(dark ? "dark" : "light")", shown.size.width + 16, 34)
+    // the icon as the status item's button holds it: the glyph (a template image in the System look, inked by the bar: black on
+    // a light bar, white on a dark one; the colour look is drawn in its own colours) and the dot as a view over its corner
+    struct IconButton: NSViewRepresentable {
+        let image: NSImage
+        let dark: Bool
+        let tone: ClaudeStatusTone?
+        func makeNSView(context: Context) -> NSButton {
+            let b = NSButton(frame: NSRect(x: 0, y: 0, width: image.size.width + 10, height: 22))
+            b.isBordered = false; b.title = ""; b.image = image; b.imagePosition = .imageOnly
+            b.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            b.contentTintColor = dark ? .white : .black
+            ClaudeStatusIconMark.apply(to: b, tone: tone)
+            return b
+        }
+        func updateNSView(_ b: NSButton, context: Context) {}
+    }
+    for system in [true, false] {
+        for dark in [true, false] {
+            var look = MenuBarLook(); look.label = true
+            if system { look.colours = .system }
+            let img = MenuBarGlyph(look: look, item: MenuBarGlyph.Item(label: "WORK", accent: .systemOrange, five: 64, week: 78)).image(dark: system ? nil : dark)
+            for (name, tone) in [("amber", ClaudeStatusTone.problem), ("red", .outage), ("none", nil)] as [(String, ClaudeStatusTone?)] {
+                snapshot(IconButton(image: img, dark: dark, tone: tone).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                         "cstatus-icon-\(system ? "system" : "colour")-\(name)-\(dark ? "dark" : "light")", img.size.width + 26, 38)
+            }
         }
     }
 }

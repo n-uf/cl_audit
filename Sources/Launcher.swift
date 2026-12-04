@@ -1204,7 +1204,7 @@ struct AccountCard: View {
             if notice == nil || notice?.link != nil, let l = row.show.numbersLine() {
                 // a failed read while Claude reports a problem: the same line, in its box, with the status page behind it
                 if row.show.numbersLineSaysClaude(), let n = row.show.claudeNotice() {
-                    ClaudeStatusLine(text: l.text, tone: l.old ? n.tone : .resolved, boxed: true, open: ClaudeStatusSetting.openPage)
+                    ClaudeStatusLine(text: l.text, tone: n.tone, boxed: true, open: ClaudeStatusSetting.openPage)
                 } else {
                     NumbersLine(text: l.text, old: l.old)
                 }

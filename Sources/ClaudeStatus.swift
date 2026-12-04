@@ -10,8 +10,9 @@
 //   `.unknown`, never an outage.
 // - `ClaudeStatus.parse`: the feed's bytes in; nil for anything that isn't a summary (the poll then keeps its last state).
 // - `isStale`: a status not fetched for 30 minutes is old and no screen takes it for what is true now.
-// - `failureReason`: "Claude reports a problem: Elevated errors on Claude Code", the words a failed usage read gets while the
-//   API or Claude Code has a problem (OldNumbers says them).
+// - `failureReason`: "Claude reports a problem: Elevated errors on Claude Code", the words a read that failed on the service's side
+//   gets while Claude Code, claude.ai or the API has a problem (OldNumbers says them, for those failures only).
+// - `notice`: what the screens draw: the mark's tone and the one line, with the resolved line kept for 30 minutes.
 
 import Foundation
 
@@ -138,11 +139,7 @@ struct ClaudeStatus: Codable, Equatable {
     }
 
     /// "14:10" today, "Mon 14:10" within the week, else "3 Dec 14:10".
-    private static func clock(_ at: Date, now: Date, calendar: Calendar) -> String {
-        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : now.timeIntervalSince(at) < 6 * 86400 ? "EEE HH:mm" : "d MMM HH:mm"
-        return f.string(from: at)
-    }
+    private static func clock(_ at: Date, now: Date, calendar: Calendar) -> String { OldNumbers.time(at, now: now, calendar: calendar) }
 
     /// A problem that has ended, kept for 30 minutes so a stall just before isn't a mystery: its title and when the poll saw it end.
     struct Resolved: Codable, Equatable {

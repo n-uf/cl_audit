@@ -375,7 +375,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         if ClaudeStatusSetting.on {
             if !order.isEmpty {
                 // (and once, right after a usage read fails: the first question is whether it is Claude)
-                ClaudeStatusPoller.shared.reads(failing: order.contains { readers[$0]?.failing == true })
+                ClaudeStatusPoller.shared.reads(failing: Set(order.filter { readers[$0]?.failingOnService == true }))
                 ClaudeStatusPoller.shared.tick()
             }
         } else {

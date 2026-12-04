@@ -14,9 +14,11 @@ the notes before updating.
   The line is in the icon's menu and under the card's bars, and a click on it opens status.claude.com.
   - When the problem ends, the dot goes at once and the line stays, muted, for 30 minutes: "Claude resolved a problem at 15:02: …".
   - A refresh that fails on Anthropic's side (the usage service busy, a server error) while Claude reports a problem says so
-    instead of "usage service busy", in the same one line: "Last refresh failed: Claude reports a problem · next try in 2 min", and
-    old numbers' amber line "Numbers from 14:02 · Claude reports a problem: …". A failure that is your Mac's (no connection,
-    a timeout) keeps its own words.
+    instead of "usage service busy", in the same one line and the problem's colour: "Last refresh failed · Claude reports a
+    problem: Elevated errors on Claude Code · next try in 2 min", and old numbers' amber line "Numbers from 14:02 · Claude
+    reports a problem: … · next try in 2 min". A failure that is your Mac's (no connection, a timeout) keeps its own words.
+  - The menu bar icon's dot is its own small mark over the icon, so the System look's icon keeps the menu bar's ink in the
+    dark, light and highlighted states. A click on the line in the icon's menu closes the menu.
   - Nothing is shown when nothing is reported or the status page can't be read: it never says "all fine".
   - The background agent reads the public status page at most every 5 minutes, once for all profiles (and once right after a
     failed refresh), with no cookies and nothing about you or your accounts in the request.

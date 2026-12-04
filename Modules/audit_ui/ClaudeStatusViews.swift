@@ -67,6 +67,7 @@ public struct ClaudeStatusLine: View {
                     .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
                 Image(systemName: "arrow.up.right").font(.system(size: size - 3, weight: .semibold)).foregroundStyle(c.opacity(0.8))
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, boxed ? 8 : 0).padding(.vertical, boxed ? 6 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,28 +82,46 @@ public struct ClaudeStatusLine: View {
         }
         .onDisappear { if hover { NSCursor.pop(); hover = false } }
         .help("Open status.claude.com")
+        .accessibilityLabel(text)
+        .accessibilityHint("Opens status.claude.com")
     }
 }
 
-/// The dot on a menu bar icon: a small amber dot at the icon's top right, red for an outage.
+/// The dot on a menu bar icon: a small amber dot at the icon's top right, red for an outage. It is a view of its own on the
+/// status item's button, so the icon's glyph stays what it was (a template image in the System look, inked by the menu bar
+/// in its dark, light and highlighted states) and the dot keeps its colour in all of them.
 public enum ClaudeStatusIconMark {
-    /// `image` with the dot drawn over its top-right corner (`image` itself is left alone). The result is not a template image:
-    /// the dot keeps its colour on a light or a dark menu bar.
-    public static func marked(_ image: NSImage, outage: Bool) -> NSImage {
-        let size = image.size
-        let out = NSImage(size: size, flipped: false) { rect in
-            image.draw(in: rect)
-            let d = max(5, min(rect.height * 0.36, 7))
-            let dot = NSRect(x: rect.maxX - d - 0.5, y: rect.maxY - d - 0.5, width: d, height: d)
-            // a thin ring in the bar's own dark cuts the dot from the bars under it on either appearance
-            NSColor.black.withAlphaComponent(0.55).setFill()
-            NSBezierPath(ovalIn: dot.insetBy(dx: -1, dy: -1)).fill()
-            (outage ? NSColor(srgbRed: 1, green: 86 / 255, blue: 86 / 255, alpha: 1)
-                    : NSColor(srgbRed: 1, green: 178 / 255, blue: 74 / 255, alpha: 1)).setFill()
-            NSBezierPath(ovalIn: dot).fill()
-            return true
+    private static let id = NSUserInterfaceItemIdentifier("claudeStatusDot")
+
+    /// Puts the dot on `button` (`outage` red, else amber), or takes it off (`tone` nil or resolved). Called at every draw of the
+    /// icon: it adds the view once and then only recolours it.
+    public static func apply(to button: NSView, tone: ClaudeStatusTone?) {
+        let existing = button.subviews.first { $0.identifier == id } as? DotView
+        guard let tone, tone != .resolved else { existing?.removeFromSuperview(); return }
+        let dot = existing ?? DotView()
+        if existing == nil { dot.identifier = id; button.addSubview(dot) }
+        dot.set(outage: tone == .outage)
+        let d = DotView.size
+        // the top right corner, whichever way the button's coordinates run
+        let y = button.isFlipped ? 2 : button.bounds.height - d - 2
+        dot.frame = NSRect(x: button.bounds.width - d - 2, y: y, width: d, height: d)
+        dot.autoresizingMask = button.isFlipped ? [.minXMargin, .maxYMargin] : [.minXMargin, .minYMargin]
+    }
+
+    /// The dot: a coloured circle with a thin dark ring that cuts it from the bars under it on either menu bar. It takes no
+    /// clicks (the icon's own are the button's) and is no accessibility element (the button's label says it).
+    private final class DotView: NSView {
+        static let size: CGFloat = 7
+        override var isFlipped: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+        func set(outage: Bool) {
+            wantsLayer = true
+            layer?.backgroundColor = (outage ? NSColor(srgbRed: 1, green: 86 / 255, blue: 86 / 255, alpha: 1)
+                                             : NSColor(srgbRed: 1, green: 178 / 255, blue: 74 / 255, alpha: 1)).cgColor
+            layer?.cornerRadius = Self.size / 2
+            layer?.borderWidth = 1
+            layer?.borderColor = NSColor.black.withAlphaComponent(0.45).cgColor
         }
-        out.isTemplate = false
-        return out
     }
 }

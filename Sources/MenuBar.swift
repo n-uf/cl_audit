@@ -348,18 +348,25 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
 
     private func draw(_ p: Profile, now: Date) {
         guard let button = items[p.entry.id]?.button else { return }
-        let glyph = MenuBarGlyph(look: p.entry.menuBarLook, item: Self.item(p, now: now)).image()
-        // Claude reports a problem: a small amber dot on the icon (red for an outage), on every profile's icon
-        let notice = p.show.claudeNotice(now: now)
-        button.image = notice.map { $0.hasMark ? ClaudeStatusIconMark.marked(glyph, outage: $0.kind == .outage) : glyph } ?? glyph
+        // the glyph as it was (a template in the System look: the menu bar inks it in every state)
+        button.image = MenuBarGlyph(look: p.entry.menuBarLook, item: Self.item(p, now: now)).image()
         button.title = ""
         button.imagePosition = .imageOnly
+        // Claude reports a problem: a small amber dot on the icon (red for an outage), on every profile's icon; a view of its
+        // own on the button, so the glyph's ink isn't touched
+        let notice = p.show.claudeNotice(now: now)
+        ClaudeStatusIconMark.apply(to: button, tone: notice?.tone)
         let u = p.usage
+        var words: String
         if let full = p.display.full(now: now) {
-            button.toolTip = "Claude \(p.entry.name): \(full.title) · \(full.both(now))"
+            words = "Claude \(p.entry.name): \(full.title) · \(full.both(now))"
         } else {
-            button.toolTip = "Claude \(p.entry.name): 5-hour \(Painter.pct(u?.fiveHour)) · week \(Painter.pct(u?.weekly))"
+            words = "Claude \(p.entry.name): 5-hour \(Painter.pct(u?.fiveHour)) · week \(Painter.pct(u?.weekly))"
         }
+        // (the tooltip and the accessibility label say the problem too, which the dot can't say to VoiceOver)
+        if let n = notice { words += ". " + n.text }
+        button.toolTip = words
+        button.setAccessibilityLabel(words)
     }
 
     // MARK: a profile's menu, like its Dock icon's
@@ -368,7 +375,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let id = menu.title, now = Date()
         guard let p = profiles().first(where: { $0.entry.id == id }) else { return }
-        let view = NSHostingView(rootView: MenuBarRow(profile: p, now: now))
+        // (a click on the status line opens the status page and closes the menu)
+        let view = NSHostingView(rootView: MenuBarRow(profile: p, now: now, close: { [weak menu] in menu?.cancelTracking() }))
         view.frame.size = view.fittingSize
         let row = NSMenuItem(); row.view = view
         menu.addItem(row)
@@ -426,6 +434,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
 struct MenuBarRow: View {
     let profile: MenuBarItems.Profile
     let now: Date
+    /// Closes the menu the row sits in (a click on the status line, which opens a page).
+    var close: () -> Void = {}
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
 
@@ -513,14 +523,14 @@ struct MenuBarRow: View {
             if u != nil, let l = profile.show.numbersLine(now: now) {
                 // a failed read while Claude reports a problem: the same line, with the status page behind it
                 if profile.show.numbersLineSaysClaude(now: now), let n = profile.show.claudeNotice(now: now) {
-                    ClaudeStatusLine(text: l.text, tone: l.old ? n.tone : .resolved, size: 10.5, open: ClaudeStatusSetting.openPage)
+                    ClaudeStatusLine(text: l.text, tone: n.tone, size: 10.5, open: { ClaudeStatusSetting.openPage(); close() })
                 } else {
                     NumbersLine(text: l.text, old: l.old, size: 10.5)
                 }
             }
             // Claude's own problem, in plain words (ClaudeStatus.notice); a resolved one stays muted for 30 minutes
             if let n = profile.show.claudeLine(now: now) {
-                ClaudeStatusLine(text: n.text, tone: n.tone, size: 10.5, open: ClaudeStatusSetting.openPage)
+                ClaudeStatusLine(text: n.text, tone: n.tone, size: 10.5, open: { ClaudeStatusSetting.openPage(); close() })
             }
             if let c = u?.credits, c.inUse(fiveHour: u?.fiveHour, weekly: u?.weekly, now: now) {
                 CreditsLine(credits: c)

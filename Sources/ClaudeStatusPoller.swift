@@ -3,7 +3,8 @@
 // own tick; it fetches when due, and the profiles' readers write what it holds into each record (StatusRecord.claudeStatus), which
 // is how the app, the Dock tile and the widget get it. Nothing here is shown.
 //
-// - At most one fetch every 5 minutes, a short timeout, and a longer wait after each failure in a row (10, 20, then 30 minutes).
+// - At most one fetch every 5 minutes, a short timeout, and a longer wait after each failure in a row (a
+//   minute after the first, then 10, 20 and 30 minutes).
 // - The request carries no cookies, no cl_audit name, no account and no user data: a plain GET with a generic User-Agent.
 // - Not known until the first good fetch. A failed fetch keeps the last good state, which ages (ClaudeStatus.isStale).
 
@@ -47,21 +48,22 @@ final class ClaudeStatusPoller {
         }
     }
 
-    /// Called with each tick: whether a usage read has just failed. Once per run of failures (the next after the reads recover), the
-    /// poll looks at once instead of waiting out its interval, when the last fetch is over a minute old and no fetch waits out a
-    /// backoff: the person's first question is whether it is Claude.
-    func reads(failing: Bool, now: Date = Date()) {
-        guard failing else { probed = false; return }
-        guard !probed else { return }
-        probed = true
+    /// Called with each tick: the profiles whose usage read is failing on the service's side (OldNumbers.serviceSide). When one
+    /// is newly failing (the set grows; it is armed again when the reads recover), the poll looks at once instead of waiting out its
+    /// interval, if the last fetch is over a minute old and no fetch waits out a backoff: the person's first question is whether it
+    /// is Claude. One profile that keeps failing asks once, not at every tick.
+    func reads(failing: Set<String>, now: Date = Date()) {
+        guard !failing.isEmpty else { probedFor = []; return }
+        guard !failing.isSubset(of: probedFor) else { probedFor.formIntersection(failing); return }
+        probedFor.formUnion(failing)
         if failures == 0, now.timeIntervalSince(lastAt) > 60 { nextAt = min(nextAt, now) }
     }
-    private var probed = false
+    private var probedFor: Set<String> = []
     /// When the last fetch was made.
     private var lastAt = Date.distantPast
 
     /// Forgets what was fetched (the setting turned off): nothing shows, and the next fetch is the first again.
-    func forget() { status = nil; failures = 0; nextAt = .distantPast; probed = false }
+    func forget() { status = nil; failures = 0; nextAt = .distantPast; probedFor = []; published = nil }
 
     /// A fetch's answer. A good summary replaces the state; anything else keeps it and waits longer.
     func finished(data: Data?, response: HTTPURLResponse?, error: Error?, now: Date) {

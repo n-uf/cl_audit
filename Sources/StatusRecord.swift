@@ -296,12 +296,13 @@ enum OldNumbers {
 
     /// "Last refresh failed: usage service busy · next try in 2 min" while a read failed and the numbers are still recent;
     /// nil when the last read didn't fail (a sign-in state says itself where the numbers go). While Claude reports a problem
-    /// with Claude Code, claude.ai or the API (`claude`), that is the reason, said short: "Last refresh failed: Claude reports a
-    /// problem · next try in 2 min" (the amber line names the incident).
+    /// with Claude Code, claude.ai or the API (`claude`) and the read failed on the service's side, that is the reason, with the
+    /// incident's title, in this one line: "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code · next
+    /// try in 2 min".
     static func failedLine(state: String, nextTry: Date?, claude: ClaudeStatus? = nil, now: Date = Date()) -> String? {
         guard state == "rateLimited" || state.hasPrefix("failed") else { return nil }
         let tail = next(nextTry, now: now).map { " · next try in \(span($0))" } ?? ""
-        if claudeSays(state: state, claude: claude, now: now), let c = claude { return "Last refresh failed: " + c.reportsWords + tail }
+        if let said = claudeReason(state, claude, now: now) { return "Last refresh failed · " + said + tail }
         let short = cause(state)?.short
         return "Last refresh failed" + (short.map { ": " + $0 } ?? "") + tail
     }
@@ -309,16 +310,18 @@ enum OldNumbers {
     /// Why, in plain words, from the record's reading state (FetchState as written), Claude's own status and the agent's next try.
     static func reason(state: String, nextTry: Date?, claude: ClaudeStatus? = nil, now: Date = Date()) -> String? {
         let n = next(nextTry, now: now)
-        if let said = claudeReason(state, claude, now: now) { return said + (n.map { ", next try in \(span($0))" } ?? "") }
+        // (Claude's reason has its own title in it, so the next try follows after " · ", as in the failed line)
+        if let said = claudeReason(state, claude, now: now) { return said + (n.map { " · next try in \(span($0))" } ?? "") }
         guard let c = cause(state) else { return n.map { "next read in \(span($0))" } }
         return c.long + (c.retries ? n.map { ", next try in \(span($0))" } ?? "" : "")
     }
 
-    /// "Claude reports a problem: Elevated errors on Claude Code": the reason for a read that failed for the service's side (busy,
-    /// an HTTP error or an unexpected reply, not a lost connection or a sign-in) while Claude's status, fetched in the last half
-    /// hour, says Claude Code, claude.ai or the API has a problem. nil otherwise.
+    /// Whether `claudeReason` has a reason: a read that failed on the service's side while Claude's status says so.
     static func claudeSays(state: String, claude: ClaudeStatus?, now: Date) -> Bool { claudeReason(state, claude, now: now) != nil }
 
+    /// "Claude reports a problem: Elevated errors on Claude Code": the reason for a read that failed for the service's side (busy,
+    /// an HTTP 5xx or an unexpected reply, never a lost connection, a timeout or a sign-in) while Claude's status, fetched in the
+    /// last half hour, says Claude Code, claude.ai or the API has a problem. nil otherwise.
     private static func claudeReason(_ state: String, _ claude: ClaudeStatus?, now: Date) -> String? {
         guard serviceSide(state) else { return nil }
         return claude?.failureReason(now: now)

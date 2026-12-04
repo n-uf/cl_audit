@@ -207,12 +207,13 @@ let soon = now.addingTimeInterval(110)
 let st = fresh   // fetched at `now`, Claude Code degraded, an incident named
 check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, now: now) == "Last refresh failed: usage service busy · next try in 2 min", "without a status: the existing words, unchanged")
 check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, claude: st, now: now)
-      == "Last refresh failed: Claude reports a problem · next try in 2 min", "a busy service while Claude reports a problem: that is the reason, said short")
-check(OldNumbers.failedLine(state: "failed(\"HTTP 500\")", nextTry: nil, claude: st, now: now) == "Last refresh failed: Claude reports a problem",
+      == "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min", "a busy service while Claude reports a problem: that is the reason, with the title")
+check(OldNumbers.failedLine(state: "failed(\"HTTP 500\")", nextTry: nil, claude: st, now: now) == "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code",
       "an HTTP error: the same")
-check(OldNumbers.reason(state: "rateLimited", nextTry: soon, claude: st, now: now) == "Claude reports a problem: Elevated errors on Claude Code, next try in 2 min", "the amber line's reason")
-check(OldNumbers.line(from: now.addingTimeInterval(-3600), state: "rateLimited", nextTry: soon, claude: st, now: now).hasSuffix(" · Claude reports a problem: Elevated errors on Claude Code, next try in 2 min"),
-      "the amber line says it too")
+check(OldNumbers.reason(state: "rateLimited", nextTry: soon, claude: st, now: now) == "Claude reports a problem: Elevated errors on Claude Code · next try in 2 min", "the amber line's reason")
+check(OldNumbers.line(from: now.addingTimeInterval(-3600), state: "rateLimited", nextTry: soon, claude: st, now: now).hasSuffix(" · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min"),
+      "the amber line says it too, with the next try after \" · \"")
+check(OldNumbers.reason(state: "rateLimited", nextTry: soon, now: now) == "the usage service is busy, next try in 2 min", "(the usage-service sentence keeps its comma)")
 check(OldNumbers.failedLine(state: "failed(\"offline\")", nextTry: nil, claude: st, now: now) == "Last refresh failed: no internet", "no connection: no internet, whatever Claude says")
 check(["ok", "idle", "expired", "noLogin", "denied", "unreadable"].allSatisfy { OldNumbers.failedLine(state: $0, nextTry: soon, claude: st, now: now) == nil }, "a sign-in state or no failure: no failed line")
 check(OldNumbers.reason(state: "expired", nextTry: soon, claude: st, now: now) == "the sign-in needs renewing"
@@ -269,18 +270,25 @@ let hostileResolved = "{\"state\":\"ok\",\"claudeStatus\":{\"overall\":\"operati
 check(StatusCodec.decode(Data(hostileResolved.utf8))?.claudeStatus?.resolved == nil, "a resolved memory with an absurd time is dropped")
 
 // the poll looks at once after a usage read fails (the sketch: once, if the last fetch is over a minute old)
-let q = Script(); q.answers = [(good, 200, nil), (good, 200, nil), (good, 200, nil), (good, 200, nil)]
+let goodAnswer: (Data?, Int, Error?) = (good, 200, nil)
+let q = Script(); q.answers = Array(repeating: goodAnswer, count: 8)
 let qp = q.poller
 qp.tick(now: now)
-qp.reads(failing: true, now: now.addingTimeInterval(30)); qp.tick(now: now.addingTimeInterval(30))
+qp.reads(failing: ["a"], now: now.addingTimeInterval(30)); qp.tick(now: now.addingTimeInterval(30))
 check(q.calls == 1, "a read fails within a minute of the last fetch: no extra fetch")
-qp.reads(failing: false, now: now.addingTimeInterval(40))
-qp.reads(failing: true, now: now.addingTimeInterval(90)); qp.tick(now: now.addingTimeInterval(90))
+qp.reads(failing: [], now: now.addingTimeInterval(40))
+qp.reads(failing: ["a"], now: now.addingTimeInterval(90)); qp.tick(now: now.addingTimeInterval(90))
 check(q.calls == 2, "a read fails over a minute after the last fetch: it looks at once")
-qp.reads(failing: true, now: now.addingTimeInterval(200)); qp.tick(now: now.addingTimeInterval(200))
-check(q.calls == 2, "once per run of failures")
-qp.reads(failing: false, now: now.addingTimeInterval(210)); qp.reads(failing: true, now: now.addingTimeInterval(220)); qp.tick(now: now.addingTimeInterval(220))
-check(q.calls == 3, "the next run of failures looks again")
+qp.reads(failing: ["a"], now: now.addingTimeInterval(200)); qp.tick(now: now.addingTimeInterval(200))
+check(q.calls == 2, "one profile that keeps failing asks once, not at every tick")
+qp.reads(failing: ["a"], now: now.addingTimeInterval(400)); qp.tick(now: now.addingTimeInterval(400))
+check(q.calls == 3, "(the regular fetch every 5 minutes goes on)")
+qp.reads(failing: ["a", "b"], now: now.addingTimeInterval(500)); qp.tick(now: now.addingTimeInterval(500))
+check(q.calls == 4, "another profile failing too: the set grew, it looks at once")
+qp.reads(failing: ["b"], now: now.addingTimeInterval(520)); qp.reads(failing: ["a", "b"], now: now.addingTimeInterval(600)); qp.tick(now: now.addingTimeInterval(600))
+check(q.calls == 5, "a profile that recovered and fails again re-arms it")
+qp.reads(failing: [], now: now.addingTimeInterval(610)); qp.reads(failing: ["c"], now: now.addingTimeInterval(700)); qp.tick(now: now.addingTimeInterval(700))
+check(q.calls == 6, "the next run of failures looks again")
 qp.forget()
 check(qp.status == nil && qp.failures == 0, "forget (the setting off): nothing kept")
 
@@ -300,10 +308,10 @@ check(goodRead.claudeNotice(now: now)?.kind == .problem && goodRead.claudeLine(n
       && goodRead.numbersLine(now: now) == nil && !goodRead.numbersLineSaysClaude(now: now), "a good read during an incident: the mark and its own line")
 let failedRead = ProfileShow.of(entry, raw: readRecord("rateLimited", claude: live), now: now)
 check(failedRead.claudeNotice(now: now)?.hasMark == true && failedRead.claudeLine(now: now) == nil && failedRead.numbersLineSaysClaude(now: now)
-      && failedRead.numbersLine(now: now)?.text == "Last refresh failed: Claude reports a problem · next try in 2 min",
+      && failedRead.numbersLine(now: now)?.text == "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min",
       "a failed read during an incident: one line, not two (the mark stays) (got \(String(describing: failedRead.numbersLine(now: now)?.text)))")
 let oldFailed = ProfileShow.of(entry, raw: readRecord("rateLimited", claude: live, readMinutesAgo: 43), now: now)
-check(oldFailed.old(now: now)?.line.hasSuffix(" · Claude reports a problem: Elevated errors on Claude Code, next try in 2 min") == true && oldFailed.claudeLine(now: now) == nil,
+check(oldFailed.old(now: now)?.line.hasSuffix(" · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min") == true && oldFailed.claudeLine(now: now) == nil,
       "old numbers: the amber line names the incident, and says it once")
 let busy = ProfileShow.of(entry, raw: readRecord("rateLimited", claude: ok), now: now)
 check(busy.claudeNotice(now: now) == nil && busy.numbersLine(now: now)?.text == "Last refresh failed: usage service busy · next try in 2 min", "no incident: the busy words stay")

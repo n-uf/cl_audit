@@ -47,6 +47,8 @@ final class UsageReader {
     var unconfirmed: Bool { machine.unconfirmed }
     /// Anthropic didn't answer the last time (an error or "busy"): for the main display.
     var failing: Bool { machine.failing }
+    /// The last read failed on the service's side (busy, an HTTP 5xx, an unexpected reply): what Claude's status may explain.
+    var failingOnService: Bool { OldNumbers.serviceSide("\(machine.state)") }
 
     /// The machine's intervals for a profile: its read interval, cl_audit's other values (Timing's defaults: at most one
     /// automatic renewal per 30 minutes, even across restarts, and the rest).
