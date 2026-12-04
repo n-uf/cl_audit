@@ -915,17 +915,10 @@ struct MainScreenView: View {
     var stats: StatsModel? = nil
     let actions: LauncherActions
     @ObservedObject private var prefs = DashboardPrefs.shared      // Usage history off: no history section
-    @ObservedObject private var limitFocus = LimitFocus.shared     // a card's jump line asks for the Limit card
     @Environment(\.face) private var face
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView { content }
-                .onChange(of: limitFocus.request) { r in
-                    // (after the card is on screen)
-                    if r != nil { DispatchQueue.main.async { withAnimation { proxy.scrollTo(LimitFocus.anchor, anchor: .top) } } }
-                }
-        }
+        ScrollView { content }
         .frame(minWidth: 600, minHeight: 360)
     }
 
@@ -1238,7 +1231,8 @@ struct AccountCard: View {
             }
             // the week's newest jump and what likely drove it, only while it is recent (audit_ui; its drivers open beside it)
             if notice == nil, let j = row.jumpLine(), let from = row.status?.limitMarks?.jump?.from {
-                LimitJumpLine(info: j, color: face.muted) { LimitFocus.shared.open(profile: row.entry.id, from: from) }
+                // (with Usage history off there is no history to open: the drivers open beside the line, saying so)
+                LimitJumpLine(info: j, color: face.muted, open: prefs.history ? { LimitFocus.shared.open(profile: row.entry.id, from: from) } : nil)
             }
             // Waiting on you: the sessions waiting under the bars, collapsed to one line by default (none: nothing at all)
             WaitingCardList(lines: row.status?.waitingLines ?? [], profile: row.entry.id, now: Date(), notify: row.entry.waiting?.notify)

@@ -31,6 +31,18 @@ public struct LimitJumpInfo: Equatable {
     /// LimitDrivers.caveat: shown whenever the drivers are.
     public var caveat: String
 
+    /// The drivers as a screen reader says them (and as they are announced when a row is chosen).
+    public var spoken: String {
+        if historyOff { return "\(title). Usage history is off, so cl_audit can't say what ran." }
+        func list(_ s: [Share]) -> String { s.map { "\($0.name), about \(Int((min(max($0.share, 0), 1) * 100).rounded())) percent" }.joined(separator: "; ") }
+        var parts = ["\(title). \(when), \(change)."]
+        if projects.isEmpty && models.isEmpty { parts.append("No session on this Mac in that time.") }
+        if !projects.isEmpty { parts.append("Projects: " + list(projects) + ".") }
+        if !models.isEmpty { parts.append("Models: " + list(models) + ".") }
+        if let s = sessions { parts.append(s + ".") }
+        return parts.joined(separator: " ")
+    }
+
     public init(headline: String, title: String, when: String, change: String, projects: [Share], models: [Share],
                 sessions: String?, historyOff: Bool = false, caveat: String) {
         self.headline = headline; self.title = title; self.when = when; self.change = change
@@ -43,17 +55,19 @@ public struct LimitJumpInfo: Equatable {
 public struct LimitJumpLine: View {
     let info: LimitJumpInfo
     let color: Color
-    let open: () -> Void
+    /// nil: there is no history to open (Usage history is off): the drivers open in a popover beside the line instead.
+    let open: (() -> Void)?
+    @State private var popover = false
     @State private var hover = false
 
-    public init(info: LimitJumpInfo, color: Color, open: @escaping () -> Void) {
+    public init(info: LimitJumpInfo, color: Color, open: (() -> Void)?) {
         self.info = info
         self.color = color
         self.open = open
     }
 
     public var body: some View {
-        Button(action: open) {
+        Button { if let open { open() } else { popover.toggle() } } label: {
             Text(info.headline + " ›").font(.system(size: 11)).foregroundStyle(color).underline(hover, color: color)
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -64,9 +78,10 @@ public struct LimitJumpLine: View {
             if on { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
         .onDisappear { if hover { NSCursor.pop(); hover = false } }
-        .help("What likely used it: open the usage history at this jump")
+        .popover(isPresented: $popover, arrowEdge: .bottom) { LimitDriversView(info: info) }
+        .help(open == nil ? "What the week's jump was" : "What likely used it: open the usage history at this jump")
         .accessibilityLabel(info.headline)
-        .accessibilityHint("Opens the usage history at this jump")
+        .accessibilityHint(open == nil ? "Shows the jump" : "Opens the usage history at this jump")
     }
 }
 

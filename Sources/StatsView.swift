@@ -37,16 +37,18 @@ struct StatsSection: View {
     private var chartKeys: some View {
         HStack(spacing: 6) {
             ForEach(0..<5, id: \.self) { i in
-                let (name, on): (String, Bool) = [("Overview", prefs.showOverview), ("When you use Claude", prefs.showHeatmap),
+                // (in the order the cards are drawn)
+                let (name, on): (String, Bool) = [("Overview", prefs.showOverview), ("Limit", prefs.showLimit),
+                                                  ("When you use Claude", prefs.showHeatmap),
                                                   (stats.range == .day ? "Tokens per hour" : "Tokens per day", prefs.showTokens),
-                                                  ("Where it goes", prefs.showShares), ("Limit", prefs.showLimit)][i]
+                                                  ("Where it goes", prefs.showShares)][i]
                 Button {
                     switch i {
                     case 0: prefs.showOverview.toggle()
-                    case 1: prefs.showHeatmap.toggle()
-                    case 2: prefs.showTokens.toggle()
-                    case 3: prefs.showShares.toggle()
-                    default: prefs.showLimit.toggle()
+                    case 1: prefs.showLimit.toggle()
+                    case 2: prefs.showHeatmap.toggle()
+                    case 3: prefs.showTokens.toggle()
+                    default: prefs.showShares.toggle()
                     }
                 } label: { KeyLook(latched: on, height: 22, hPad: 10) { Text(name) } }
                 .buttonStyle(PressableKey())
@@ -98,6 +100,15 @@ struct StatsSection: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            content.onChange(of: limit.reveal) { _ in
+                // a jump line asked for the Limit card, and it has its rows now: scroll to it (the first time, with the key off, too)
+                DispatchQueue.main.async { withAnimation { proxy.scrollTo(LimitFocus.anchor, anchor: .top) } }
+            }
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             // one line: the title, which charts to show, the totals, the period and the export; two lines when narrow
             ViewThatFits(in: .horizontal) {
@@ -117,7 +128,9 @@ struct StatsSection: View {
             }
             // the week's jumps and what likely ran (the card's jump line opens it at its jump)
             if prefs.showLimit {
-                LimitHistoryCard(profile: limit.profile, rows: limit.rows, selected: limit.selected, loading: limit.loading) { limit.selected = $0 }
+                LimitHistoryCard(profile: limit.profile, profiles: limit.choices, profileID: limit.profileID, rows: limit.rows,
+                                 selected: limit.selected, loading: limit.loading, select: { limit.selected = $0 },
+                                 choose: { limit.choose($0, entries: stats.accounts, accountsLoaded: stats.loaded) })
                     .id(LimitFocus.anchor)
             }
             if prefs.showHeatmap {
@@ -149,20 +162,23 @@ struct StatsSection: View {
             .font(.caption).foregroundStyle(face.muted)
         }
         // the period is remembered between launches
-        .onAppear { if stats.range != prefs.range { stats.range = prefs.range }; overviewPeriod = OverviewPeriod(stats.range); reloadFacts() }
+        .onAppear { if stats.range != prefs.range { stats.range = prefs.range }; overviewPeriod = OverviewPeriod(stats.range); reloadFacts(); reloadLimit() }
         .onChange(of: prefs.range) { r in if stats.range != r { stats.range = r } }
         .onChange(of: stats.range) { overviewPeriod = OverviewPeriod($0) }
-        .onChange(of: stats.loading) { if !$0 { reloadFacts() } }          // each time the history was read again (a minute, a profile key)
+        .onChange(of: stats.loading) { if !$0 { reloadFacts(); reloadLimit() } }   // each time the history was read again (a minute, a profile key)
         .onChange(of: prefs.showOverview) { if $0 { reloadFacts() } }
         .onChange(of: prefs.showLimit) { if $0 { reloadLimit() } }
-        .onChange(of: limitFocus.request) { _ in reloadLimit() }
+        .onChange(of: limitFocus.request) { if $0 != nil { reloadLimit() } }       // (a request taken is none: nothing to read)
     }
 
     /// The Overview's facts are read only while the card is shown (the files' digests make a read after the first cheap).
-    private func reloadFacts() { if prefs.history && prefs.showOverview { facts.reload(hidden: stats.hidden) }; reloadLimit() }
+    private func reloadFacts() { if prefs.history && prefs.showOverview { facts.reload(hidden: stats.hidden) } }
 
-    /// The Limit card's jumps are read only while the card is shown, for the profile asked for (else the first shown).
-    private func reloadLimit() { if prefs.history && prefs.showLimit { limit.reload(entries: stats.accounts, request: limitFocus.request) } }
+    /// The Limit card's jumps are read only while the card is shown, for the profile asked for (else the one it showed, else
+    /// the first shown); a read already under way for the same is not started again.
+    private func reloadLimit() {
+        if prefs.history && prefs.showLimit { limit.reload(entries: stats.accounts, accountsLoaded: stats.loaded, request: limitFocus.request) }
+    }
 
     /// Whose numbers the Overview shows: the profiles the keys above leave on, counted among the profiles there are (a hidden id
     /// of a profile that was removed leaves none out).

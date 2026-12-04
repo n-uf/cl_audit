@@ -416,7 +416,8 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
     let steps = [step(3, 1.2, 63, 78, "atlas", "Opus 5.5", 3, 9_200_000), step(9, 1.8, 51, 63, "atlas", "Opus 5.5", 3, 7_400_000),
                  step(20, 2.7, 42, 51, "billing-api", "Sonnet 5.5", 2, 11_800_000), step(26, 0.7, 36, 42, nil, "", nil, 0)]
     for f in [Face.std, .silver] {
-        snapshot(framed(LimitHistoryCard(profile: "Work", rows: steps, selected: steps[0].id, loading: false, select: { _ in }), 760, f),
+        snapshot(framed(LimitHistoryCard(profile: "Work", profiles: [LimitProfileChoice(id: "a", name: "Work"), LimitProfileChoice(id: "b", name: "Home")],
+                                         profileID: "a", rows: steps, selected: steps[0].id, loading: false, select: { _ in }), 760, f),
                  "limit-history-\(f.rawValue)", 792, 420)
     }
     snapshot(framed(LimitHistoryCard(profile: "Work", rows: [], selected: nil, loading: true, select: { _ in }), 760), "limit-history-reading", 792, 140)

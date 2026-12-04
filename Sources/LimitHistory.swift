@@ -318,7 +318,7 @@ enum LimitHistory {
 
     /// The readings of the newest one's account and of the same reset window of `k` (older readings of another week or
     /// account are another count).
-    private static func sameWindow(_ list: [LimitSnapshot], _ k: LimitKind) -> [LimitSnapshot] {
+    static func sameWindow(_ list: [LimitSnapshot], _ k: LimitKind) -> [LimitSnapshot] {
         guard let last = list.last else { return [] }
         return list.filter { $0.who == last.who && sameReset($0.resets(k), last.resets(k)) && $0.percent(k) != nil }
     }

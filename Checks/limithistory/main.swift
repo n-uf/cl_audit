@@ -6,6 +6,7 @@
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/limithistory/home (Checks/run.sh sets and guards it). Fake data
 // only: example.com addresses, made-up ids and projects. Nothing here reads the real Keychain, the real session files or Terminal.
 import AppKit
+import audit_ui
 import Foundation
 import ProfileCore
 
@@ -486,7 +487,12 @@ do {
                       weekResets: now.addingTimeInterval(2 * 86400), who: "a")
     }
     // two jumps: 5 → 22 (from 200 to 130 minutes ago) and, after a quiet half hour, 22 → 44 (from 100 to 10 minutes ago)
-    LimitHistory.save([at(200, 5), at(150, 10), at(130, 22), at(100, 22), at(60, 25), at(30, 30), at(10, 44)], for: id)
+    // (and a jump of the week before, another reset window: not this week's, never in the card)
+    func before(_ m: Double, _ week: Double) -> LimitSnapshot {
+        LimitSnapshot(at: now.addingTimeInterval(-m * 60), five: 10, fiveResets: now.addingTimeInterval(120 * 60), week: week,
+                      weekResets: now.addingTimeInterval(-5 * 86400), who: "a")
+    }
+    LimitHistory.save([before(9000, 40), before(8990, 70), at(200, 5), at(150, 10), at(130, 22), at(100, 22), at(60, 25), at(30, 30), at(10, 44)], for: id)
     LimitHistory.repliesSource = { _, since in
         var a = Reply(account: id, date: now.addingTimeInterval(-140 * 60), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 4000)
         a.session = "s1"
@@ -495,12 +501,38 @@ do {
         return [a, b].filter { $0.date >= since }
     }
     let model = LimitStepsModel()
-    let asked = LimitFocus.Request(profile: id, from: now.addingTimeInterval(-100 * 60))
-    model.reload(entries: [entry], request: asked)
+    // nothing to read for yet (the history's profiles aren't loaded): "Reading…", then none once they are
+    model.reload(entries: [], accountsLoaded: false, request: nil)
+    check(model.loading && model.rows.isEmpty, "no profiles loaded yet: still reading")
+    model.reload(entries: [], accountsLoaded: true, request: nil)
+    check(!model.loading && model.rows.isEmpty && model.profileID == nil, "no profile at all: not reading, no rows")
+    // with Usage history off a jump line has nothing to open
+    DashboardPrefs.shared.history = false
+    LimitFocus.shared.open(profile: id, from: now)
+    check(LimitFocus.shared.request == nil, "Usage history off: the jump line asks for nothing")
+    DashboardPrefs.shared.history = true
+    // the request is a little off the run's start (a read a few minutes either side): the nearest jump is the one selected
+    LimitFocus.shared.open(profile: id, from: now.addingTimeInterval(-97 * 60))
+    check(LimitFocus.shared.request != nil, "a request is held until the card takes it")
+    model.reload(entries: [entry], accountsLoaded: true, request: LimitFocus.shared.request)
+    model.reload(entries: [entry], accountsLoaded: true, request: LimitFocus.shared.request)          // (the same read isn't started twice)
     RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-    check(model.profile == "Steps" && !model.loading && model.rows.count == 2, "the card reads the profile's jumps (\(model.rows.count))")
+    check(LimitFocus.shared.request == nil && model.reveal != nil, "the card took the request (it never comes back) and asks to be scrolled to")
+    model.reload(entries: [entry], accountsLoaded: true, request: LimitFocus.shared.request)
+    RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+    check(model.profile == "Steps" && !model.loading && model.rows.count == 2, "the card reads the profile's jumps, this week's only (\(model.rows.count))")
     check(model.rows.first?.points == "+22" && model.rows.last?.points == "+17" && model.rows.first?.summary.hasPrefix("docs") == true, "newest first, with what ran then: \(model.rows.first?.summary ?? "nil")")
-    check(model.selected == model.rows.first?.id, "the jump the card's line named is the selected one")
+    check(model.selected == model.rows.first?.id, "the jump the card's line named is the selected one, and a later read keeps it")
+    // the user picks the older one; a later read (a minute on) keeps that choice
+    model.selected = model.rows.last?.id
+    model.reload(entries: [entry], accountsLoaded: true, request: nil)
+    RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+    check(model.selected == model.rows.last?.id, "a request taken once doesn't select its jump again on the next read")
+    // a request for the older jump's neighbourhood selects the older one
+    LimitFocus.shared.open(profile: id, from: now.addingTimeInterval(-190 * 60))
+    model.reload(entries: [entry], accountsLoaded: true, request: LimitFocus.shared.request)
+    RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+    check(model.selected == model.rows.last?.id && model.choices == [LimitProfileChoice(id: id, name: "Steps")], "the nearest jump is chosen, and the profile key's choices are known")
     check(model.rows.last?.summary.hasPrefix("atlas") == true, "the older jump has its own drivers: \(model.rows.last?.summary ?? "nil")")
     LimitHistory.forget(id)
     LimitHistory.repliesSource = { StatsScanner.replies(for: [$0], since: $1) }
