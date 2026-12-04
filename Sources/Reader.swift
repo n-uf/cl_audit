@@ -30,9 +30,9 @@ final class UsageReader {
     private var lastStatus: Data?
     private var alerting: Set<String> = []       // alerts being handed to macOS
     private let limitMarker = LimitMarker()      // the paces and the newest jump for the card (LimitHistory.swift)
-    private var lastSpend: CreditAlerts.Spend?   // the last reading that gave the credits spent (noteCredits)
+    private var roomWatch = CreditAlerts.RoomWatch()   // the spend reading after reading, with the plan's room (noteCredits)
     private var signInHealth = SignInHealth()     // the Terminal sign-in seen working, and its loss alerted (noteSignIn)
-    private var renewFailed = false               // cl_audit's own renewal failed since the sign-in last worked
+    private var renewFailures = 0                 // cl_audit's own renewals failed while online, in a row, since it last worked
     private var resetRead: DispatchWorkItem?     // reads again the moment a full limit resets
     // Claude Code signed in to another account in this folder: .claude.json names another seat
     private var signIn = SignInWatch()
@@ -101,12 +101,12 @@ final class UsageReader {
             case .startedOver:
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code is signed in to another account; reading the new sign-in")
                 resetRead?.cancel(); resetRead = nil
-                lastSpend = nil                           // another account's spend: its first reading only notes where it is
-                signInHealth = SignInHealth(); renewFailed = false   // another account's sign-in: only a change seen alerts
+                roomWatch = CreditAlerts.RoomWatch()      // another account's spend: its first reading only notes where it is
+                signInHealth = SignInHealth(); renewFailures = 0     // another account's sign-in: only a change seen alerts
                 Self.forgetLimitMarks(id, in: defaults)   // no "is back" or "full" alert from the switch itself
             case .lookAfresh:
-                signIn = SignInWatch(); lookAtFolder(follow: false); lastSpend = nil
-                signInHealth = SignInHealth(); renewFailed = false
+                signIn = SignInWatch(); lookAtFolder(follow: false); roomWatch = CreditAlerts.RoomWatch()
+                signInHealth = SignInHealth(); renewFailures = 0
                 adoptSaved()
                 agentLog.log("reader \(self.id, privacy: .public): the profile works on another account; reading it")
             case .signInNotThereYet:
@@ -543,17 +543,22 @@ final class UsageReader {
         defaults.set(Date(), forKey: renewKey)
         send(.renewStarted(note: "Renewing the sign-in through Claude Code…"))
         let acct = account, gen = machine.generation, seat = entry.seat
+        _ = Self.online()          // (starts the network watch, so it has the network's word by the time the renewal ends)
         DispatchQueue.global(qos: .utility).async {
             let claude = ClaudeCLI.find()
             // (ClaudeAuth checks the folder's account again as it runs: never another account's sign-in renewed)
-            let ok = claude.map { ClaudeCLI.renew($0, account: acct, expecting: seat) } ?? false
+            let ok = claude.map { Self.renewSeam?($0) ?? ClaudeCLI.renew($0, account: acct, expecting: seat) } ?? false
+            // (asked once it ended: the Mac may have come online meanwhile, e.g. just after waking)
+            let online = Self.online()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 // (renewed for a folder or account it no longer reads: its words would be about another sign-in, so the
                 // machine drops them; else it reads the sign-in again now)
                 let note = claude == nil ? "Couldn't renew: Claude Code isn't installed"
                     : ok ? "Sign-in renewed at \(Self.when(Date()))" : "Couldn't renew the sign-in: run Claude Code for this profile once"
-                if !ok, gen == self.machine.generation { self.renewFailed = true }   // (noteSignIn: it won't come back by itself)
+                // a renewal that ran and failed while the Mac is online counts towards "expired" (noteSignIn: two in a row);
+                // offline, or no claude to run, says nothing about the sign-in
+                if !ok, claude != nil, online, gen == self.machine.generation { self.renewFailures += 1 }
                 self.send(.renewEnded(note: note, generation: gen))
             }
         }
@@ -708,46 +713,45 @@ final class UsageReader {
     /// Usage credits: one alert when the profile starts spending them ("Claude Work is using usage credits"), again
     /// only after it stopped; one when they run out, seen happen (not when they were already out at the first read).
     /// With a cap, one at 50, 80 and 100% of it, each once a month as the spend crosses it (CreditAlerts.capStep); and one
-    /// when the spend goes up while neither plan limit is full, once until a reading sees it no longer going up. At 100%
-    /// the cap's alert stands for "out of usage credits", and the one about the plan's room for "is using usage credits",
-    /// when both would come at the same reading. The marks are kept whatever the switch says; the alerts are sent at the
-    /// profile's alerts switch, tried once.
+    /// when the spend goes up twice in a row while no plan limit is full (CreditAlerts.RoomWatch), once until a reading sees
+    /// it no longer going up. The cap reached stands for "out of usage credits" (at that reading or a later one); credits
+    /// spent while the plan has room are the room alert's, never "is using usage credits" (that one comes with a full
+    /// limit). The marks are kept whatever the switch says; the alerts are sent at the profile's alerts switch, tried once.
     private func noteCredits(_ u: Usage, before: Credits?, now: Date = Date()) {
         guard let c = u.credits else { return }
         // the cap's levels
-        var capReached = false
         let capKey = "crcap.\(id)", step = CreditAlerts.capStep(c, kept: defaults.string(forKey: capKey), now: now)
         if let mark = step.mark, mark != defaults.string(forKey: capKey) { defaults.set(mark, forKey: capKey) }
         if let level = step.alert, entry.notify {
-            capReached = level >= 100
             sendOnce(title: CreditAlerts.capTitle(account.name, c, level: level), body: CreditAlerts.capBody(c, level: level),
                      slot: "crcap\(level)", stamp: CreditAlerts.month(now))
         }
         // the spend going up while the plan has room: only from readings that gave the credits (a status line carries the
-        // last ones on, which says nothing about the spend)
-        var roomSent = false
-        if machine.creditsAt == u.fetchedAt, let used = c.used {
+        // last ones on, which says nothing about the spend). Its stamp is the reading's own time, so a profile on the same
+        // account given the same reading (SharedReads) doesn't alert it again
+        if machine.creditsAt == u.fetchedAt {
             let roomKey = "crroom.\(id)"
-            if let rise = CreditAlerts.spendingWithRoom(u, last: lastSpend) {
+            switch roomWatch.look(u) {
+            case let .room(amount, since):
                 if defaults.object(forKey: roomKey) == nil {
                     defaults.set(Int(u.fetchedAt.timeIntervalSince1970), forKey: roomKey)
                     if entry.notify {
-                        roomSent = true
                         sendOnce(title: CreditAlerts.roomTitle(account.name),
-                                 body: CreditAlerts.roomBody(u, c, amount: rise.amount, since: rise.since, now: now),
+                                 body: CreditAlerts.roomBody(u, c, amount: amount, since: since, now: now),
                                  slot: "crroom", stamp: String(Int(u.fetchedAt.timeIntervalSince1970)))
                     }
                 }
-            } else if let last = lastSpend, used <= last.used + 0.001 {
-                defaults.removeObject(forKey: roomKey)          // a read cycle with no spend: the next rise alerts again
+            case .flat:
+                defaults.removeObject(forKey: roomKey)          // a read cycle with no spend: the next episode alerts again
+            case .none:
+                break
             }
-            lastSpend = CreditAlerts.Spend(at: u.fetchedAt, used: used)
         }
         let k = "cr.\(id)"
         if c.inUse(fiveHour: u.fiveHour, weekly: u.weekly, now: now) {
-            if defaults.object(forKey: k) == nil {
+            if defaults.object(forKey: k) == nil, !CreditAlerts.room(u) {
                 defaults.set(Int(now.timeIntervalSince1970), forKey: k)
-                if entry.notify, !roomSent {
+                if entry.notify {
                     let why = AtLimit.isFull(u.fiveHour) ? "The 5-hour limit is full" : AtLimit.isFull(u.weekly) ? "The weekly limit is full" : nil
                     let body = [why, c.spentWords.map { "\($0) so far" }].compactMap { $0 }.joined(separator: " · ")
                     sendOnce(title: "Claude \(account.name) is using usage credits", body: body.isEmpty ? "Usage credits are paid for" : body,
@@ -757,26 +761,42 @@ final class UsageReader {
         } else {
             defaults.removeObject(forKey: k)
         }
-        if c.out, let before, !before.out, entry.notify, !capReached {
+        // (the cap reached: its own alert said it, at this reading or an earlier one this month)
+        if c.out, let before, !before.out, entry.notify, CreditAlerts.level(c) != 100 {
             sendOnce(title: "Claude \(account.name) is out of usage credits",
                      body: "Past a full limit, Claude stops until credits are added or the limit resets",
                      slot: "creditsOut", stamp: String(Int(now.timeIntervalSince1970)))
         }
     }
 
-    /// The Terminal sign-in seen working and then lost in a way that won't come back by itself (SignInHealth: signed out;
-    /// expired only when a token that hadn't lapsed was rejected, read again and rejected again, or cl_audit's renewal
-    /// failed): one alert, at the profile's alerts switch, tried once; armed again once it reads.
+    /// The Terminal sign-in seen working and then lost in a way that won't come back by itself (SignInHealth: gone, read
+    /// so twice `signInRetry` apart; expired only when a token that hadn't lapsed was rejected, read again and rejected
+    /// again, or two of cl_audit's renewals in a row failed while online): one alert, at the profile's alerts switch, tried
+    /// once; armed again once it reads.
     private func noteSignIn() {
         let m = machine
         var rejectedKey: String?
-        if m.loginRejected, case let .token(key, expiresAt, _)? = m.kept, let lapses = expiresAt, lapses > Date() { rejectedKey = key }
-        if m.state == .ok { renewFailed = false }
-        guard let lost = signInHealth.look(state: m.state, rejectedKey: rejectedKey, signInRead: m.lastLoginRead, renewFailed: renewFailed),
+        // "hadn't lapsed": more than 5 minutes left on its own clock (a Mac's clock a little off never makes the routine
+        // lapse look like a refusal). A token that names no lapse time can't be told from a lapsed one: never counted
+        if m.loginRejected, case let .token(key, expiresAt, _)? = m.kept, let lapses = expiresAt, lapses > Date().addingTimeInterval(5 * 60) {
+            rejectedKey = key
+        }
+        if m.state == .ok { renewFailures = 0 }
+        guard let lost = signInHealth.look(state: m.state, rejectedKey: rejectedKey, signInRead: m.lastLoginRead,
+                                           renewFailed: renewFailures >= 2, retry: Self.signInRetry),
               entry.notify else { return }
         sendOnce(title: SignInHealth.title(account.name, lost), body: SignInHealth.body,
                  slot: "signin", stamp: String(Int(Date().timeIntervalSince1970)))
     }
+
+    /// Whether the Mac is online now (a renewal that failed offline says nothing about the sign-in). A seam for the checks.
+    nonisolated(unsafe) static var online: () -> Bool = { Online.now }
+#if CL_AUDIT_CHECKS
+    /// For the checks: a renewal's outcome without running claude (given the claude found).
+    nonisolated(unsafe) static var renewSeam: ((String) -> Bool)?
+#else
+    static let renewSeam: ((String) -> Bool)? = nil
+#endif
 
     /// Tests only: takes the alerts instead of macOS (id, title, body, thread).
     static var testPoster: ((String, String, String, String, String?) -> Int32)?    // (…, thread, switch key)

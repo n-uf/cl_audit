@@ -1,12 +1,15 @@
 // The Terminal sign-in's health alert (UsageReader.noteSignIn sends it, at the profile's alerts switch): one alert when a
 // sign-in seen working is lost in a way that won't come back by itself.
-// - Signed out (no sign-in for the folder): always.
+// - Gone (no sign-in for the folder): when two reads `retry` apart both find none (not the moment of a /login, nor a
+//   profile being removed).
 // - Expired: only when Anthropic rejected a token that hadn't lapsed, and still did after the sign-in was read again (Claude
-//   Code may have swapped it in between), or when cl_audit's own renewal failed. Never the routine lapse of the access token,
-//   which an idle profile reaches every few hours and Claude Code renews at its next use.
+//   Code may have swapped it in between), or when two of cl_audit's own renewals in a row failed while the Mac was online.
+//   Never the routine lapse of the access token, which an idle profile reaches every few hours and Claude Code renews at
+//   its next use.
 // Never at the first read: only a change seen. Once it reads again, armed again. Rules here, pure, for the checks.
 
 import Foundation
+import Network
 
 struct SignInHealth {
     enum Lost: Equatable { case signedOut, expired }
@@ -14,19 +17,26 @@ struct SignInHealth {
     private(set) var seenWorking = false
     private(set) var alerted = false
     private var rejected: (key: String, read: Date)?
+    private var missingSince: Date?
 
     /// One look at the reader. `rejectedKey`: the kept token's key when Anthropic rejected it before it lapsed (nil when
     /// not rejected, lapsed, or its lapse time isn't known); `signInRead`: when the sign-in was last read; `renewFailed`:
-    /// cl_audit's own renewal failed since it last read. The loss to alert, once.
-    mutating func look(state: FetchState, rejectedKey: String?, signInRead: Date, renewFailed: Bool) -> Lost? {
+    /// cl_audit's own renewals failed, twice in a row while online, since it last read; `retry`: how far apart two reads
+    /// that find no sign-in must be. The loss to alert, once.
+    mutating func look(state: FetchState, rejectedKey: String?, signInRead: Date, renewFailed: Bool, retry: TimeInterval) -> Lost? {
         var lost: Lost?
         switch state {
         case .ok:
-            seenWorking = true; alerted = false; rejected = nil
+            seenWorking = true; alerted = false; rejected = nil; missingSince = nil
             return nil
         case .noLogin:
-            lost = .signedOut
+            if let first = missingSince {
+                if signInRead.timeIntervalSince(first) >= retry - 1 { lost = .signedOut }
+            } else {
+                missingSince = signInRead
+            }
         case .expired:
+            missingSince = nil                                    // (a sign-in is there)
             if renewFailed {
                 lost = .expired
             } else if let k = rejectedKey {
@@ -44,13 +54,24 @@ struct SignInHealth {
         return lost
     }
 
-    /// "Claude Work's Claude Code sign-in expired" / "Claude Work's Claude Code is signed out".
+    /// "Claude Work's Terminal sign-in expired" / "Claude Work's Terminal sign-in is gone".
     static func title(_ name: String, _ lost: Lost) -> String {
         switch lost {
-        case .expired: return "Claude \(name)'s Claude Code sign-in expired"
-        case .signedOut: return "Claude \(name)'s Claude Code is signed out"
+        case .expired: return "Claude \(name)'s Terminal sign-in expired"
+        case .signedOut: return "Claude \(name)'s Terminal sign-in is gone"
         }
     }
 
     static let body = "Sign in again from cl_audit to keep reading its usage"
+}
+
+/// Whether the Mac is online now, as the system's network path says it (started at first use; until its first word, not
+/// online).
+enum Online {
+    nonisolated(unsafe) private static let monitor: NWPathMonitor = {
+        let m = NWPathMonitor()
+        m.start(queue: DispatchQueue(label: "cl_audit.online", qos: .utility))
+        return m
+    }()
+    static var now: Bool { monitor.currentPath.status == .satisfied }
 }
