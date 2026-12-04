@@ -97,9 +97,9 @@ case "$mode" in
       fetch "$tag"
       [ "$commit" = "$want" ] || { echo "FAIL: $tag is $commit in $src, ${pin#"$repo"/} says $want" >&2; bad=1; continue; }
       if diff -r -q -x .work -x build -x .DS_Store "$tmp/tree" "$repo/Vendor/$lib-$tag"; then
-        echo "vendor: Vendor/$lib-$tag is exactly $tag ($commit)"
+        echo "vendor: Vendor/$lib-$tag is exactly $tag ($commit) in $src"
       else
-        echo "FAIL: Vendor/$lib-$tag differs from $tag (it is never edited here)" >&2; bad=1
+        echo "FAIL: Vendor/$lib-$tag differs from $tag in $src (it is never edited here)" >&2; bad=1
       fi
     done
     exit $bad ;;
@@ -114,4 +114,4 @@ for old in "$repo"/Vendor/"$lib"-*; do [ -e "$old" ] && rm -rf "$old"; done
 mkdir -p "$repo/Vendor"
 mv "$tmp/tree" "$repo/Vendor/$lib-$tag"
 printf '%s %s %s\n' "$tag" "$commit" "$hash" > "$pin"
-echo "vendored $lib $tag ($commit) into Vendor/$lib-$tag; commit Vendor/ (git add -A Vendor)"
+echo "vendored $lib $tag ($commit, from $src) into Vendor/$lib-$tag; commit Vendor/ (git add -A Vendor)"

@@ -12,8 +12,8 @@
 #   scripts/release.sh --check-signing   the code signing plan (identity, notary profile, what it would sign), nothing else
 # Signing: ad hoc, unless CL_SIGN_ID names a Developer ID identity; with CL_NOTARY_PROFILE too, the zip's app and the
 # disk image are notarized and stapled before anything is pushed (scripts/signing.sh, docs/signing.md).
-# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh), and
-# it runs scripts/vendor.sh --check-remote first (network: the vendored cl_kit and cl_ui tags still name the recorded commits).
+# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh) or
+# CL_UI_REPO or CL_KIT_REPO is (another source for a library than GitHub, scripts/vendor.sh), and it runs scripts/vendor.sh --check-remote first (network: the vendored cl_kit and cl_ui tags still name the recorded commits).
 # Test overrides: CALENDAR_VERSION_TODAY=YYYY-MM-DD, CALENDAR_VERSION_CURRENT=YY.M.R
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,6 +31,15 @@ for a in "$@"; do
     --check-signing) check_signing; exit 0 ;;
     *) echo "unknown option $a" >&2; exit 1 ;;
   esac
+done
+
+# No other source for the libraries than GitHub's: vendor.sh --check-remote (below) honours these, so a try's local clone left in
+# the environment would have the release check the tag against that clone, silently. Before anything else, a dry run included.
+for v in CL_UI_REPO CL_KIT_REPO; do
+  if [ -n "${!v:-}" ]; then
+    echo "refusing to release: $v is set (${!v}); unset it so --check-remote reads the tag from GitHub" >&2
+    exit 1
+  fi
 done
 
 current="${CALENDAR_VERSION_CURRENT:-$(tr -d '[:space:]' < VERSION)}"
