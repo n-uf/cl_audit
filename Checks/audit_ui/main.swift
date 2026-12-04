@@ -36,11 +36,15 @@ check(LimitDriversView.percent(0.62) == "62%" && LimitDriversView.percent(1.4) =
 
 // ---- the usage history's Overview card (Modules/audit_ui/UsageOverview.swift): its words and the map's maths
 let week = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-check(OverviewText.peak(hour: 10, weekday: 3, symbols: week) == ("10:00", "· Tue"), "peak hour reads 10:00 · Tue")
-check(OverviewText.peak(hour: 9, weekday: nil, symbols: week) == ("09:00", nil) && OverviewText.peak(hour: 0, weekday: 1, symbols: week) == ("00:00", "· Sun"),
+let gb = Locale(identifier: "en_GB"), us = Locale(identifier: "en_US")
+check(OverviewText.peak(hour: 10, weekday: 3, symbols: week, locale: gb) == ("10:00", "· Tue"), "peak hour reads 10:00 · Tue (24-hour clock)")
+check(OverviewText.peak(hour: 9, weekday: nil, symbols: week, locale: gb) == ("09:00", nil) && OverviewText.peak(hour: 0, weekday: 1, symbols: week, locale: gb) == ("00:00", "· Sun"),
       "peak hour has two digits, and no weekday is no suffix")
-check(OverviewText.peak(hour: nil, weekday: 3, symbols: week) == ("–", nil), "no replies: a dash")
-check(OverviewText.peak(hour: 5, weekday: 9, symbols: week) == ("05:00", nil), "a weekday out of range is left out, not a crash")
+check(OverviewText.peak(hour: nil, weekday: 3, symbols: week, locale: gb) == ("–", nil), "no replies: a dash")
+check(OverviewText.peak(hour: 5, weekday: 9, symbols: week, locale: gb) == ("05:00", nil), "a weekday out of range is left out, not a crash")
+let pm = OverviewText.peak(hour: 15, weekday: 3, symbols: week, locale: us).0, am = OverviewText.peak(hour: 0, weekday: 3, symbols: week, locale: us).0
+check(pm.contains("3:00") && pm.contains("PM") && am.contains("12:00") && am.contains("AM"), "a 12-hour clock reads 3:00 PM and 12:00 AM (\(pm), \(am))")
+check(OverviewText.peak(hour: 15, weekday: nil, symbols: week, locale: Locale(identifier: "de_DE")).0 == "15:00", "a 24-hour region reads 15:00")
 check(OverviewText.favourite("Opus 5.5", share: 71) == ("Opus 5.5", "· 71%") && OverviewText.favourite(nil, share: 0) == ("–", nil), "favourite model and its share")
 check(OverviewText.streak(9, best: 12) == ("9 d", "· best 12") && OverviewText.active(23, of: 30) == ("23", "· of 30") && OverviewText.active(0, of: 0) == ("0", nil),
       "streak and active days")
@@ -55,6 +59,23 @@ let greyDay = OverviewDay(date: utcDate(2026, 12, 1), column: 0, row: 1, replies
 check(OverviewText.day(oneDay).hasSuffix("· 1 reply") && OverviewText.day(manyDay).hasSuffix(" replies") && OverviewText.day(manyDay).contains("1"),
       "a day reads as its count, singular for one")
 check(OverviewText.day(greyDay).hasSuffix("before the oldest session kept here"), "a day before the oldest session says so, not '0 replies'")
+// what VoiceOver hears of the map, and the formatters made once and following the locale
+let mapDays = [OverviewDay(date: utcDate(2026, 11, 2), column: 0, row: 0, replies: 0, beforeHistory: true),
+               OverviewDay(date: utcDate(2026, 11, 3), column: 0, row: 1, replies: 4), OverviewDay(date: utcDate(2026, 11, 4), column: 0, row: 2, replies: 9),
+               OverviewDay(date: utcDate(2026, 11, 5), column: 0, row: 3, replies: 1)]
+let enUS = OverviewFormat.formatter("EEEdMMM", calendar: utc, locale: Locale(identifier: "en_US_POSIX"))
+let said = OverviewText.mapValue(mapDays, formatter: enUS)
+check(said.hasPrefix("Busiest day") && said.contains("9 replies") && said.contains("Oldest day kept"), "the map's value names its busiest day and the oldest kept (\(said))")
+check(said.contains(enUS.string(from: utcDate(2026, 11, 4))) && said.contains(enUS.string(from: utcDate(2026, 11, 3))) && !said.contains(enUS.string(from: utcDate(2026, 11, 2))),
+      "the oldest kept is the first day that isn't greyed, not the greyed one")
+check(OverviewText.mapValue([], formatter: enUS) == "No replies in these 26 weeks", "an empty map says so")
+check(OverviewText.mapValue([OverviewDay(date: utcDate(2026, 11, 4), column: 0, row: 0, replies: 1)], formatter: enUS).contains("1 reply"), "one reply is singular")
+let f1 = OverviewFormat.formatter("dMMM", calendar: utc, locale: gb), f2 = OverviewFormat.formatter("dMMM", calendar: utc, locale: gb)
+check(f1 === f2, "a formatter is made once for a template, locale and zone")
+check(OverviewFormat.formatter("dMMM", calendar: utc, locale: us) !== f1 && OverviewFormat.formatter("dMMM", calendar: utc, locale: Locale(identifier: "de_DE")).string(from: utcDate(2026, 11, 3)) != f1.string(from: utcDate(2026, 11, 3)),
+      "another locale gets its own formatter, so a change of language is followed")
+var tokyo = utc; tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+check(OverviewFormat.formatter("dMMM", calendar: tokyo, locale: gb) !== f1, "another zone too")
 // the map's four steps, as the sketch's examples (130 replies in the busiest day)
 let steps = [0, 8, 14, 22, 30, 41, 55, 70, 96, 130].map { ActivityMap.level($0, max: 130) }
 check(steps == [0, 1, 1, 2, 2, 2, 3, 3, 4, 4], "the four colour steps follow the sketch (\(steps))")

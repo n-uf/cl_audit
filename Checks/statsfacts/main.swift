@@ -318,7 +318,7 @@ do {
         (try? String(contentsOfFile: #filePath.replacingOccurrences(of: "Checks/statsfacts/main.swift", with: "Sources/\(name)"), encoding: .utf8)) ?? ""
     }
     let src = source("StatsFacts.swift"), scanSrc = source("StatsFactsScanner.swift")
-    check(src.contains("DispatchQueue.global(qos: .utility).async") && src.contains("StatsFactsScanner.days(for: roots, calendar: cal)"),
+    check(src.contains("DispatchQueue.global(qos: .utility).async") && src.contains("StatsFactsScanner.days(for: roots, calendar: cal, existing:"),
           "the model's scan and sums run on a background queue, through the facts scanner's digests")
     check(!src.contains("import SwiftUI") && !src.contains("import AppKit") && !scanSrc.contains("import SwiftUI") && !scanSrc.contains("import AppKit"),
           "the facts' files import no UI framework (new UI goes in audit_ui)")
@@ -431,7 +431,7 @@ do {
     check(d6["a"]?[day(2025, 12, 1)] == nil && StatsFactsScanner.kept == 2, "a file deleted by the clean-up is gone from the facts, and its digest with it (\(StatsFactsScanner.kept) kept)")
     // a digest keeps no reply and no text
     let shape = Mirror(reflecting: StatsFactsScanner.FileDigest()).children.map { $0.label ?? "" }
-    check(shape == ["offset", "head", "seen", "session", "days"], "a digest holds an offset, the file's first bytes, hashes, the last session id and days only (\(shape))")
+    check(shape == ["offset", "head", "last", "seen", "session", "days"], "a digest holds an offset, the file's first bytes and those before the stop, a ring of hashes, the last session id and days only (\(shape))")
     let dayShape = Mirror(reflecting: FactsDay()).children.map { $0.label ?? "" }
     check(dayShape == ["replies", "tokens", "hours", "models", "sessions"], "a day holds counts, model names and session ids only (\(dayShape))")
     // the facts scan holds the scan lock a file at a time: a scan asked for meanwhile is not kept waiting for the whole history
@@ -449,6 +449,69 @@ do {
     }
     gate.wait()
     check(gotLock == 50, "the facts scan lets the scan lock go between files: 50 of 50 asks for it were served meanwhile")
+    // a response whose lines are written apart: a second line of a response read before is not a new reply (the ids of the
+    // last 256 responses of a file are kept for it)
+    put("a", "new.jsonl", line("2026-12-02T08:00:00.000Z", "n2", session: "sn", model: "claude-sonnet-5-5"), append: true)
+    let dSplit = StatsFactsScanner.days(for: [roots()[0]], calendar: la)
+    check(dSplit["a"]?[day(2026, 12, 2)]?.replies == 3 && dSplit["a"]?[day(2026, 12, 2)]?.models["Sonnet 5.5"]?.replies == 1,
+          "a response split across a read boundary counts once (its second line is a read later): replies stay as they were")
+    // the ring: 256 ids kept, no more; an id older than that is new again, a recent one is not
+    var ring = StatsFactsScanner.RecentIDs()
+    for i in 0..<300 { _ = ring.insert(StatsFactsScanner.hash("r\(i)")) }
+    check(ring.count == 256, "the ring of recent response ids holds 256, not one for every reply (\(ring.count))")
+    check(ring.insert(StatsFactsScanner.hash("r299")) == false && ring.insert(StatsFactsScanner.hash("r100")) == false, "a recent id is still told apart")
+    check(ring.insert(StatsFactsScanner.hash("r0")) == true && ring.count == 256, "an id older than the ring is new again, and the ring stays at 256")
+    // a file of 1,000 responses keeps a ring of 256 and all its replies in the day
+    let long = (0..<1000).map { i in line("2026-12-03T10:00:00.000Z", "L\(i)", session: "sl") }.joined()
+    put("c", "long.jsonl", long)
+    let dLong = StatsFactsScanner.days(for: [(id: "c", projects: root.appendingPathComponent("c").appendingPathComponent("projects"))], calendar: la)
+    check(dLong["c"]?[day(2026, 12, 3)]?.replies == 1000, "a long file: all 1,000 replies are in its day")
+    // a file replaced by another (a new inode) is read from the start even when it begins with the same bytes, is as long as
+    // the old offset needs, and holds the same timestamps; and one written over in place is read from the start too
+    func sameShape(_ model: String, _ idPrefix: String, _ stamp: String) -> String {
+        line("2026-11-20T\(stamp):00.000Z", "\(idPrefix)1", session: "se", model: model) + line("2026-11-20T\(stamp):01.000Z", "\(idPrefix)2", session: "se", model: model)
+    }
+    let cRoot = [(id: "e", projects: root.appendingPathComponent("e").appendingPathComponent("projects"))]
+    put("e", "ident.jsonl", sameShape("claude-opus-5-5", "i", "10:00"))
+    _ = StatsFactsScanner.days(for: cRoot, calendar: la)
+    /// Another file in the old one's place: written beside it first, so it has an inode of its own (a file made after the old
+    /// one is removed could be given the same number), then moved over its name.
+    func replaceFile(_ acct: String, _ name: String, with text: String) {
+        put(acct, name + ".part", text)
+        let dir = root.appendingPathComponent(acct).appendingPathComponent("projects").appendingPathComponent("-proj")
+        try? fm.removeItem(at: dir.appendingPathComponent(name))
+        try? fm.moveItem(at: dir.appendingPathComponent(name + ".part"), to: dir.appendingPathComponent(name))
+    }
+    replaceFile("e", "ident.jsonl", with: sameShape("claude-opus-5-4", "j", "10:00") + line("2026-11-20T10:02:00.000Z", "j3", session: "se", model: "claude-opus-5-4"))
+    let dIdent = StatsFactsScanner.days(for: cRoot, calendar: la)
+    let ident = dIdent["e"]?[day(2026, 11, 20)]
+    check(ident?.replies == 3 && ident?.models["Opus 5.4"]?.replies == 3 && ident?.models["Opus 5.5"] == nil,
+          "another file in the same place (a new inode) is read from the start, though it begins with the same bytes: nothing of the old (\(String(describing: ident?.models)))")
+    put("e", "inplace.jsonl", sameShape("claude-opus-5-5", "p", "11:00"))
+    _ = StatsFactsScanner.days(for: cRoot, calendar: la)
+    put("e", "inplace.jsonl", sameShape("claude-opus-5-4", "q", "11:30") + line("2026-11-20T11:32:00.000Z", "q3", session: "se", model: "claude-opus-5-4"))     // over the same file
+    let dIn = StatsFactsScanner.days(for: cRoot, calendar: la)["e"]?[day(2026, 11, 20)]
+    check(dIn?.replies == 6 && dIn?.models["Opus 5.4"]?.replies == 6 && dIn?.models["Opus 5.5"] == nil,
+          "a file written over in place (the bytes before the old stop changed) is read from the start too (\(String(describing: dIn?.models)))")
+    // the same two cases in StatsScanner (the 30-day replies), which had the first-64-bytes test only
+    func entry(_ id: String) -> AccountEntry { AccountEntry(id: id, name: id, label: id.uppercased(), configDir: root.appendingPathComponent(id).path) }
+    put("f", "ident.jsonl", sameShape("claude-opus-5-5", "i", "10:00"))
+    let f1 = StatsScanner.replies(for: [entry("f")], since: .distantPast)
+    check(f1.count == 2 && f1.allSatisfy { $0.model == "Opus 5.5" }, "StatsScanner: the first look")
+    replaceFile("f", "ident.jsonl", with: sameShape("claude-opus-5-4", "j", "10:00") + line("2026-11-20T10:02:00.000Z", "j3", session: "se", model: "claude-opus-5-4"))
+    let f2 = StatsScanner.replies(for: [entry("f")], since: .distantPast)
+    check(f2.count == 3 && f2.allSatisfy { $0.model == "Opus 5.4" }, "StatsScanner: a new inode in the same place is read from the start (\(f2.map(\.model)))")
+    put("f", "inplace.jsonl", sameShape("claude-opus-5-5", "p", "11:00"))
+    _ = StatsScanner.replies(for: [entry("f")], since: .distantPast)
+    put("f", "inplace.jsonl", sameShape("claude-opus-5-4", "q", "11:30") + line("2026-11-20T11:32:00.000Z", "q3", session: "se", model: "claude-opus-5-4"))
+    let f3 = StatsScanner.replies(for: [entry("f")], since: .distantPast).filter { $0.date >= kyiv.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 13))! }
+    check(f3.count == 3 && f3.allSatisfy { $0.model == "Opus 5.4" }, "StatsScanner: a file written over in place is read from the start (\(f3.map(\.model)))")
+    // digests of a profile that is no more go (those of one only left out, hidden, stay)
+    let kept0 = StatsFactsScanner.kept
+    _ = StatsFactsScanner.days(for: [roots()[0]], calendar: la, existing: ["a", "b", "c", "e"])
+    check(StatsFactsScanner.kept == kept0, "a hidden profile's digests stay (the profile still exists)")
+    _ = StatsFactsScanner.days(for: [roots()[0]], calendar: la, existing: ["a"])
+    check(StatsFactsScanner.kept == 1, "profiles that are no more lose their digests: only a's one file is left (\(StatsFactsScanner.kept))")
     // usage history off: nothing is read and every digest goes
     UserDefaults.standard.set(false, forKey: DashboardPrefs.historyKey)
     check(StatsFactsScanner.days(for: roots(), calendar: la).isEmpty, "usage history off: no file is opened")

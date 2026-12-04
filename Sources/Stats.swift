@@ -35,8 +35,24 @@ enum StatsScanner {
         var seen = Set<String>()
         var tail: [Reply] = []
         var head = Data()                       // the file's first bytes: different ones mean another file (rewritten)
+        var last = Data()                       // the bytes just before `offset`: the file read on must still have them there
     }
-    private struct Cached { let mtime: Date; let size: Int; let progress: Progress }
+    /// `identity`: the file's own identity (its inode, `.fileResourceIdentifierKey`): another one is another file, read from the start.
+    private struct Cached { let mtime: Date; let size: Int; let identity: NSObject?; let progress: Progress }
+
+    /// Whether `data` still holds what was read up to `offset` (a file Claude Code only appended to): it reaches that far, a line
+    /// ended there, and its first bytes and the bytes before the offset are the ones seen then. (The first 64 bytes alone are not
+    /// enough: most session files begin with the same ones.)
+    static func continues(_ data: Data, offset: Int, head: Data, last: Data) -> Bool {
+        guard offset > 0, offset <= data.count, data[data.startIndex + offset - 1] == 0x0A,
+              data.prefix(head.count) == head, offset >= last.count else { return false }
+        return data[(data.startIndex + offset - last.count)..<(data.startIndex + offset)] == last
+    }
+
+    /// The (up to) 64 bytes before `offset`, copied (a slice would keep the whole mapped file).
+    static func sample(_ data: Data, before offset: Int) -> Data {
+        Data([UInt8](data[(data.startIndex + max(0, offset - 64))..<(data.startIndex + offset)]))
+    }
     private static var cache: [String: Cached] = [:]
     private static var epoch = 0                // forget() bumps it: a scan under way then keeps nothing
     private static let lock = NSLock()
@@ -69,21 +85,24 @@ enum StatsScanner {
         for e in entries {
             let projects = URL(fileURLWithPath: Account(e).configDir).appendingPathComponent("projects")
             for dir in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] {
-                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys:
-                                [.contentModificationDateKey, .fileSizeKey])) ?? []
+                let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey]
+                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []
                 for f in files where f.pathExtension == "jsonl" {
-                    guard let v = try? f.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                    guard let v = try? f.resourceValues(forKeys: Set(keys)),
                           let mtime = v.contentModificationDate, mtime >= since else { continue }
                     let size = v.fileSize ?? 0
+                    let identity = v.fileResourceIdentifier as? NSObject
                     let key = e.id + "|" + f.path
                     lock.lock(); let hit = cache[key], stop = epoch != started; lock.unlock()
                     if stop { return [] }                                    // turned off meanwhile
                     let p: Progress
-                    if let hit, hit.mtime == mtime, hit.size == size {
+                    if let hit, hit.mtime == mtime, hit.size == size, hit.identity == identity {
                         p = hit.progress
                     } else {
-                        p = read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: e.id, after: hit?.progress)
-                        lock.lock(); if epoch == started { cache[key] = Cached(mtime: mtime, size: size, progress: p) }; lock.unlock()
+                        // another file in the same place (another identity) is read from the start, whatever its first bytes
+                        let before = hit.flatMap { $0.identity == identity ? $0.progress : nil }
+                        p = read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: e.id, after: before)
+                        lock.lock(); if epoch == started { cache[key] = Cached(mtime: mtime, size: size, identity: identity, progress: p) }; lock.unlock()
                     }
                     out.append(contentsOf: p.replies.lazy.filter { $0.date >= since })
                     out.append(contentsOf: p.tail.lazy.filter { $0.date >= since })
@@ -103,15 +122,16 @@ enum StatsScanner {
     /// One reply per API response: a response split over several entries shares message.id and usage.
     static func read(_ data: Data, account: String, after before: Progress?) -> Progress {
         var p = Progress()
-        if let b = before, b.offset > 0, b.offset <= data.count, data[data.startIndex + b.offset - 1] == 0x0A,
-           data.prefix(b.head.count) == b.head {
+        if let b = before, continues(data, offset: b.offset, head: b.head, last: b.last) {
             p = b
             p.tail = []
         } else {
             p.head = Data([UInt8](data.prefix(64)))        // a copy: a slice would keep the whole mapped file
         }
         var start = data.startIndex + p.offset
-        var session = p.replies.last?.session ?? ""     // the last session id: a file's replies share one string, not 36 bytes each
+        // the last session id, so a line with none after a stop keeps it (a deliberate change: it began again from "" at each
+        // read): a file's replies share one string, not 36 bytes each
+        var session = p.replies.last?.session ?? ""
         while let end = data[start...].firstIndex(of: 0x0A) {
             let line = data[start..<end]
             start = data.index(after: end)
@@ -121,6 +141,7 @@ enum StatsScanner {
             if let r = autoreleasepool(invoking: { reply(line, account: account, seen: &p.seen, session: &session) }) { p.replies.append(r) }
         }
         p.offset = start - data.startIndex
+        p.last = sample(data, before: p.offset)
         if start < data.endIndex {                                           // the last line, not whole yet
             var seen = p.seen
             if let r = autoreleasepool(invoking: { reply(data[start...], account: account, seen: &seen, session: &session) }) { p.tail = [r] }
@@ -130,13 +151,16 @@ enum StatsScanner {
 
     /// The reply one line records, or nil (not an assistant reply, synthetic, or a part of a response already seen).
     private static func reply(_ line: Data, account: String, seen: inout Set<String>, session: inout String) -> Reply? {
-        guard let p = parse(line, account: account, session: &session), seen.insert(p.id).inserted else { return nil }
+        guard let p = parse(line, account: account, session: session), seen.insert(p.id).inserted else { return nil }
+        session = p.reply.session                                      // taken after the duplicate check, as it always was
         return p.reply
     }
 
     /// The reply one line records with its response id, whether or not that response was seen before (the caller says: the
-    /// history keeps the ids as strings, StatsFactsScanner as hashes), or nil (not an assistant reply, or synthetic).
-    static func parse(_ line: Data, account: String, session: inout String) -> (id: String, reply: Reply)? {
+    /// history keeps the ids as strings, StatsFactsScanner as recent hashes), or nil (not an assistant reply, or synthetic).
+    /// `session` is the session id the file had so far: the reply has the line's own, else that one. The caller takes the
+    /// reply's as the file's now, once it has kept the reply.
+    static func parse(_ line: Data, account: String, session: String) -> (id: String, reply: Reply)? {
         guard line.range(of: assistantTag) != nil,
               let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               j["type"] as? String == "assistant",
@@ -152,6 +176,7 @@ enum StatsScanner {
         func w(_ k: String) -> Int { (split?[k] as? NSNumber)?.intValue ?? 0 }
         let w1h = split == nil ? 0 : w("ephemeral_1h_input_tokens")
         let w5m = split == nil ? writes : w("ephemeral_5m_input_tokens")
+        var session = session
         if let s = j["sessionId"] as? String, s != session { session = s }
         let r = Reply(account: account, date: date, model: modelName(model),
                       project: projectName(j["cwd"] as? String),

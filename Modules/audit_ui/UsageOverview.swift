@@ -51,13 +51,34 @@ public struct OverviewValues: Equatable {
     }
 }
 
+/// Date formatters, made once for each template, locale and time zone (a formatter is slow to make, and these are asked for on
+/// every redraw), so a change of the Mac's language or region is followed at the next one. Main thread only (views draw there).
+enum OverviewFormat {
+    private static var cache: [String: DateFormatter] = [:]
+
+    static func formatter(_ template: String, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> DateFormatter {
+        let key = [template, locale.identifier, calendar.timeZone.identifier, "\(calendar.identifier)"].joined(separator: "|")
+        if let f = cache[key] { return f }
+        let f = DateFormatter()
+        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
+        f.setLocalizedDateFormatFromTemplate(template)
+        cache[key] = f
+        return f
+    }
+}
+
 /// The words on the displays, in one place so the checks can read them.
 enum OverviewText {
-    /// "10:00" and "· Tue" (`weekday` as Calendar counts it); a dash while there is no reply.
-    static func peak(hour: Int?, weekday: Int?, symbols: [String] = Calendar.current.shortWeekdaySymbols) -> (String, String?) {
+    /// The hour in the Mac's own hour format ("10:00", or "10:00 AM" where the clock is 12-hour) and "· Tue" (`weekday` as
+    /// Calendar counts it); a dash while there is no reply.
+    static func peak(hour: Int?, weekday: Int?, symbols: [String] = Calendar.autoupdatingCurrent.shortWeekdaySymbols,
+                     locale: Locale = .autoupdatingCurrent) -> (String, String?) {
         guard let hour else { return ("–", nil) }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!; utc.locale = locale
+        let time = OverviewFormat.formatter("jmm", calendar: utc, locale: locale).string(from: Date(timeIntervalSince1970: Double(hour) * 3600))
         let day = weekday.flatMap { (1...symbols.count).contains($0) ? symbols[$0 - 1] : nil }
-        return (String(format: "%02d:00", hour), day.map { "· \($0)" })
+        return (time, day.map { "· \($0)" })
     }
     static func favourite(_ name: String?, share: Int) -> (String, String?) {
         guard let name else { return ("–", nil) }
@@ -67,22 +88,28 @@ enum OverviewText {
     static func active(_ days: Int, of window: Int) -> (String, String?) { ("\(days)", window > 0 ? "· of \(window)" : nil) }
 
     /// "since 3 Nov" (with the year when it isn't this one).
-    static func since(_ d: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = calendar.locale ?? .current
-        f.setLocalizedDateFormatFromTemplate(calendar.isDate(d, equalTo: now, toGranularity: .year) ? "dMMM" : "dMMMyyyy")
-        return "since " + f.string(from: d)
+    static func since(_ d: Date, now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) -> String {
+        let template = calendar.isDate(d, equalTo: now, toGranularity: .year) ? "dMMM" : "dMMMyyyy"
+        return "since " + OverviewFormat.formatter(template, calendar: calendar, locale: calendar.locale ?? .autoupdatingCurrent).string(from: d)
     }
 
     /// How a day reads when pointed at: "Tue 9 Jun · 30 replies", or that no session is kept from it.
-    static func day(_ d: OverviewDay, formatter: DateFormatter = Self.dayFormatter) -> String {
-        let name = formatter.string(from: d.date)
+    static func day(_ d: OverviewDay, formatter: DateFormatter? = nil) -> String {
+        let name = (formatter ?? OverviewFormat.formatter("EEEdMMM")).string(from: d.date)
         if d.beforeHistory { return "\(name) · before the oldest session kept here" }
         return "\(name) · \(d.replies == 1 ? "1 reply" : "\(d.replies.formatted()) replies")"
     }
-    static let dayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("EEEdMMM"); return f
-    }()
+
+    /// What VoiceOver says of the map: its busiest day, and where the history starts (the oldest day kept).
+    static func mapValue(_ days: [OverviewDay], formatter: DateFormatter? = nil) -> String {
+        let f = formatter ?? OverviewFormat.formatter("EEEdMMM")
+        guard let busiest = days.filter({ $0.replies > 0 }).max(by: { ($0.replies, $0.date) < ($1.replies, $1.date) }) else {
+            return "No replies in these 26 weeks"
+        }
+        var s = "Busiest day \(f.string(from: busiest.date)), \(busiest.replies == 1 ? "1 reply" : "\(busiest.replies.formatted()) replies")"
+        if let oldest = days.first(where: { !$0.beforeHistory }) { s += ". Oldest day kept \(f.string(from: oldest.date))" }
+        return s
+    }
 }
 
 public struct UsageOverviewCard: View {
@@ -158,6 +185,8 @@ public struct UsageOverviewCard: View {
                     Printed(text: t.id, size: 9)
                     DisplayWindow(text: t.text, dim: t.dim, height: 26, size: 10.5, fill: true, black: true)
                 }
+                .accessibilityElement(children: .combine)           // "Sessions 72" is one thing to VoiceOver, with its help as the hint
+                .accessibilityHint(t.help)
                 .help(t.help)
             }
         }
@@ -265,7 +294,7 @@ struct ActivityMap: View {
                         }
                         let path = Path(roundedRect: rect, cornerRadius: min(3, m.cellHeight / 4))
                         ctx.fill(path, with: .color(Self.fill(level: Self.level(d.replies, max: top), light: face.light)))
-                        if hover == d { ctx.stroke(path, with: .color(face.light ? Color.black(0.55) : Color.white(0.7)), lineWidth: 1) }
+                        if hover?.date == d.date { ctx.stroke(path, with: .color(face.light ? Color.black(0.55) : Color.white(0.7)), lineWidth: 1) }
                     }
                 }
                 .onContinuousHover { phase in
@@ -283,6 +312,7 @@ struct ActivityMap: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Activity map, 26 weeks: \(days.filter { $0.replies > 0 }.count) days with replies")
+        .accessibilityValue(OverviewText.mapValue(days))
     }
 }
 

@@ -3,8 +3,9 @@
 // StatsScanner keeps every reply of the files the 30-day charts need; "all" goes back through every file Claude Code still has,
 // and keeping those replies would hold the whole history in memory. So here each file is read once into a digest of its days
 // (FactsDay: replies, tokens, 24 hour counts, tokens and replies per model, session ids) and the replies are let go. A digest
-// is a few hundred bytes a day; the ids of the responses seen are kept as 64-bit hashes (to tell a response split over several
-// lines from a new one), and the file's first bytes, to tell a rewritten file.
+// is a few hundred bytes a day; the ids of the last 256 responses of a file are kept as 64-bit hashes (to tell a response split
+// over several lines, written close together, from a new one), and the file's first bytes and the bytes before the stop, with
+// its identity (inode), to tell a rewritten file: most session files begin with the same bytes, so the first ones alone can't.
 //
 // A file is read from where it stopped (Claude Code only appends), and only when its size or time changed. Each file is read
 // under StatsScanner's scan lock on its own, never the whole history, so a scan the dashboard asked for goes first. A reply
@@ -20,12 +21,36 @@ enum StatsFactsScanner {
     /// What one session file has given so far.
     struct FileDigest {
         var offset = 0                      // the end of the last whole line read
-        var head = Data()                   // the file's first bytes: different ones mean another file (rewritten)
-        var seen = Set<UInt64>()            // the responses read, by hash of their id
+        var head = Data()                   // the file's first bytes
+        var last = Data()                   // the bytes just before `offset`: the file read on must still have them there
+        var seen = RecentIDs()              // the last responses read, by hash of their id (one response's lines are written close together)
         var session = ""                    // the last session id (a line with none keeps it)
         var days: [Int: FactsDay] = [:]     // by local day number
     }
-    private struct Cached { let mtime: Date; let size: Int; let digest: FileDigest }
+
+    /// The hashes of the last `capacity` response ids of a file: a response written as several lines is told from a new one
+    /// while its lines are near each other, and a file of any length keeps only these (not one hash per reply for good).
+    struct RecentIDs {
+        static let capacity = 256
+        private var ring: [UInt64] = []
+        private var next = 0
+        private var members = Set<UInt64>()
+        var count: Int { members.count }
+        /// Whether `h` is new (and kept now, the oldest let go once the ring is full).
+        mutating func insert(_ h: UInt64) -> Bool {
+            guard members.insert(h).inserted else { return false }
+            if ring.count < Self.capacity {
+                ring.append(h)
+            } else {
+                members.remove(ring[next])
+                ring[next] = h
+                next = (next + 1) % Self.capacity
+            }
+            return true
+        }
+    }
+    /// `identity`: the file's own identity (its inode): another one is another file, read from the start.
+    private struct Cached { let mtime: Date; let size: Int; let identity: NSObject?; let digest: FileDigest }
     private static var cache: [String: Cached] = [:]
     private static var zone = ""            // the time zone the digests are bucketed in
     private static var epoch = 0            // forget() bumps it: a scan under way then keeps nothing
@@ -42,8 +67,9 @@ enum StatsFactsScanner {
     }
 
     /// The days of every file of the given accounts (`projects`: the folder of its session folders), by account id and local
-    /// day number; none while Usage history is off. Call off the main thread.
-    static func days(for roots: [(id: String, projects: URL)], calendar: Calendar) -> [String: [Int: FactsDay]] {
+    /// day number; none while Usage history is off. `existing`: every profile there is, shown or not: the digests of any other
+    /// account (a profile removed) go; those of a profile only left out of `roots` (hidden) are kept. Call off the main thread.
+    static func days(for roots: [(id: String, projects: URL)], calendar: Calendar, existing: Set<String>? = nil) -> [String: [Int: FactsDay]] {
         let cal = StatsFactsCompute.gregorian(calendar)
         let zoneID = cal.timeZone.identifier
         lock.lock()
@@ -57,25 +83,28 @@ enum StatsFactsScanner {
         for r in roots {
             var mine = out[r.id] ?? [:]
             for dir in (try? fm.contentsOfDirectory(at: r.projects, includingPropertiesForKeys: nil)) ?? [] {
-                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys:
-                                [.contentModificationDateKey, .fileSizeKey])) ?? []
+                let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .fileResourceIdentifierKey]
+                let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? []
                 for f in files where f.pathExtension == "jsonl" {
-                    guard let v = try? f.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+                    guard let v = try? f.resourceValues(forKeys: Set(keys)),
                           let mtime = v.contentModificationDate else { continue }
                     let size = v.fileSize ?? 0
+                    let identity = v.fileResourceIdentifier as? NSObject
                     let key = r.id + "|" + f.path
                     live.insert(key)
                     lock.lock(); let hit = cache[key], stop = epoch != started; lock.unlock()
                     if stop { return [:] }                                   // turned off meanwhile
                     let d: FileDigest
-                    if let hit, hit.mtime == mtime, hit.size == size {
+                    if let hit, hit.mtime == mtime, hit.size == size, hit.identity == identity {
                         d = hit.digest
                     } else {
+                        // another file in the same place (another identity) is read from the start, whatever its first bytes
+                        let before = hit.flatMap { $0.identity == identity ? $0.digest : nil }
                         d = StatsScanner.underScanLock {
-                            read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: r.id, after: hit?.digest, calendar: cal)
+                            read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: r.id, after: before, calendar: cal)
                         }
                         lock.lock()
-                        if epoch == started && zone == zoneID { cache[key] = Cached(mtime: mtime, size: size, digest: d) }
+                        if epoch == started && zone == zoneID { cache[key] = Cached(mtime: mtime, size: size, identity: identity, digest: d) }
                         filesRead += 1
                         lock.unlock()
                     }
@@ -84,10 +113,17 @@ enum StatsFactsScanner {
             }
             out[r.id] = mine
         }
-        // files that are gone (Claude Code's clean-up) lose their digests, for the accounts looked at
+        // files that are gone (Claude Code's clean-up) lose their digests, for the accounts looked at; so do those of a profile
+        // that is no more (when the caller says which there are)
         let ids = Set(roots.map(\.id))
         lock.lock()
-        if epoch == started { cache = cache.filter { live.contains($0.key) || !ids.contains(String($0.key.split(separator: "|", maxSplits: 1).first ?? "")) } }
+        if epoch == started {
+            cache = cache.filter {
+                let account = String($0.key.split(separator: "|", maxSplits: 1).first ?? "")
+                if let existing, !existing.contains(account) { return false }
+                return live.contains($0.key) || !ids.contains(account)
+            }
+        }
         lock.unlock()
         return out
     }
@@ -96,8 +132,7 @@ enum StatsFactsScanner {
     /// isn't the file read then (shorter, other first bytes, or no line break where its last whole line ended).
     static func read(_ data: Data, account: String, after before: FileDigest?, calendar: Calendar) -> FileDigest {
         var d = FileDigest()
-        if let b = before, b.offset > 0, b.offset <= data.count, data[data.startIndex + b.offset - 1] == 0x0A,
-           data.prefix(b.head.count) == b.head {
+        if let b = before, StatsScanner.continues(data, offset: b.offset, head: b.head, last: b.last) {
             d = b
         } else {
             d.head = Data([UInt8](data.prefix(64)))        // a copy: a slice would keep the whole mapped file
@@ -111,13 +146,15 @@ enum StatsFactsScanner {
             lines += 1
             // (a pool per line: the parse's objects, message text included, are let go at once; see StatsScanner.read)
             autoreleasepool {
-                guard let p = StatsScanner.parse(line, account: account, session: &session),
-                      d.seen.insert(hash(p.id)).inserted else { return }
+                guard let p = StatsScanner.parse(line, account: account, session: session),
+                      d.seen.insert(hash(p.id)) else { return }
+                session = p.reply.session
                 let (day, hour) = StatsFactsCompute.dayAndHour(p.reply.date, calendar)
                 d.days[day, default: FactsDay()].add(p.reply, hour: hour)
             }
         }
         d.offset = start - data.startIndex
+        d.last = StatsScanner.sample(data, before: d.offset)
         d.session = session
         lock.lock(); linesRead += lines; lock.unlock()
         return d

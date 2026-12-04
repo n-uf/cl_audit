@@ -310,6 +310,10 @@ final class StatsFactsModel: ObservableObject {
     /// The first scan has finished: until then the numbers are empty because nothing was read yet.
     @Published private(set) var loaded = false
     @Published private(set) var loading = false
+    /// The names of the profiles the facts are for, and how many profiles there are (as of the last read): what the card says
+    /// whose numbers they are.
+    @Published private(set) var shown: [String] = []
+    @Published private(set) var existing = 0
     private var generation = 0
     private var scanning = false
     private var again = false
@@ -323,12 +327,14 @@ final class StatsFactsModel: ObservableObject {
         loading = true
         if scanning { again = true; return }
         scanning = true
-        let entries = Store.load().filter { !hidden.contains($0.id) }
+        let all = Store.load()
+        let entries = all.filter { !hidden.contains($0.id) }
+        let existingIDs = Set(all.map(\.id))
         let gen = generation
         DispatchQueue.global(qos: .utility).async {
             let cal = Calendar.current
             let roots = entries.map { (id: $0.id, projects: URL(fileURLWithPath: Account($0).configDir).appendingPathComponent("projects")) }
-            let days = StatsFactsScanner.days(for: roots, calendar: cal)
+            let days = StatsFactsScanner.days(for: roots, calendar: cal, existing: existingIDs)
             let retention = entries.compactMap { CodeCleanup.read(codeDir: Account($0).configDir).days }.min()
             let result = StatsFactsCompute.facts(days: days, accounts: entries.map(\.id), now: Date(), calendar: cal, retentionDays: retention)
             DispatchQueue.main.async {
@@ -336,6 +342,8 @@ final class StatsFactsModel: ObservableObject {
                 if self.again { self.again = false; self.reload(hidden: self.hiddenNow); return }   // asked again meanwhile
                 guard gen == self.generation else { return }
                 self.facts = result
+                self.shown = entries.map(\.name)
+                self.existing = existingIDs.count
                 self.loading = false
                 self.loaded = true
             }

@@ -150,9 +150,11 @@ struct StatsSection: View {
     /// The Overview's facts are read only while the card is shown (the files' digests make a read after the first cheap).
     private func reloadFacts() { if prefs.history && prefs.showOverview { facts.reload(hidden: stats.hidden) } }
 
-    /// Whose numbers the Overview shows: the profiles the keys above leave on.
+    /// Whose numbers the Overview shows: the profiles the keys above leave on, counted among the profiles there are (a hidden id
+    /// of a profile that was removed leaves none out).
     private var whose: String {
-        stats.hidden.isEmpty || stats.accounts.isEmpty ? "All profiles" : stats.accounts.count == 1 ? stats.accounts[0].name : "\(stats.accounts.count) profiles"
+        let n = facts.shown.count, all = facts.existing
+        return n == 0 || n >= all ? "All profiles" : n == 1 ? facts.shown[0] : "\(n) of \(all) profiles"
     }
 }
 
