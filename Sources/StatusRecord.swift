@@ -58,6 +58,9 @@ struct StatusRecord: Codable, Equatable {
     /// Claude's own service status (ClaudeStatus.swift), as the agent's one poll last got it and every reader wrote it into its
     /// record at this save. nil: not known yet (no good fetch since the agent started), or a record from before the field.
     var claudeStatus: ClaudeStatus? = nil
+    /// The paces and the newest jump of the limits (LimitMarks), as the agent's reader last worked them out from its percent
+    /// log. nil: none, or a record from before the field.
+    var limitMarks: LimitMarks? = nil
 
     init(state: String) { self.state = state }
 
@@ -87,14 +90,14 @@ struct StatusRecord: Codable, Equatable {
         guard readForAnother(than: email) else { return self }
         var s = self
         s.fiveHour = nil; s.weekly = nil; s.fiveHourResets = nil; s.weeklyResets = nil
-        s.scoped = nil; s.credits = nil; s.creditsAt = nil; s.plan = nil; s.updatedAt = nil
+        s.scoped = nil; s.credits = nil; s.creditsAt = nil; s.plan = nil; s.updatedAt = nil; s.limitMarks = nil
         return s
     }
 
     /// No numbers at all (the state, the problem and the account answer stay).
     mutating func dropNumbers() {
         fiveHour = nil; weekly = nil; fiveHourResets = nil; weeklyResets = nil
-        scoped = nil; credits = nil; creditsAt = nil
+        scoped = nil; credits = nil; creditsAt = nil; limitMarks = nil
     }
 
     /// The credits were read longer ago than the bars' grey threshold (StatusAges.greyAfter for the profile's read
@@ -384,6 +387,47 @@ enum StatusAges {
     }
 }
 
+/// Where a limit is heading at its present rate: its percent at the reset (it may pass 100), and when it reaches 100% when
+/// that is before the reset (LimitHistory.pace works it out; the bars' tick and words draw it).
+struct PaceMark: Codable, Equatable {
+    var projected: Double
+    var reaches: Date? = nil
+}
+
+/// A project or model among a jump's likely drivers, with its share of the tokens in that time.
+struct JumpShare: Codable, Equatable {
+    var name: String
+    var share: Double
+}
+
+/// The newest jump of the week and what likely drove it (LimitHistory.drivers): the percent is Anthropic's and the shares
+/// are of this Mac's tokens in that time, so they are an estimate, never an exact split. Names only: no message text.
+struct JumpMark: Codable, Equatable {
+    var from: Date
+    var to: Date
+    var fromPercent: Double
+    var toPercent: Double
+    var projects: [JumpShare]
+    var models: [JumpShare]
+    /// How many sessions ran in that time; nil: not known.
+    var sessions: Int? = nil
+    var replies: Int
+    var tokens: Int
+    var points: Double { toPercent - fromPercent }
+}
+
+/// What the agent works out from the percent log (LimitHistory) for the card: the paces, the jump, and when. A mark
+/// older than the numbers' own grey threshold is not drawn.
+struct LimitMarks: Codable, Equatable {
+    var at: Date
+    var five: PaceMark? = nil
+    var week: PaceMark? = nil
+    var jump: JumpMark? = nil
+
+    /// The pace of a card limit ("5h", "wk"); none for a model's own limit.
+    func pace(for id: String) -> PaceMark? { id == "5h" ? five : id == "wk" ? week : nil }
+}
+
 /// One Claude Code session waiting on the person, as the record keeps it: the folder's last name, why, since when. Never
 /// a message, a prompt or a whole path.
 struct WaitingLine: Codable, Equatable, Hashable {
@@ -446,6 +490,24 @@ enum StatusCodec {
         s.claudeStatus = s.claudeStatus.flatMap { $0.drawable(now: now) }
         s.scoped = s.scoped?.map { ScopedLimit(name: $0.name, percent: percent($0.percent), resets: time($0.resets)) }
         s.resolved = s.resolved.map(migrated)
+        // the marks: only numbers a view can draw (a hostile record never traps one), names kept short
+        s.limitMarks = s.limitMarks.flatMap { m in
+            func pace(_ p: PaceMark?) -> PaceMark? {
+                p.flatMap { $0.projected.isFinite && $0.projected >= 0 && $0.projected <= 100_000 ? PaceMark(projected: $0.projected, reaches: time($0.reaches)) : nil }
+            }
+            func shares(_ l: [JumpShare]) -> [JumpShare] {
+                l.filter { $0.share.isFinite && $0.share >= 0 && $0.share <= 1 }.prefix(5).map { JumpShare(name: String($0.name.prefix(80)), share: $0.share) }
+            }
+            guard time(m.at) != nil else { return nil }
+            var m = m
+            m.five = pace(m.five); m.week = pace(m.week)
+            m.jump = m.jump.flatMap { j in
+                guard time(j.from) != nil, time(j.to) != nil, percent(j.fromPercent) != nil, percent(j.toPercent) != nil, j.tokens >= 0, j.replies >= 0 else { return nil }
+                var j = j; j.projects = shares(j.projects); j.models = shares(j.models)
+                return j
+            }
+            return m
+        }
         s.waiting = s.waiting.flatMap { w in
             let ok = w.lines.filter { time($0.since) != nil && $0.session.count <= 200 && $0.folder.count <= 255 }.prefix(WaitingLines.cap)
             return ok.isEmpty ? nil : WaitingLines(Array(ok))

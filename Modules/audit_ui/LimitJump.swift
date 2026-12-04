@@ -1,0 +1,123 @@
+// audit_ui · "what used my limit": the card's one line about the week's newest jump, and the drivers it opens.
+//
+// The percent comes from Anthropic and the tokens from Claude Code's session files, so they never match exactly: the drivers
+// are the projects and models that ran while the bar rose, with their share of this Mac's tokens in that time, always shown
+// with the caveat. Nothing here reads anything: the app hands in the words and the shares.
+import AppKit
+import SwiftUI
+
+/// What the line and its drivers say, all as words and shares (the app builds it from the record's jump).
+public struct LimitJumpInfo: Equatable {
+    public struct Share: Equatable {
+        public var name: String
+        public var share: Double          // 0…1 of the tokens in that time
+        public init(name: String, share: Double) { self.name = name; self.share = share }
+    }
+
+    /// "+15 points since 13:10 · atlas · 3 sessions · Opus 5.5": the line under the bars.
+    public var headline: String
+    /// "The week rose 15 points"
+    public var title: String
+    /// "Thu 13:10 – 14:20"
+    public var when: String
+    /// "62% → 77%"
+    public var change: String
+    public var projects: [Share]
+    public var models: [Share]
+    /// "3 sessions ran in that time", nil when not known.
+    public var sessions: String?
+    /// LimitDrivers.caveat: shown whenever the drivers are.
+    public var caveat: String
+
+    public init(headline: String, title: String, when: String, change: String, projects: [Share], models: [Share],
+                sessions: String?, caveat: String) {
+        self.headline = headline; self.title = title; self.when = when; self.change = change
+        self.projects = projects; self.models = models; self.sessions = sessions; self.caveat = caveat
+    }
+}
+
+/// The card's line under the limits: the newest jump and what likely drove it, a link in the card's own colour with " ›";
+/// on hover the pointing hand and an underline. A click opens the drivers beside it.
+public struct LimitJumpLine: View {
+    let info: LimitJumpInfo
+    let color: Color
+    @State private var open = false
+    @State private var hover = false
+
+    public init(info: LimitJumpInfo, color: Color) {
+        self.info = info
+        self.color = color
+    }
+
+    public var body: some View {
+        Button { open.toggle() } label: {
+            Text(info.headline + " ›").font(.system(size: 11)).foregroundStyle(color).underline(hover, color: color)
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .onHover { on in
+            hover = on
+            if on { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        .onDisappear { if hover { NSCursor.pop(); hover = false } }
+        .popover(isPresented: $open, arrowEdge: .bottom) { LimitDriversView(info: info) }
+        .help("What likely used it: the projects and models that ran while the week rose")
+    }
+}
+
+/// A jump's likely drivers: when, how far the bar moved, the projects and models by their share of the tokens, and the
+/// caveat that it is an estimate.
+public struct LimitDriversView: View {
+    let info: LimitJumpInfo
+
+    public init(info: LimitJumpInfo) { self.info = info }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(info.title).font(.system(size: 13, weight: .semibold))
+                Text(info.when + " · " + info.change).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            if info.projects.isEmpty && info.models.isEmpty {
+                Text("No session on this Mac in that time: claude.ai, the Claude app or another Mac.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                group("Projects", info.projects)
+                group("Models", info.models)
+                if let s = info.sessions { Text(s).font(.system(size: 11)).foregroundStyle(.secondary) }
+            }
+            Text(info.caveat).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
+    }
+
+    @ViewBuilder private func group(_ title: String, _ rows: [LimitJumpInfo.Share]) -> some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title.uppercased()).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary)
+                ForEach(rows.indices, id: \.self) { i in
+                    let r = rows[i]
+                    HStack(spacing: 8) {
+                        Text(r.name).font(.system(size: 11.5)).lineLimit(1).truncationMode(.tail)
+                            .frame(width: 110, alignment: .leading)
+                        GeometryReader { g in
+                            Capsule().fill(Color.primary.opacity(0.1))
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(Color.accentColor.opacity(0.8)).frame(width: max(3, g.size.width * min(max(r.share, 0), 1)))
+                                }
+                        }
+                        .frame(height: 5)
+                        // (≈: a share of the tokens, never "used 15%")
+                        Text("≈ " + Self.percent(r.share)).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                }
+            }
+        }
+    }
+
+    static func percent(_ share: Double) -> String { "\(Int((min(max(share, 0), 1) * 100).rounded()))%" }
+}

@@ -8,6 +8,7 @@ import AddressPrivacy
 import AppKit
 import ClaudeAuth
 import Combine
+import audit_ui
 import ProfileCore
 import audit_ui
 import cl_ui
@@ -210,7 +211,21 @@ struct AccountRow: Identifiable {
         let old = display.tier == .stale
         return Limit.card(fiveHour: usage?.fiveHour, fiveHourResets: usage?.fiveHourResets, weekly: usage?.weekly,
                           weeklyResets: usage?.weeklyResets, scoped: usage?.scoped ?? [], noFiveHour: status?.noFiveHour == true,
-                          fable: entry.showFable).map { var l = $0; l.stale = old; return l }
+                          fable: entry.showFable).map { var l = $0; l.stale = old; l.pace = old ? nil : paceMarks?.pace(for: l.id); return l }
+    }
+
+    /// The paces the agent worked out (LimitMarks), while they are as fresh as the numbers' own grey threshold allows.
+    private var paceMarks: LimitMarks? {
+        guard let m = status?.limitMarks, Date().timeIntervalSince(m.at) <= Self.marksFresh else { return nil }
+        return m
+    }
+    /// A pace or jump older than this is not drawn (the numbers it came from are old too).
+    static let marksFresh: TimeInterval = 45 * 60
+
+    /// The week's newest jump as the card's line says it (LimitJumpWords), while it is fresh.
+    func jumpLine(now: Date = Date()) -> LimitJumpInfo? {
+        guard !(display.tier == .stale), let m = paceMarks, let j = m.jump, now.timeIntervalSince(j.to) <= LimitHistory.jumpFresh else { return nil }
+        return LimitJumpWords.info(j, now: now)
     }
 
     var subtitle: String {
@@ -1214,6 +1229,8 @@ struct AccountCard: View {
             if let n = row.show.claudeLine() {
                 ClaudeStatusLine(text: n.text, tone: n.tone, boxed: true, open: ClaudeStatusSetting.openPage)
             }
+            // the week's newest jump and what likely drove it, only while it is recent (audit_ui; its drivers open beside it)
+            if notice == nil, let j = row.jumpLine() { LimitJumpLine(info: j, color: face.muted) }
             // Waiting on you: the sessions waiting under the bars, collapsed to one line by default (none: nothing at all)
             WaitingCardList(lines: row.status?.waitingLines ?? [], profile: row.entry.id, now: Date(), notify: row.entry.waiting?.notify)
           }

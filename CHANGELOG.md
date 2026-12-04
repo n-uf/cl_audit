@@ -23,13 +23,27 @@ the notes before updating.
   - The background agent reads the public status page at most every 5 minutes, once for all profiles (and once right after a
     failed refresh), with no cookies and nothing about you or your accounts in the request.
   - Settings ▸ General ▸ Privacy ▸ "Show Claude's status problems" turns all of it off (on by default); off, the page isn't read.
+- **Where each limit is heading, and what moved the week**: on the dashboard card a limit's bar gets a small tick where it
+  will stand at the reset if the present rate holds, and the line under it says so ("resets in 2 h 9 min · ≈61% at reset").
+  The week's rate is the last 24 hours', the 5-hour's its window so far; in the first hours after a reset there is too
+  little to tell, so no tick.
+  - Past the end the tick sits at the end in red, and the line says when the bar fills: "100% by 22:29".
+  - The tick is drawn on the Glow bars; the other looks show the words only.
+  - While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15 points since 16:29 ·
+    atlas · 3 sessions · Opus 5.5 ›"); a click opens the likely drivers, the projects and models by their share of the
+    tokens in that time. It is an estimate: the percent is Anthropic's and the tokens are Claude Code's session files',
+    so the card says "likely" and never "used 15%". With no session on this Mac in that time (claude.ai, the Claude app or
+    another Mac), it says that instead of naming a project.
 - **A week that jumps gets an alert**: when a profile's week rises 15 points or more within an hour, cl_audit sends one
-  Mac alert, at the profile's alerts switch: "Claude Work's week rose 18% in the last hour", with the likely drivers
-  under it ("Likely: project atlas · Opus 5.5"). The drivers are the projects and models that used the most tokens in
-  that hour, an estimate: Anthropic gives the percent and Claude Code's session files the tokens, so they don't match
-  exactly. One alert per spike, none for old numbers or at a profile's first reading, With Usage history off there are
-  no drivers to name, and the alert says where the week is now. cl_audit keeps a small record of each profile's
-  percents for this (two weeks at most, in its own folder, no addresses and no message text).
+  Mac alert, at the profile's alerts switch: "Claude Work's week rose 18 points in the last hour", with the likely
+  drivers under it ("Likely: project atlas · Opus 5.5"). The drivers are the projects and models that used the most
+  tokens in that hour, an estimate: Anthropic gives the percent and Claude Code's session files the tokens, so they
+  don't match exactly.
+  - One alert per spike: a week that goes on rising is the same spike, and the next one needs the week to have been quiet
+    for 20 minutes. None for old numbers or at a profile's first reading.
+  - With Usage history off there are no drivers to name, and the alert says where the week is now.
+  - cl_audit keeps a small record of each profile's percents for this (two weeks at most, in its own folder, readable
+    only by you, no addresses and no message text).
 - **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
   WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
   every Claude Code session on the profile, the ones in Terminal included.

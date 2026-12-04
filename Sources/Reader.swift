@@ -29,6 +29,7 @@ final class UsageReader {
     private var cachedLogin: Login?
     private var lastStatus: Data?
     private var alerting: Set<String> = []       // alerts being handed to macOS
+    private let limitMarker = LimitMarker()      // the paces and the newest jump for the card (LimitHistory.swift)
     private var resetRead: DispatchWorkItem?     // reads again the moment a full limit resets
     // Claude Code signed in to another account in this folder: .claude.json names another seat
     private var signIn = SignInWatch()
@@ -485,15 +486,18 @@ final class UsageReader {
     private func noteLimitHistory(_ u: Usage, now: Date) {
         let k = "spike.\(id)"
         let last = (defaults.object(forKey: k) as? Double).map { Date(timeIntervalSince1970: $0) }
-        guard let spike = LimitHistory.record(u, profile: id, owner: machine.numbersAccount, lastSpike: last, now: now) else { return }
-        defaults.set(spike.to.timeIntervalSince1970, forKey: k)
+        // (the account's id, else its address: only a hash of it is kept)
+        let spike = LimitHistory.record(u, profile: id, owner: machine.numbersAccount ?? machine.numbersOwner, lastSpike: last, now: now)
+        limitMarker.update(entry: entry, now: now) { [weak self] in self?.save() }       // (the card's paces and jump, written with the record)
+        guard let spike else { return }
+        defaults.set(spike.burst.timeIntervalSince1970, forKey: k)
         guard entry.notify else { return }
         let e = entry, name = account.name
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let body = LimitHistory.alertBody(spike, entry: e)
             DispatchQueue.main.async {
                 self?.sendOnce(title: LimitHistory.alertTitle(spike, name: name), body: body, slot: "spike",
-                               stamp: String(Int(spike.to.timeIntervalSince1970)))
+                               stamp: String(Int(spike.burst.timeIntervalSince1970)))
             }
         }
     }
@@ -785,6 +789,7 @@ final class UsageReader {
         status.scoped = usage.map { $0.scoped.isEmpty ? nil : $0.scoped } ?? nil; status.credits = usage?.credits
         status.creditsAt = usage?.credits == nil ? nil : m.creditsAt
         status.noFiveHour = usage?.noFiveHour == true ? true : nil
+        status.limitMarks = usage == nil ? nil : limitMarker.marks
         // (whether the folder's Claude Code offers week resets, for the Dock panel's key: the icon never reads .claude.json)
         status.offersWeekResets = WeekReset.offered(account, now: Date()) ? true : nil
         // decided here, for every surface: no percent past its limit's reset, and an expired sign-in with no fresh numbers

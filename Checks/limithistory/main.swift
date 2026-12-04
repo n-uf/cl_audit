@@ -66,9 +66,11 @@ do {
           "the first reading is no spike")
     u.fetchedAt = min(10); u.weekly = 31
     _ = LimitHistory.record(u, profile: "p1", owner: "00000000-0000-4000-8000-000000000001", lastSpike: nil, now: min(10), in: f)
-    let back = LimitHistory.load("p1", in: f)
+    check(LimitHistory.load("p1", in: f).count == 2, "the readings are in memory at once (no file work on the reading's thread)")
+    LimitHistory.flush()                                       // the write is on its own queue
+    let back = LimitHistory.readFile("p1", in: f, now: min(100))
     check(back.count == 2 && back[0].week == 30 && back[1].week == 31 && back[0].five == 12.5 && back[0].fiveResets == fiveEnd,
-          "two readings, read back with both limits and their reset times")
+          "two readings, read back from the file with both limits and their reset times")
     check(back[0].who?.count == 8 && back[0].who != "00000000-0000-4000-8000-000000000001", "the account is a short hash, not its id")
     let attrs = (try? fm.attributesOfItem(atPath: f.appendingPathComponent("p1.json").path)) ?? [:]
     let dirAttrs = (try? fm.attributesOfItem(atPath: f.path)) ?? [:]
@@ -76,14 +78,47 @@ do {
     let text = (try? String(contentsOf: f.appendingPathComponent("p1.json"), encoding: .utf8)) ?? ""
     check(!text.isEmpty && !text.contains("@") && !text.contains("0000-4000") && !text.lowercased().contains("token"), "no address, id or token in the file: \(text)")
     check(LimitHistory.load("other", in: f).isEmpty, "a profile with no file has none")
+    check(!(try? fm.contentsOfDirectory(atPath: f.path))!.contains { $0.hasSuffix(".next") || $0.hasSuffix(".tmp") }, "no staging file is left behind")
     // a broken file is no history (and the next reading makes it again)
     try? Data("{not json".utf8).write(to: f.appendingPathComponent("p2.json"))
     check(LimitHistory.load("p2", in: f).isEmpty, "a broken file reads as nothing")
+    _ = LimitHistory.record(u, profile: "p2", owner: "x", lastSpike: nil, now: min(10), in: f)
+    LimitHistory.flush()
+    check(LimitHistory.readFile("p2", in: f, now: min(100)).count == 1, "the next reading makes the file again")
+    // a file over the cap, a link, a file that isn't ours: no history
+    try? Data(count: LimitHistory.maxFileBytes + 1).write(to: f.appendingPathComponent("p4.json"))
+    check(LimitHistory.load("p4", in: f).isEmpty, "a file over the size cap is not read")
+    try? fm.createSymbolicLink(atPath: f.appendingPathComponent("p7.json").path, withDestinationPath: f.appendingPathComponent("p1.json").path)
+    check(LimitHistory.readFile("p7", in: f, now: min(100)).count == 0 && LimitHistory.readFile("p1", in: f, now: min(100)).count == 2, "a link is not followed")
+    // records dated after now are a wrong clock's
+    LimitHistory.save([snap(0, week: 1), snap(500, week: 2)], for: "p8", in: f)
+    LimitHistory.flush()
+    check(LimitHistory.readFile("p8", in: f, now: min(100)).map(\.at) == [min(0)], "a record from the future is dropped when the file is read")
+    // an old folder with loose modes is made private again; a folder that is a link is never written to
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.path)
+    LimitHistory.save([snap(0, week: 1)], for: "p9", in: f); LimitHistory.flush()
+    check(((try? fm.attributesOfItem(atPath: f.path))?[.posixPermissions] as? Int) == 0o700, "an existing folder is set to 0700")
+    let real = folder("real"), linked = folder("linked")
+    try? fm.removeItem(at: real); try? fm.removeItem(at: linked)
+    try? fm.createDirectory(at: real, withIntermediateDirectories: true)
+    try? fm.createSymbolicLink(atPath: linked.path, withDestinationPath: real.path)
+    LimitHistory.save([snap(0, week: 1)], for: "p10", in: linked); LimitHistory.flush()
+    check((try? fm.contentsOfDirectory(atPath: real.path))?.isEmpty == true, "a folder that is a link is not written through")
+    try? fm.removeItem(at: real); try? fm.removeItem(at: linked)
+    // a reading older than the newest kept is left out (a clock set back, a late reading); a later one is added
+    var late = Usage(fiveHour: 5, fiveHourResets: fiveEnd, weekly: 50, weeklyResets: weekEnd, fetchedAt: min(30), source: "Anthropic")
+    _ = LimitHistory.record(late, profile: "p11", owner: "x", lastSpike: nil, now: min(30), in: f)
+    late.fetchedAt = min(20); late.weekly = 90
+    check(LimitHistory.record(late, profile: "p11", owner: "x", lastSpike: nil, now: min(30), in: f) == nil
+          && LimitHistory.load("p11", in: f).map(\.week) == [50], "an out-of-order reading is not kept")
+    late.fetchedAt = min(40); late.weekly = 51
+    _ = LimitHistory.record(late, profile: "p11", owner: "x", lastSpike: nil, now: min(40), in: f)
+    check(LimitHistory.load("p11", in: f).map(\.week) == [50, 51], "a later one is added")
     // an id is never a path
-    LimitHistory.save([snap(0, week: 1)], for: "../escape", in: f)
+    LimitHistory.save([snap(0, week: 1)], for: "../escape", in: f); LimitHistory.flush()
     check(!fm.fileExists(atPath: home + "/escape.json") && (try? fm.contentsOfDirectory(atPath: f.path))?.contains { $0.count == 13 } == true, "an odd id is hashed, never a path")
     LimitHistory.forget("p1", in: f)
-    check(LimitHistory.load("p1", in: f).isEmpty, "a removed profile's history goes")
+    check(LimitHistory.load("p1", in: f).isEmpty && LimitHistory.readFile("p1", in: f, now: min(100)).isEmpty, "a removed profile's history goes, memory and file")
     // a reading with no numbers at all is not kept
     let empty = Usage(fetchedAt: min(0), source: "Anthropic")
     _ = LimitHistory.record(empty, profile: "p3", owner: nil, lastSpike: nil, now: min(0), in: f)
@@ -109,6 +144,9 @@ do {
     check(d.sessionCount == 3 && d.sessions.first?.name == "s1" && d.sessions.first?.detail == "atlas", "sessions, with their project")
     check(d.summary == "project atlas · Opus 5.5 · 3 sessions", "the summary: \(d.summary ?? "nil")")
     check(LimitDrivers.caveat.hasPrefix("Likely drivers") && LimitDrivers.caveat.contains("won't match exactly"), "the result says it is an estimate")
+    let several = replies + [Reply(account: "q", date: min(6), model: "Opus 5.5", project: "zzz", surface: "Terminal", tokens: 50_000)]
+    let mine = LimitHistory.drivers(limit: .week, from: min(0), to: min(15), snapshots: snaps, replies: several, account: "p")
+    check(mine.tokens == 9000 && !mine.projects.contains { $0.name == "zzz" }, "another profile's replies are no driver of this one's numbers")
     let noSessions = LimitHistory.drivers(limit: .week, from: min(0), to: min(15), snapshots: snaps, replies: replies)
     check(noSessions.sessionCount == nil && noSessions.sessions.isEmpty && noSessions.summary == "project atlas · Opus 5.5",
           "replies that know no session: no session figures, not 'no sessions'")
@@ -153,7 +191,7 @@ do {
     check(flat != nil && flat?.reaches == false && flat?.projectedAtReset == 30, "flat: no rise, no projection")
     // an hour with too few readings reaches back to two hours
     let wide = LimitHistory.pace(line([(-60, 20), (-30, 30), (0, 40), (60, 70)]), limit: .fiveHour, now: now)
-    check(wide != nil && wide?.points == 4, "an hour with only one reading: the last two hours are used")
+    check(wide != nil && wide?.points == 4, "the 5-hour's line takes its window so far, not only the last hour")
     // too old, full, no reset time, a reset window that changed
     check(LimitHistory.pace(line([(0, 30), (15, 35), (30, 40)]), limit: .fiveHour, now: min(80)) == nil, "the newest reading is 50 minutes old: no pace")
     check(LimitHistory.pace(line([(0, 90), (30, 95), (60, 100)]), limit: .fiveHour, now: now) == nil, "already full: no pace")
@@ -162,8 +200,13 @@ do {
                  snap(50, five: 8, fiveResets: min(40) + 5 * 3600), snap(60, five: 11, fiveResets: min(40) + 5 * 3600)]
     let after = LimitHistory.pace(reset, limit: .fiveHour, now: now)
     check(after?.points == 3 && after != nil && abs(after!.perHour - 18) < 0.01, "readings before the reset are another window: only the three after it count")
-    let week = LimitHistory.pace(line([(0, 10), (30, 12), (60, 14)], week: true), limit: .week, now: now)
-    check(week != nil && abs(week!.perHour - 4) < 0.001 && week?.limit == .week, "the week has its own pace")
+    // the week's rate is the last 24 hours' (nights included); the first hours after a reset have none
+    let week = LimitHistory.pace(line([(0, 10), (180, 14), (360, 18)], week: true), limit: .week, now: min(360))
+    check(week != nil && abs(week!.perHour - 4.0 / 3) < 0.001 && week?.limit == .week, "the week's pace: 4 points per 3 hours = \(week?.perHour ?? -1)")
+    check(LimitHistory.pace(line([(0, 10), (30, 12), (60, 14)], week: true), limit: .week, now: now) == nil, "an hour into the week: too early for a rate, no tick")
+    // the 5-hour's rate is its window so far; the week's only the last 24 hours (the oldest reading here is 30 h back)
+    let old = LimitHistory.pace(line([(-1800, 5), (-60, 20), (0, 22), (180, 26), (360, 30)], week: true), limit: .week, now: min(360))
+    check(old != nil && old!.points == 4 && abs(old!.perHour - 1.4) < 0.001, "the week's line uses only the last 24 hours: \(old?.points ?? -1) readings, \(old?.perHour ?? -1)/h")
 }
 
 // MARK: 4. the spike alert through the reader
@@ -177,18 +220,29 @@ do {
     let mine = Seat(account: "acct-limit", organization: "org-acct-limit", email: "limit@example.com")
     let j: [String: Any] = ["numStartups": 1, "oauthAccount": ["accountUuid": mine.account, "organizationUuid": mine.organization!, "emailAddress": mine.email!]]
     try? JSONSerialization.data(withJSONObject: j).write(to: URL(fileURLWithPath: dir + "/.claude.json"))
-    // the drivers the alert names: two sessions' worth of replies in atlas on Opus, read from the "session files" (a seam)
+    // the drivers the alerts name, read from the "session files" (a seam): atlas on Opus around the first spike, docs on Sonnet
+    // around the second
     let real = Date()
+    func rep(_ ago: Double, _ model: String, _ project: String, _ tokens: Int) -> Reply {
+        Reply(account: "zz-limit", date: real.addingTimeInterval(-ago * 60), model: model, project: project, surface: "Terminal", tokens: tokens)
+    }
     LimitHistory.repliesSource = { _, since in
-        [Reply(account: "zz-limit", date: real.addingTimeInterval(-20 * 60), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 5000),
-         Reply(account: "zz-limit", date: real.addingTimeInterval(-10 * 60), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 3000),
-         Reply(account: "zz-limit", date: real.addingTimeInterval(-5 * 60), model: "Sonnet 5.5", project: "notes", surface: "Terminal", tokens: 500)]
-            .filter { $0.date >= since }
+        [rep(178, "Opus 5.5", "atlas", 5000), rep(170, "Opus 5.5", "atlas", 3000), rep(166, "Sonnet 5.5", "notes", 500),
+         rep(92, "Sonnet 5.5", "docs", 2000)].filter { $0.date >= since }
     }
     var e = AccountEntry(id: "zz-limit", name: "Spike", label: "SP", configDir: dir)
     e.seat = mine; e.notify = true; e.notifyPercent = 99
     let suite = "cl-audit-plan-test-\(getpid())"
     let d = UserDefaults(suiteName: suite)!
+    // a profile whose numbers' account is known (the reader adopts its saved record: the account of a reading is the one the
+    // lookup of its token gave; none known, no spike)
+    func saved(_ id: String) {
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = mine.email; rec.expectedEmail = mine.email; rec.numbersOwner = mine.email
+        rec.fiveHour = 10; rec.weekly = 5; rec.updatedAt = real; rec.source = "Anthropic"
+        rec.fiveHourResets = real.addingTimeInterval(3600); rec.weeklyResets = real.addingTimeInterval(2 * 86400)
+        _ = Store.writeStatus(id, rec)
+    }
+    saved("zz-limit")
     let r = UsageReader(e, defaults: d, startIn: 3600)
     func read(_ weekPct: Double, agoMin: Double, fetched: Double? = nil) {
         let now = real.addingTimeInterval(-agoMin * 60)
@@ -198,38 +252,68 @@ do {
     func spin(_ s: TimeInterval = 1.5) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
     func spikes() -> [(id: String, title: String, body: String)] { got().filter { $0.title.contains("rose") } }
 
-    read(40, agoMin: 50); spin(0.5)
+    // the first spike: 10 → 13 slowly, then 28 (18 points from the hour's lowest reading)
+    read(10, agoMin: 180); spin(0.5)
     check(spikes().isEmpty && LimitHistory.load("zz-limit").count == 1, "the first reading: kept, no alert")
-    read(42, agoMin: 40); read(43, agoMin: 30); spin(0.5)
-    check(spikes().isEmpty, "a slow rise (40 → 43): no alert")
-    read(58, agoMin: 0); spin(2)
+    check(LimitHistory.load("zz-limit").first?.who != nil, "the reading names its account (a hash of the id, else of the address)")
+    read(12, agoMin: 175); read(13, agoMin: 170); spin(0.5)
+    check(spikes().isEmpty, "a slow rise (10 → 13): no alert")
+    read(28, agoMin: 165); spin(2)
     var s = spikes()
     check(s.count == 1, "a week up 18 points in the hour: one alert (got \(s.count))")
-    check(s.first?.title == "Claude Spike's week rose 18% in the last hour", "the title: \(s.first?.title ?? "nil")")
+    check(s.first?.title == "Claude Spike's week rose 18 points in the last hour", "the title: \(s.first?.title ?? "nil")")
     check(s.first?.body == "Likely: project atlas · Opus 5.5", "the body names the likely drivers: \(s.first?.body ?? "nil")")
     check(!(s.first.map { ($0.title + $0.body + $0.id).contains("@") } ?? true), "no address in it")
-    read(59, agoMin: 0); read(62, agoMin: 0); spin(1.5)
-    check(spikes().count == 1, "the same spike keeps rising a little: still one alert")
-    read(76, agoMin: 0); spin(2)
+    // it goes on rising, a long way: still that one spike
+    read(29, agoMin: 163); read(32, agoMin: 161); read(36, agoMin: 159); spin(1.5)
+    check(spikes().count == 1, "the same spike goes on rising (28 → 36, 26 points since it began): still one alert")
+    // quiet for 20 minutes or more, then a second, new spike: 36 → 52
+    read(36, agoMin: 120); read(36, agoMin: 100); spin(0.5)
+    read(40, agoMin: 95); spin(0.5)
+    check(spikes().count == 1, "a few points after a quiet spell: no alert")
+    read(52, agoMin: 90); spin(2)
     s = spikes()
-    check(s.count == 2 && s.last?.title == "Claude Spike's week rose 18% in the last hour", "a further 18 points on from where it was told: the next spike (\(s.count): \(s.last?.title ?? "-"))")
-
-    // alerts off: the history is kept, nothing is sent
+    check(s.count == 2 && s.last?.title == "Claude Spike's week rose 16 points in the last hour", "a new spike after a quiet spell: a second alert (\(s.count): \(s.last?.title ?? "-"))")
+    check(s.last?.body == "Likely: project docs · Sonnet 5.5", "its own drivers: \(s.last?.body ?? "nil")")
+    // alerts off: the history is kept and the spike is marked, nothing is sent
     e.notify = false; r.update(e)
-    let before = spikes().count, kept = LimitHistory.load("zz-limit").count
-    read(100, agoMin: 0); spin(1.5)
-    check(spikes().count == before && LimitHistory.load("zz-limit").count >= kept, "alerts off: no alert")
-    // stale numbers: none kept, none alerted (a reading made two hours ago, received now)
+    let kept = LimitHistory.load("zz-limit").count
+    read(52, agoMin: 40); read(56, agoMin: 35); read(70, agoMin: 30); spin(1.5)
+    check(spikes().count == 2 && LimitHistory.load("zz-limit").count > kept, "alerts off: the readings are kept, no alert")
     e.notify = true; r.update(e)
-    let kept2 = LimitHistory.load("zz-limit")
-    read(5, agoMin: 0, fetched: 120); spin(1)
-    check(spikes().count == before && LimitHistory.load("zz-limit") == kept2, "numbers two hours old: not kept, no alert")
-    r.update(e)
+    read(72, agoMin: 20); spin(1.5)
+    check(spikes().count == 2, "alerts back on: that spike was marked, it isn't told late")
+    // the file got it all, in order, with no address
+    LimitHistory.flush()
+    let onDisk = LimitHistory.readFile("zz-limit", now: real)
+    let inMemory = LimitHistory.load("zz-limit")
+    // (times go through seconds since 1970, which a Date holds to within a microsecond: compared to a millisecond)
+    check(onDisk.count == inMemory.count && onDisk.count >= 10
+          && zip(onDisk, inMemory).allSatisfy { abs($0.at.timeIntervalSince($1.at)) < 0.001 && $0.week == $1.week && $0.five == $1.five && $0.who == $1.who },
+          "memory and file agree (\(onDisk.count) records, \(inMemory.count) in memory)")
     UsageReader.testPoster = nil
     LimitHistory.repliesSource = { StatsScanner.replies(for: [$0], since: $1) }
     UserDefaults.standard.removePersistentDomain(forName: suite)
     UsageReader.forget("zz-limit", in: d)
-    check(LimitHistory.load("zz-limit").isEmpty, "a removed profile's history goes with it")
+    check(LimitHistory.load("zz-limit").isEmpty && LimitHistory.readFile("zz-limit", now: real).isEmpty, "a removed profile's history goes with it")
+
+    // stale numbers on a profile of their own: a reading made two hours before it is received is kept by no one, never alerted
+    let dir2 = home + "/.claude-zz-limit2"
+    try? fm.createDirectory(atPath: dir2, withIntermediateDirectories: true)
+    try? JSONSerialization.data(withJSONObject: j).write(to: URL(fileURLWithPath: dir2 + "/.claude.json"))
+    var e2 = AccountEntry(id: "zz-limit2", name: "Stale", label: "ST", configDir: dir2)
+    e2.seat = mine; e2.notify = true; e2.notifyPercent = 99
+    let suite2 = "cl-audit-plan-test-b-\(getpid())"
+    saved("zz-limit2")
+    let r2 = UsageReader(e2,defaults: UserDefaults(suiteName: suite2)!, startIn: 3600)
+    r2.apply(Usage(fiveHour: 10, fiveHourResets: real.addingTimeInterval(3600), weekly: 20, weeklyResets: real.addingTimeInterval(2 * 86400),
+                   fetchedAt: real.addingTimeInterval(-120 * 60), source: "Anthropic"), now: real)
+    r2.apply(Usage(fiveHour: 10, fiveHourResets: real.addingTimeInterval(3600), weekly: 60, weeklyResets: real.addingTimeInterval(2 * 86400),
+                   fetchedAt: real.addingTimeInterval(-110 * 60), source: "Anthropic"), now: real)
+    spin(1.5)
+    check(LimitHistory.load("zz-limit2").isEmpty && spikes().count == 2, "numbers two hours old: not kept, no alert")
+    UserDefaults.standard.removePersistentDomain(forName: suite2)
+    UsageReader.forget("zz-limit2", in: UserDefaults(suiteName: suite2)!)
 }
 
 // MARK: 4b. the rule itself
@@ -240,14 +324,96 @@ do {
     check(LimitHistory.spike([at(0, 10), at(59, 24.9)], lastSpike: nil, now: min(59)) == nil, "14.9 is not")
     check(LimitHistory.spike([at(0, 10), at(61, 30)], lastSpike: nil, now: min(61)) == nil, "20 points in 61 minutes: not within the hour")
     check(LimitHistory.spike([at(0, 10)], lastSpike: nil, now: min(0)) == nil, "one reading: nothing to compare")
-    check(LimitHistory.spike([at(0, 10), at(10, 30)], lastSpike: min(10), now: min(10)) == nil, "already told")
+    check(LimitHistory.spike([at(0, 10), at(10, 30)], lastSpike: min(0), now: min(10)) == nil, "already told (the run that began at 0)")
+    check(LimitHistory.spike([at(0, 10), at(5, 30), at(10, 50), at(15, 70)], lastSpike: min(0), now: min(15)) == nil, "a run that goes on rising is the same spike")
+    check(LimitHistory.spike([at(0, 10), at(5, 30), at(40, 30), at(45, 50)], lastSpike: min(0), now: min(45))?.burst == min(40),
+          "after a quiet spell a new run is a new spike")
+    check(LimitHistory.spike([at(0, 10), at(10, 30)], lastSpike: min(500), now: min(10)) != nil, "a mark from the future (a clock set back) silences nothing")
+    // an account that isn't known: kept, but never a spike (two unknown accounts can't be told apart)
+    check(LimitHistory.spike([snap(0, week: 10, who: nil), snap(10, week: 40, who: nil)], lastSpike: nil, now: min(10)) == nil, "no account: no spike")
+    check(LimitHistory.spike([snap(0, week: 10, who: nil), snap(5, week: 12, who: "a"), snap(10, week: 40, who: "a")], lastSpike: nil, now: min(10))?.fromPercent == 12,
+          "an unknown account's older reading is not a baseline for a known one")
     check(LimitHistory.spike([at(0, 60), snap(10, week: 1, weekResets: weekEnd.addingTimeInterval(7 * 86400))], lastSpike: nil, now: min(10)) == nil,
           "a reset (the week fell to 1) is no rise")
     check(LimitHistory.spike([snap(0, week: 10, who: "a"), snap(10, week: 40, who: "b")], lastSpike: nil, now: min(10)) == nil, "another account's numbers are no rise")
     // counted from the lowest reading in the hour
     let sp = LimitHistory.spike([at(0, 30), at(20, 12), at(40, 20), at(50, 28)], lastSpike: nil, now: min(50))
     check(sp?.fromPercent == 12 && sp?.toPercent == 28 && sp?.rise == 16, "counted from the hour's lowest reading")
-    check(LimitHistory.alertTitle(sp!, name: "Work") == "Claude Work's week rose 16% in the last hour", "the title")
+    check(LimitHistory.alertTitle(sp!, name: "Work") == "Claude Work's week rose 16 points in the last hour", "the title")
+}
+
+// MARK: 5. what the card draws: the paces and the jump in the record, and their words
+do {
+    // the paces: a steep 5-hour reaches 100% before its reset (the tick red), a slow week doesn't (the tick short of the end)
+    let readings = [snap(0, five: 30, week: 20), snap(30, five: 45, week: 20.5), snap(60, five: 60, week: 21)]
+    let steepFive = LimitHistory.paceMarks(readings, now: min(60))
+    check(steepFive.five?.reaches != nil && steepFive.five!.projected > 100, "the card's 5-hour pace: past the end, with when it fills")
+    check(steepFive.week == nil, "the week has no rate from an hour of readings: no tick")
+    let w = LimitJumpWords.pace(steepFive.five!, now: min(60))
+    check(w.over && w.words.hasPrefix("100% by "), "the words for a pace over: \(w.words)")
+    let u = LimitJumpWords.pace(PaceMark(projected: 61.2), now: min(60))
+    check(!u.over && u.words == "≈61% at reset", "the words for a pace under: \(u.words)")
+    check(LimitJumpWords.pace(PaceMark(projected: 99.9), now: min(60)).words == "≈99% at reset", "just under 100 is never shown as 100")
+
+    // the jump: the newest run of the week's rises of 5 points or more, while it is under six hours old
+    let run = [snap(0, week: 10), snap(5, week: 14), snap(10, week: 25)]
+    check(LimitHistory.latestJump(run, now: min(60))?.rise == 15, "the newest jump of the week: 10 → 25")
+    check(LimitHistory.latestJump(run, now: min(10 + 6 * 60 + 1)) == nil, "a jump over six hours old is no longer shown")
+    check(LimitHistory.latestJump([snap(0, week: 10), snap(5, week: 13)], now: min(30)) == nil, "a rise under five points is folded away")
+
+    // the record: a mark from the drivers, its words, the codec
+    let reps = [Reply(account: "p", date: min(3), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 6000),
+                Reply(account: "p", date: min(8), model: "Haiku 5.5", project: "notes", surface: "Terminal", tokens: 4000)]
+    let drivers = LimitHistory.drivers(limit: .week, from: min(0), to: min(10), snapshots: run, replies: reps, session: { _ in "s" })
+    let mark = JumpMark(drivers)
+    check(mark.points == 15 && mark.projects.first == JumpShare(name: "atlas", share: 0.6) && mark.models.count == 2 && mark.sessions == 1, "the jump mark: 10 → 25, atlas 60%")
+    let info = LimitJumpWords.info(mark, now: min(10))
+    check(info.headline.hasPrefix("+15 points since ") && info.headline.hasSuffix(" · atlas · 1 session · Opus 5.5"), "the card's line: \(info.headline)")
+    check(info.title == "The week rose 15 points" && info.change == "10% → 25%" && info.caveat == LimitDrivers.caveat, "the drivers' title, change and caveat")
+    var quiet = mark; quiet.projects = []; quiet.models = []; quiet.sessions = nil
+    check(LimitJumpWords.info(quiet, now: min(10)).headline.hasSuffix(" · no session on this Mac") && LimitJumpWords.info(quiet, now: min(10)).sessions == nil,
+          "a jump no session on this Mac ran in says so")
+    var rec = StatusRecord(state: "ok"); rec.weekly = 25
+    rec.limitMarks = LimitMarks(at: min(10), five: PaceMark(projected: 130, reaches: min(100)), week: PaceMark(projected: 61), jump: mark)
+    let back = StatusCodec.encode(rec).flatMap(StatusCodec.decode)
+    check(back?.limitMarks == rec.limitMarks && back?.limitMarks?.pace(for: "wk")?.projected == 61 && back?.limitMarks?.pace(for: "mfable") == nil,
+          "the marks go through the record's codec, none for a model's own limit")
+    // a hostile record: absurd numbers and long names are cut, never drawn
+    var bad = rec
+    bad.limitMarks = LimitMarks(at: Date(), five: PaceMark(projected: 1e12), week: PaceMark(projected: 50),
+                                jump: JumpMark(from: Date(), to: Date(), fromPercent: 10, toPercent: 20,
+                                               projects: [JumpShare(name: String(repeating: "x", count: 500), share: 0.5), JumpShare(name: "huge", share: 7)],
+                                               models: [], sessions: 1, replies: 1, tokens: 1))
+    let cleaned = StatusCodec.encode(bad).flatMap(StatusCodec.decode)?.limitMarks
+    check(cleaned?.five == nil && cleaned?.week?.projected == 50 && cleaned?.jump?.projects.count == 1 && cleaned?.jump?.projects.first?.name.count == 80,
+          "a hostile record's marks: absurd paces and shares dropped, names cut")
+    // the numbers go, the marks go with them
+    var dropped = rec; dropped.dropNumbers()
+    check(dropped.limitMarks == nil, "no numbers, no marks")
+
+    // the marker: from a profile's readings it writes the paces at once and the jump (reading the session files) a moment later
+    let id = "zz-marker"
+    let entry = AccountEntry(id: id, name: "Marker", label: "MK", configDir: home + "/.claude-zz-marker")
+    let now = Date()
+    func at(_ m: Double, _ week: Double, five: Double) -> LimitSnapshot {
+        LimitSnapshot(at: now.addingTimeInterval(-m * 60), five: five, fiveResets: now.addingTimeInterval(120 * 60), week: week,
+                      weekResets: now.addingTimeInterval(2 * 86400), who: "a")
+    }
+    LimitHistory.save([at(60, 10, five: 30), at(30, 14, five: 45), at(20, 25, five: 52), at(0, 26, five: 60)], for: id)
+    LimitHistory.repliesSource = { _, since in
+        [Reply(account: id, date: now.addingTimeInterval(-25 * 60), model: "Opus 5.5", project: "atlas", surface: "Terminal", tokens: 5000)].filter { $0.date >= since }
+    }
+    let marker = LimitMarker()
+    var told = 0
+    marker.update(entry: entry, now: now) { told += 1 }
+    check(marker.marks?.five != nil && marker.marks?.jump == nil, "the paces are in at once, the jump is still being read")
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    check(told == 1 && marker.marks?.jump?.projects.first?.name == "atlas" && marker.marks?.jump?.points == 16, "then the jump, and the reader is told to write the record (\(told))")
+    marker.update(entry: entry, now: now.addingTimeInterval(60)) { told += 1 }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    check(told == 1 && marker.marks?.jump != nil, "the same run a minute later is not read again")
+    LimitHistory.forget(id)
+    LimitHistory.repliesSource = { StatsScanner.replies(for: [$0], since: $1) }
 }
 
 try? fm.removeItem(at: folder("files"))

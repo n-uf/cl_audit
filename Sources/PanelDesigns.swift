@@ -3,6 +3,7 @@
 
 import AppKit
 import ProfileCore
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -25,6 +26,9 @@ struct Limit: Identifiable {
     /// Old numbers (the panel's, ProfileDisplay's grey tier): every level colour in grey (the bar, the segments, the ring,
     /// the percentage), so no grey bar stands beside a red or amber number.
     var stale = false
+    /// Where the limit is heading at its present rate (LimitHistory.pace, from the record): the bar's tick and the words under
+    /// it. nil: no rate yet, or a model's own limit.
+    var pace: PaceMark? = nil
 
     /// How much of the window has already passed, in %, from the reset time.
     var elapsed: Double? { windowElapsed(resets, window) }
@@ -89,6 +93,11 @@ struct LimitsView: View {
             if let r = l.resets, AtLimit.isFull(l.p) {
                 // a model's own limit full (the two take the full-limit box instead): when it's back
                 Text(large ? "Full · \(TimeWords.back(r))" : "full · \(TimeWords.back(r))")
+            } else if let r = l.resets, let m = l.pace {
+                // at the present rate: "· 100% by Fri 06:20" (red: the bar fills before the reset) or "· ≈61% at reset"
+                let w = LimitJumpWords.pace(m)
+                Text(large ? "Resets \(DetailsFormat.until(r))" : "resets in \(DetailsFormat.short(r))")
+                    + Text(" · " + w.words).foregroundColor(w.over ? .red : nil)
             } else if let r = l.resets {
                 Text(large ? "Resets \(DetailsFormat.until(r))" : "resets in \(DetailsFormat.short(r))")
             } else {
@@ -107,6 +116,7 @@ struct LimitsView: View {
                 pct(l, large ? 15 : 13)
             }
             LevelBar(p: l.p, height: large ? 9 : 7, stale: l.stale)
+                .overlay { if let m = l.pace, !l.stale { PaceTick(projected: m.projected, barHeight: large ? 9 : 7) } }
             resets(l)
         }
     }

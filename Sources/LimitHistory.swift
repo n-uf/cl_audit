@@ -39,6 +39,7 @@ struct LimitSnapshot: Codable, Equatable {
 struct LimitSpike: Equatable {
     var from: Date
     var to: Date
+    var burst: Date                 // when the run of rises it ends began: the spike's identity (one alert per run)
     var fromPercent: Double
     var toPercent: Double
     var resets: Date?
@@ -122,11 +123,13 @@ enum LimitHistory {
     /// A week that rose this many points within `spikeWindow` is a spike.
     static let spikePoints = 15.0
     static let spikeWindow: TimeInterval = 3600
-    /// Pace: the last hour of readings, then the last two when the hour has too few; at least this many readings over at
-    /// least this long, and none if the newest is older than `paceStale`.
-    static let paceWindows: [TimeInterval] = [3600, 7200]
+    /// Pace: the readings the rate comes from and the least time they must cover (the week: 24 hours, 3 of them at least;
+    /// the 5-hour: its window so far, 15 minutes at least), at least `paceMinPoints` of them, and none if the newest is
+    /// older than `paceStale`.
+    static func paceBasis(_ k: LimitKind) -> (window: TimeInterval, minSpan: TimeInterval) {
+        k == .week ? (24 * 3600, 3 * 3600) : (5 * 3600, 15 * 60)
+    }
     static let paceMinPoints = 3
-    static let paceMinSpan: TimeInterval = 15 * 60
     static let paceStale: TimeInterval = 30 * 60
     /// Rises with less than this between them are one burst.
     static let burstGap: TimeInterval = 20 * 60
@@ -140,10 +143,10 @@ enum LimitHistory {
     /// usage-n-uf/limit-history, in the agent's own folder.
     static var defaultFolder: URL { AppPlaces.folder.appendingPathComponent("limit-history") }
 
-    private static func url(_ id: String, in folder: URL) -> URL {
-        // (a profile id is a plain name; anything else is hashed, never a path)
+    /// A profile's file name: its id when that is a plain name, else a hash (an id is never a path).
+    private static func fileName(_ id: String) -> String {
         let safe = !id.isEmpty && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
-        return folder.appendingPathComponent((safe ? id : Account.sha8(id)) + ".json")
+        return (safe ? id : Account.sha8(id)) + ".json"
     }
 
     private static func coder() -> (JSONEncoder, JSONDecoder) {
@@ -152,27 +155,72 @@ enum LimitHistory {
         return (e, d)
     }
 
-    /// A profile's snapshots, oldest first (none when there's no file or it isn't ours).
-    static func load(_ id: String, in folder: URL = defaultFolder) -> [LimitSnapshot] {
-        guard let data = try? Data(contentsOf: url(id, in: folder)),
+    /// A file larger than this is not ours (25 000 records are about 3 MB).
+    static let maxFileBytes = 8 * 1024 * 1024
+    /// A record this much after now is a wrong clock's, not history.
+    static let futureSkew: TimeInterval = 5 * 60
+
+    // The agent's reader keeps each profile's list in memory (read once, then added to) and has it written on one serial
+    // utility queue: a reading costs no file work on the main thread, and only the newest list per profile is written.
+    private static let lock = NSLock()
+    private static var cache: [String: [LimitSnapshot]] = [:]
+    private static var pending: [String: [LimitSnapshot]] = [:]
+    private static let writer = DispatchQueue(label: "local.usage-n-uf.limit-history", qos: .utility)
+    private static func key(_ id: String, _ folder: URL) -> String { folder.path + "|" + id }
+
+    /// A profile's snapshots, oldest first: what the agent holds in memory, else the file (none when there is none, it is
+    /// larger than `maxFileBytes`, a link or not ours; a record dated after `now` + 5 minutes is dropped).
+    static func load(_ id: String, in folder: URL = defaultFolder, now: Date = Date()) -> [LimitSnapshot] {
+        lock.lock(); let hit = cache[key(id, folder)]; lock.unlock()
+        return hit ?? readFile(id, in: folder, now: now)
+    }
+
+    /// The file itself, whatever the memory holds (`load` is what the screens call).
+    static func readFile(_ id: String, in folder: URL = defaultFolder, now: Date = Date()) -> [LimitSnapshot] {
+        guard let data = SafeFiles.readPlain(folder.appendingPathComponent(fileName(id)).path, max: maxFileBytes),
               let list = try? coder().1.decode([LimitSnapshot].self, from: data) else { return [] }
-        return list.sorted { $0.at < $1.at }
+        let last = now.addingTimeInterval(futureSkew)
+        return list.filter { $0.at <= last }.sorted { $0.at < $1.at }
     }
 
-    /// Owner-only: the folder 0700, the file 0600, written whole (a half-written file is never read).
-    static func save(_ list: [LimitSnapshot], for id: String, in folder: URL = defaultFolder) {
-        let fm = FileManager.default
-        guard (try? fm.createDirectory(at: folder, withIntermediateDirectories: true,
-                                       attributes: [.posixPermissions: 0o700])) != nil,
-              let data = try? coder().0.encode(list) else { return }
-        let u = url(id, in: folder)
-        guard (try? data.write(to: u, options: .atomic)) != nil else { return }
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path)
+    /// Waits for the writes asked for so far (the checks, and a quitting process).
+    static func flush() { writer.sync {} }
+
+    /// Has `list` written (on the writer queue, whole, never over a newer one asked for meanwhile).
+    private static func schedule(_ list: [LimitSnapshot], id: String, folder: URL) {
+        let k = key(id, folder)
+        lock.lock(); pending[k] = list; lock.unlock()
+        writer.async {
+            lock.lock(); let l = pending.removeValue(forKey: k); lock.unlock()
+            if let l { writeFile(l, id: id, folder: folder) }
+        }
     }
 
-    /// A removed profile's history goes with it.
+    /// Owner-only, made the repo's careful way: the folder 0700 (an existing one set to it; a link or another owner's is
+    /// refused), the new file made create-only at 0600 under a private name and put over the old one by a rename.
+    private static func writeFile(_ list: [LimitSnapshot], id: String, folder: URL) {
+        var st = stat()
+        if lstat(folder.path, &st) != 0 {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            guard lstat(folder.path, &st) == 0 else { return }
+        }
+        guard (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid() else { return }
+        if st.st_mode & 0o777 != 0o700 { chmod(folder.path, 0o700) }
+        let dir = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dir >= 0, let data = try? coder().0.encode(list) else { if dir >= 0 { Darwin.close(dir) }; return }
+        defer { Darwin.close(dir) }
+        let name = fileName(id), next = name + ".next"
+        unlinkat(dir, next, 0)
+        unlinkat(dir, name + ".tmp", 0)
+        guard CreateOnly.write(data, as: next, in: dir, temp: name + ".tmp", mode: 0o600, sync: false) == .created else { return }
+        if renameat(dir, next, dir, name) != 0 { unlinkat(dir, next, 0) }
+    }
+
+    /// A removed profile's history goes with it (memory and file).
     static func forget(_ id: String, in folder: URL = defaultFolder) {
-        try? FileManager.default.removeItem(at: url(id, in: folder))
+        let k = key(id, folder)
+        lock.lock(); cache[k] = nil; pending[k] = nil; lock.unlock()
+        writer.sync { _ = unlink(folder.appendingPathComponent(fileName(id)).path) }
     }
 
     // MARK: 1. snapshots
@@ -205,17 +253,31 @@ enum LimitHistory {
         return out
     }
 
-    /// Keeps a good reading and says whether it is a spike not yet told: `lastSpike` is when the last one was (a spike's
-    /// readings before that don't count again). Call only for numbers that may act (fresh, confirmed): the first reading
-    /// of a profile has nothing before it, so it is never a spike.
+    /// Keeps a good reading (in memory now, in the file a moment later, off the calling thread) and says whether it makes a
+    /// spike not yet told: `lastSpike` is the `burst` of the last one told (one alert per spike). Call only for numbers
+    /// that may act (fresh, confirmed): the first reading of a profile has nothing before it, so it is never a spike. A
+    /// reading older than the newest one kept (a clock set back, a late reading) is left out.
+    /// `owner`: the id of the account the numbers belong to, else their address (only its hash is kept); none at all: the
+    /// reading is kept but never makes a spike.
     @discardableResult
     static func record(_ u: Usage, profile id: String, owner: String?, lastSpike: Date?, now: Date = Date(),
                        in folder: URL = defaultFolder) -> LimitSpike? {
         let s = snapshot(u, owner: owner, now: now)
         guard s.five != nil || s.week != nil else { return nil }
-        let list = adding(s, to: load(id, in: folder))
-        save(list, for: id, in: folder)
+        let k = key(id, folder)
+        lock.lock(); var before = cache[k]; lock.unlock()
+        if before == nil { before = readFile(id, in: folder, now: now) }
+        if let newest = before?.last, s.at < newest.at { return nil }
+        let list = adding(s, to: before ?? [])
+        lock.lock(); cache[k] = list; lock.unlock()
+        schedule(list, id: id, folder: folder)
         return spike(list, lastSpike: lastSpike, now: now)
+    }
+
+    /// Replaces a profile's history (the checks; the reader only ever adds).
+    static func save(_ list: [LimitSnapshot], for id: String, in folder: URL = defaultFolder) {
+        lock.lock(); cache[key(id, folder)] = list; lock.unlock()
+        schedule(list, id: id, folder: folder)
     }
 
     private static func sameReset(_ a: Date?, _ b: Date?) -> Bool {
@@ -235,15 +297,21 @@ enum LimitHistory {
 
     // MARK: 4. spike
 
-    /// The week rose `spikePoints` or more within the last `spikeWindow`, counted from its lowest reading in that hour, and
-    /// not before `lastSpike` (one alert per spike: the next one is a further rise from where the last one was told).
+    /// The newest reading ends a run of rises (`bursts`) in which the week rose `spikePoints` or more within the last
+    /// `spikeWindow`, counted from its lowest reading in that hour. One alert per spike: `lastSpike` is the `burst` (start)
+    /// of the last one told, and the same run, however far it goes on rising, is not told again; the next spike is a new run,
+    /// after the week was quiet for `burstGap`. nil when the account is unknown (`who` nil): readings of two unknown
+    /// accounts can't be told apart.
     static func spike(_ list: [LimitSnapshot], lastSpike: Date?, now: Date) -> LimitSpike? {
         let win = sameWindow(list, .week)
-        guard let cur = win.last, let curPct = cur.week else { return nil }
-        let since = max(now.addingTimeInterval(-spikeWindow), lastSpike ?? .distantPast)
+        guard let cur = win.last, cur.who != nil, let curPct = cur.week,
+              let run = bursts(win, limit: .week, minRise: 0).last, run.to == cur.at else { return nil }
+        // (a mark in the future is a clock set back: it is not kept, so it never silences the spikes to come)
+        if let told = lastSpike, told <= now, run.from <= told.addingTimeInterval(1) { return nil }
+        let since = max(now.addingTimeInterval(-spikeWindow), run.from)
         let before = win.dropLast().filter { $0.at >= since && $0.at <= cur.at }
         guard let low = before.min(by: { $0.week! < $1.week! }), let lowPct = low.week, curPct - lowPct >= spikePoints else { return nil }
-        return LimitSpike(from: low.at, to: cur.at, fromPercent: lowPct, toPercent: curPct, resets: cur.weekResets)
+        return LimitSpike(from: low.at, to: cur.at, burst: run.from, fromPercent: lowPct, toPercent: curPct, resets: cur.weekResets)
     }
 
     // MARK: 2. the join
@@ -270,10 +338,11 @@ enum LimitHistory {
     /// profile's own (any range: only those after `from`, up to `to`, count). `session` names a reply's session when the
     /// reply knows it (nil: no session figures); the app passes `{ $0.session }` once Reply has one.
     static func drivers(limit k: LimitKind, from: Date, to: Date, snapshots: [LimitSnapshot], replies: [Reply],
-                        session: (Reply) -> String? = { _ in nil }) -> LimitDrivers {
+                        account: String? = nil, session: (Reply) -> String? = { _ in nil }) -> LimitDrivers {
         let c = change(snapshots, limit: k, from: from, to: to)
         let start = c?.from ?? from
-        let inside = replies.filter { $0.date > start && $0.date <= to }
+        // (`account`: the profile whose numbers these are; replies of another profile, in a list that holds several, are no driver)
+        let inside = replies.filter { $0.date > start && $0.date <= to && (account == nil || $0.account == account) }
         let total = max(inside.reduce(0) { $0 + $1.tokens }, 1)
         func rank(_ key: (Reply) -> String?, detail: ((Reply) -> String?)? = nil) -> [LimitDriver] {
             var by: [String: LimitDriver] = [:]
@@ -298,7 +367,7 @@ enum LimitHistory {
     static func drivers(for entry: AccountEntry, limit k: LimitKind, from: Date, to: Date,
                         session: (Reply) -> String? = { _ in nil }, in folder: URL = defaultFolder) -> LimitDrivers {
         drivers(limit: k, from: from, to: to, snapshots: load(entry.id, in: folder),
-                replies: repliesSource(entry, from), session: session)
+                replies: repliesSource(entry, from), account: entry.id, session: session)
     }
 
     /// A spike's drivers, as the alert's body says them: "Likely: project atlas · Opus 5.5 · 3 sessions". Without replies
@@ -311,9 +380,10 @@ enum LimitHistory {
         return spike.resets.map { "\(at) · resets \(TimeWords.when($0))" } ?? at
     }
 
-    /// "Claude Work's week rose 15% in the last hour": the points the week rose, counted from its lowest reading in that hour.
+    /// "Claude Work's week rose 15 points in the last hour": the points the week rose, counted from its lowest reading in
+    /// that hour (percentage points, not a percent of the week).
     static func alertTitle(_ spike: LimitSpike, name: String) -> String {
-        "Claude \(name)'s week rose \(Int(spike.rise.rounded()))% in the last hour"
+        "Claude \(name)'s week rose \(Int(spike.rise.rounded())) points in the last hour"
     }
 
     // MARK: bursts: where a limit went up
@@ -339,16 +409,18 @@ enum LimitHistory {
 
     // MARK: 3. pace
 
-    /// A straight line through the newest reset window's readings of the last hour (the last two when the hour has too few),
-    /// out to the reset. nil: too little data (under `paceMinPoints` readings or `paceMinSpan` of time), no reset time, the
-    /// newest reading is old (`paceStale`), or the limit is full already. Not rising: `reachesAt` nil and the slope as is.
+    /// A straight line through the newest reset window's readings, out to the reset: the week's over the last 24 hours (nights
+    /// included, so a working day isn't taken for the whole week), the 5-hour's over its window so far (the sketch's rule).
+    /// nil: too little data (under `paceMinPoints` readings or the basis's minimum span: the first hours after a reset have
+    /// no rate), no reset time, the newest reading is old (`paceStale`), or the limit is full already. Not rising:
+    /// `reachesAt` nil and the slope as is.
     static func pace(_ list: [LimitSnapshot], limit k: LimitKind, now: Date = Date()) -> LimitPace? {
         let win = sameWindow(list, k)
         guard let last = win.last, let nowPct = last.percent(k), let resets = last.resets(k),
               resets > now, now.timeIntervalSince(last.at) <= paceStale, nowPct < 100 else { return nil }
-        for w in paceWindows {
+        for (w, minSpan) in [paceBasis(k)] {
             let pts = win.filter { $0.at >= last.at.addingTimeInterval(-w) }
-            guard pts.count >= paceMinPoints, let first = pts.first, last.at.timeIntervalSince(first.at) >= paceMinSpan else { continue }
+            guard pts.count >= paceMinPoints, let first = pts.first, last.at.timeIntervalSince(first.at) >= minSpan else { continue }
             // least squares: percent against hours since the first reading
             let xs = pts.map { $0.at.timeIntervalSince(first.at) / 3600 }, ys = pts.map { $0.percent(k)! }
             let n = Double(pts.count), mx = xs.reduce(0, +) / n, my = ys.reduce(0, +) / n
@@ -365,5 +437,68 @@ enum LimitHistory {
                              span: last.at.timeIntervalSince(first.at), projectedAtReset: atReset, resets: resets, reachesAt: reaches)
         }
         return nil
+    }
+
+    // MARK: what the card draws
+
+    /// A week jump is shown while it ended within this long, and only from this many points up (the sketch's "steps of 5%
+    /// and more"); a smaller one is folded away.
+    static let jumpFresh: TimeInterval = 6 * 3600
+    static let jumpMinRise = 5.0
+
+    /// The newest run of rises of the week, ending within `jumpFresh`, of at least `jumpMinRise` points.
+    static func latestJump(_ list: [LimitSnapshot], now: Date) -> LimitBurst? {
+        guard let run = bursts(sameWindow(list, .week), limit: .week, minRise: jumpMinRise).last,
+              now.timeIntervalSince(run.to) <= jumpFresh else { return nil }
+        return run
+    }
+
+    /// The paces of the two limits as the card draws them.
+    static func paceMarks(_ list: [LimitSnapshot], now: Date) -> (five: PaceMark?, week: PaceMark?) {
+        func mark(_ k: LimitKind) -> PaceMark? { pace(list, limit: k, now: now).map { PaceMark(projected: $0.projectedAtReset, reaches: $0.reachesAt) } }
+        return (mark(.fiveHour), mark(.week))
+    }
+}
+
+extension JumpMark {
+    /// A jump's likely drivers as the record keeps them: the top three projects and models by token share.
+    init(_ d: LimitDrivers) {
+        self.init(from: d.from, to: d.to, fromPercent: d.fromPercent ?? 0, toPercent: d.toPercent ?? 0,
+                  projects: d.projects.prefix(3).map { JumpShare(name: $0.name, share: $0.share) },
+                  models: d.models.prefix(3).map { JumpShare(name: $0.name, share: $0.share) },
+                  sessions: d.sessionCount, replies: d.replies, tokens: d.tokens)
+    }
+}
+
+/// One reader's marks for the card (the paces and the newest jump), kept between readings: the paces are worked out on each
+/// good reading, the jump (which reads the session files) only when the run of rises changed or ten minutes passed, off the
+/// main thread.
+final class LimitMarker {
+    private(set) var marks: LimitMarks?
+    private var jumpKey: String?
+    private var jumpAt = Date.distantPast
+    private var generation = 0
+
+    /// `changed` is called on the main thread once a new jump is in `marks`.
+    func update(entry: AccountEntry, now: Date, changed: @escaping () -> Void) {
+        let list = LimitHistory.load(entry.id, now: now)
+        let p = LimitHistory.paceMarks(list, now: now)
+        var m = LimitMarks(at: now, five: p.five, week: p.week, jump: marks?.jump)
+        guard let run = LimitHistory.latestJump(list, now: now) else { m.jump = nil; marks = m; jumpKey = nil; return }
+        marks = m
+        let key = "\(run.from.timeIntervalSince1970)-\(run.to.timeIntervalSince1970)"
+        guard key != jumpKey || now.timeIntervalSince(jumpAt) >= 600 else { return }
+        jumpKey = key; jumpAt = now; generation += 1
+        let gen = generation
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let d = LimitHistory.drivers(limit: .week, from: run.from, to: run.to, snapshots: list, replies: LimitHistory.repliesSource(entry, run.from),
+                                         account: entry.id)
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation, var cur = self.marks else { return }
+                cur.jump = JumpMark(d)
+                self.marks = cur
+                changed()
+            }
+        }
     }
 }

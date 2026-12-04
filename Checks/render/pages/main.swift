@@ -302,6 +302,59 @@ func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(e
 // CHIPWELL_ONLY=1: the chips' well check below (chipWellCheck) alone, before every other picture
 if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assumeIsolated { chipWellCheck() }; print("done"); exit(0) }
 
+// ==================================================================== what used my limit (RENDER_ONLY=limit-; LIMIT_ONLY=1: this alone)
+// The pace ticks on the card's bars and the line about the week's newest jump (docs/design/what-used-my-limit-sketch.html, A):
+// the 5-hour under pace (a neutral tick short of the end, "≈61% at reset"), the week over pace (the tick at the end in red,
+// "100% by …"), no tick while there's no rate yet, the jump line, and the drivers it opens (the popover's content, drawn on its
+// own). Std and Silver. Files limit-card-<case>-<face>.png, limit-drivers-<case>.png. Sample names only.
+@MainActor func limitRenders() {
+    let mo = Seat(account: uuid(51), organization: uuid(91), email: "mo@example.com")
+    var e = AccountEntry(id: "lm", name: "Work", label: "WORK", configDir: "~/.claude-limit"); e.seat = mo
+    sign(e.configDir, mo)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
+    try! Store.save([e])
+    DashboardPrefs.shared.cardStyle = .glow
+    let now = Date()
+    func framed(_ v: some View, _ w: CGFloat, _ f: Face = .std) -> some View {
+        let face = FaceTheme.of(f)
+        return v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.84) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    let jump = JumpMark(from: now.addingTimeInterval(-3 * 3600), to: now.addingTimeInterval(-2 * 3600), fromPercent: 63, toPercent: 78,
+                        projects: [JumpShare(name: "atlas", share: 0.62), JumpShare(name: "notes-site", share: 0.38)],
+                        models: [JumpShare(name: "Opus 5.5", share: 0.8), JumpShare(name: "Haiku 5.5", share: 0.2)],
+                        sessions: 3, replies: 140, tokens: 9_200_000)
+    // (case, 5-hour %, its pace, week %, its pace, the jump)
+    let cases: [(String, Double, PaceMark?, Double, PaceMark?, JumpMark?)] = [
+        ("under", 40, PaceMark(projected: 61), 38, PaceMark(projected: 61), nil),
+        ("over", 64, PaceMark(projected: 130, reaches: now.addingTimeInterval(3 * 3600)), 78,
+         PaceMark(projected: 128, reaches: now.addingTimeInterval(17 * 3600)), jump),
+        ("early", 8, nil, 1, nil, nil),
+        ("jump", 41, PaceMark(projected: 55), 78, PaceMark(projected: 72), jump)]
+    for (name, five, fivePace, week, weekPace, j) in cases {
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = mo.email; rec.numbersOwner = mo.email; rec.expectedEmail = mo.email
+        rec.fiveHour = five; rec.fiveHourResets = now.addingTimeInterval(2 * 3600 + 600)
+        rec.weekly = week; rec.weeklyResets = now.addingTimeInterval(name == "early" ? 6 * 86400 + 22 * 3600 : 17 * 3600)
+        rec.plan = "Team"; rec.updatedAt = now; rec.source = "Anthropic"
+        rec.limitMarks = LimitMarks(at: now, five: fivePace, week: weekPace, jump: j)
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
+        _ = Store.writeStatus(e.id, rec)
+        for f in [Face.std, .silver] {
+            snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340, f),
+                     "limit-card-\(name)-\(f.rawValue)", 372, 520)
+        }
+        if let j { snapshot(framed(LimitDriversView(info: LimitJumpWords.info(j, now: now)), 332), "limit-drivers-\(name)", 364, 330) }
+    }
+    // a jump nothing on this Mac ran in
+    var none = jump; none.projects = []; none.models = []; none.sessions = nil
+    snapshot(framed(LimitDriversView(info: LimitJumpWords.info(none, now: now)), 332), "limit-drivers-none", 364, 220)
+}
+MainActor.assumeIsolated { limitRenders() }
+if ProcessInfo.processInfo.environment["LIMIT_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== the switch atlas (ATLAS_SWITCH=1)
 // Every state of a switch from the account in use to a standby one, on every surface, drawn by the app's own views: each
 // state is set up through the app's own paths (the profile's record answered by AccountResolver through resolveNow, the
