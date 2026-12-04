@@ -254,7 +254,7 @@ build_local_modules() {
     rm -rf "$out/$n.stamp" "$out/lib$n.a" "$out/$n.swiftmodule" "$out/$n.swiftdoc" "$out/$n.swiftsourceinfo" "$out/$n.abi.json"
   done
   for n in $names; do
-    echo "compiling $n…"
+    echo "compiling ${n}…"      # (braces: bash 3.2 under a UTF-8 locale reads "$n…" as one variable name, and set -u fails)
     build_module "$n" "$repo/Modules/$n" "$out" "$@" || return 1
   done
 }
