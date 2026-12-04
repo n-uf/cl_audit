@@ -58,7 +58,13 @@ check(noIncident?.failureReason(now: now) == "Claude reports a problem: Claude C
 // only claude.ai has the problem: not what a usage read needs
 let aiOnly = ClaudeStatus.parse(summary(indicator: "minor", components: [component("claude.ai", "partial_outage"), component("Claude Code"), component("Claude API (api.anthropic.com)")],
                                         incidents: [incident("claude.ai login errors", components: ["claude.ai"])]), now: now)
-check(aiOnly?.claudeAI == .partialOutage && aiOnly?.readersProblem(now: now) == nil, "a claude.ai-only problem is no reason for a failed usage read")
+check(aiOnly?.claudeAI == .partialOutage && aiOnly?.claudeCode == .operational && aiOnly?.hasProblem == true
+      && aiOnly?.failureReason(now: now) == "Claude reports a problem: claude.ai login errors",
+      "a claude.ai problem counts: the sketch's three parts are Claude Code, claude.ai and the API")
+// the page's overall indicator alone is not a problem (it also covers the Console, the cloud platforms and Government)
+let overallOnly = ClaudeStatus.parse(summary(indicator: "major", components: [component("claude.ai"), component("Claude Code"), component("Claude API (api.anthropic.com)"),
+                                                                              component("platform.claude.com", "major_outage")]), now: now)
+check(overallOnly?.overall == .partialOutage && overallOnly?.hasProblem == false && overallOnly?.notice(now: now) == nil, "the overall indicator and other components are ignored")
 
 // MARK: a major outage with an incident
 
@@ -69,7 +75,7 @@ let major = ClaudeStatus.parse(summary(indicator: "critical", description: "Majo
                 incident("Old thing", status: "resolved", impact: "critical", components: ["Claude Code"])]), now: now)
 check(major?.overall == .majorOutage && major?.api == .majorOutage && major?.claudeCode == .partialOutage && major?.claudeAI == .majorOutage, "major outage: every part's level")
 check(major?.incident?.name == "API unavailable" && major?.incident?.status == "identified", "major outage: the incident that touches the API and Claude Code and has the worst impact, not a resolved one")
-check(major?.failureReason(now: now) == "Claude reports a problem: API unavailable", "major outage: the failure reason")
+check(major?.failureReason(now: now) == "Claude reports an outage: API unavailable" && major?.isOutage == true, "major outage: the failure reason says an outage")
 check(ClaudeStatus.parse(summary(indicator: "maintenance", components: [component("Claude Code", "under_maintenance")]), now: now)?.readersProblem(now: now) == nil,
       "planned maintenance is no problem")
 
@@ -128,7 +134,7 @@ final class Script {
 let good = summary(components: normal), bad = summary(indicator: "minor", components: [component("Claude Code", "degraded_performance")], incidents: [incident("Elevated errors on Claude Code")])
 let s = Script()
 s.answers = [(good, 200, nil), (bad, 200, nil), (nil, 0, URLError(.notConnectedToInternet)), (Data("oops".utf8), 200, nil), (Data("{}".utf8), 503, nil),
-             (good, 200, nil), (bad, 200, nil)]
+             (Data("{}".utf8), 503, nil), (good, 200, nil), (bad, 200, nil)]
 let p = s.poller
 check(p.status == nil && p.failures == 0, "the poll's state is unknown until the first good fetch")
 p.tick(now: now)
@@ -142,22 +148,25 @@ let lastGood = p.status
 // a failed fetch keeps the last good state, and waits longer, then longer
 p.tick(now: now.addingTimeInterval(600))
 check(s.calls == 3 && p.status == lastGood && p.failures == 1, "a fetch error keeps the last good state")
-p.tick(now: now.addingTimeInterval(600 + 599))
-check(s.calls == 3, "after one failure, 10 minutes before the next try")
-p.tick(now: now.addingTimeInterval(600 + 600))
+p.tick(now: now.addingTimeInterval(659))
+check(s.calls == 3, "after one failure, a minute before the next try (the network may only be waking)")
+p.tick(now: now.addingTimeInterval(660))
 check(s.calls == 4 && p.status == lastGood && p.failures == 2, "a reply that isn't a summary is a failure and keeps the state")
-p.tick(now: now.addingTimeInterval(1200 + 1199))
-check(s.calls == 4, "after two failures, 20 minutes")
-p.tick(now: now.addingTimeInterval(1200 + 1200))
+p.tick(now: now.addingTimeInterval(660 + 599))
+check(s.calls == 4, "after two failures in a row, 10 minutes")
+p.tick(now: now.addingTimeInterval(660 + 600))
 check(s.calls == 5 && p.status == lastGood && p.failures == 3, "an HTTP 503 is a failure and keeps the state")
-check(p.nextAt == now.addingTimeInterval(2400 + 1800), "the wait is capped at 30 minutes")
+p.tick(now: now.addingTimeInterval(1260 + 1199))
+check(s.calls == 5, "after three, 20 minutes")
+p.tick(now: now.addingTimeInterval(1260 + 1200))
+check(s.calls == 6 && p.failures == 4 && p.nextAt == now.addingTimeInterval(2460 + 1800), "the wait is capped at 30 minutes")
 // the kept state ages: 30 minutes after its fetch it is stale, with no further fetch needed
 check(p.status?.isStale(now: now.addingTimeInterval(300 + 31 * 60)) == true && p.status?.failureReason(now: now.addingTimeInterval(300 + 31 * 60)) == nil,
       "the kept state is marked stale after 30 minutes")
 // a good fetch ends the backoff
-let again = now.addingTimeInterval(2400 + 1800)
+let again = now.addingTimeInterval(2460 + 1800)
 p.tick(now: again)
-check(s.calls == 6 && p.failures == 0 && p.status?.overall == .operational && p.nextAt == again.addingTimeInterval(300), "a good fetch resets the backoff to 5 minutes")
+check(s.calls == 7 && p.failures == 0 && p.status?.overall == .operational && p.nextAt == again.addingTimeInterval(300), "a good fetch resets the backoff to 5 minutes")
 // one fetch at a time
 let held = Script(); held.answers = [(good, 200, nil)]; held.holdAnswer = true
 held.poller.tick(now: now); held.poller.tick(now: now.addingTimeInterval(1000))
@@ -198,8 +207,8 @@ let soon = now.addingTimeInterval(110)
 let st = fresh   // fetched at `now`, Claude Code degraded, an incident named
 check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, now: now) == "Last refresh failed: usage service busy · next try in 2 min", "without a status: the existing words, unchanged")
 check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, claude: st, now: now)
-      == "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min", "a busy service while Claude reports a problem: that is the reason")
-check(OldNumbers.failedLine(state: "failed(\"HTTP 500\")", nextTry: nil, claude: st, now: now) == "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code",
+      == "Last refresh failed: Claude reports a problem · next try in 2 min", "a busy service while Claude reports a problem: that is the reason, said short")
+check(OldNumbers.failedLine(state: "failed(\"HTTP 500\")", nextTry: nil, claude: st, now: now) == "Last refresh failed: Claude reports a problem",
       "an HTTP error: the same")
 check(OldNumbers.reason(state: "rateLimited", nextTry: soon, claude: st, now: now) == "Claude reports a problem: Elevated errors on Claude Code, next try in 2 min", "the amber line's reason")
 check(OldNumbers.line(from: now.addingTimeInterval(-3600), state: "rateLimited", nextTry: soon, claude: st, now: now).hasSuffix(" · Claude reports a problem: Elevated errors on Claude Code, next try in 2 min"),
@@ -214,6 +223,165 @@ check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, claude: st, now
 let fine = ok!
 check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, claude: fine, now: now) == "Last refresh failed: usage service busy · next try in 2 min", "Claude fine: the existing words")
 check(OldNumbers.failedLine(state: "rateLimited", nextTry: soon, claude: renamed, now: now) == "Last refresh failed: usage service busy · next try in 2 min", "a part not known: the existing words")
+
+// MARK: the notice the screens draw (the sketch's four states)
+
+var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+let at1410 = utc.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 10))!
+let at1432 = utc.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 32))!
+let t1410 = "2026-12-03T14:10:00Z"
+let degradedAt = ClaudeStatus.parse(summary(indicator: "minor", components: [component("Claude Code", "degraded_performance")],
+                                            incidents: [incident("Elevated errors on Claude Code", started: t1410)]), now: at1432)!
+let nDegraded = degradedAt.notice(now: at1432, calendar: utc)
+check(nDegraded?.kind == .problem && nDegraded?.hasMark == true
+      && nDegraded?.text == "Claude reports a problem: Elevated errors on Claude Code · since 14:10", "degraded or partial: amber, the incident's title and when it started (got \(String(describing: nDegraded?.text)))")
+let outageAt = ClaudeStatus.parse(summary(indicator: "critical", components: [component("claude.ai", "major_outage")],
+                                          incidents: [incident("claude.ai is unavailable", impact: "critical", started: t1410, components: ["claude.ai"])]), now: at1432)!
+let nOutage = outageAt.notice(now: at1432, calendar: utc)
+check(nOutage?.kind == .outage && nOutage?.hasMark == true && nOutage?.text == "Claude reports an outage: claude.ai is unavailable · since 14:10", "major outage: red, \"an outage\" in the words")
+check(degradedAt.notice(now: at1432.addingTimeInterval(31 * 60), calendar: utc) == nil, "a feed that can't be read (stale): no mark, no line")
+check(ok!.notice(now: now) == nil && missing?.notice(now: now) == nil && renamed?.notice(now: now) == nil, "nothing reported, unknown or renamed: no mark and no line, never \"all fine\"")
+let noStart = ClaudeStatus.parse(summary(indicator: "minor", components: [component("Claude Code", "degraded_performance")]), now: now)!
+check(noStart.notice(now: now)?.text == "Claude reports a problem: Claude Code is slower than usual", "no incident listed: the part's own words, no time")
+
+// resolved: the dot goes at once, the line stays, muted, for 30 minutes (the poll remembers the problem that ended)
+let t = Script()
+t.answers = [(summary(indicator: "minor", components: [component("Claude Code", "degraded_performance")], incidents: [incident("Elevated errors on Claude Code", started: t1410)]), 200, nil),
+             (summary(components: normal), 200, nil), (summary(components: normal), 200, nil), (summary(components: normal), 200, nil),
+             (summary(indicator: "minor", components: [component("Claude Code", "degraded_performance")], incidents: [incident("Another thing", started: t1410)]), 200, nil)]
+let tp = t.poller
+tp.tick(now: at1432)
+check(tp.status?.notice(now: at1432, calendar: utc)?.kind == .problem && tp.status?.resolved == nil, "a problem open: no resolved memory")
+let wellAt = at1432.addingTimeInterval(300)
+tp.tick(now: wellAt)
+let nResolved = tp.status?.notice(now: wellAt, calendar: utc)
+check(nResolved?.kind == .resolved && nResolved?.hasMark == false && nResolved?.text == "Claude resolved a problem at 14:37: Elevated errors on Claude Code",
+      "resolved: no mark, the line says when and what (got \(String(describing: nResolved?.text)))")
+tp.tick(now: wellAt.addingTimeInterval(300))
+check(tp.status?.notice(now: wellAt.addingTimeInterval(300), calendar: utc)?.kind == .resolved && tp.status?.resolved?.at == wellAt, "a later good fetch keeps the resolved line, from when it ended")
+check(tp.status?.notice(now: wellAt.addingTimeInterval(30 * 60), calendar: utc)?.kind == .resolved
+      && tp.status?.notice(now: wellAt.addingTimeInterval(30 * 60 + 1), calendar: utc) == nil, "the resolved line stays 30 minutes and then goes")
+tp.tick(now: wellAt.addingTimeInterval(600))
+tp.tick(now: wellAt.addingTimeInterval(900))
+check(tp.status?.notice(now: wellAt.addingTimeInterval(900), calendar: utc)?.kind == .problem && tp.status?.resolved == nil, "a new problem clears the resolved line")
+// the resolved memory in the record, and a hostile one
+let hostileResolved = "{\"state\":\"ok\",\"claudeStatus\":{\"overall\":\"operational\",\"claudeCode\":\"operational\",\"claudeAI\":\"operational\",\"api\":\"operational\",\"fetchedAt\":1800000000,\"resolved\":{\"name\":\"A\\nB\",\"at\":1e15}}}"
+check(StatusCodec.decode(Data(hostileResolved.utf8))?.claudeStatus?.resolved == nil, "a resolved memory with an absurd time is dropped")
+
+// the poll looks at once after a usage read fails (the sketch: once, if the last fetch is over a minute old)
+let q = Script(); q.answers = [(good, 200, nil), (good, 200, nil), (good, 200, nil), (good, 200, nil)]
+let qp = q.poller
+qp.tick(now: now)
+qp.reads(failing: true, now: now.addingTimeInterval(30)); qp.tick(now: now.addingTimeInterval(30))
+check(q.calls == 1, "a read fails within a minute of the last fetch: no extra fetch")
+qp.reads(failing: false, now: now.addingTimeInterval(40))
+qp.reads(failing: true, now: now.addingTimeInterval(90)); qp.tick(now: now.addingTimeInterval(90))
+check(q.calls == 2, "a read fails over a minute after the last fetch: it looks at once")
+qp.reads(failing: true, now: now.addingTimeInterval(200)); qp.tick(now: now.addingTimeInterval(200))
+check(q.calls == 2, "once per run of failures")
+qp.reads(failing: false, now: now.addingTimeInterval(210)); qp.reads(failing: true, now: now.addingTimeInterval(220)); qp.tick(now: now.addingTimeInterval(220))
+check(q.calls == 3, "the next run of failures looks again")
+qp.forget()
+check(qp.status == nil && qp.failures == 0, "forget (the setting off): nothing kept")
+
+// MARK: the screens' values (ProfileShow) and the off switch
+
+let me = "00000000-0000-4000-8000-000000000001"
+let entry = AccountEntry(id: me, name: "Work", label: "WORK", configDir: home + "/work")
+func readRecord(_ state: String, claude: ClaudeStatus?, readMinutesAgo: Double = 12) -> StatusRecord {
+    var r = StatusRecord(state: state); r.loginEmail = "ann@example.com"; r.expectedEmail = "ann@example.com"
+    r.fiveHour = 64; r.weekly = 78; r.fiveHourResets = now.addingTimeInterval(7800); r.weeklyResets = now.addingTimeInterval(61200)
+    r.updatedAt = now.addingTimeInterval(-readMinutesAgo * 60); r.nextTry = now.addingTimeInterval(110); r.claudeStatus = claude
+    return r
+}
+let live = ClaudeStatus.parse(summary(indicator: "minor", components: [component("Claude Code", "degraded_performance")], incidents: [incident("Elevated errors on Claude Code", started: t1410)]), now: now)!
+let goodRead = ProfileShow.of(entry, raw: readRecord("ok", claude: live), now: now)
+check(goodRead.claudeNotice(now: now)?.kind == .problem && goodRead.claudeLine(now: now)?.text.hasPrefix("Claude reports a problem: Elevated errors on Claude Code") == true
+      && goodRead.numbersLine(now: now) == nil && !goodRead.numbersLineSaysClaude(now: now), "a good read during an incident: the mark and its own line")
+let failedRead = ProfileShow.of(entry, raw: readRecord("rateLimited", claude: live), now: now)
+check(failedRead.claudeNotice(now: now)?.hasMark == true && failedRead.claudeLine(now: now) == nil && failedRead.numbersLineSaysClaude(now: now)
+      && failedRead.numbersLine(now: now)?.text == "Last refresh failed: Claude reports a problem · next try in 2 min",
+      "a failed read during an incident: one line, not two (the mark stays) (got \(String(describing: failedRead.numbersLine(now: now)?.text)))")
+let oldFailed = ProfileShow.of(entry, raw: readRecord("rateLimited", claude: live, readMinutesAgo: 43), now: now)
+check(oldFailed.old(now: now)?.line.hasSuffix(" · Claude reports a problem: Elevated errors on Claude Code, next try in 2 min") == true && oldFailed.claudeLine(now: now) == nil,
+      "old numbers: the amber line names the incident, and says it once")
+let busy = ProfileShow.of(entry, raw: readRecord("rateLimited", claude: ok), now: now)
+check(busy.claudeNotice(now: now) == nil && busy.numbersLine(now: now)?.text == "Last refresh failed: usage service busy · next try in 2 min", "no incident: the busy words stay")
+let gone = ProfileShow.of(entry, raw: readRecord("ok", claude: nil), now: now)
+check(gone.claudeNotice(now: now) == nil && gone.claudeLine(now: now) == nil, "a profile whose record has no status: nothing")
+let wellNow = ClaudeStatus.parse(summary(components: normal), now: now)!.following(live, now: now)
+let ended = ProfileShow.of(entry, raw: readRecord("ok", claude: wellNow), now: now)
+check(ended.claudeNotice(now: now)?.kind == .resolved && ended.claudeNotice(now: now)?.hasMark == false && ended.claudeLine(now: now)?.kind == .resolved,
+      "a resolved problem: no mark, its muted line stays")
+// the off switch
+ClaudeStatusSetting.set(false)
+check(ProfileShow.of(entry, raw: readRecord("ok", claude: live), now: now).claudeNotice(now: now) == nil
+      && ProfileShow.of(entry, raw: readRecord("rateLimited", claude: live), now: now).numbersLine(now: now)?.text == "Last refresh failed: usage service busy · next try in 2 min",
+      "the setting off: no mark, no line, and a failed read keeps its usage-service words")
+ClaudeStatusSetting.set(true)
+check(ClaudeStatusSetting.on && ProfileShow.of(entry, raw: readRecord("ok", claude: live), now: now).claudeNotice(now: now) != nil, "on by default and after turning it on again")
+
+// MARK: review fixes
+
+// only the service's own failures get Claude's reason, never the Mac's
+let signInGone = "failed(\"the sign-in to ask with is gone\")", timedOut = "failed(\"The request timed out.\")"
+check(OldNumbers.failedLine(state: signInGone, nextTry: soon, claude: st, now: now) == "Last refresh failed · next try in 2 min"
+      && OldNumbers.failedLine(state: timedOut, nextTry: soon, claude: st, now: now) == "Last refresh failed · next try in 2 min"
+      && OldNumbers.reason(state: signInGone, nextTry: nil, claude: st, now: now) == "the last read failed"
+      && OldNumbers.reason(state: timedOut, nextTry: nil, claude: st, now: now) == "the last read failed",
+      "a sign-in that is gone or a timeout is the Mac's, not Claude's: the status isn't blamed")
+for state in ["failed(\"A server with the specified hostname could not be found.\")", "failed(\"The network connection was lost.\")",
+              "failed(\"A TLS error caused the secure connection to fail.\")", "failed(\"HTTP 404\")", "failed(\"HTTP 401\")", "failed(\"HTTP 5\")", "failed(\"HTTP 5xx\")",
+              "failed(\"offline\")", "expired", "noLogin", "ok"] {
+    check(!OldNumbers.serviceSide(state) && !OldNumbers.claudeSays(state: state, claude: st, now: now), "not the service's side: \(state)")
+}
+for state in ["rateLimited", "failed(\"HTTP 500\")", "failed(\"HTTP 503\")", "failed(\"HTTP 529\")", "failed(\"unexpected reply\")"] {
+    check(OldNumbers.serviceSide(state) && OldNumbers.claudeSays(state: state, claude: st, now: now), "the service's side: \(state)")
+}
+
+// a record's claudeStatus of another shape never blanks the record
+for (what, json) in [("a dropped field", "{\"state\":\"ok\",\"claudeStatus\":{\"overall\":\"x\"}}"),
+                     ("a string", "{\"state\":\"ok\",\"claudeStatus\":\"junk\"}"), ("a number", "{\"state\":\"ok\",\"claudeStatus\":5}"),
+                     ("a null", "{\"state\":\"ok\",\"claudeStatus\":null}"), ("a list", "{\"state\":\"ok\",\"claudeStatus\":[1,2]}"),
+                     ("a null level and incident", "{\"state\":\"ok\",\"claudeStatus\":{\"overall\":null,\"claudeCode\":null,\"incident\":null}}")] {
+    let r = StatusCodec.decode(Data(json.utf8))
+    check(r != nil && r?.state == "ok" && r?.claudeStatus == nil, "the record decodes with claudeStatus empty: \(what)")
+}
+let nullStatus = "{\"state\":\"ok\",\"fiveHour\":12,\"claudeStatus\":{\"overall\":\"degraded\",\"claudeCode\":\"degraded\",\"claudeAI\":\"operational\",\"api\":\"operational\",\"fetchedAt\":1800000000,\"incident\":{\"name\":\"Errors\",\"status\":null,\"startedAt\":\"soon\"},\"resolved\":{\"name\":3}}}"
+let nullBack = StatusCodec.decode(Data(nullStatus.utf8))
+check(nullBack?.fiveHour == 12 && nullBack?.claudeStatus?.incident?.name == "Errors" && nullBack?.claudeStatus?.incident?.status == "investigating"
+      && nullBack?.claudeStatus?.incident?.startedAt == nil && nullBack?.claudeStatus?.resolved == nil && nullBack?.claudeStatus?.claudeCode == .degraded,
+      "a null status, a time of another shape and a bad resolved memory are left out, the rest kept")
+check(StatusCodec.decode(Data("{\"state\":\"ok\",\"claudeStatus\":{\"fetchedAt\":1800000000,\"incident\":{\"status\":\"x\"}}}".utf8))?.claudeStatus?.incident == nil,
+      "an incident with no name is left out")
+
+// an incident is named only if it touches a part that has the problem
+let consoleOnly = ClaudeStatus.parse(summary(indicator: "minor", components: [component("Claude Code", "degraded_performance"), component("platform.claude.com")],
+    incidents: [incident("Console sign-in errors", impact: "major", components: ["platform.claude.com"])]), now: now)
+check(consoleOnly?.incident == nil && consoleOnly?.failureReason(now: now) == "Claude reports a problem: Claude Code is slower than usual",
+      "an incident on the Console isn't named for a Claude Code problem: the part's own words")
+let both = ClaudeStatus.parse(summary(indicator: "minor", components: [component("Claude Code", "degraded_performance"), component("platform.claude.com")],
+    incidents: [incident("Console sign-in errors", impact: "critical", components: ["platform.claude.com"]), incident("Elevated errors on Claude Code", impact: "minor")]), now: now)
+check(both?.incident?.name == "Elevated errors on Claude Code", "the incident that touches the part with the problem is named, whatever else is open")
+// a part with no problem and an incident that touches only it
+let wellButIncident = ClaudeStatus.parse(summary(components: [component("Claude Code")], incidents: [incident("Elevated errors on Claude Code")]), now: now)
+check(wellButIncident?.incident == nil && wellButIncident?.notice(now: now) == nil, "an incident on a part that reads operational: no problem, no name")
+
+// the cap, and the poll's records
+check(ClaudeStatus.parse(Data(count: ClaudeStatus.maxBytes + 1), now: now) == nil, "a body over the cap isn't parsed")
+let r1 = Script(); r1.answers = [(good, 200, nil), (good, 200, nil), (good, 200, nil), (bad, 200, nil)]
+let rp = r1.poller
+check(rp.forRecords() == nil, "records: nothing before the first fetch")
+rp.tick(now: now)
+let first = rp.forRecords()
+rp.tick(now: now.addingTimeInterval(300))
+check(rp.status?.fetchedAt == now.addingTimeInterval(300) && rp.forRecords() == first && rp.forRecords()?.fetchedAt == now, "records: the same value while its content hasn't changed")
+rp.tick(now: now.addingTimeInterval(900))
+check(rp.forRecords()?.fetchedAt == now.addingTimeInterval(900), "records: renewed after 15 minutes, inside the 30 of staleness")
+rp.tick(now: now.addingTimeInterval(1200))
+check(rp.forRecords()?.overall == .degraded && rp.forRecords()?.fetchedAt == now.addingTimeInterval(1200), "records: a change is written at once")
+check(ClaudeStatusPoller.backoff(0) == 300 && ClaudeStatusPoller.backoff(1) == 60 && ClaudeStatusPoller.backoff(2) == 600 && ClaudeStatusPoller.backoff(3) == 1200
+      && ClaudeStatusPoller.backoff(9) == 1800, "the backoff: a minute, 10, 20, then 30 minutes")
 
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

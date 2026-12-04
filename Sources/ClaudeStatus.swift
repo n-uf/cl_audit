@@ -46,7 +46,21 @@ struct ClaudeStatus: Codable, Equatable {
         var name: String
         var status: String
         var startedAt: Date?
+
+        init(name: String, status: String, startedAt: Date?) { self.name = name; self.status = status; self.startedAt = startedAt }
+
+        /// Tolerant: a status or time of another shape is a plain default; no name at all throws (the status then has no incident).
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            name = try c.decode(String.self, forKey: .name)
+            status = (try? c.decode(String.self, forKey: .status)) ?? "investigating"
+            startedAt = try? c.decode(Date.self, forKey: .startedAt)
+        }
+        private enum Keys: String, CodingKey { case name, status, startedAt }
     }
+
+    /// The most a summary may be, in bytes: the poll stops a bigger reply early and the parser refuses one.
+    static let maxBytes = 2_000_000
 
     /// The page's overall indicator (all systems operational, minor, major, critical, maintenance).
     var overall: Level
@@ -67,23 +81,88 @@ struct ClaudeStatus: Codable, Equatable {
 
     // MARK: the words
 
-    /// What is wrong with the API or Claude Code now, short: the incident's name, else which one and how. nil while both are
-    /// fine or not known, or when the state is stale. One that is only under maintenance, or a part not named in the feed, is
-    /// no problem here.
+    /// Claude Code, claude.ai or the API is not working as it should (the page's overall indicator is not used: it also
+    /// covers the Console, the cloud platforms and Government). Planned maintenance is no problem here.
+    var hasProblem: Bool { [claudeCode, claudeAI, api].contains { $0.isProblem } }
+
+    /// One of the three is in a major outage: the mark is red and the words say "an outage".
+    var isOutage: Bool { [claudeCode, claudeAI, api].contains(.majorOutage) }
+
+    /// What is wrong, short: the incident's name, else which part and how. nil while all three are fine or not known, or when
+    /// the state is stale.
     func readersProblem(now: Date = Date()) -> String? {
-        guard !isStale(now: now) else { return nil }
-        let worst = [(claudeCode, "Claude Code"), (api, "The Claude API")].filter { $0.0.isProblem }.max { $0.0.rank < $1.0.rank }
-        guard let worst else { return nil }
+        guard !isStale(now: now), hasProblem else { return nil }
+        return problemTitle
+    }
+
+    /// The incident's name, else the worst part's own words ("Claude Code is slower than usual", "claude.ai is unavailable").
+    private var problemTitle: String {
         if let name = incident?.name { return name }
-        return worst.1 + (worst.0 == .degraded ? " is slower than usual" : " is having problems")
+        let parts = [(claudeCode, "Claude Code"), (claudeAI, "claude.ai"), (api, "The Claude API")]
+        let worst = parts.filter { $0.0.isProblem }.max { $0.0.rank < $1.0.rank }
+        return (worst?.1 ?? "Claude") + (worst?.0 == .degraded ? " is slower than usual" : worst?.0 == .majorOutage ? " is unavailable" : " is having problems")
     }
 
-    /// "Claude reports a problem: Elevated errors on Claude Code": the reason a failed usage read gets, nil when there is none.
+    /// "Claude reports a problem: Elevated errors on Claude Code" ("an outage" for a major one): the reason a failed usage
+    /// read gets, nil when there is none.
     func failureReason(now: Date = Date()) -> String? {
-        readersProblem(now: now).map { Self.reportsPrefix + $0 }
+        readersProblem(now: now).map { reportsWords + ": " + $0 }
     }
 
-    static let reportsPrefix = "Claude reports a problem: "
+    /// "Claude reports a problem" / "Claude reports an outage", with no title: the menu's short failed-refresh reason.
+    var reportsWords: String { isOutage ? "Claude reports an outage" : "Claude reports a problem" }
+
+    /// What the screens draw: the mark's colour, the one line and whether it is the muted, resolved one. Built from the three
+    /// parts only; nil when nothing is reported, when the feed can't be read (stale), and for a resolved one after 30 minutes.
+    /// Nothing ever says "all fine".
+    struct Notice: Equatable {
+        enum Kind: Equatable { case problem, outage, resolved }
+        var kind: Kind
+        var text: String
+        /// The mark on the icon and the card: a dot, amber or red; a resolved one has none (it is gone at once).
+        var hasMark: Bool { kind != .resolved }
+    }
+
+    static let resolvedStays: TimeInterval = 30 * 60
+
+    func notice(now: Date = Date(), calendar: Calendar = .current) -> Notice? {
+        guard !isStale(now: now) else { return nil }
+        if hasProblem {
+            let since = incident?.startedAt.map { " · since " + Self.clock($0, now: now, calendar: calendar) } ?? ""
+            return Notice(kind: isOutage ? .outage : .problem, text: reportsWords + ": " + problemTitle + since)
+        }
+        if let r = resolved, now.timeIntervalSince(r.at) <= Self.resolvedStays {
+            return Notice(kind: .resolved, text: "Claude resolved a problem at " + Self.clock(r.at, now: now, calendar: calendar) + ": " + r.name)
+        }
+        return nil
+    }
+
+    /// "14:10" today, "Mon 14:10" within the week, else "3 Dec 14:10".
+    private static func clock(_ at: Date, now: Date, calendar: Calendar) -> String {
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : now.timeIntervalSince(at) < 6 * 86400 ? "EEE HH:mm" : "d MMM HH:mm"
+        return f.string(from: at)
+    }
+
+    /// A problem that has ended, kept for 30 minutes so a stall just before isn't a mystery: its title and when the poll saw it end.
+    struct Resolved: Codable, Equatable {
+        var name: String
+        var at: Date
+    }
+    /// The last problem to end, within the last 30 minutes (the poll sets it when a fetch finds the parts well again after one
+    /// that found a problem; a new problem clears it).
+    var resolved: Resolved?
+
+    /// This state fetched at `now` after `old`: a problem that has just ended is remembered as resolved (its title and `now`),
+    /// an earlier one is carried while it is under 30 minutes old, and a problem now open clears it.
+    func following(_ old: ClaudeStatus?, now: Date) -> ClaudeStatus {
+        var s = self
+        if s.hasProblem { s.resolved = nil; return s }
+        if let old, old.hasProblem { s.resolved = Resolved(name: old.problemTitle, at: now) }
+        else if let r = old?.resolved, now.timeIntervalSince(r.at) <= Self.resolvedStays { s.resolved = r }
+        else { s.resolved = nil }
+        return s
+    }
 
     // MARK: reading the feed
 
@@ -94,7 +173,7 @@ struct ClaudeStatus: Codable, Equatable {
     /// object), which the poll treats as a failed fetch. Anything inside that is missing or odd is `.unknown`, so a renamed
     /// component or a new field never makes a false outage.
     static func parse(_ data: Data, now: Date = Date()) -> ClaudeStatus? {
-        guard data.count <= 2_000_000, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard data.count <= maxBytes, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let status = root["status"] as? [String: Any] else { return nil }
         let overall: Level
         switch (status["indicator"] as? String)?.lowercased() {
@@ -120,7 +199,8 @@ struct ClaudeStatus: Codable, Equatable {
             }
         }
         out.claudeCode = worst(code); out.claudeAI = worst(ai); out.api = worst(api)
-        out.incident = activeIncident((root["incidents"] as? [[String: Any]]) ?? [])
+        let problem = Set([(Part.claudeCode, out.claudeCode), (.claudeAI, out.claudeAI), (.api, out.api)].filter { $0.1.isProblem }.map(\.0))
+        out.incident = activeIncident((root["incidents"] as? [[String: Any]]) ?? [], problem: problem)
         return out
     }
 
@@ -150,24 +230,23 @@ struct ClaudeStatus: Codable, Equatable {
     /// The worst known level; unknown when none is known (no such component, or none with a status we know).
     private static func worst(_ levels: [Level]) -> Level { levels.max { $0.rank < $1.rank } ?? .unknown }
 
-    /// The incident to show: among the unresolved ones, a worse impact first, one that touches Claude Code or the API before one
-    /// that doesn't, then the newest. nil when none is active.
-    private static func activeIncident(_ list: [[String: Any]]) -> Incident? {
-        struct Candidate { var incident: Incident; var touches: Bool; var impact: Int; var started: Date }
+    /// The incident to name: among the unresolved ones, only one that touches a part that has a problem now (`problem`), the
+    /// worse impact first, then the newest. nil when none does: another incident (the Console, a cloud platform) is never named
+    /// for a part it doesn't touch, and the part's own words are used instead.
+    private static func activeIncident(_ list: [[String: Any]], problem: Set<Part>) -> Incident? {
+        struct Candidate { var incident: Incident; var impact: Int; var started: Date }
         var best: [Candidate] = []
         for i in list {
             let status = (i["status"] as? String)?.lowercased() ?? ""
             guard !["resolved", "postmortem", "completed"].contains(status), let name = (i["name"] as? String).flatMap({ clean($0, 120) }) else { continue }
-            let started = (i["started_at"] as? String).flatMap(date) ?? (i["created_at"] as? String).flatMap(date)
             let names = ((i["components"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-            let touches = names.contains { [.claudeCode, .api].contains(part($0)) }
+            guard names.contains(where: { part($0).map(problem.contains) == true }) else { continue }
+            let started = (i["started_at"] as? String).flatMap(date) ?? (i["created_at"] as? String).flatMap(date)
             let impact = ["none": 0, "minor": 1, "major": 2, "critical": 3][(i["impact"] as? String)?.lowercased() ?? ""] ?? 0
             best.append(Candidate(incident: Incident(name: name, status: status.isEmpty ? "investigating" : status, startedAt: started),
-                                  touches: touches, impact: impact, started: started ?? .distantPast))
+                                  impact: impact, started: started ?? .distantPast))
         }
-        return best.max { a, b in
-            (a.touches ? 1 : 0, a.impact, a.started) < (b.touches ? 1 : 0, b.impact, b.started)
-        }?.incident
+        return best.max { a, b in (a.impact, a.started) < (b.impact, b.started) }?.incident
     }
 
     /// Statuspage's times: ISO 8601 with fractional seconds and an offset ("2026-12-03T10:15:00.000-08:00"), or without.
@@ -194,9 +273,35 @@ struct ClaudeStatus: Codable, Equatable {
         guard time(fetchedAt) != nil else { return nil }
         var s = self
         s.overallText = overallText.flatMap { Self.clean($0, 80) }
+        s.resolved = resolved.flatMap { r in Self.clean(r.name, 120).flatMap { n in time(r.at).map { Resolved(name: n, at: $0) } } }
         s.incident = incident.flatMap { i in
             Self.clean(i.name, 120).map { Incident(name: $0, status: Self.clean(i.status, 30) ?? "investigating", startedAt: time(i.startedAt)) }
         }
         return s
+    }
+
+    /// The same state apart from when it was fetched: what decides whether the records need writing again.
+    func sameContent(as other: ClaudeStatus) -> Bool {
+        var a = self
+        a.fetchedAt = other.fetchedAt
+        return a == other
+    }
+}
+
+extension ClaudeStatus {
+    enum CodingKeys: String, CodingKey { case overall, overallText, claudeCode, claudeAI, api, incident, fetchedAt, resolved }
+
+    /// Decoded tolerantly and never throwing: a record's `claudeStatus` of another shape (a build that renamed or dropped a field,
+    /// a null, a string) must not fail the whole status record, which the Dock tile and the widget read with whatever build they
+    /// are. What can't be read is unknown, an incident or resolved memory that can't be read is left out, and a fetch time that
+    /// is missing is `.distantPast`, which `drawable` drops (the status is then nil, as if not fetched).
+    init(from decoder: Decoder) throws {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        func level(_ k: CodingKeys) -> Level { (try? c?.decode(Level.self, forKey: k)) ?? .unknown }
+        self.init(overall: level(.overall), overallText: (try? c?.decode(String.self, forKey: .overallText)) ?? nil,
+                  claudeCode: level(.claudeCode), claudeAI: level(.claudeAI), api: level(.api),
+                  incident: (try? c?.decode(Incident.self, forKey: .incident)) ?? nil,
+                  fetchedAt: (try? c?.decode(Date.self, forKey: .fetchedAt)) ?? .distantPast)
+        resolved = (try? c?.decode(Resolved.self, forKey: .resolved)) ?? nil
     }
 }

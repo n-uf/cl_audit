@@ -38,6 +38,7 @@ final class ClaudeStatusPoller {
     func tick(now: Date = Date()) {
         guard !inFlight, now >= nextAt else { return }
         inFlight = true
+        lastAt = now
         // (the session's timeout ends a fetch that never answers, with an error, so `inFlight` can't stay set)
         nextAt = now.addingTimeInterval(Self.interval)
         // (the answer is dated by the tick's own time, so a check can drive the clock; a real fetch answers within its timeout)
@@ -46,17 +47,57 @@ final class ClaudeStatusPoller {
         }
     }
 
+    /// Called with each tick: whether a usage read has just failed. Once per run of failures (the next after the reads recover), the
+    /// poll looks at once instead of waiting out its interval, when the last fetch is over a minute old and no fetch waits out a
+    /// backoff: the person's first question is whether it is Claude.
+    func reads(failing: Bool, now: Date = Date()) {
+        guard failing else { probed = false; return }
+        guard !probed else { return }
+        probed = true
+        if failures == 0, now.timeIntervalSince(lastAt) > 60 { nextAt = min(nextAt, now) }
+    }
+    private var probed = false
+    /// When the last fetch was made.
+    private var lastAt = Date.distantPast
+
+    /// Forgets what was fetched (the setting turned off): nothing shows, and the next fetch is the first again.
+    func forget() { status = nil; failures = 0; nextAt = .distantPast; probed = false }
+
     /// A fetch's answer. A good summary replaces the state; anything else keeps it and waits longer.
     func finished(data: Data?, response: HTTPURLResponse?, error: Error?, now: Date) {
         inFlight = false
         if error == nil, response?.statusCode == 200, let data, let parsed = ClaudeStatus.parse(data, now: now) {
-            status = parsed; failures = 0
+            status = parsed.following(status, now: now); failures = 0
             nextAt = now.addingTimeInterval(Self.interval)
         } else {
             failures += 1
-            nextAt = now.addingTimeInterval(min(Self.interval * pow(2, Double(failures)), Self.backoffCap))
+            nextAt = now.addingTimeInterval(Self.backoff(failures))
         }
     }
+
+    /// The wait after `failures` in a row: a minute after the first (the Mac may only be waking, with no network yet), then 10 and
+    /// 20 minutes, then the cap.
+    static func backoff(_ failures: Int) -> TimeInterval {
+        switch failures {
+        case ..<1: return interval
+        case 1: return 60
+        case 2: return 600
+        case 3: return 1200
+        default: return backoffCap
+        }
+    }
+
+    /// The state as the records carry it: the same value (its fetch time included) while its content hasn't changed, renewed at
+    /// most every 15 minutes (inside the 30 of staleness), so a profile's record is rewritten, and the apps told, when Claude's
+    /// status changes, not at every fetch.
+    func forRecords() -> ClaudeStatus? {
+        guard let s = status else { published = nil; return nil }
+        if let p = published, p.sameContent(as: s), s.fetchedAt.timeIntervalSince(p.fetchedAt) < Self.renewRecordsAfter { return p }
+        published = s
+        return s
+    }
+    private var published: ClaudeStatus?
+    static let renewRecordsAfter: TimeInterval = 15 * 60
 
     /// The fetch's request: a plain GET. No cookies, no cache, no credentials, no names in the headers.
     static func request() -> URLRequest {
@@ -67,19 +108,43 @@ final class ClaudeStatusPoller {
         return r
     }
 
-    /// The real fetch: its own session with no cookie store and no cache, answering on the main queue.
-    private static let session: URLSession = {
+    /// The real fetch's session settings: no cookie store, no cache.
+    private static let configuration: URLSessionConfiguration = {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil; c.httpShouldSetCookies = false; c.urlCache = nil
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         c.timeoutIntervalForRequest = timeout; c.timeoutIntervalForResource = timeout * 2
         c.httpAdditionalHeaders = [:]
-        return URLSession(configuration: c)
+        return c
     }()
 
+    /// Keeps the body only while it is within the cap: a reply that says it is bigger is cancelled at its header, one that grows
+    /// past it as it comes is cancelled there, never buffered whole.
+    private final class Collector: NSObject, URLSessionDataDelegate {
+        private var data = Data()
+        private var response: HTTPURLResponse?
+        private var tooBig = false
+        private let done: (Data?, HTTPURLResponse?, Error?) -> Void
+        init(_ done: @escaping (Data?, HTTPURLResponse?, Error?) -> Void) { self.done = done }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            self.response = response as? HTTPURLResponse
+            if response.expectedContentLength > Int64(ClaudeStatus.maxBytes) { tooBig = true; completionHandler(.cancel) } else { completionHandler(.allow) }
+        }
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+            data.append(chunk)
+            if data.count > ClaudeStatus.maxBytes { tooBig = true; data = Data(); dataTask.cancel() }
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            let (d, r, e) = (data, response, tooBig ? URLError(.dataLengthExceedsMaximum) : error)
+            session.finishTasksAndInvalidate()
+            DispatchQueue.main.async { [done] in done(e == nil ? d : nil, r, e) }
+        }
+    }
+
     static func send(_ request: URLRequest, _ done: @escaping (Data?, HTTPURLResponse?, Error?) -> Void) {
-        session.dataTask(with: request) { data, response, error in
-            DispatchQueue.main.async { done(data, response as? HTTPURLResponse, error) }
-        }.resume()
+        // (a session of its own per fetch, for its delegate; it is let go when the fetch ends)
+        URLSession(configuration: configuration, delegate: Collector(done), delegateQueue: nil).dataTask(with: request).resume()
     }
 }

@@ -182,8 +182,12 @@ struct DashboardSettings: View {
             SRow(label: "Usage history", info: "The dashboard's history (when you use Claude, tokens per day, where they go), the cost estimate, the CSV export and the launcher's 7-day row. Read from the session files Claude Code keeps on this Mac: only the time, model, token counts, project folder and surface of each reply, never the messages. Off: no session file is read, and those are hidden. The limits come from Anthropic either way.") {
                 SSwitch(isOn: $prefs.history, on: "tokens, cost, CSV", off: "limits only")
             }
+            SRow(label: "Show Claude's status problems", info: "While Claude Code, claude.ai or the Claude API has an open incident on status.claude.com, a small dot sits on each profile's menu bar icon and dashboard card, with one line saying what it is (a click opens the page). cl_audit's background agent reads that public page at most every 5 minutes, for all profiles at once, with nothing about you or your accounts in the request. Off: it isn't read, and nothing shows.") {
+                SSwitch(isOn: Binding(get: { statusShown }, set: { statusShown = $0; ClaudeStatusSetting.set($0) }), on: "shown", off: "hidden")
+            }
         }
     }
+    @State private var statusShown = ClaudeStatusSetting.on
 
     // Backups: where the backups of a profile's sessions go and how many are kept (SessionsBackup.swift); each profile's
     // Sessions card lists its own

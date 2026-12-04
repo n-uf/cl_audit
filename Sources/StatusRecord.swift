@@ -296,12 +296,12 @@ enum OldNumbers {
 
     /// "Last refresh failed: usage service busy · next try in 2 min" while a read failed and the numbers are still recent;
     /// nil when the last read didn't fail (a sign-in state says itself where the numbers go). While Claude reports a problem
-    /// with the API or Claude Code (`claude`), that is the reason: "Last refresh failed · Claude reports a problem: Elevated
-    /// errors on Claude Code · next try in 2 min".
+    /// with Claude Code, claude.ai or the API (`claude`), that is the reason, said short: "Last refresh failed: Claude reports a
+    /// problem · next try in 2 min" (the amber line names the incident).
     static func failedLine(state: String, nextTry: Date?, claude: ClaudeStatus? = nil, now: Date = Date()) -> String? {
         guard state == "rateLimited" || state.hasPrefix("failed") else { return nil }
         let tail = next(nextTry, now: now).map { " · next try in \(span($0))" } ?? ""
-        if let said = claudeReason(state, claude, now: now) { return "Last refresh failed · " + said + tail }
+        if claudeSays(state: state, claude: claude, now: now), let c = claude { return "Last refresh failed: " + c.reportsWords + tail }
         let short = cause(state)?.short
         return "Last refresh failed" + (short.map { ": " + $0 } ?? "") + tail
     }
@@ -316,10 +316,23 @@ enum OldNumbers {
 
     /// "Claude reports a problem: Elevated errors on Claude Code": the reason for a read that failed for the service's side (busy,
     /// an HTTP error or an unexpected reply, not a lost connection or a sign-in) while Claude's status, fetched in the last half
-    /// hour, says the API or Claude Code has a problem. nil otherwise.
+    /// hour, says Claude Code, claude.ai or the API has a problem. nil otherwise.
+    static func claudeSays(state: String, claude: ClaudeStatus?, now: Date) -> Bool { claudeReason(state, claude, now: now) != nil }
+
     private static func claudeReason(_ state: String, _ claude: ClaudeStatus?, now: Date) -> String? {
-        guard state == "rateLimited" || (state.hasPrefix("failed") && state != "failed(\"\(offline)\")") else { return nil }
+        guard serviceSide(state) else { return nil }
         return claude?.failureReason(now: now)
+    }
+
+    /// A read that failed on the service's side, the only kind Claude's status may explain: busy (429), an HTTP 5xx (529, overloaded,
+    /// included) or a reply that wasn't usage. Never the Mac's own failures (no connection, a timeout, no host, TLS, a captive
+    /// portal, the sign-in to ask with gone: their words are the system's) or a 4xx or a sign-in state.
+    static func serviceSide(_ state: String) -> Bool {
+        if state == "rateLimited" || state == "failed(\"unexpected reply\")" { return true }
+        let head = "failed(\"HTTP ", tail = "\")"
+        guard state.hasPrefix(head), state.hasSuffix(tail), state.count > head.count + tail.count else { return false }
+        let code = state.dropFirst(head.count).dropLast(tail.count)
+        return code.count == 3 && code.first == "5" && Int(code) != nil
     }
 
     /// A state's words: the amber line's sentence, the failed line's short form, and whether a next try belongs after it.

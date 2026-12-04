@@ -10,6 +10,7 @@
 import AppKit
 import ClaudeAuth
 import ProfileCore
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -347,7 +348,10 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
 
     private func draw(_ p: Profile, now: Date) {
         guard let button = items[p.entry.id]?.button else { return }
-        button.image = MenuBarGlyph(look: p.entry.menuBarLook, item: Self.item(p, now: now)).image()
+        let glyph = MenuBarGlyph(look: p.entry.menuBarLook, item: Self.item(p, now: now)).image()
+        // Claude reports a problem: a small amber dot on the icon (red for an outage), on every profile's icon
+        let notice = p.show.claudeNotice(now: now)
+        button.image = notice.map { $0.hasMark ? ClaudeStatusIconMark.marked(glyph, outage: $0.kind == .outage) : glyph } ?? glyph
         button.title = ""
         button.imagePosition = .imageOnly
         let u = p.usage
@@ -506,7 +510,18 @@ struct MenuBarRow: View {
             }
             // right under the bars, in place of the menu's grey status item: old numbers' amber line, or the muted "Last
             // refresh failed: …" while they're recent
-            if u != nil, let l = profile.show.numbersLine(now: now) { NumbersLine(text: l.text, old: l.old, size: 10.5) }
+            if u != nil, let l = profile.show.numbersLine(now: now) {
+                // a failed read while Claude reports a problem: the same line, with the status page behind it
+                if profile.show.numbersLineSaysClaude(now: now), let n = profile.show.claudeNotice(now: now) {
+                    ClaudeStatusLine(text: l.text, tone: l.old ? n.tone : .resolved, size: 10.5, open: ClaudeStatusSetting.openPage)
+                } else {
+                    NumbersLine(text: l.text, old: l.old, size: 10.5)
+                }
+            }
+            // Claude's own problem, in plain words (ClaudeStatus.notice); a resolved one stays muted for 30 minutes
+            if let n = profile.show.claudeLine(now: now) {
+                ClaudeStatusLine(text: n.text, tone: n.tone, size: 10.5, open: ClaudeStatusSetting.openPage)
+            }
             if let c = u?.credits, c.inUse(fiveHour: u?.fiveHour, weekly: u?.weekly, now: now) {
                 CreditsLine(credits: c)
             }

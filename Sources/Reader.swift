@@ -778,7 +778,8 @@ final class UsageReader {
         status.nextTry = m.nextFetch > Date() && m.nextFetch < .distantFuture ? m.nextFetch : nil
         // Claude's own service status, from the agent's one poll (ClaudeStatusPoller): the same for every profile, so the
         // app, the Dock tile and the widget read it from the record they already read
-        status.claudeStatus = ClaudeStatusPoller.shared.status
+        // (the same value until its content changes or 15 minutes pass: a record isn't rewritten at every fetch)
+        status.claudeStatus = ClaudeStatusSetting.on ? ClaudeStatusPoller.shared.forRecords() : nil
         // the one answer about the account (AccountResolver), written here once for every surface to read: the numbers
         // stay, labelled with the account they were read for (no "otherAccount" state for the profile's own folder)
         var r = answer()

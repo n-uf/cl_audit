@@ -8,11 +8,19 @@ the notes before updating.
 
 ## Unreleased
 
-- **A failed refresh says when Claude itself has a problem**: when a usage read fails and Claude's own status page reports a
-  problem with the API or Claude Code, the line under the bars gives that as the reason instead of "usage service busy":
-  "Last refresh failed · Claude reports a problem: Elevated errors on Claude Code · next try in 2 min". Old numbers' amber
-  line says it the same way. The background agent checks status.claude.com once every 5 minutes at most, for the whole
-  Mac, with no cookies and nothing of yours in the request.
+- **cl_audit says when Claude itself has a problem**: while Claude Code, claude.ai or the Claude API has an open incident on
+  status.claude.com, a small amber dot (red for an outage) sits on each profile's menu bar icon and after its name on the
+  dashboard card, with one line saying what it is: "Claude reports a problem: Elevated errors on Claude Code · since 14:10".
+  The line is in the icon's menu and under the card's bars, and a click on it opens status.claude.com.
+  - When the problem ends, the dot goes at once and the line stays, muted, for 30 minutes: "Claude resolved a problem at 15:02: …".
+  - A refresh that fails on Anthropic's side (the usage service busy, a server error) while Claude reports a problem says so
+    instead of "usage service busy", in the same one line: "Last refresh failed: Claude reports a problem · next try in 2 min", and
+    old numbers' amber line "Numbers from 14:02 · Claude reports a problem: …". A failure that is your Mac's (no connection,
+    a timeout) keeps its own words.
+  - Nothing is shown when nothing is reported or the status page can't be read: it never says "all fine".
+  - The background agent reads the public status page at most every 5 minutes, once for all profiles (and once right after a
+    failed refresh), with no cookies and nothing about you or your accounts in the request.
+  - Settings ▸ General ▸ Privacy ▸ "Show Claude's status problems" turns all of it off (on by default); off, the page isn't read.
 - **Waiting on you sits under Claude window**: in Settings ▸ a profile, the WAITING ON YOU card comes right after CLAUDE
   WINDOW instead of after Sessions. It stays its own card and shows with the Claude window off too, since it watches
   every Claude Code session on the profile, the ones in Terminal included.

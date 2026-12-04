@@ -1,5 +1,6 @@
 import AddressPrivacy
 import AppKit
+import audit_ui
 import cl_ui
 import MenuRows
 import ProfileCore
@@ -1098,6 +1099,82 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
 }
 MainActor.assumeIsolated { staleRenders() }
 if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exit(0) }
+
+// ==================================================================== Claude's status (RENDER_ONLY=cstatus-)
+// docs/design/claude-status-sketch.html, option A: Claude reports a problem. The card (Segmented, Std dark and Silver light) with
+// the dot after the name and the line under the bars: an incident, an outage (red), a failed read during an incident (one line),
+// a resolved one (muted, no dot) and, for comparison, nothing reported; the menu bar menu's row (dark and light) with the same
+// lines, and the menu bar icon with the amber and the red dot. Files cstatus-<surface>-<case>-<face>.png. Sample names and
+// incident titles only.
+@MainActor func claudeStatusRenders() {
+    let ann = Seat(account: uuid(45), organization: uuid(85), email: "ann@example.com")
+    var e = AccountEntry(id: "cstatus", name: "Work", label: "WORK", configDir: "~/.claude-cstatus"); e.seat = ann
+    sign(e.configDir, ann)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
+    try! Store.save([e])
+    DashboardPrefs.shared.cardStyle = .segments
+    let now = Date()
+    func feed(_ code: String, ai: String = "operational", incident: String?, impact: String = "minor") -> ClaudeStatus {
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime]
+        let inc = incident.map { "{\"name\":\"\($0)\",\"status\":\"investigating\",\"impact\":\"\(impact)\",\"started_at\":\"\(iso.string(from: now.addingTimeInterval(-22 * 60)))\",\"components\":[{\"name\":\"Claude Code\"},{\"name\":\"claude.ai\"}]}" } ?? ""
+        let json = "{\"status\":{\"indicator\":\"minor\"},\"components\":[{\"name\":\"Claude Code\",\"status\":\"\(code)\"},{\"name\":\"claude.ai\",\"status\":\"\(ai)\"},{\"name\":\"Claude API (api.anthropic.com)\",\"status\":\"operational\"}],\"incidents\":[\(inc)]}"
+        return ClaudeStatus.parse(Data(json.utf8), now: now)!
+    }
+    let problem = feed("degraded_performance", incident: "Elevated errors on Claude Code")
+    let outage = feed("operational", ai: "major_outage", incident: "claude.ai is unavailable", impact: "critical")
+    let resolved = feed("operational", incident: nil).following(problem, now: now.addingTimeInterval(-9 * 60))
+    func record(_ state: String, _ c: ClaudeStatus?, minutesAgo: Double = 2) -> StatusRecord {
+        var rec = StatusRecord(state: state); rec.loginEmail = ann.email; rec.numbersOwner = ann.email; rec.expectedEmail = ann.email
+        rec.fiveHour = 64; rec.fiveHourResets = now.addingTimeInterval(2 * 3600 + 10 * 60); rec.weekly = 78; rec.weeklyResets = now.addingTimeInterval(17 * 3600)
+        rec.plan = "Team"; rec.updatedAt = now.addingTimeInterval(-minutesAgo * 60); rec.source = "Anthropic"
+        rec.nextTry = state == "ok" ? nil : now.addingTimeInterval(110); rec.claudeStatus = c
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: ann, loginEmail: ann.email, names: [:], now: now)
+        return rec
+    }
+    func framed(_ v: some View, _ w: CGFloat, _ f: Face) -> some View {
+        let face = FaceTheme.of(f)
+        return v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    func plain(_ v: some View, _ w: CGFloat, dark: Bool) -> some View {
+        v.frame(width: w, alignment: .leading).padding(16).background(dark ? Color(white: 0.17) : Color(white: 0.93))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.colorScheme, dark ? .dark : .light)
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    let cases: [(String, StatusRecord)] = [("problem", record("ok", problem)), ("outage", record("ok", outage)),
+                                           ("failed", record("rateLimited", problem, minutesAgo: 12)), ("old", record("rateLimited", problem, minutesAgo: 43)),
+                                           ("resolved", record("ok", resolved)), ("none", record("ok", nil))]
+    for (name, rec) in cases {
+        _ = Store.writeStatus(e.id, rec)
+        let show = ProfileShow.load(e, now: now)
+        print("cstatus \(name):", show.claudeNotice(now: now)?.text ?? "no notice", "|", show.claudeLine(now: now)?.text ?? "no own line", "|",
+              show.numbersLine(now: now)?.text ?? "no numbers line")
+        for f in [Face.std, .silver] {
+            snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, f),
+                     "cstatus-card-\(name)-\(f.rawValue)", 384, 560)
+        }
+        for dark in [true, false] {
+            snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 330, dark: dark),
+                     "cstatus-menu-\(name)-\(dark ? "dark" : "light")", 362, 260)
+        }
+    }
+    // the icon: the amber dot and the red one on the bars, on a dark and a light menu bar
+    for dark in [true, false] {
+        let item = MenuBarGlyph.Item(label: "WORK", accent: .systemOrange, five: 64, week: 78)
+        var look = MenuBarLook(); look.label = true
+        let img = MenuBarGlyph(look: look, item: item).image(dark: dark)
+        for (tone, outage) in [("amber", false), ("red", true), ("none", nil as Bool?)].map({ ($0.0, $0.1) }) {
+            let shown = outage.map { ClaudeStatusIconMark.marked(img, outage: $0) } ?? img
+            snapshot(Image(nsImage: shown).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                     "cstatus-icon-\(tone)-\(dark ? "dark" : "light")", shown.size.width + 16, 34)
+        }
+    }
+}
+MainActor.assumeIsolated { claudeStatusRenders() }
+if ProcessInfo.processInfo.environment["CSTATUS_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== Waiting on you (RENDER_ONLY=waiting-)
 // The card's list: collapsed (2 need you, 1 finished), open, only finished (no count), 5 waiting collapsed, open at the top

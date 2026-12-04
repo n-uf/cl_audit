@@ -372,7 +372,15 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         }
         for id in order { readers[id]?.tick() }
         // Claude's service status: the Mac's one poll (at most every 5 minutes), only while there is a profile to read for
-        if !order.isEmpty { ClaudeStatusPoller.shared.tick() }
+        if ClaudeStatusSetting.on {
+            if !order.isEmpty {
+                // (and once, right after a usage read fails: the first question is whether it is Claude)
+                ClaudeStatusPoller.shared.reads(failing: order.contains { readers[$0]?.failing == true })
+                ClaudeStatusPoller.shared.tick()
+            }
+        } else {
+            ClaudeStatusPoller.shared.forget()          // Settings ▸ General ▸ Privacy ▸ Claude's status: off
+        }
         claudeUpdates.tick(order.compactMap { readers[$0]?.entry })
         rules?.tick()
         menuBar?.update()

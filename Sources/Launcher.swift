@@ -9,6 +9,7 @@ import AppKit
 import ClaudeAuth
 import Combine
 import ProfileCore
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -1125,6 +1126,8 @@ struct AccountCard: View {
                         ProfileLED(color: row.entry.ownColor)
                         Text("Claude \(row.entry.name)").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(face.text)
                             .lineLimit(1).truncationMode(.tail)
+                        // Claude reports a problem: a small dot after the name (amber, red for an outage)
+                        if let n = row.show.claudeNotice(), n.hasMark { ClaudeStatusDot(tone: n.tone) }
                     }
                     if row.entry.desktop == .separate, row.entry.claudeWindow {
                         ViewThatFits(in: .horizontal) {
@@ -1198,7 +1201,19 @@ struct AccountCard: View {
             }
             // right under the bars: old numbers' amber line, or the muted "Last refresh failed: …" (a notice in their place
             // says its own)
-            if notice == nil || notice?.link != nil, let l = row.show.numbersLine() { NumbersLine(text: l.text, old: l.old) }
+            if notice == nil || notice?.link != nil, let l = row.show.numbersLine() {
+                // a failed read while Claude reports a problem: the same line, in its box, with the status page behind it
+                if row.show.numbersLineSaysClaude(), let n = row.show.claudeNotice() {
+                    ClaudeStatusLine(text: l.text, tone: l.old ? n.tone : .resolved, boxed: true, open: ClaudeStatusSetting.openPage)
+                } else {
+                    NumbersLine(text: l.text, old: l.old)
+                }
+            }
+            // Claude's own problem under the bars, in plain words (a resolved one stays, muted, for 30 minutes); the failed read's
+            // line above says it once when it already does
+            if let n = row.show.claudeLine() {
+                ClaudeStatusLine(text: n.text, tone: n.tone, boxed: true, open: ClaudeStatusSetting.openPage)
+            }
             // Waiting on you: the sessions waiting under the bars, collapsed to one line by default (none: nothing at all)
             WaitingCardList(lines: row.status?.waitingLines ?? [], profile: row.entry.id, now: Date(), notify: row.entry.waiting?.notify)
           }

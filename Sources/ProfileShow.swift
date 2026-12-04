@@ -6,6 +6,12 @@
 
 import Foundation
 import ProfileCore
+import audit_ui
+
+extension ClaudeStatus.Notice {
+    /// The tone the module's views draw it in.
+    var tone: ClaudeStatusTone { kind == .outage ? .outage : kind == .resolved ? .resolved : .problem }
+}
 
 struct ProfileShow {
     let entry: AccountEntry
@@ -52,14 +58,34 @@ struct ProfileShow {
     /// line with the time and why. nil while the numbers aren't old.
     func old(now: Date = Date()) -> (at: Date, line: String)? {
         guard display.tier == .stale, let r = record, let at = r.updatedAt else { return nil }
-        return (at, OldNumbers.line(from: at, state: r.state, nextTry: r.nextTry, claude: r.claudeStatus, now: now))
+        return (at, OldNumbers.line(from: at, state: r.state, nextTry: r.nextTry, claude: claudeStatus, now: now))
+    }
+
+    /// Claude's own status for this profile's record, while Settings ▸ General ▸ Privacy ▸ Claude's status is on.
+    var claudeStatus: ClaudeStatus? { ClaudeStatusSetting.on ? record?.claudeStatus : nil }
+
+    /// What the card, the menu and the icon say about Claude's own status: nil when nothing is reported, the feed can't be read
+    /// or the setting is off (ClaudeStatus.notice).
+    func claudeNotice(now: Date = Date()) -> ClaudeStatus.Notice? { claudeStatus?.notice(now: now) }
+
+    /// The line under the bars carries the incident already (a failed read's reason while Claude reports a problem): the line
+    /// says it once, so the standalone incident line is left out.
+    func numbersLineSaysClaude(now: Date = Date()) -> Bool {
+        guard let r = record, numbersLine(now: now) != nil else { return false }
+        return OldNumbers.claudeSays(state: r.state, claude: claudeStatus, now: now)
+    }
+
+    /// The incident line of its own: the notice, except where a failed read's line already says it (one line, not two).
+    func claudeLine(now: Date = Date()) -> ClaudeStatus.Notice? {
+        guard let n = claudeNotice(now: now), !(n.hasMark && numbersLineSaysClaude(now: now)) else { return nil }
+        return n
     }
 
     /// The line under the bars: old numbers' amber line (`old` true), else, while a refresh failed and the numbers are still
     /// recent, the muted "Last refresh failed: …"; nil with no numbers or nothing to say.
     func numbersLine(now: Date = Date()) -> (text: String, old: Bool)? {
         if let o = old(now: now) { return (o.line, true) }
-        guard usage != nil, let r = record, let f = OldNumbers.failedLine(state: r.state, nextTry: r.nextTry, claude: r.claudeStatus, now: now) else { return nil }
+        guard usage != nil, let r = record, let f = OldNumbers.failedLine(state: r.state, nextTry: r.nextTry, claude: claudeStatus, now: now) else { return nil }
         return (f, false)
     }
     var needsLogin: Bool { display.needsLogin }
