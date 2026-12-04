@@ -1,5 +1,6 @@
 // The dashboard's "Usage history": when you use Claude (heatmap), tokens per day, and where they go.
 
+import audit_ui
 import Charts
 import cl_ui
 import SwiftUI
@@ -157,28 +158,6 @@ struct StatsLegend: View {
                 }
             }
         }
-    }
-}
-
-/// A chart module: a printed title and note over a recessed screen.
-struct ChartCard<Content: View>: View {
-    let title: String
-    let note: String
-    var screen = true
-    @ViewBuilder let content: Content
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Printed(text: title)
-                Spacer()
-                Text(note).font(.system(size: 11)).foregroundStyle(face.muted)
-            }
-            if screen { content.padding(10).faceWindow(radius: 6, chart: true) } else { content }
-        }
-        .padding(14)
-        .background(RaisedShape(finish: face.module, radius: face.moduleRadius))
     }
 }
 

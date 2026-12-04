@@ -164,7 +164,6 @@ type Sources/SettingsLayout.swift SwatchRow
 type Sources/SetupRow.swift SetupRow
 type Sources/Stats.swift DashboardCard
 type Sources/Stats.swift WeekSpark
-type Sources/StatsView.swift ChartCard
 type Sources/StatsView.swift Heatmap
 type Sources/StatsView.swift ShareList
 type Sources/StatsView.swift StatsLegend
