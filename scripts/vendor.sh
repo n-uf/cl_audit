@@ -49,7 +49,8 @@ fetch() {
   local r; for r in "${required[@]}"; do [ -e "$tmp/tree/$r" ] || { echo "$tag has no $r" >&2; exit 1; }; done
 }
 
-# tree_hash DIR: one hash of every file under DIR (its path, its content and its mode; a link by what it points at). Left out:
+# tree_hash DIR: one hash of every file under DIR (its path, its content and whether it is executable, not the full mode: a checkout
+# under umask 002 makes 664 files, git keeps only 644 and 755; a link by what it points at). Left out:
 # the folders a run makes at the copy's top (./build, ./.work, ./Checks/.work: only there, so a folder of the library's own
 # with such a name counts) and .DS_Store anywhere. shasum and stat take the files in a few batches, so this is the fast way
 # to compare a copy with its tag.
@@ -57,7 +58,7 @@ tree_hash() {
   local skip=( \( -path ./build -o -path ./.work -o -path ./Checks/.work -o -name .DS_Store \) -prune -o )
   ( cd "$1" && {
       find . "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
-      find . "${skip[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 stat -f 'M %Lp %N'
+      find . "${skip[@]}" -type f -perm -u+x -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' x; do printf 'X %s\n' "$x"; done
       find . "${skip[@]}" -type l -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' l; do printf 'L %s %s\n' "$(readlink "$l")" "$l"; done
     } | shasum -a 256 | cut -d' ' -f1 )
 }
