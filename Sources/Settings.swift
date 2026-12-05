@@ -942,7 +942,9 @@ final class SettingsModel: ObservableObject {
             let list = accounts
             DispatchQueue.main.async {
                 let log = Installer.sync(list)
-                self.message = log.isEmpty ? "Icons are up to date" : log.joined(separator: ", ")
+                // nothing to sync says nothing; a message set meanwhile ("Added …") stays
+                if !log.isEmpty { self.message = log.joined(separator: ", ") }
+                else if self.message == "Applying…" { self.message = "" }
                 DockManager.afterAccountsChanged(list)       // pins a new icon into the group, when managed
                 done?()
             }

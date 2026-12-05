@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **Settings no longer says "Icons are up to date"**: after you add a profile or turn on Usage in the Dock, the line beside
+  the profile tiles stays empty when the Dock icons needed no change, instead of that note staying there for good.
+  "Added …" after a new profile stays as it was.
 - **cl_audit says when Claude itself has a problem**: while Claude Code, claude.ai or the Claude API has an open incident on
   status.claude.com, a small amber dot (red for an outage) sits on each profile's menu bar icon and after its name on the
   dashboard card, with one line saying what it is: "Claude reports a problem: Elevated errors on Claude Code · since 14:10".
