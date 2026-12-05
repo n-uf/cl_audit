@@ -271,6 +271,12 @@ enum OldNumbers {
         return m < 60 ? "\(m) min" : m < 600 ? "\(m / 60) h \(m % 60) min" : m < 1440 ? "\(m / 60) h" : "\(m / 1440) d"
     }
 
+    /// The menu bar icon's age, at most three figures: "48m", from an hour "3h", from a day "2d" (to "99d").
+    static func tiny(_ at: Date, now: Date = Date()) -> String {
+        let m = max(0, Int(now.timeIntervalSince(at) / 60))
+        return m < 60 ? "\(m)m" : m < 1440 ? "\(m / 60)h" : "\(min(m / 1440, 99))d"
+    }
+
     /// "43 min old": the card's badge, the menu's tag.
     static func age(_ at: Date, now: Date = Date()) -> String { span(Int(now.timeIntervalSince(at) / 60)) + " old" }
 

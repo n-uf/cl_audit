@@ -58,6 +58,7 @@ struct MenuBarGlyph {
         var noFive = false              // the plan has no 5-hour limit (Ultra): the week alone
         var stale = false               // old numbers (ProfileDisplay's grey tier): drawn grey, or dimmed in the system's colours
         var waiting = 0                 // sessions that need you (Waiting on you; finished doesn't count): a count after the icon
+        var oldAge: String?             // old numbers' age ("48m", OldNumbers.tiny): after the warning sign that replaces the icon
     }
 
     let look: MenuBarLook
@@ -86,12 +87,11 @@ struct MenuBarGlyph {
     }
     private func track(_ dark: Bool?) -> NSColor { ink(dark).withAlphaComponent(template ? 0.3 : 0.25) }
 
-    /// A limit's colour: a full one is crimson (except in the system's colours, which macOS draws in one colour); old
-    /// numbers grey (dimmed in the system's colours), whatever the look.
+    /// A limit's colour: a full one is crimson (except in the system's colours, which macOS draws in one colour). Old
+    /// numbers draw no level at all (the warning sign).
     private func colour(_ p: Double?, _ dark: Bool?) -> NSColor {
         guard p != nil else { return track(dark) }
-        if template { return item.stale ? ink(dark).withAlphaComponent(0.5) : ink(dark) }
-        if item.stale { return Painter.grey }
+        if template { return ink(dark) }
         if AtLimit.isFull(p) { return Painter.crimson }
         switch look.colours {
         case .levels: return Painter.color(p, stale: false)
@@ -130,12 +130,7 @@ struct MenuBarGlyph {
                     track(dark).setFill(); NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
                     if let p {
                         var f = r; f.size.width = max(4, 20 * CGFloat(min(max(p, 0), 100)) / 100)
-                        let fill = NSBezierPath(roundedRect: f, xRadius: 2, yRadius: 2)
-                        // old numbers hatched (in the system's colours, one ink: its stripes at half strength)
-                        let light = dark.map { !$0 } ?? (NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .aqua)
-                        if item.stale {
-                            Painter.hatch(fill, period: 4, light: light, ink: template ? ink(dark).withAlphaComponent(0.5) : nil)
-                        } else { colour(p, dark).setFill(); fill.fill() }
+                        colour(p, dark).setFill(); NSBezierPath(roundedRect: f, xRadius: 2, yRadius: 2).fill()
                     }
                 }
             }
@@ -156,6 +151,41 @@ struct MenuBarGlyph {
             }
             x += 16
         }
+        // old numbers (docs/design/stale-icon-sketch.html, option D): a warning sign and the age in place of whatever the
+        // style draws, since old bars or figures read as a level; amber, or the menu bar's ink in the system's colours. The
+        // age keeps a three-figure width so the bar doesn't shift as it steps; a full limit's countdown takes its place.
+        func warning() {
+            if !measure {
+                let s: CGFloat = 14, r = NSRect(x: x, y: mid - s / 2, width: s, height: s)
+                let tri = NSBezierPath()
+                tri.move(to: NSPoint(x: r.midX, y: r.maxY - 0.6))
+                tri.line(to: NSPoint(x: r.maxX - 0.4, y: r.minY + 1))
+                tri.line(to: NSPoint(x: r.minX + 0.4, y: r.minY + 1))
+                tri.close(); tri.lineJoinStyle = .round
+                let bar = NSBezierPath(roundedRect: NSRect(x: r.midX - 0.8, y: r.minY + 5.2, width: 1.6, height: 4.6), xRadius: 0.8, yRadius: 0.8)
+                let dot = NSBezierPath(ovalIn: NSRect(x: r.midX - 0.9, y: r.minY + 2.4, width: 1.8, height: 1.8))
+                if template {
+                    ink(dark).setStroke(); tri.lineWidth = 1.3; tri.stroke()
+                    ink(dark).setFill(); bar.fill(); dot.fill()
+                } else {
+                    Painter.amber.setFill(); Painter.amber.setStroke(); tri.lineWidth = 1.2; tri.fill(); tri.stroke()
+                    NSColor(red: 0x1c / 255, green: 0x1c / 255, blue: 0x1e / 255, alpha: 1).setFill(); bar.fill(); dot.fill()
+                }
+            }
+            x += 14
+        }
+        if item.stale && !showCount {
+            warning()
+            if let age = item.oldAge {
+                x += 3
+                let t = text(age, size: 11.5, weight: .semibold, colour: template ? ink(dark) : Painter.amber)
+                let w = ceil(text("00m", size: 11.5, weight: .semibold, colour: .black).size().width)
+                if !measure { t.draw(at: NSPoint(x: x, y: mid - t.size().height / 2)) }
+                x += max(w, ceil(t.size().width))
+            }
+        } else if item.stale {
+            warning()
+        } else {
         switch look.style {
         case .bars: bars()
         case .barsNumber: bars(); if !showCount { x += 4; number() }
@@ -171,8 +201,9 @@ struct MenuBarGlyph {
                 put(text(item.week.map { "\(Int($0.rounded()))" } ?? "–", size: 11.5, weight: .semibold, colour: colour(item.week, dark)))
             }
         }
+        }
         if showCount, let cd = item.countdown {
-            if look.style != .number && look.style != .twoNumbers { x += 4 }
+            if item.stale || (look.style != .number && look.style != .twoNumbers) { x += 4 }
             put(text(cd, size: 11.5, weight: .semibold, colour: template ? ink(dark) : Painter.crimson))
         }
         // Waiting on you's count right after the icon: amber with dark figures (in the system's colours, which macOS draws
@@ -343,7 +374,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         return MenuBarGlyph.Item(label: p.entry.label, accent: p.entry.accentNSColor, five: u?.fiveHour, week: u?.weekly,
                                  countdown: d.full(now: now).map { f in f.resets.map { TimeWords.countdown($0, now: now) } ?? "full" },
                                  noFive: u?.noFiveHour ?? false, stale: d.tier == .stale,
-                                 waiting: p.show.record?.waiting?.needsYou ?? 0)
+                                 waiting: p.show.record?.waiting?.needsYou ?? 0,
+                                 oldAge: d.tier == .stale ? p.show.record?.updatedAt.map { OldNumbers.tiny($0, now: now) } : nil)
     }
 
     private func draw(_ p: Profile, now: Date) {

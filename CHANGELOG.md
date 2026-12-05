@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+- **Old numbers show a warning sign in the menu bar**: when a profile's numbers are old (its menu says "48 MIN OLD"), its
+  menu bar icon no longer draws hatched grey bars, which read like a level; an amber warning triangle and the age take
+  their place: "WORK ⚠ 48m", then "3h", "2d". In every icon style (bars, ring, numbers); in the system's colours, the
+  menu bar's ink. A full limit's countdown still shows after the triangle. The menu, card and Dock tile stay as they were.
 - **Settings no longer says "Icons are up to date"**: after you add a profile or turn on Usage in the Dock, the line beside
   the profile tiles stays empty when the Dock icons needed no change, instead of that note staying there for good.
   "Added …" after a new profile stays as it was.

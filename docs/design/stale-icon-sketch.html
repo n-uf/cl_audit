@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Old numbers in the menu bar</title>
+<style>
+:root{--bg:#121214;--card:#232325;--line:#ffffff12;--text:#ececee;--muted:#9a9aa0;--faint:#6e6e74;--amber:#f59e0b;--red:#ef4444;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);padding:28px 16px 48px}
+main{max-width:920px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+h1{font-size:20px;font-weight:600;margin:0}
+.lead{color:var(--muted);margin:4px 0 0;max-width:680px}
+.opt{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.opt h2{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tag{font-size:10.5px;font-weight:600;letter-spacing:.03em;padding:1px 7px;border-radius:999px;background:#f59e0b24;color:var(--amber)}
+.tag.now{background:#ffffff14;color:var(--muted)}
+.opt p{margin:0;color:var(--muted);font-size:13px;max-width:700px}
+.bars{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mb{height:30px;border-radius:7px;display:flex;align-items:center;gap:16px;padding:0 12px;overflow:hidden}
+.mb.dark{background:#2b2a2e;color:#fff}
+.mb.light{background:#e9e7ea;color:#000}
+.mb .cap{font-size:10.5px;color:var(--faint);margin-left:auto;white-space:nowrap}
+.mb.light .cap{color:#77767b}
+.it{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.lab{font-size:9px;font-weight:700;letter-spacing:.6px}
+.pct{font:600 12px var(--mono)}
+.age{font:600 11.5px var(--mono);color:var(--amber)}
+.mb.sys .age{color:inherit;opacity:.6}
+.foot{color:var(--faint);font-size:12px}
+@media (max-width:640px){.bars{grid-template-columns:1fr}}
+</style></head><body><main>
+<div>
+<h1>Old numbers in the menu bar</h1>
+<p class="lead">When a profile's numbers are old (the menu says "48 MIN OLD"), the icon today draws hatched grey bars. Small and grey, they read like empty or full, not "unknown". Each option below replaces what the icon draws with one sign of "old", in every icon style (bars, ring, numbers). The menu, card and Dock tile stay as they are. HOME has old numbers; WORK is fresh, for comparison.</p>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="tri" viewBox="0 0 16 16"><path d="M8 1.6c.5 0 .9.25 1.15.7l5.9 10.3c.5.9-.15 2-1.15 2H2.1c-1 0-1.65-1.1-1.15-2L6.85 2.3C7.1 1.85 7.5 1.6 8 1.6z" fill="#f59e0b"/><rect x="7.1" y="5.2" width="1.8" height="5" rx=".9" fill="#1c1c1e"/><circle cx="8" cy="12.2" r="1.05" fill="#1c1c1e"/></symbol>
+    <symbol id="tri-ink" viewBox="0 0 16 16"><path d="M8 2.4c.35 0 .65.18.83.5l5.6 9.8c.36.63-.1 1.4-.83 1.4H2.4c-.73 0-1.19-.77-.83-1.4l5.6-9.8c.18-.32.48-.5.83-.5z" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="7.25" y="5.6" width="1.5" height="4.4" rx=".75" fill="currentColor"/><circle cx="8" cy="11.9" r=".95" fill="currentColor"/></symbol>
+    <symbol id="clk" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" fill="none" stroke="#f59e0b" stroke-width="1.6"/><path d="M8 4.4V8l2.4 1.6" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="clk-ink" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.4V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<template id="work-d"><span class="it"><span class="lab">WORK</span><svg width="20" height="12" viewBox="0 0 20 12"><rect y="1" width="20" height="4" rx="2" fill="#ffffff40"/><rect y="1" width="9" height="4" rx="2" fill="#f59e0b"/><rect y="7" width="20" height="4" rx="2" fill="#ffffff40"/><rect y="7" width="4" height="4" rx="2" fill="#22c55e"/></svg></span></template>
+
+<section class="opt">
+  <h2>Today <span class="tag now">for comparison</span></h2>
+  <p>Hatched grey bars at the old fill. Next to a fresh icon they're easy to misread as "nothing used".</p>
+  <div class="bars">
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><svg width="20" height="12" viewBox="0 0 20 12"><defs><pattern id="h1" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="4" fill="#9a9aa0"/><rect x="2" width="2" height="4" fill="#5a5a60"/></pattern></defs><rect y="1" width="20" height="4" rx="2" fill="#ffffff40"/><rect y="1" width="4" height="4" rx="2" fill="url(#h1)"/><rect y="7" width="20" height="4" rx="2" fill="#ffffff40"/><rect y="7" width="7.4" height="4" rx="2" fill="url(#h1)"/></svg></span><span class="slot-work"></span><span class="cap">dark bar</span></div>
+    <div class="mb light"><span class="it"><span class="lab">HOME</span><svg width="20" height="12" viewBox="0 0 20 12"><defs><pattern id="h2" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="4" fill="#8a8a90"/><rect x="2" width="2" height="4" fill="#c4c4c8"/></pattern></defs><rect y="1" width="20" height="4" rx="2" fill="#00000030"/><rect y="1" width="4" height="4" rx="2" fill="url(#h2)"/><rect y="7" width="20" height="4" rx="2" fill="#00000030"/><rect y="7" width="7.4" height="4" rx="2" fill="url(#h2)"/></svg></span><span class="cap">light bar</span></div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>A · Warning sign in place of the bars</h2>
+  <p>An amber warning triangle where the bars (or ring, or number) would be. It can't be read as a level, and it matches the amber "48 MIN OLD" in the menu. In the system's colours (one ink) it's the outline triangle. A full limit's countdown still shows, since its reset time is known.</p>
+  <div class="bars">
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><svg width="16" height="16"><use href="#tri"/></svg></span><span class="slot-work"></span><span class="cap">dark bar</span></div>
+    <div class="mb light sys"><span class="it"><span class="lab">HOME</span><svg width="16" height="16" style="color:#000"><use href="#tri-ink"/></svg></span><span class="cap">system colours</span></div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>B · Clock in place of the bars</h2>
+  <p>An amber clock: "these numbers are from a while ago" rather than "something is wrong". Calmer, but it means less at a glance than a warning sign.</p>
+  <div class="bars">
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><svg width="15" height="15"><use href="#clk"/></svg></span><span class="slot-work"></span><span class="cap">dark bar</span></div>
+    <div class="mb light sys"><span class="it"><span class="lab">HOME</span><svg width="15" height="15" style="color:#000"><use href="#clk-ink"/></svg></span><span class="cap">system colours</span></div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>C · The age in place of the bars</h2>
+  <p>The age in amber figures, like the menu's tag: "48m", then "3h", "2d". It says exactly how old, but it's wider and changes as time passes, so the menu bar shifts.</p>
+  <div class="bars">
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><span class="age">48m</span></span><span class="slot-work"></span><span class="cap">dark bar</span></div>
+    <div class="mb light sys"><span class="it"><span class="lab">HOME</span><span class="age">48m</span></span><span class="cap">system colours</span></div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>D · Warning sign and the age (A + C) <span class="tag">recommended</span></h2>
+  <p>The triangle says "don't trust these numbers"; the age after it says by how much. The age steps coarsely (minutes up to an hour, then hours, then days) and keeps a fixed three-figure width, so the menu bar doesn't shift as it changes. In the system's colours both are in the menu bar's ink. A full limit's countdown still takes the age's place.</p>
+  <div class="bars">
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><svg width="16" height="16"><use href="#tri"/></svg><span class="age" style="display:inline-block;width:3ch">48m</span></span><span class="slot-work"></span><span class="cap">dark bar</span></div>
+    <div class="mb light sys"><span class="it"><span class="lab">HOME</span><svg width="16" height="16" style="color:#000"><use href="#tri-ink"/></svg><span class="age" style="display:inline-block;width:3ch">48m</span></span><span class="cap">system colours</span></div>
+  </div>
+  <div class="bars">
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><svg width="16" height="16"><use href="#tri"/></svg><span class="age" style="display:inline-block;width:3ch">3h</span></span><span class="slot-work"></span><span class="cap">3 hours later</span></div>
+    <div class="mb dark"><span class="it"><span class="lab">HOME</span><svg width="16" height="16"><use href="#tri"/></svg><span class="age" style="display:inline-block;width:3ch">2d</span></span><span class="slot-work"></span><span class="cap">2 days later</span></div>
+  </div>
+</section>
+
+<p class="foot">Sketch, 2026-12-05. Labels are samples. Only the menu bar icon changes; the open menu keeps its amber "MIN OLD" header and its "Numbers from …" line.</p>
+</main>
+<script>
+const w=document.getElementById('work-d').content;
+document.querySelectorAll('.mb.dark .slot-work').forEach(s=>s.replaceWith(w.cloneNode(true)));
+</script>
+</body></html>

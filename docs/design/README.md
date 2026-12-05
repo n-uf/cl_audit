@@ -59,6 +59,10 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   Since then (the operator, 2026-12-02): the P mark gives way to words after "Credits" ("not in use now", "not used this
   month", "in use now", "in use · $16 left", "used up this month"), the bar is slate grey while not in use, and the amount's
   colour follows how much of the cap is used (grey $0, amber under 80%, red from 80%). The sketch now shows only this.
+- [stale-icon-sketch.html](stale-icon-sketch.html): old numbers in the menu bar icon (2026-12-05): the hatched bars read
+  like a level, so one sign of "old" replaces what the icon draws: A an amber warning triangle, B an amber clock, C the
+  age ("48m"), D the triangle and the age together (the operator's idea, recommended); today's hatched bars for
+  comparison. D approved 2026-12-05.
 - [stale-data-sketch.html](stale-data-sketch.html): old numbers said plainly (2026-12-01): hatched bars, dimmed numbers, an amber
   "43 min old" in the menu's header and the card's badge, and one amber line "Numbers from 14:02 · the usage service is busy,
   next try in 2 min"; today's grey bars and faint busy line for comparison. Approved 2026-12-01; being built, with an

@@ -1180,7 +1180,7 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         let mode = dark ? "dark" : "light"
         snapshot(plain(DetailsView(info: dockApp.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: dark), "stale-dock-\(mode)", 392, 640)
         snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 330, dark: dark), "stale-menubar-\(mode)", 362, 260)
-        let item = MenuBarGlyph.Item(label: "LAB", accent: .systemOrange, five: 31, week: 20, stale: true)
+        let item = MenuBarGlyph.Item(label: "LAB", accent: .systemOrange, five: 31, week: 20, stale: true, oldAge: "48m")
         let img = MenuBarGlyph(look: { var l = MenuBarLook(); l.label = true; return l }(), item: item).image(dark: dark)
         snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
                  "stale-menubar-icon-\(mode)", img.size.width + 16, 34)
@@ -1213,10 +1213,10 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
     _ = Store.writeStatus(e.id, longRec)
     snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, .std),
              "stale-card-2d-segments-std", 384, 560)
-    // the menu bar icon in the system's colours (a template, one ink): its old bars hatched at half strength
+    // the menu bar icon in the system's colours (a template, one ink): the outline warning sign and the age in its ink
     for dark in [true, false] {
         var look = MenuBarLook(); look.label = true; look.colours = .system
-        let img = MenuBarGlyph(look: look, item: MenuBarGlyph.Item(label: "LAB", accent: .systemOrange, five: 31, week: 20, stale: true)).image(dark: dark)
+        let img = MenuBarGlyph(look: look, item: MenuBarGlyph.Item(label: "LAB", accent: .systemOrange, five: 31, week: 20, stale: true, oldAge: "3h")).image(dark: dark)
         snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
                  "stale-menubar-icon-system-\(dark ? "dark" : "light")", img.size.width + 16, 34)
     }
