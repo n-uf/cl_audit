@@ -58,7 +58,7 @@ extension Painter {
     }
 
     /// Pace bars: per limit a large number and a bar, and how much of the window has passed: a white tick across the bar (Time
-    /// gone: Mark) or a thin neutral bar above it (Bar: 1.5 pt high, 2 pt over a bar 4.5 pt high, clear of the number). Old
+    /// gone: Mark) or a thin neutral bar above it (Bar: 1.5 pt high, 1 pt over a bar 4.5 pt high, clear of the number). Old
     /// numbers show neither.
     static func pace(_ m: TileModel) {
         tile(tileBg, stroke: nil)
@@ -68,12 +68,12 @@ extension Painter {
             text(tag, sans(9.5, .bold), faint, x: 7, baseline: top + 12)
             text(num(p), sans(17, .heavy), .white, x: 58, baseline: top + 13.5, align: .right)
             let e = m.stale ? nil : elapsed
-            // with the thin bar the usage bar sits 2 pt lower and 0.5 pt slimmer (the second row half a point lower still, to end
-            // inside the tile's rounded corner)
-            let r = bar ? NSRect(x: 7, y: top + 18.5 + (top > 20 ? 0.5 : 0), width: 50, height: 4.5) : NSRect(x: 7, y: top + 16.5, width: 50, height: 5)
+            // the usage bar stays where it was (top + 16.5), half a point slimmer with the thin bar, so the second row ends inside
+            // the tile's rounded corners and the first clear of the week's number; the thin bar takes the room above it
+            let r = NSRect(x: 7, y: top + 16.5, width: 50, height: bar ? 4.5 : 5)
             let shape = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
             if bar, let e {
-                let t = NSRect(x: r.minX, y: r.minY - 3.5, width: r.width, height: 1.5)
+                let t = NSRect(x: r.minX, y: r.minY - 2.5, width: r.width, height: 1.5)       // 1 pt above the usage bar
                 NSColor.white.withAlphaComponent(0.1).setFill()
                 NSBezierPath(roundedRect: t, xRadius: 0.75, yRadius: 0.75).fill()
                 NSColor.white.withAlphaComponent(0.5).setFill()
