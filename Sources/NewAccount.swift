@@ -93,6 +93,7 @@ struct NewAccountDraft: Equatable {
             e.style = t.style; e.pollMinutes = t.pollMinutes; e.notify = t.notify; e.notifyPercent = t.notifyPercent; e.notifyBack = t.notifyBack
             e.dockRuns = t.dockRuns; e.autoRenew = t.autoRenew; e.dockOpensClaude = t.dockOpensClaude
             e.peekSeconds = t.peekSeconds; e.longPressDetails = t.longPressDetails; e.panelDesign = t.panelDesign
+            e.timeGone = t.timeGone
             e.windowDot = t.windowDot
         }
         e.desktop = window
