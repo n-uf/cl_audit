@@ -121,16 +121,28 @@ struct WidgetLook: Codable, Equatable {
         var round: Bool { self == .rings || self == .numbers }
     }
 
+    /// How Pace and Segments draw how much of a limit's window has gone ("Time gone"): the tick across the bar, or a thin bar
+    /// above it. (The widget is its own build, so it has its own copy of the app's TimeGone; the same raw values.)
+    enum TimeGone: String, Codable, CaseIterable, Identifiable {
+        case mark, bar
+        var id: String { rawValue }
+        var title: String { self == .mark ? "Mark" : "Bar" }
+    }
+
     var plate: Plate = .system
     var design: Design = .glow
+    var timeGone: TimeGone = .bar
 
-    init(plate: Plate = .system, design: Design = .glow) { self.plate = plate; self.design = design }
+    init(plate: Plate = .system, design: Design = .glow, timeGone: TimeGone = .bar) {
+        self.plate = plate; self.design = design; self.timeGone = timeGone
+    }
 
-    private enum Keys: String, CodingKey { case plate, design }
+    private enum Keys: String, CodingKey { case plate, design, timeGone }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         plate = (try? c.decodeIfPresent(Plate.self, forKey: .plate)) ?? .system
         design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? .glow
+        timeGone = (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .bar
     }
 
     static var file: URL { AgentFiles.folder.appendingPathComponent("widget.json") }
@@ -251,14 +263,29 @@ enum WKit {
 
 // MARK: the marks
 
+/// A limit's bar. Pace and Segments also show how much of the window has gone (`elapsed`, 0…1) as the look's Time gone says:
+/// the tick across the bar (Mark) or a thin bar above it (Bar); with no number, none.
 struct WBar: View {
     let design: WidgetLook.Design
     let p: Double?
     var elapsed: Double? = nil
+    var timeGone: WidgetLook.TimeGone = .mark
     var height: CGFloat = 6
     let theme: WTheme
 
     var body: some View {
+        let e = (design == .pace || design == .segments) && p != nil ? elapsed : nil
+        if let e, timeGone == .bar {
+            VStack(spacing: 3) {
+                WTimeBar(elapsed: e, theme: theme)
+                bar
+            }
+        } else {
+            bar.overlay { if let e { WTimeMark(elapsed: e, barHeight: height, theme: theme) } }
+        }
+    }
+
+    @ViewBuilder private var bar: some View {
         switch design {
         case .segments:
             let v = p ?? 0
@@ -278,14 +305,43 @@ struct WBar: View {
                         Capsule().fill(c).frame(width: max(height, g.size.width * CGFloat(min(max(p, 0), 100)) / 100))
                             .shadow(color: design == .glow ? c.opacity(0.6) : .clear, radius: 3)
                     }
-                    if design == .pace, let e = elapsed {
-                        RoundedRectangle(cornerRadius: 1).fill(theme.ink).frame(width: 2, height: height + 4)
-                            .offset(x: g.size.width * CGFloat(e) - 1)
-                    }
                 }
             }
             .frame(height: height)
         }
+    }
+}
+
+/// The tick across a bar (put it as the bar's overlay): the widget's mark, in the plate's ink.
+struct WTimeMark: View {
+    let elapsed: Double
+    let barHeight: CGFloat
+    let theme: WTheme
+
+    var body: some View {
+        GeometryReader { g in
+            RoundedRectangle(cornerRadius: 1).fill(theme.ink).frame(width: 2, height: barHeight + 4)
+                .position(x: g.size.width * CGFloat(min(max(elapsed, 0), 1)), y: g.size.height / 2)
+        }
+        .frame(height: barHeight)
+    }
+}
+
+/// The thin bar of time gone above a bar: 3 pt, the plate's ink at about half strength on a track of about a fifteenth, neutral at
+/// every level, no glow. The same look as the app's TimeGoneBar (Modules/audit_ui/TimeGone.swift); the widget is its own build
+/// and links no audit_ui, so it draws its own.
+struct WTimeBar: View {
+    let elapsed: Double
+    let theme: WTheme
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(theme.ink.opacity(0.07))
+                Capsule().fill(theme.ink.opacity(0.5)).frame(width: g.size.width * CGFloat(min(max(elapsed, 0), 1)))
+            }
+        }
+        .frame(height: 3)
     }
 }
 
@@ -342,6 +398,7 @@ struct WLimit: View {
     let p: Double?
     var resets: String? = nil
     var elapsed: Double? = nil
+    var timeGone: WidgetLook.TimeGone = .mark
     let scale: WScale
     let theme: WTheme
 
@@ -368,8 +425,28 @@ struct WLimit: View {
                     Text(WKit.pct(p)).font(.system(size: scale.pct, weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(WKit.level(p) ?? theme.muted)
                 }
-                WBar(design: design, p: p, elapsed: elapsed, height: scale.bar, theme: theme)
+                WBar(design: design, p: p, elapsed: elapsed, timeGone: timeGone, height: scale.bar, theme: theme)
             }
+            .modifier(WTimeSpoken(design: design, name: name, p: p, resets: resets, elapsed: elapsed))
+        }
+    }
+}
+
+/// VoiceOver on a limit that shows time gone (Pace, Segments): "Week 38%, resets in 4d, 31% of the window gone". (The widget
+/// draws no chip, so it says no pace verdict.)
+struct WTimeSpoken: ViewModifier {
+    let design: WidgetLook.Design
+    let name: String
+    let p: Double?
+    let resets: String?
+    let elapsed: Double?
+
+    func body(content: Content) -> some View {
+        if (design == .pace || design == .segments), let p, let e = elapsed {
+            let words = ["\(name) \(Int(p.rounded()))%", resets.map { "resets \($0)" }, "\(Int((e * 100).rounded()))% of the window gone"]
+            content.accessibilityElement(children: .ignore).accessibilityLabel(words.compactMap { $0 }.joined(separator: ", "))
+        } else {
+            content
         }
     }
 }
@@ -626,9 +703,9 @@ struct WidgetContent: View {
 
     private func limit(_ p: WidgetProfile, five: Bool, resets: Bool) -> WLimit {
         five ? WLimit(design: look.design, name: "5-hour", p: p.five, resets: resets ? WKit.resets(p.fiveResets, now: now) : nil,
-                      elapsed: WKit.elapsed(p.fiveResets, window: 5 * 3600, now: now), scale: scale, theme: theme)
+                      elapsed: WKit.elapsed(p.fiveResets, window: 5 * 3600, now: now), timeGone: look.timeGone, scale: scale, theme: theme)
              : WLimit(design: look.design, name: "Week", p: p.week, resets: resets ? WKit.resets(p.weekResets, now: now) : nil,
-                      elapsed: WKit.elapsed(p.weekResets, window: 7 * 86400, now: now), scale: scale, theme: theme)
+                      elapsed: WKit.elapsed(p.weekResets, window: 7 * 86400, now: now), timeGone: look.timeGone, scale: scale, theme: theme)
     }
 
     /// A profile's limits: rings and numbers side by side; bars one under the other (or side by side when across).

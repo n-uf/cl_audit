@@ -19,6 +19,11 @@ final class WidgetPrefs: ObservableObject {
     }
 }
 
+extension TimeGoneSetting {
+    /// The widget's looks that draw time gone: Pace and Segments.
+    static func shows(_ d: WidgetLook.Design) -> Bool { d == .pace || d == .segments }
+}
+
 struct WidgetCard: View {
     @ObservedObject private var prefs = WidgetPrefs.shared
     @Environment(\.face) private var face
@@ -39,6 +44,10 @@ struct WidgetCard: View {
                         preview.scaleEffect(0.78).frame(width: 364 * 0.78, height: 170 * 0.78)
                     }
                 }
+            }
+            // right under the look picker, only while the look draws time gone
+            if TimeGoneSetting.shows(prefs.look.design) {
+                TimeGoneSetting.row(options: WidgetLook.TimeGone.allCases, selection: binding(\.timeGone), title: \.title)
             }
             // under its label, like Limits as: four keys don't fit beside a label in a narrow column
             SRow(label: "Look", info: "System: the Mac's own widget background, light or dark, tinted like the other widgets. Std, Black and Silver: cl_audit's faces, as in this window.", stacked: true) {
