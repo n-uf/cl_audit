@@ -59,6 +59,11 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   Since then (the operator, 2026-12-02): the P mark gives way to words after "Credits" ("not in use now", "not used this
   month", "in use now", "in use · $16 left", "used up this month"), the bar is slate grey while not in use, and the amount's
   colour follows how much of the cap is used (grey $0, amber under 80%, red from 80%). The sketch now shows only this.
+- [double-bar-pace-sketch.html](double-bar-pace-sketch.html): pace as a double bar (2026-12-05, the operator's idea): a
+  thin neutral bar for the window's time gone above each limit's bar, in place of the Pace look's white tick, on the
+  dashboard card, the macOS widget and the Dock icon; also over the Segments look. Approved 2026-12-06, all of it, with a
+  per-surface setting "Time gone: Mark · Bar" beside each look picker (Bar on the dashboard and widget, Mark on the Dock
+  icon by default); cl_quick's usage menu follows the same look.
 - [stale-icon-sketch.html](stale-icon-sketch.html): old numbers in the menu bar icon (2026-12-05): the hatched bars read
   like a level, so one sign of "old" replaces what the icon draws: A an amber warning triangle, B an amber clock, C the
   age ("48m"), D the triangle and the age together (the operator's idea, recommended); today's hatched bars for

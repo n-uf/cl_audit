@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pace as a double bar</title>
+<style>
+:root{--bg:#121214;--window:#1c1c1e;--card:#232325;--line:#ffffff12;--text:#ececee;--muted:#9a9aa0;--faint:#6e6e74;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--track:#ffffff1c;--time:#ffffff80;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--round:"SF Pro Rounded",-apple-system,system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);padding:28px 16px 48px}
+main{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+h1{font-size:20px;font-weight:600;margin:0}
+.lead{color:var(--muted);margin:4px 0 0;max-width:720px}
+.sec{background:#18181a;border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.sec h2{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sec>p{margin:0;color:var(--muted);font-size:13px;max-width:740px}
+.tag{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:#f59e0b24;color:var(--amber)}
+.tag.now{background:#ffffff14;color:var(--muted)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cap{font-size:11.5px;color:var(--faint);margin-bottom:5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;max-width:380px}
+.card .hd{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.led{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 5px #22c55e99}
+.lim{display:flex;flex-direction:column;gap:4px}
+.top{display:flex;align-items:center;gap:6px}
+.nm{font-size:13px;font-weight:600}
+.pct{margin-left:auto;font:700 13px var(--round);font-variant-numeric:tabular-nums}
+.chip{font-size:10.5px;font-weight:600;padding:0 6px;border-radius:6px}
+.chip.on{background:#8e8e931f;color:#ececeecc}.chip.spare{background:#22c55e33;color:var(--green)}.chip.ahead{background:#ef444433;color:var(--red)}
+.words{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{position:relative;height:8px;border-radius:99px;background:var(--track);margin:4px 0}
+.bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:99px}
+.tick{position:absolute;top:-4px;bottom:-4px;width:2.5px;border-radius:1px;background:#fff;box-shadow:0 0 2px #000a}
+.dbl{display:flex;flex-direction:column;gap:3px;margin:3px 0}
+.dbl .t{position:relative;height:3px;border-radius:99px;background:#ffffff12}
+.dbl .t>i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--time)}
+.dbl .bar{margin:0}
+.g{background:linear-gradient(90deg,#22c55eb3,#22c55e);box-shadow:0 0 6px #22c55e80}
+.a{background:linear-gradient(90deg,#f59e0bb3,#f59e0b);box-shadow:0 0 6px #f59e0b80}
+.r{background:linear-gradient(90deg,#ef4444b3,#ef4444);box-shadow:0 0 6px #ef444480}
+.seg{display:flex;gap:3px;height:9px}
+.seg>b{flex:1;border-radius:2px;background:#ffffff14}
+.seg>b.g{background:var(--green);box-shadow:0 0 4px #22c55e80}.seg>b.a{background:var(--amber);box-shadow:0 0 4px #f59e0b80}
+.widget{background:#2a2a2d;border-radius:20px;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:360px}
+.widget .col{display:flex;flex-direction:column;gap:7px;min-width:0}
+.widget .who{font-size:11px;font-weight:700;letter-spacing:.5px;color:var(--muted)}
+.widget .nm{font-size:11.5px}.widget .pct{font-size:12px}.widget .words{font-size:10px}
+.tiles{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap}
+.tiles figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.tiles figcaption{font-size:11px;color:var(--faint)}
+.foot{color:var(--faint);font-size:12px}
+@media (max-width:700px){.pair{grid-template-columns:1fr}}
+</style></head><body><main>
+<div>
+<h1>Pace as a double bar</h1>
+<p class="lead">Each limit gets a thin bar above its usual bar for how much of its window has gone: the 5 hours, or the week from one reset to the next. Compare the two lengths: when the thick bar runs past the thin one, the limit is being used faster than time passes. This replaces the white tick for time gone, which reads like the projection tick of the Glow look. The words and the chip stay as they are. Sample profile: Work.</p>
+</div>
+
+<section class="sec">
+  <h2>1 · Dashboard card, Pace look</h2>
+  <p>Left, today: a white tick across the bar. Right, the double bar. The same numbers: the 5-hour window is 22% used with 64% of it gone, so there's room to spare; the week is 38% used with 31% gone, so it's on pace.</p>
+  <div class="pair">
+    <div><div class="cap">Today</div>
+      <div class="card">
+        <div class="hd"><span class="led"></span>Claude Work</div>
+        <div class="lim"><div class="top"><span class="nm">5-hour</span><span class="chip spare">room to spare</span><span class="pct" style="color:var(--green)">22%</span></div>
+          <div class="bar"><i class="g" style="width:22%"></i><span class="tick" style="left:calc(64% - 1px)"></span></div>
+          <div class="words">resets in 1 h 48 min · 64% of the window gone</div></div>
+        <div class="lim"><div class="top"><span class="nm">Week</span><span class="chip on">on pace</span><span class="pct" style="color:var(--green)">38%</span></div>
+          <div class="bar"><i class="g" style="width:38%"></i><span class="tick" style="left:calc(31% - 1px)"></span></div>
+          <div class="words">resets in 4 d 20 h · 31% of the window gone</div></div>
+      </div></div>
+    <div><div class="cap">Double bar</div>
+      <div class="card">
+        <div class="hd"><span class="led"></span>Claude Work</div>
+        <div class="lim"><div class="top"><span class="nm">5-hour</span><span class="chip spare">room to spare</span><span class="pct" style="color:var(--green)">22%</span></div>
+          <div class="dbl"><div class="t"><i style="width:64%"></i></div><div class="bar"><i class="g" style="width:22%"></i></div></div>
+          <div class="words">resets in 1 h 48 min · 64% of the window gone</div></div>
+        <div class="lim"><div class="top"><span class="nm">Week</span><span class="chip on">on pace</span><span class="pct" style="color:var(--green)">38%</span></div>
+          <div class="dbl"><div class="t"><i style="width:31%"></i></div><div class="bar"><i class="g" style="width:38%"></i></div></div>
+          <div class="words">resets in 4 d 20 h · 31% of the window gone</div></div>
+      </div></div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>2 · Ahead of pace</h2>
+  <p>The week is 71% used with only 48% gone. The thick bar runs well past the thin one, and the chip turns red. The thin bar stays neutral grey whatever the level, so its colour never competes with the level's.</p>
+  <div class="pair">
+    <div class="card">
+      <div class="hd"><span class="led"></span>Claude Work</div>
+      <div class="lim"><div class="top"><span class="nm">Week</span><span class="chip ahead">ahead of pace</span><span class="pct" style="color:var(--amber)">71%</span></div>
+        <div class="dbl"><div class="t"><i style="width:48%"></i></div><div class="bar"><i class="a" style="width:71%"></i></div></div>
+        <div class="words">resets in 3 d 15 h · 48% of the window gone</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>3 · macOS widget, Pace look</h2>
+  <p>The widget draws its limits with the dashboard's code, so it gets the double bar in the same change. Medium size, two profiles.</p>
+  <div class="widget">
+    <div class="col"><span class="who">WORK</span>
+      <div class="lim"><div class="top"><span class="nm">5h</span><span class="pct" style="color:var(--green)">22%</span></div>
+        <div class="dbl"><div class="t"><i style="width:64%"></i></div><div class="bar" style="height:7px"><i class="g" style="width:22%"></i></div></div></div>
+      <div class="lim"><div class="top"><span class="nm">Week</span><span class="pct" style="color:var(--green)">38%</span></div>
+        <div class="dbl"><div class="t"><i style="width:31%"></i></div><div class="bar" style="height:7px"><i class="g" style="width:38%"></i></div></div></div>
+    </div>
+    <div class="col"><span class="who">HOME</span>
+      <div class="lim"><div class="top"><span class="nm">5h</span><span class="pct" style="color:var(--green)">8%</span></div>
+        <div class="dbl"><div class="t"><i style="width:20%"></i></div><div class="bar" style="height:7px"><i class="g" style="width:8%"></i></div></div></div>
+      <div class="lim"><div class="top"><span class="nm">Week</span><span class="pct" style="color:var(--amber)">71%</span></div>
+        <div class="dbl"><div class="t"><i style="width:48%"></i></div><div class="bar" style="height:7px"><i class="a" style="width:71%"></i></div></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>4 · Dock icon, Pace look</h2>
+  <p>The icon is tiny, so the thin bar is 1.5 points high, 2 points above the usage bar, in white at half strength. Shown at the size of a large Dock and of a small one.</p>
+  <div class="tiles">
+    <figure><svg width="128" height="128" viewBox="0 0 64 64" aria-label="Today">
+      <rect width="64" height="64" rx="14" fill="#1f1f22"/><text x="7" y="11" font-size="7" font-weight="700" fill="#ffffffb0" font-family="-apple-system,system-ui">WORK</text>
+      <text x="7" y="28" font-size="9.5" font-weight="700" fill="#6e6e74" font-family="-apple-system,system-ui">5h</text><text x="58" y="29.5" font-size="17" font-weight="800" fill="#fff" text-anchor="end" font-family="-apple-system,system-ui">22</text>
+      <rect x="7" y="32.5" width="50" height="5" rx="2.5" fill="#ffffff26"/><rect x="7" y="32.5" width="11" height="5" rx="2.5" fill="#22c55e"/><rect x="38" y="31" width="2" height="8" rx="1" fill="#fff" stroke="#0009" stroke-width=".5"/>
+      <text x="7" y="50" font-size="9.5" font-weight="700" fill="#6e6e74" font-family="-apple-system,system-ui">wk</text><text x="58" y="51.5" font-size="17" font-weight="800" fill="#fff" text-anchor="end" font-family="-apple-system,system-ui">38</text>
+      <rect x="7" y="54.5" width="50" height="5" rx="2.5" fill="#ffffff26"/><rect x="7" y="54.5" width="19" height="5" rx="2.5" fill="#22c55e"/><rect x="21.5" y="53" width="2" height="8" rx="1" fill="#fff" stroke="#0009" stroke-width=".5"/>
+    </svg><figcaption>Today, large</figcaption></figure>
+    <figure><svg width="128" height="128" viewBox="0 0 64 64" aria-label="Double bar">
+      <rect width="64" height="64" rx="14" fill="#1f1f22"/><text x="7" y="11" font-size="7" font-weight="700" fill="#ffffffb0" font-family="-apple-system,system-ui">WORK</text>
+      <text x="7" y="28" font-size="9.5" font-weight="700" fill="#6e6e74" font-family="-apple-system,system-ui">5h</text><text x="58" y="29.5" font-size="17" font-weight="800" fill="#fff" text-anchor="end" font-family="-apple-system,system-ui">22</text>
+      <rect x="7" y="31" width="50" height="1.5" rx=".75" fill="#ffffff1a"/><rect x="7" y="31" width="32" height="1.5" rx=".75" fill="#ffffff80"/>
+      <rect x="7" y="34.5" width="50" height="4.5" rx="2.25" fill="#ffffff26"/><rect x="7" y="34.5" width="11" height="4.5" rx="2.25" fill="#22c55e"/>
+      <text x="7" y="50" font-size="9.5" font-weight="700" fill="#6e6e74" font-family="-apple-system,system-ui">wk</text><text x="58" y="51.5" font-size="17" font-weight="800" fill="#fff" text-anchor="end" font-family="-apple-system,system-ui">38</text>
+      <rect x="7" y="53.5" width="50" height="1.5" rx=".75" fill="#ffffff1a"/><rect x="7" y="53.5" width="15.5" height="1.5" rx=".75" fill="#ffffff80"/>
+      <rect x="7" y="57" width="50" height="4.5" rx="2.25" fill="#ffffff26"/><rect x="7" y="57" width="19" height="4.5" rx="2.25" fill="#22c55e"/>
+    </svg><figcaption>Double bar, large</figcaption></figure>
+    <figure><svg width="56" height="56" viewBox="0 0 64 64" aria-label="Double bar, small">
+      <rect width="64" height="64" rx="14" fill="#1f1f22"/><text x="7" y="11" font-size="7" font-weight="700" fill="#ffffffb0" font-family="-apple-system,system-ui">WORK</text>
+      <text x="7" y="28" font-size="9.5" font-weight="700" fill="#6e6e74" font-family="-apple-system,system-ui">5h</text><text x="58" y="29.5" font-size="17" font-weight="800" fill="#fff" text-anchor="end" font-family="-apple-system,system-ui">22</text>
+      <rect x="7" y="31" width="50" height="1.5" rx=".75" fill="#ffffff1a"/><rect x="7" y="31" width="32" height="1.5" rx=".75" fill="#ffffff80"/>
+      <rect x="7" y="34.5" width="50" height="4.5" rx="2.25" fill="#ffffff26"/><rect x="7" y="34.5" width="11" height="4.5" rx="2.25" fill="#22c55e"/>
+      <text x="7" y="50" font-size="9.5" font-weight="700" fill="#6e6e74" font-family="-apple-system,system-ui">wk</text><text x="58" y="51.5" font-size="17" font-weight="800" fill="#fff" text-anchor="end" font-family="-apple-system,system-ui">38</text>
+      <rect x="7" y="53.5" width="50" height="1.5" rx=".75" fill="#ffffff1a"/><rect x="7" y="53.5" width="15.5" height="1.5" rx=".75" fill="#ffffff80"/>
+      <rect x="7" y="57" width="50" height="4.5" rx="2.25" fill="#ffffff26"/><rect x="7" y="57" width="19" height="4.5" rx="2.25" fill="#22c55e"/>
+    </svg><figcaption>Double bar, small Dock</figcaption></figure>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>5 · Also in Segments, the dashboard's default look <span class="tag">optional</span></h2>
+  <p>Segments shows no pace today. The same thin bar over the segments would add it to the look most people keep, at the cost of a little height per limit. Pick this on its own: items 1–4 are one change, this is a second.</p>
+  <div class="pair">
+    <div><div class="cap">Today</div>
+      <div class="card">
+        <div class="lim"><div class="top"><span class="nm">Week</span><span class="pct" style="color:var(--green)">38%</span></div>
+          <div class="seg"><b class="g"></b><b class="g"></b><b class="g"></b><b class="g"></b><b class="g"></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+          <div class="words">resets in 4 d 20 h</div></div>
+      </div></div>
+    <div><div class="cap">With the time bar</div>
+      <div class="card">
+        <div class="lim"><div class="top"><span class="nm">Week</span><span class="chip on">on pace</span><span class="pct" style="color:var(--green)">38%</span></div>
+          <div class="dbl"><div class="t"><i style="width:31%"></i></div><div class="seg"><b class="g"></b><b class="g"></b><b class="g"></b><b class="g"></b><b class="g"></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+          <div class="words">resets in 4 d 20 h · 31% of the window gone</div></div>
+      </div></div>
+  </div>
+</section>
+
+<p class="foot">Sketch, 2026-12-05. Sample names and numbers. Not changed: the menu bar icon (its two bars are the 5-hour limit and the week), the Glow look's projection tick, and old numbers, which show no pace.</p>
+</main></body></html>
