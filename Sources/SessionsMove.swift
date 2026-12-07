@@ -75,7 +75,7 @@ enum SessionsMove {
     // MARK: making it (an export)
 
     /// The profile fields carried as they are (each checked when read back): how it looks and behaves.
-    static let carried: [String] = ["style", "color", "frame", "accent", "panelDesign", "windowDot", "menuBar", "menuBarLook", "pollMinutes", "notify",
+    static let carried: [String] = ["style", "color", "frame", "accent", "panelDesign", "timeGone", "windowDot", "menuBar", "menuBarLook", "pollMinutes", "notify",
                                     "notifyPercent", "notifyBack", "autoRenew", "dockOpensClaude", "peekSeconds", "longPressDetails", "dockRuns",
                                     "claudeWindow", "showFable"]
     /// What a move made by 26.12.x or earlier carries instead of Open Claude: read (each checked), never written;
@@ -177,6 +177,7 @@ enum SessionsMove {
         case "style": return (v as? String).flatMap(IconStyle.init(rawValue:)) != nil
         case "color", "frame", "accent": return (v as? String).flatMap(TileColor.init(rawValue:)) != nil
         case "panelDesign": return (v as? String).flatMap(PanelDesign.init(rawValue:)) != nil
+        case "timeGone": return (v as? String).flatMap(TimeGone.init(rawValue:)) != nil
         case "clickAction": return (v as? String).map { ["peekThenOpen", "open", "details"].contains($0) } ?? false
         case "dockRuns": return (v as? String).flatMap(DockRuns.init(rawValue:)) != nil
         case "pollMinutes": return int(v).map { (1...60).contains($0) } ?? false
@@ -294,6 +295,7 @@ enum SessionsMove {
         Known(key: AddressSettings.key, label: "Emails", store: .general, kind: .bool(on: "shown", off: "hidden"), def: "false"),      // (not stored: hidden, as AddressSettings reads it)
         Known(key: DashboardPrefs.historyKey, label: "Usage history", store: .general, kind: .bool(on: "on", off: "off"), def: "true"),
         Known(key: "dashboardCardStyle", label: "Dashboard cards", store: .general, kind: .choice(PanelDesign.allCases.map { ($0.rawValue, $0.title) }), def: PanelDesign.segments.rawValue),
+        Known(key: DashboardPrefs.timeGoneKey, label: "Dashboard time gone", store: .general, kind: .choice(TimeGone.allCases.map { ($0.rawValue, $0.title) }), def: TimeGone.bar.rawValue),
         Known(key: "dashboardRange", label: "History period", store: .general, kind: .choice(StatsRange.allCases.map { ($0.rawValue, $0.title) }), def: StatsRange.week.rawValue),
         Known(key: "dashboardShowHeatmap", label: "Heatmap", store: .general, kind: .bool(on: "shown", off: "hidden"), def: "true"),
         Known(key: "dashboardShowTokens", label: "Tokens chart", store: .general, kind: .bool(on: "shown", off: "hidden"), def: "true"),

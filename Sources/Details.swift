@@ -343,12 +343,11 @@ enum OldLook {
 }
 
 /// A bar that keeps its level colour even while the app isn't in front (system progress bars turn grey).
-/// `marker` draws a white tick at that % (the pace design uses it for time elapsed).
+/// (Time gone's tick or thin bar is drawn by the look that shows it: PanelDesigns.swift's `timed`.)
 struct LevelBar: View {
     let p: Double?
     var height: CGFloat = 6
     var glow = true
-    var marker: Double? = nil
     /// Old numbers (ProfileDisplay's grey tier): the fill hatched (OldLook).
     var stale = false
     /// A colour of its own in place of the level's (the Credits bar: amber from 80% of the cap, crimson once it's reached).
@@ -372,13 +371,6 @@ struct LevelBar: View {
                         .fill(LinearGradient(colors: [c.opacity(fadeIn), c], startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(height, g.size.width * frac))
                         .shadow(color: glow ? c.opacity(0.5) : .clear, radius: 4)
-                }
-                if let m = marker {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color.white)
-                        .frame(width: 2.5, height: height + 8)
-                        .shadow(color: .black.opacity(0.5), radius: 1)
-                        .offset(x: g.size.width * CGFloat(min(max(m, 0), 100)) / 100 - 1.25)
                 }
             }
         }

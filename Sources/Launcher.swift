@@ -197,7 +197,7 @@ struct AccountRow: Identifiable {
         return TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: fiveHour, weekly: weekly,
                          stale: d.grey, style: entry.style, warn: d.otherAccount, tint: entry.color, frame: entry.frame,
                          fiveHourElapsed: windowElapsed(usage?.fiveHourResets, 5 * 3600),
-                         weeklyElapsed: windowElapsed(usage?.weeklyResets, 7 * 86400),
+                         weeklyElapsed: windowElapsed(usage?.weeklyResets, 7 * 86400), timeGone: entry.timeGone,
                          windowOpen: activity.desktopOpen && entry.windowDot,
                          countdown: AtLimit.tileCountdown(d.full(now: now), now: now))
     }
@@ -1202,16 +1202,18 @@ struct AccountCard: View {
             if let notice, notice.link != nil {
                 // the split by hand: the numbers stay (they are the named Terminal account's), the amber link under them
                 VStack(alignment: .leading, spacing: 8) {
-                    CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld())
+                    CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld(),
+                               timeGone: prefs.timeGone)
                     UsageNoticeView(notice: notice, open: actions.settingsLink)
                 }
             } else if let notice {
                 ZStack(alignment: .topLeading) {
-                    CardLimits(limits: row.limits, design: prefs.cardStyle).hidden()
+                    CardLimits(limits: row.limits, design: prefs.cardStyle, timeGone: prefs.timeGone).hidden()
                     UsageNoticeView(notice: notice, open: actions.settingsLink)
                 }
             } else {
-                CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld())
+                CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld(),
+                           timeGone: prefs.timeGone)
                     .onPreferenceChange(FullBoxWidth.self) { fullBox = $0 }
             }
             // right under the bars: old numbers' amber line, or the muted "Last refresh failed: …" (a notice in their place

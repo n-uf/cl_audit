@@ -132,7 +132,7 @@ extension PluginProfile {
     /// accounts.json: PluginProfile.init(from:)).
     init(_ e: AccountEntry) {
         self.init(id: e.id, name: e.name, label: e.label)
-        style = e.style; pollMinutes = e.pollMinutes; color = e.color; frame = e.frame; accent = e.accent
+        style = e.style; timeGone = e.timeGone; pollMinutes = e.pollMinutes; color = e.color; frame = e.frame; accent = e.accent
         windowDot = e.windowDot; claudeWindow = e.claudeWindow; windowFollowsDock = e.runs.windowFollowsDock
     }
 }

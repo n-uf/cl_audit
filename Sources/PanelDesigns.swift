@@ -62,6 +62,7 @@ struct LimitsView: View {
     var creditsStale = false
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.timeGone) private var timeGone
 
     var body: some View {
         switch design {
@@ -171,8 +172,18 @@ struct LimitsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // Segmented: twelve segments lighting up green → amber → red along the way.
-    func segments(_ l: Limit) -> some View {
+    // Segmented: twelve segments lighting up green → amber → red along the way. On the dashboard cards and the widget it shows
+    // time gone too (the surface's Time gone: a thin bar above the segments, or the tick across them), laid out as Pace bars are.
+    @ViewBuilder func segments(_ l: Limit) -> some View {
+        if let style = timeGone {
+            let h: CGFloat = large ? 11 : 9
+            timed(l, style: style, barHeight: h) { SegmentBar(p: l.p, height: h, stale: l.stale) }
+        } else {
+            segmentsOnly(l)
+        }
+    }
+
+    private func segmentsOnly(_ l: Limit) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(large ? l.title : l.name).font((large ? Font.body : .callout).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -187,24 +198,65 @@ struct LimitsView: View {
         }
     }
 
-    // Pace bars: a marker for how much of the window has passed, and whether usage is ahead of it.
+    // Pace bars: how much of the window has passed (the tick across the bar, or on the cards and the widget the surface's Time
+    // gone: Mark or Bar), and whether usage is ahead of it.
     func pace(_ l: Limit) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let h: CGFloat = large ? 10 : 8
+        return timed(l, style: timeGone ?? .mark, barHeight: h) { LevelBar(p: l.p, height: h, stale: l.stale) }
+    }
+
+    /// A limit that shows time gone: its name, the chip and the percent, the bar with the time on it (`bar`, `h` high: a thin bar
+    /// above it or the tick across it), and the words under. Old numbers show no time bar, no mark and no chip.
+    private func timed<Bar: View>(_ l: Limit, style: TimeGone, barHeight h: CGFloat, @ViewBuilder bar: () -> Bar) -> some View {
+        let e = l.stale ? nil : l.elapsed
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(large ? l.title : l.name).font((large ? Font.body : .callout).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                PaceChip(p: l.p, elapsed: l.elapsed)
+                PaceChip(p: l.p, elapsed: l.elapsed, stale: l.stale)
                 Spacer()
                 pct(l, large ? 15 : 13)
             }
-            LevelBar(p: l.p, height: large ? 10 : 8, marker: l.elapsed, stale: l.stale).padding(.vertical, 4)
+            if style == .bar {
+                VStack(spacing: TimeGoneBar.gap) {
+                    if let e { TimeGoneBar(elapsed: e, ink: face.active ? face.text : .primary) }
+                    bar()
+                }
+                .padding(.vertical, 3)
+            } else {
+                bar().overlay { if let e { TimeGoneMark(elapsed: e, barHeight: h) } }.padding(.vertical, 4)
+            }
             // one line, as the bars' labels (a narrow card shrinks it a little rather than wrapping: its slot keeps its height)
-            if let r = l.resets, AtLimit.isFull(l.p) {
-                Text("full · \(TimeWords.back(r))").font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            } else if let r = l.resets, let e = l.elapsed {
-                Text("resets in \(DetailsFormat.short(r)) · \(Int(e.rounded()))% of the window gone")
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            if let line = timeLine(l) {
+                Text(line).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(l))
+    }
+
+    /// The words under a timed limit's bar: "full · back at 14:20", or "resets in 4 days · 31% of the window gone".
+    private func timeLine(_ l: Limit) -> String? {
+        if let r = l.resets, AtLimit.isFull(l.p) { return "full · \(TimeWords.back(r))" }
+        if let r = l.resets, let e = l.elapsed { return "resets in \(DetailsFormat.short(r)) · \(TimeGoneWords.gone(e))" }
+        return nil
+    }
+
+    /// What VoiceOver reads for the limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace".
+    private func spoken(_ l: Limit) -> String {
+        let full = AtLimit.isFull(l.p)
+        let resets = l.resets.map { full ? "full, \(TimeWords.back($0))" : "resets in \(DetailsFormat.short($0))" }
+        return TimeGoneWords.spoken(name: l.title, percent: l.p, resets: resets, gone: full ? nil : l.elapsed.map(TimeGoneWords.gone),
+                                    verdict: PaceVerdict.of(percent: l.p, elapsed: l.elapsed, stale: l.stale))
+    }
+}
+
+/// How the surface draws time gone: Mark or Bar, set where the limits are drawn (the dashboard cards, the widget's preview). Not
+/// set (the panels by the Dock icon): the Pace look's tick as ever, and the Segmented look shows none.
+private struct TimeGoneKey: EnvironmentKey { static let defaultValue: TimeGone? = nil }
+extension EnvironmentValues {
+    var timeGone: TimeGone? {
+        get { self[TimeGoneKey.self] }
+        set { self[TimeGoneKey.self] = newValue }
     }
 }
 
@@ -239,11 +291,13 @@ struct SegmentBar: View {
 struct PaceChip: View {
     let p: Double?
     let elapsed: Double?
+    /// Old numbers: no chip.
+    var stale = false
 
     var body: some View {
-        if let p, let e = elapsed {
-            let d = p - e
-            let (text, tint): (String, Color) = d > 10 ? ("ahead of pace", .red) : d < -10 ? ("room to spare", .green) : ("on pace", .gray)
+        // (PaceVerdict: none for a full limit, in the window's first percent or for old numbers; ±10 points is on pace)
+        if let v = PaceVerdict.of(percent: p, elapsed: elapsed, stale: stale) {
+            let (text, tint): (String, Color) = (v.words, v == .ahead ? .red : v == .spare ? .green : .gray)
             Text(text)
                 .font(.system(size: 10.5, weight: .semibold))
                 .padding(.horizontal, 6).padding(.vertical, 1)

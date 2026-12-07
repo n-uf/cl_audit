@@ -45,7 +45,7 @@ struct DotChoice: View {
     }
     private func tile(_ open: Bool) -> NSImage {
         var m = TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: 26, weekly: 12, stale: false,
-                          style: entry.style, tint: entry.color, frame: entry.frame, fiveHourElapsed: 40, weeklyElapsed: 50)
+                          style: entry.style, tint: entry.color, frame: entry.frame, fiveHourElapsed: 40, weeklyElapsed: 50, timeGone: entry.timeGone)
         m.windowOpen = open
         return Painter.image(m, pixels: 96)
     }

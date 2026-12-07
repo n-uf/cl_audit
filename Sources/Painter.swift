@@ -3,6 +3,15 @@ import ProfileCore
 
 // MARK: - Drawing
 
+/// How a look draws how much of a limit's window has gone ("Time gone" in the settings): Mark is the white tick across the
+/// usage bar, Bar a thin neutral bar above it. A setting of the dashboard cards, the widget (its own copy, WidgetLook) and each
+/// profile's Dock icon; this one lives here because the Dock tile plug-in reads it too.
+enum TimeGone: String, CaseIterable, Codable, Identifiable {
+    case mark, bar
+    var id: String { rawValue }
+    var title: String { self == .mark ? "Mark" : "Bar" }
+}
+
 enum IconStyle: String, CaseIterable, Codable, Identifiable {
     var id: String { rawValue }
     // Order = order in the settings window.
@@ -140,7 +149,9 @@ struct TileModel {
     var frame: TileColor? = nil      // nil = no frame
     var fiveHourElapsed: Double? = nil   // % of the 5-hour window already gone (Pace bars)
     var weeklyElapsed: Double? = nil
-    var windowOpen = false               // this account's Claude window is open (a dot at the top-left)
+    /// How the Pace bars show it: the tick (Mark) or the thin bar above (Bar).
+    var timeGone: TimeGone = .mark
+    var windowOpen = false              // this account's Claude window is open (a dot at the top-left)
     var countdown: TileCountdown? = nil  // a limit is full: the tile shows how long until it's back (D1), whatever the style
 
     var accent: NSColor { tint.color(fiveHour: fiveHour, stale: stale) }

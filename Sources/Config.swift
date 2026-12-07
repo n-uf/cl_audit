@@ -119,6 +119,8 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     var peekSeconds: Double = 3
     var longPressDetails: Bool = true    // press-and-hold shows the details panel
     var panelDesign: PanelDesign = .glow
+    /// Dock icon ▸ Time gone (the Pace bars icon): the tick across the bar, or a thin bar above it. Mark by default: the icon is tiny.
+    var timeGone: TimeGone = .mark
     var windowDot: Bool = true           // the icon shows a dot while this account's Claude window is open
     var iconHidden: Bool = false         // Usage in the Dock off: no Dock icon (the agent still reads the usage)
     var dockRuns: DockRuns = .atLogin         // when its Dock icon runs
@@ -150,7 +152,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, label, configDir, desktop, desktopDataDir, style, pollMinutes, notify, notifyPercent, notifyBack, autoRenew, color, frame, accent, dockOpensClaude, peekSeconds, longPressDetails, panelDesign, windowDot, iconHidden, dockRuns, seat, claudeWindow, showFable, menuBar, menuBarLook, standby, leftoverFolders, accountNote, forgotten, waiting
+        case id, name, label, configDir, desktop, desktopDataDir, style, pollMinutes, notify, notifyPercent, notifyBack, autoRenew, color, frame, accent, dockOpensClaude, peekSeconds, longPressDetails, panelDesign, timeGone, windowDot, iconHidden, dockRuns, seat, claudeWindow, showFable, menuBar, menuBarLook, standby, leftoverFolders, accountNote, forgotten, waiting
     }
     private enum LegacyKeys: String, CodingKey { case clickShowsDetails, clickAction, opensFromDock, openAtLogin, lifecycle, keptFolder }
 
@@ -183,6 +185,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         peekSeconds = try c.decodeIfPresent(Double.self, forKey: .peekSeconds) ?? 3
         longPressDetails = try c.decodeIfPresent(Bool.self, forKey: .longPressDetails) ?? true
         panelDesign = try c.decodeIfPresent(PanelDesign.self, forKey: .panelDesign) ?? .glow
+        timeGone = (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark
         windowDot = try c.decodeIfPresent(Bool.self, forKey: .windowDot) ?? true
         iconHidden = try c.decodeIfPresent(Bool.self, forKey: .iconHidden) ?? false
         // Before "Dock icon runs": Open at login on → At login; "start or quit the Dock icon too" → With Claude

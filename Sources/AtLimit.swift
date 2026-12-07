@@ -231,10 +231,16 @@ struct CardLimits: View {
     var fullBox = true
     /// The credits were read longer ago than the bars' grey threshold (ProfileShow.creditsOld): their bar in grey.
     var creditsOld = false
+    /// The dashboard cards' Time gone (Pace and Segmented draw it): nil outside them, the panels by the Dock icon.
+    var timeGone: TimeGone? = nil
     /// On the dashboard: its row's slots (CardSlots), each limit and the Credits bar in one, the rest left blank.
     @Environment(\.cardSlots) private var cardSlots
 
     var body: some View {
+        content.environment(\.timeGone, timeGone)
+    }
+
+    private var content: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let slots = cardSlots?.on(design)
             // credits are spent only while a plan limit is full (the 5-hour, the week or a model's own week)

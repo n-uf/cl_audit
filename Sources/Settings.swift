@@ -1868,7 +1868,8 @@ struct AccountSettings: View {
     /// problem's words; `creditsOld`: the credits read past the bars' grey threshold (their bar in grey).
     @ViewBuilder func limitsOrWhy(_ limits: [Limit], credits: Credits?, _ st: StatusRecord?, none: String?, creditsOld: Bool = false) -> some View {
         if limits.contains(where: { $0.p != nil }) {
-            CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: credits, creditsOld: creditsOld)
+            CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: credits, creditsOld: creditsOld,
+                       timeGone: DashboardPrefs.shared.timeGone)
         } else {
             BoxNote(text: none ?? st?.problem ?? "No numbers yet: the agent reads them within a few minutes.")
                 .fixedSize(horizontal: false, vertical: true)
@@ -2175,6 +2176,10 @@ struct AccountSettings: View {
                               picture: AnyView(Image(nsImage: Painter.image(iconModel(st), pixels: 96)).resizable().frame(width: 34, height: 34)))
                     }, selected: entry.style, minWidth: 70) { entry.style = $0 }
                 }
+                // right under the icon picker, only while the icon draws time gone (Pace bars)
+                if entry.style == .pace {
+                    TimeGoneSetting.row(options: TimeGone.allCases, selection: $entry.timeGone, title: \.title)
+                }
                 SRow(label: "Colour", info: "The colour of this profile's Dock icon: its label and tiles. By usage (the last swatch): it follows the 5-hour level, green to crimson. The profile's colour inside cl_audit is under Profile.") {
                     SwatchRow(colors: TileColor.allCases, selected: entry.color) { if let c = $0 { entry.color = c } }
                 }
@@ -2243,7 +2248,7 @@ struct AccountSettings: View {
     private func iconModel(_ st: IconStyle, _ h: Double? = nil, _ w: Double? = nil, countdown: TileCountdown? = nil) -> TileModel {
         TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: h ?? status?.fiveHour ?? 58,
                   weekly: w ?? status?.weekly ?? 62, stale: false, style: st, tint: entry.color, frame: entry.frame,
-                  fiveHourElapsed: 45, weeklyElapsed: 60, windowOpen: entry.windowDot && entry.claudeWindow, countdown: countdown)
+                  fiveHourElapsed: 45, weeklyElapsed: 60, timeGone: entry.timeGone, windowOpen: entry.windowDot && entry.claudeWindow, countdown: countdown)
     }
 
     /// The Dock icon's preview: not running, then as the limit fills up, full with its countdown.
@@ -2366,7 +2371,7 @@ struct IconGallery: View {
     func model(_ st: IconStyle, _ h: Double? = nil, _ w: Double? = nil) -> TileModel {
         TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: h ?? status?.fiveHour ?? 58,
                   weekly: w ?? status?.weekly ?? 62, stale: false, style: st, tint: entry.color, frame: entry.frame,
-                  fiveHourElapsed: 45, weeklyElapsed: 60, windowOpen: entry.windowDot && entry.claudeWindow)
+                  fiveHourElapsed: 45, weeklyElapsed: 60, timeGone: entry.timeGone, windowOpen: entry.windowDot && entry.claudeWindow)
     }
 
     var body: some View {

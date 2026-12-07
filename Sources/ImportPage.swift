@@ -51,6 +51,7 @@ enum MoveLive {
         AddressSettings.takeStored()        // the setting as stored now, also after Undo took its key away (through the store: it tells the other processes)
         let dash = DashboardPrefs.shared
         dash.cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments
+        dash.timeGone = TimeGone(rawValue: d.string(forKey: DashboardPrefs.timeGoneKey) ?? "") ?? .bar
         dash.range = StatsRange(rawValue: d.string(forKey: "dashboardRange") ?? "") ?? .week
         dash.showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true
         dash.showTokens = d.object(forKey: "dashboardShowTokens") as? Bool ?? true

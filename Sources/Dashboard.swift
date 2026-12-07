@@ -12,6 +12,9 @@ final class DashboardPrefs: ObservableObject {
     private let d = UserDefaults.standard
 
     @Published var cardStyle: PanelDesign { didSet { d.set(cardStyle.rawValue, forKey: "dashboardCardStyle") } }
+    /// How the cards draw time gone, for the looks that show it (Pace, Segments): Bar by default.
+    @Published var timeGone: TimeGone { didSet { d.set(timeGone.rawValue, forKey: Self.timeGoneKey) } }
+    static let timeGoneKey = "dashboardTimeGone"
     @Published var range: StatsRange { didSet { d.set(range.rawValue, forKey: "dashboardRange") } }
     @Published var showOverview: Bool { didSet { d.set(showOverview, forKey: "dashboardShowOverview") } }
     @Published var showHeatmap: Bool { didSet { d.set(showHeatmap, forKey: "dashboardShowHeatmap") } }
@@ -28,6 +31,7 @@ final class DashboardPrefs: ObservableObject {
 
     private init() {
         cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments
+        timeGone = TimeGone(rawValue: d.string(forKey: Self.timeGoneKey) ?? "") ?? .bar
         range = StatsRange(rawValue: d.string(forKey: "dashboardRange") ?? "") ?? .week
         showOverview = d.object(forKey: "dashboardShowOverview") as? Bool ?? true
         showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true
@@ -324,9 +328,14 @@ struct DashboardSettings: View {
             SRow(label: "Card style", first: true, stacked: true) {
                 SLooks(options: PanelDesign.allCases, selection: $prefs.cardStyle, title: Self.short) { d in
                     LimitsView(limits: Self.sampleLimits, design: d, large: false)
+                        .environment(\.timeGone, prefs.timeGone)
                         .padding(12)
                         .faceWindow(radius: 5)
                 }
+            }
+            // only while the look draws time gone
+            if TimeGoneSetting.shows(prefs.cardStyle) {
+                TimeGoneSetting.row(options: TimeGone.allCases, selection: $prefs.timeGone, title: \.title)
             }
         }
     }
@@ -339,6 +348,20 @@ struct DashboardSettings: View {
     static var sampleLimits: [Limit] {
         [Limit(id: "5h", title: "5-hour session", name: "5-hour", p: 34, resets: Date().addingTimeInterval(3 * 3600 + 12 * 60), window: 5 * 3600),
          Limit(id: "wk", title: "Week", name: "Week", p: 61, resets: Date().addingTimeInterval(3 * 86400), window: 7 * 86400)]
+    }
+}
+
+/// The "Time gone" row of a surface's look settings (cards, widget, Dock icon): Mark or Bar, in the look picker's own
+/// pill picker, right under the picker and only while the look draws time gone.
+enum TimeGoneSetting {
+    static let label = "Time gone"
+    /// The looks of the cards and the widget that draw time gone: Pace and Segments.
+    static func shows(_ d: PanelDesign) -> Bool { d == .pace || d == .segments }
+
+    @ViewBuilder static func row<V: Hashable>(options: [V], selection: Binding<V>, title: @escaping (V) -> String) -> some View {
+        SRow(label: label, info: "How much of a limit's window has gone, as the look draws it: Mark is a white tick across the usage bar, Bar a thin bar above it.") {
+            PillPicker(options: options, selection: selection, compact: true, fill: true, title: title)
+        }
     }
 }
 

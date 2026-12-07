@@ -57,20 +57,35 @@ extension Painter {
         row(38, m.weekly, "wk")
     }
 
-    /// Pace bars: per limit a large number and a bar with a white tick for how much of the window has passed.
+    /// Pace bars: per limit a large number and a bar, and how much of the window has passed: a white tick across the bar (Time
+    /// gone: Mark) or a thin neutral bar above it (Bar: 1.5 pt high, 2 pt over a bar 4.5 pt high, clear of the number). Old
+    /// numbers show neither.
     static func pace(_ m: TileModel) {
         tile(tileBg, stroke: nil)
         darkLabel(m)
+        let bar = m.timeGone == .bar
         func row(_ top: CGFloat, _ p: Double?, _ elapsed: Double?, _ tag: String) {
             text(tag, sans(9.5, .bold), faint, x: 7, baseline: top + 12)
             text(num(p), sans(17, .heavy), .white, x: 58, baseline: top + 13.5, align: .right)
-            let r = NSRect(x: 7, y: top + 16.5, width: 50, height: 5)
-            let shape = NSBezierPath(roundedRect: r, xRadius: 2.5, yRadius: 2.5)
+            let e = m.stale ? nil : elapsed
+            // with the thin bar the usage bar sits 2 pt lower and 0.5 pt slimmer (the second row half a point lower still, to end
+            // inside the tile's rounded corner)
+            let r = bar ? NSRect(x: 7, y: top + 18.5 + (top > 20 ? 0.5 : 0), width: 50, height: 4.5) : NSRect(x: 7, y: top + 16.5, width: 50, height: 5)
+            let shape = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+            if bar, let e {
+                let t = NSRect(x: r.minX, y: r.minY - 3.5, width: r.width, height: 1.5)
+                NSColor.white.withAlphaComponent(0.1).setFill()
+                NSBezierPath(roundedRect: t, xRadius: 0.75, yRadius: 0.75).fill()
+                NSColor.white.withAlphaComponent(0.5).setFill()
+                NSBezierPath(roundedRect: NSRect(x: t.minX, y: t.minY, width: t.width * CGFloat(min(max(e, 0), 100)) / 100, height: t.height),
+                             xRadius: 0.75, yRadius: 0.75).fill()
+            }
             track.setFill(); shape.fill()
             if let p, p > 0 {
                 let c = color(p, stale: m.stale)
-                let w = max(5, r.width * CGFloat(min(p, 100)) / 100)
-                let fill = NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY, width: w, height: r.height), xRadius: 2.5, yRadius: 2.5)
+                let w = max(r.height, r.width * CGFloat(min(p, 100)) / 100)
+                let fill = NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY, width: w, height: r.height),
+                                        xRadius: r.height / 2, yRadius: r.height / 2)
                 if m.stale {
                     hatch(fill, period: 6)
                 } else {
@@ -79,7 +94,7 @@ extension Painter {
                     }
                 }
             }
-            if let e = elapsed {
+            if !bar, let e {
                 let x = r.minX + r.width * CGFloat(min(max(e, 0), 100)) / 100
                 let tick = NSBezierPath(roundedRect: NSRect(x: x - 1, y: r.minY - 2.5, width: 2, height: r.height + 5), xRadius: 1, yRadius: 1)
                 NSColor.black.withAlphaComponent(0.6).setStroke(); tick.lineWidth = 1; tick.stroke()

@@ -40,6 +40,8 @@ struct PluginProfile: Equatable {
     var name: String
     var label: String
     var style: IconStyle = .bars
+    /// The Pace bars icon's Time gone: the tick or the thin bar.
+    var timeGone: TimeGone = .mark
     var pollMinutes: Int = 5
     var color: TileColor = .orange
     var frame: TileColor? = nil
@@ -88,7 +90,7 @@ extension PluginProfile: Decodable {
     /// AccountEntry's keys for the fields the tile and its menu use. A new field the face or the menu reads must be added
     /// here, to init(from:) and to PluginProfile(_ e:) (DockTileApps.swift); Checks/docktile compares the two.
     private enum Keys: String, CodingKey {
-        case id, name, label, style, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, dockOpensClaude
+        case id, name, label, style, timeGone, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, dockOpensClaude
         case opensFromDock, clickAction, clickShowsDetails       // files before Open Claude (read, never written)
     }
 
@@ -101,6 +103,7 @@ extension PluginProfile: Decodable {
         name = get(.name) ?? id
         label = get(.label) ?? String(id.uppercased().prefix(6))
         style = get(.style) ?? .bars
+        timeGone = get(.timeGone) ?? .mark
         pollMinutes = min(max(get(.pollMinutes) ?? 5, 1), 60)
         color = get(.color) ?? .orange
         frame = get(.frame)
@@ -155,7 +158,7 @@ extension TileModel {
         return TileModel(label: f.label, fiveHour: f.fiveHour, weekly: f.weekly,
                          stale: f.grey, style: p.style, warn: f.otherAccount,
                          tint: p.color, frame: p.frame,
-                         fiveHourElapsed: f.fiveHourElapsed, weeklyElapsed: f.weeklyElapsed, windowOpen: f.windowOpen,
+                         fiveHourElapsed: f.fiveHourElapsed, weeklyElapsed: f.weeklyElapsed, timeGone: p.timeGone, windowOpen: f.windowOpen,
                          countdown: AtLimit.tileCountdown(f.full))
     }
 
