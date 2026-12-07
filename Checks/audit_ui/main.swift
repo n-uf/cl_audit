@@ -100,5 +100,27 @@ for w in [300.0, 520, 940, 5000] {
 }
 check(OverviewPeriod.allCases.map(\.title) == ["7 d", "30 d", "All"], "the card's periods")
 
+// ---- time gone (Modules/audit_ui/TimeGone.swift): the pace chip's rules, shared with cl_quick, and the words
+check(PaceVerdict.of(percent: 38, elapsed: 31) == .onPace && PaceVerdict.of(percent: 22, elapsed: 64) == .spare && PaceVerdict.of(percent: 71, elapsed: 48) == .ahead,
+      "the sketch's three limits read on pace, room to spare and ahead of pace")
+check(PaceVerdict.of(percent: 51, elapsed: 40) == .ahead && PaceVerdict.of(percent: 50, elapsed: 40) == .onPace && PaceVerdict.of(percent: 30, elapsed: 40) == .onPace
+      && PaceVerdict.of(percent: 29.9, elapsed: 40) == .spare, "the thresholds stay ±10 points: more than ten ahead, more than ten behind")
+check(PaceVerdict.of(percent: 100, elapsed: 50) == nil && PaceVerdict.of(percent: 99.6, elapsed: 50) == nil && PaceVerdict.of(percent: 99, elapsed: 50) == .ahead,
+      "no chip when the limit is 100% used (a 99.6 that reads 100 too)")
+check(PaceVerdict.of(percent: 5, elapsed: 0.9) == nil && PaceVerdict.of(percent: 5, elapsed: 0) == nil && PaceVerdict.of(percent: 5, elapsed: 1) == .onPace,
+      "no chip while less than 1% of the window has gone")
+check(PaceVerdict.of(percent: 38, elapsed: 31, stale: true) == nil, "old numbers show no chip")
+check(PaceVerdict.of(percent: nil, elapsed: 31) == nil && PaceVerdict.of(percent: 38, elapsed: nil) == nil, "no number or no reset time: no chip")
+check(PaceVerdict.ahead.words == "ahead of pace" && PaceVerdict.onPace.words == "on pace" && PaceVerdict.spare.words == "room to spare", "the chip's words")
+check(TimeGoneWords.gone(31.4) == "31% of the window gone" && TimeGoneWords.gone(0.4) == "0% of the window gone", "the window's words are whole percents")
+check(TimeGoneWords.spoken(name: "Week", percent: 38, resets: "resets in 4 days", gone: TimeGoneWords.gone(31), verdict: .onPace)
+      == "Week 38%, resets in 4 days, 31% of the window gone, on pace", "VoiceOver reads the limit, its reset, the time gone and the pace")
+check(TimeGoneWords.spoken(name: "Week", percent: 38, resets: nil, gone: nil, verdict: nil) == "Week 38%"
+      && TimeGoneWords.spoken(name: "5-hour session", percent: nil, resets: nil, gone: nil, verdict: nil) == "5-hour session",
+      "VoiceOver leaves out what isn't shown: no chip, no time gone, no number")
+check(TimeGoneBar.fraction(31) == 0.31 && TimeGoneBar.fraction(140) == 1 && TimeGoneBar.fraction(-3) == 0, "the thin bar's fill is the window gone, held inside its track")
+check(TimeGoneBar.height == 3 && TimeGoneBar.gap == 3 && TimeGoneBar.fillStrength == 0.5 && TimeGoneBar.trackStrength == 0.07,
+      "the thin bar is 3 pt high with a 3 pt gap, its fill half the ink and its track a fifteenth")
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
