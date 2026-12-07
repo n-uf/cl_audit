@@ -348,6 +348,68 @@ func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(e
 // CHIPWELL_ONLY=1: the chips' well check below (chipWellCheck) alone, before every other picture
 if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assumeIsolated { chipWellCheck() }; print("done"); exit(0) }
 
+// ==================================================================== time gone (RENDER_ONLY=timegone-; TIMEGONE_ONLY=1: this alone)
+// docs/design/double-bar-pace-sketch.html: how much of a limit's window has gone, as the Mark (the white tick) or the Bar (a thin
+// neutral bar above the usage bar). The cards' Pace and Segmented looks with each, on Std (dark) and Silver (light); the sketch's
+// "ahead of pace" week; old numbers (no time bar, no mark, no chip); the Settings row; the widget's Pace and Segmented looks; the
+// Dock tile with the tick and with the bar (large, small Dock, old numbers). Sample profile: Work. Files timegone-<what>.png.
+@MainActor func timeGoneRenders() {
+    let before = DashboardPrefs.shared.cardStyle, beforeTG = DashboardPrefs.shared.timeGone
+    defer { DashboardPrefs.shared.cardStyle = before; DashboardPrefs.shared.timeGone = beforeTG }
+    func lim(_ id: String, _ p: Double, gone: Double, stale: Bool = false) -> Limit {
+        let week = id == "wk", window: TimeInterval = week ? 7 * 86400 : 5 * 3600
+        var l = Limit(id: id, title: week ? "Week" : "5-hour session", name: week ? "Week" : "5-hour", p: p,
+                      resets: Date().addingTimeInterval(window * (1 - gone / 100)), window: window)
+        l.stale = stale
+        return l
+    }
+    let work = [lim("5h", 22, gone: 64), lim("wk", 38, gone: 31)]       // room to spare, on pace
+    let ahead = [lim("wk", 71, gone: 48)]                               // ahead of pace
+    let old = [lim("5h", 22, gone: 64, stale: true), lim("wk", 38, gone: 31, stale: true)]
+    func framed(_ v: some View, _ w: CGFloat, _ f: Face) -> some View {
+        let face = FaceTheme.of(f)
+        return v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    func card(_ limits: [Limit], _ d: PanelDesign, _ tg: TimeGone, _ f: Face, _ name: String) {
+        snapshot(framed(CardLimits(limits: limits, design: d, timeGone: tg).frame(width: 330), 330, f), name, 362, limits.count > 1 ? 190 : 110)
+    }
+    for f in [Face.std, .silver] {
+        for d in [PanelDesign.pace, .segments] {
+            for tg in TimeGone.allCases { card(work, d, tg, f, "timegone-card-\(d.rawValue)-\(tg.rawValue)-\(f.rawValue)") }
+        }
+        for tg in TimeGone.allCases { card(ahead, .pace, tg, f, "timegone-ahead-pace-\(tg.rawValue)-\(f.rawValue)") }
+    }
+    for (d, tg) in [(PanelDesign.pace, TimeGone.bar), (.pace, .mark), (.segments, .bar)] {
+        card(old, d, tg, .std, "timegone-old-\(d.rawValue)-\(tg.rawValue)-std")
+    }
+    // the Settings row: right under the look picker, only for Pace and Segmented
+    for (d, tg) in [(PanelDesign.pace, TimeGone.bar), (.segments, .mark), (.glow, .bar)] {
+        DashboardPrefs.shared.cardStyle = d; DashboardPrefs.shared.timeGone = tg
+        snapshot(framed(DashboardSettings().cardsCard.frame(width: 420), 420, .std), "timegone-settings-\(d.rawValue)-\(tg.rawValue)-std", 452, 330)
+    }
+    // the widget, medium, two profiles
+    for (plate, d, tg) in [(WidgetLook.Plate.std, WidgetLook.Design.pace, WidgetLook.TimeGone.bar), (.std, .pace, .mark), (.silver, .pace, .bar),
+                           (.silver, .pace, .mark), (.std, .segments, .bar), (.std, .segments, .mark), (.silver, .segments, .bar)] {
+        let look = WidgetLook(plate: plate, design: d, timeGone: tg)
+        let w = WidgetContent(profiles: AgentFiles.demo, look: look, size: .medium)
+            .padding(14).frame(width: 364, height: 170)
+            .background(WidgetPlate(plate: plate)).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .environment(\.colorScheme, plate == .silver ? .light : .dark)
+            .padding(16).background(Color(white: plate == .silver ? 0.7 : 0.05))
+        snapshot(w, "timegone-widget-\(d.rawValue)-\(tg.rawValue)-\(plate.rawValue)", 396, 202)
+    }
+    // the Dock tile: the tick (today) and the bar, at the size of a large Dock and a small one; old numbers show neither
+    for (name, tg, stale, px) in [("mark", TimeGone.mark, false, 128), ("bar", .bar, false, 128), ("bar-small", .bar, false, 56), ("old-bar", .bar, true, 128), ("old-mark", .mark, true, 128)] {
+        let m = TileModel(label: "WORK", fiveHour: 22, weekly: 38, stale: stale, style: .pace, tint: .orange, fiveHourElapsed: 64, weeklyElapsed: 31, timeGone: tg)
+        snapshot(Image(nsImage: Painter.image(m, pixels: px * 2)).resizable().frame(width: CGFloat(px), height: CGFloat(px)).padding(12).background(Color(white: 0.3)),
+                 "timegone-dock-\(name)", CGFloat(px) + 24, CGFloat(px) + 24)
+    }
+}
+MainActor.assumeIsolated { timeGoneRenders() }
+if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== what used my limit (RENDER_ONLY=limit-; LIMIT_ONLY=1: this alone)
 // The pace ticks on the card's bars and the line about the week's newest jump (docs/design/what-used-my-limit-sketch.html, A):
 // the 5-hour under pace (a neutral tick short of the end, "≈61% at reset"), the week over pace (the tick at the end in red,

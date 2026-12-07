@@ -8,6 +8,21 @@ the notes before updating.
 
 ## Unreleased
 
+- **Time gone: a thin bar above each limit's bar**: how much of a limit's window has passed (the 5 hours, or the week from
+  one reset to the next) shows as a thin neutral bar above its usage bar, in place of the white tick. When the usage bar runs
+  past the thin one, the limit is being used faster than time passes. The thin bar stays the same grey-white at every level,
+  has no glow and follows the face's ink, so it reads in Silver too.
+  - Each place that shows it has its own **Time gone** setting, **Mark** (the white tick, as before) or **Bar**, right under
+    its look picker and only while the look draws time gone: the dashboard cards (Pace or Segmented; Bar by default), the
+    widget (Pace or Segmented; Bar by default) and each profile's Dock icon (Pace bars; Mark by default, as the icon is tiny).
+    The Dock icon's thin bar is 1.5 points high and clear of the numbers.
+  - The Segmented look shows time gone too, on the cards and in the widget: the thin bar above the segments, or the tick
+    across them, with the chip ("on pace") and "31% of the window gone" as in the Pace look.
+  - Old numbers show no time bar, no tick and no chip. A limit that is 100% used shows no chip, nor does one whose window
+    has barely begun (less than 1% gone). VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the
+    window gone, on pace".
+  - Not changed: the Glow look's projection tick, Rings, Numbers, the menu bar icon, the menus' rows and the panels by the
+    Dock icon (their Pace look keeps the tick).
 - **Old numbers show a warning sign in the menu bar**: when a profile's numbers are old (its menu says "48 MIN OLD"), its
   menu bar icon no longer draws hatched grey bars, which read like a level; an amber warning triangle and the age take
   their place: "WORK ⚠ 48m", then "3h", "2d". In every icon style (bars, ring, numbers); in the system's colours, the
