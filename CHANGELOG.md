@@ -18,7 +18,8 @@ the notes before updating.
     The Dock icon's thin bar is 1.5 points high and clear of the numbers.
   - The Segmented look shows time gone too, on the cards and in the widget: the thin bar above the segments, or the tick
     across them, with the chip ("on pace") and "31% of the window gone" as in the Pace look.
-  - Old numbers show no time bar, no tick and no chip. A limit that is 100% used shows no chip, nor does one whose window
+  - Old numbers show no time bar, no tick, no chip and no "of the window gone" words (their line stays "resets in 4 days").
+    A limit that is 100% used shows no chip, nor does one whose window
     has barely begun (less than 1% gone). VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the
     window gone, on pace".
   - Not changed: the Glow look's projection tick, Rings, Numbers, the menu bar icon, the menus' rows and the panels by the

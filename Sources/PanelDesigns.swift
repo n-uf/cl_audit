@@ -218,7 +218,9 @@ struct LimitsView: View {
             }
             if style == .bar {
                 VStack(spacing: TimeGoneBar.gap) {
+                    // (old numbers or no reset time: no thin bar, but its room stays, so cards side by side keep their rows level)
                     if let e { TimeGoneBar(elapsed: e, ink: face.active ? face.text : .primary) }
+                    else { Color.clear.frame(height: TimeGoneBar.height) }
                     bar()
                 }
                 .padding(.vertical, 3)
@@ -234,9 +236,11 @@ struct LimitsView: View {
         .accessibilityLabel(spoken(l))
     }
 
-    /// The words under a timed limit's bar: "full · back at 14:20", or "resets in 4 days · 31% of the window gone".
+    /// The words under a timed limit's bar: "full · back at 14:20", or "resets in 4 days · 31% of the window gone". Old numbers
+    /// show no time gone, so theirs is "resets in 4 days" alone.
     private func timeLine(_ l: Limit) -> String? {
         if let r = l.resets, AtLimit.isFull(l.p) { return "full · \(TimeWords.back(r))" }
+        if let r = l.resets, l.stale { return "resets in \(DetailsFormat.short(r))" }
         if let r = l.resets, let e = l.elapsed { return "resets in \(DetailsFormat.short(r)) · \(TimeGoneWords.gone(e))" }
         return nil
     }
@@ -245,7 +249,7 @@ struct LimitsView: View {
     private func spoken(_ l: Limit) -> String {
         let full = AtLimit.isFull(l.p)
         let resets = l.resets.map { full ? "full, \(TimeWords.back($0))" : "resets in \(DetailsFormat.short($0))" }
-        return TimeGoneWords.spoken(name: l.title, percent: l.p, resets: resets, gone: full ? nil : l.elapsed.map(TimeGoneWords.gone),
+        return TimeGoneWords.spoken(name: l.title, percent: l.p, resets: resets, gone: full || l.stale ? nil : l.elapsed.map(TimeGoneWords.gone),
                                     verdict: PaceVerdict.of(percent: l.p, elapsed: l.elapsed, stale: l.stale))
     }
 }
