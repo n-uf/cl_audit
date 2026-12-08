@@ -3,6 +3,199 @@
 All notable changes to cl_kit are listed here, newest first. Calendar versions, `YY.M.R`, tagged `vYY.M.R` (see README ▸
 Versions and release).
 
+## 26.12.2
+
+**`Waiting.Ask`: a question (the AskUserQuestion tool) can be answered from an app's buttons.** The kit's part of cl_quick's
+"answer a question from the Waiting on you list" (Auth/WaitingAsk.swift, WaitingAskChannel.swift, the ask suite). Additions
+and one behaviour change: the helper now asks AskUserQuestion; ExitPlanMode (a plan) is still never asked.
+
+- **Questions are asked and listed only on opt-in; an old-style app is exactly as before, helper and readers alike.**
+  `Listener(folder:includesQuestions:)` is new and defaults to `false`.
+  - The helper: a started listener that includes questions writes `<ask>/questions`, a stamp like the heartbeat (its pid,
+    owner only, renewed in the same beat). The helper keeps its old early exit for AskUserQuestion (no output, at once)
+    unless that stamp is a plain owner-only file of this user's, fresh (10 s), naming a live pid and the heartbeat's own pid.
+    An app with no such stamp gets, for a question, what it got before this change, byte for byte. The stamp is removed by
+    `stop()` (only one holding this pid), by the start of a listener that doesn't include questions, and by time: a quit,
+    crashed or hung app stops renewing it and it is dead within 10 s. While a question waits the helper looks at the stamp with
+    the heartbeat and once more before printing; if it is gone the request ends (`gone`), nothing printed.
+  - The readers do not list AskUserQuestion entries for every caller, only for a listener that passes
+    `includesQuestions: true`. A listener built the old way (every current caller) gets permission requests only from
+    `poll()` and in its `Update`: it never lists a question, never answers one, and takes the end mark of one without a
+    word (and sweeps one whose helper was killed). The one reader that is not a listing, `Request.parse` (one file in, one
+    `Request` out), reads a question like any request; `Request.isQuestion` tells it apart. cl_audit does not use `Ask` and
+    is unaffected.
+- **The helper's answer.** A third answer form in `ans/<id>`: `answer <digest>` and then
+  one line for each question, in the order of `tool_input.questions`, each the answer as UTF-8 in base64. For a question
+  `allow` and `deny` are ignored (`ignored`, nothing printed); for any other tool the answer form is ignored. The answer file
+  may be up to 16 KB for this form (each answer at most 2000 bytes, 1 to 4 questions); `allow` and `deny` still read at most
+  80 bytes, as before (`allow <digest>` followed by line breaks or spaces past that is ignored).
+  - An answer is refused when empty or only white space and format characters (a zero-width space), when it holds a control
+    character or U+FEFF (a leading BOM is refused by its base64 prefix, because the decoder would drop it silently).
+  - Extra fields of the tool input (a metadata object, null, booleans, nested arrays, numbers) are carried unchanged, and an
+    `answers` the model supplied is replaced by the person's answers alone (checked).
+  - Output: `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":
+    <the tool's input as it came, plus "answers": {question text: answer}>}}}`, the form Claude Code documents for
+    these tools (the chosen option's label; several labels joined with `, `; a typed answer as its own text).
+  - The JSON is built by `/usr/bin/osascript -l JavaScript` (JSON.parse and JSON.stringify; no key path, so a dot, quote,
+    backslash or unicode in a question's text is safe), not by python3. The keys come from the request's own questions; a
+    count that differs from the questions, a repeated question text, an empty or blank answer, a control character, a line
+    that isn't base64 or UTF-8, or an answer over 2000 bytes prints nothing (`ignored`) and the dialog stays usable in the
+    terminal. The output is ASCII only (non-ASCII as `\uXXXX`), whatever the locale (the script itself is ASCII). A build that hangs is stopped after 15 s at most, never past
+    Claude Code's timeout for the entry counted from the helper's start (`t0`, taken before the startup's forks: the cap plus
+    15 s, or 3600 s with no deadline), less 3 s for the looks after the build (`buildSlack`). It is killed only while that pid
+    is our own child and still the osascript; a build that can't be killed is never waited for or used (`ignored`, the cleanup
+    tries again). The suite runs it for real: it stops the build's own osascript with SIGSTOP and checks that the helper
+    ends by itself at that moment, prints nothing, ends `ignored` and leaves no osascript. The build is watched by the
+    helper's own loop by the clock (every twentieth of a second; a `wait` can't time out), so the limit is exact and a
+    SIGTERM during the build, even before its pid is known, kills it and ends the request. With no deadline the helper's
+    last-resort limit of 3585 s also counts from `t0`.
+  - Every guard is unchanged: the digest of exactly the written bytes, claude, the heartbeat and `moved()` looked at once
+    more before anything is printed, cleanup and the end mark, the heartbeat, cap semantics (cap 0: no deadline). The answer is
+    built with the signals live, so a No or Esc in the middle of it ends the request as before.
+  - The session's status file during a question dialog is not tried live: `moved()` is the same look as for a permission, and
+    whether Claude Code writes `waiting` for a question dialog is not known (see Auth/README ▸ Answering a question).
+- **Swift API.** `Ask.answerForm(digest:answers:)` and `Ask.validAnswer(_:)` (validate and encode), the limits
+  `Ask.maxQuestions` (4), `maxAnswerBytes` (2000), `maxAnswerFile` (16384), `buildLimit` (15), `answerWord`;
+  `Request.isQuestion`, `Request.questions` (text, header, options with label and description, `multiSelect`; nil when it
+  can't be answered: none or over four, a repeated or empty text, an option with no label or a repeated one),
+  `Question.answer(choosing:)` (label or labels joined with `, `) and `answer(typed:)`; `Question.displayText`,
+  `displayHeader` and `Option.displayLabel`, `displayDescription` (`Display` values: what an app must draw, so bidi, invisible
+  and control characters can't change what the person reads); and
+  `Listener.answer(id:answers:)`, which refuses (nothing written) a permission, a count that differs or an answer that
+  `answerForm` refuses. `Listener.answer(id:_:)` (allow or deny) now refuses a question.
+- **Checks.** The ask suite: AskUserQuestion is asked, ExitPlanMode never; a single question, multiSelect (joined labels), a
+  typed answer, three questions, quotes, dots, backslashes, unicode and `__proto__` in the question text, an answer of exactly
+  the limit; a wrong digest, a missing, empty, blank, extra, control-character, over-limit, non-base64 and non-UTF-8
+  answer, a repeated question text, no or five questions, allow and deny on a question, the answer form on a Bash and an
+  Edit request, a link; the output parsed as JSON with `updatedInput` carrying the original questions, ASCII, one line;
+  the question ended by the session moving on, SIGTERM, the cap, cap 0 and a stale heartbeat; the Swift API; the listener
+  with and without `includesQuestions`; the opt-in stamp (no stamp, stale, another pid, a link, taken away mid-wait or just
+  before printing, written, renewed and removed by the listener); extra fields of the tool input and a model-supplied
+  `answers`; allow and deny followed by 200 line breaks or spaces (ignored); SIGTERM in the middle of a build (waited for
+  the build's copy of the request, then `gone`, no osascript left); BOM and format-character answers; the display escaping;
+  a helper killed mid-question swept by a default listener.
+
+## 26.12.1
+
+- **`Waiting.Ask`: a cap of 0 means no deadline** (Auth/WaitingAsk.swift, WaitingAskChannel.swift, the ask suite). An app
+  that wants its Allow and Deny buttons answerable exactly as long as Claude Code's own dialog is open (a live try timed out
+  at 120 s while the person was still reading) asks for `cap: 0`; every non-zero cap behaves as before.
+  - API: `Ask.noDeadline` (0), `Ask.noDeadlineTimeout` (3600), `Ask.noDeadlineHelperLimit` (3585) and `Ask.staleGrace`
+    (30) added; `install(cap: Ask.noDeadline)` and `command(cap: 0)` produce it; `Request.hasDeadline` and
+    `Request.staleAfter` added. `clamp(0) == 0`; any other cap is still brought into `capRange`, now `5...900` (was
+    `5...540`), a negative one to 5, never to 0. The default cap stays 120.
+  - Cap 0, the helper: no deadline of the app's. It ends on its real signals: the app's heartbeat goes stale or its pid is
+    gone (within the 10 s heartbeat window, `gone`), claude is gone (`gone`), the person answered in the terminal
+    (`elsewhere`: a Yes sends the hook no signal, `moved()` notices it by the session's status file or the transcript),
+    and SIGTERM (Claude Code sends it for a No or Esc; request removed, mark left). As a last resort it ends by itself
+    after 3585 s (`timeout`), inside the entry's `timeout`. An answer with the right digest is delivered as before. The
+    helper takes `0` only as an explicit `0`; an old, missing or garbled cap argument (anything that isn't `0` or 1 to
+    900) is still the default 120. It writes the cap into the header as plain digits (`007` as `7`).
+  - Cap 0, the entry's `timeout`: 3600 (finite, the last backstop, never unlimited). Any other cap: the clamped cap + 15 s,
+    so 900 gives 915.
+  - Cap 0, the request header: the cap field is `0`. `Request.parse` is now strict about the cap for every value: it must
+    be plain digits exactly as `String(cap)` writes them, 0 to 900 (so no `+5`, `033`, `+0`, `00`, `-0`, spaces, an empty
+    or a missing field; over 900 and negative values are refused as before). `Request.expires` is `Date.distantFuture`
+    for cap 0 (the app shows no deadline). `Listener.poll()` ends a request whose helper pid is dead or that vanished, and
+    one whose pid still looks alive past `Request.staleAfter`: the cap + 30 s as before for cap > 0, and 3600 + 30 s for
+    cap 0, so a request file left by a killed helper (SIGKILL, power loss) whose pid was reused can't stay an answerable
+    phantom.
+  - cl_audit uses the `Board`, its reader and `Listener` paths of Waiting but never `Ask`; nothing there changes. The
+    shared entries, `Waiting.Row` and the `Board` are untouched.
+  - **`SignInScript.write` (Auth/Runs.swift) no longer leaves a window.** It used to remove the file and then create it, so a
+    hook firing in between could run a half-written helper and two writers could collide. It now writes a temp file of its
+    own in the same folder (O_CREAT | O_EXCL | O_NOFOLLOW, 0700 or the asked mode, fchmod) and renames it into place: a
+    reader sees the old file or the new one, a link at the end is replaced and never followed, and a process already running
+    the old file keeps its inode. Nothing is written when the file is already there as a plain file of this user with exactly
+    these bytes, this mode and no other name. Every caller (the helpers, sign-in and week-reset scripts, backups, the
+    Terminal settings file) gets it; their contracts (owner only from the start, never through a link, false on failure) are
+    unchanged. The auth suite checks it: a new file, the same bytes again writing nothing, another content renamed in with
+    a reader of the old file unharmed, the wrong mode or another name made again, a link replaced, no folder or an unwritable
+    one refused without a temp left, 150 rewrites under a reader that never sees a torn or missing file, and two writers.
+  - Docs: where the header and README said a person's terminal answer isn't followed by the hook, they now say what was
+    tried live (2.1.335): No or Esc sends the hook SIGTERM, a Yes sends nothing and `moved()` is the signal for it.
+  - Checks: the ask suite gains the explicit 0 in `parse` (and the refused spellings, padded and signed ones for any cap),
+    the unchanged expiry and dead rule for cap > 0, cap 0 pending at 100 s and one hour, gone past 3630 s and with a dead
+    helper pid, `staleAfter`, the helper at cap 0 (still waiting past a deadline that would have ended a short cap, the
+    answer still delivered, the app gone ending it within the heartbeat window with no output, SIGTERM ending it promptly,
+    a garbled cap argument still the default, a padded one written plainly, the 3585 s limit in the script), and the
+    entry's timeout for cap 0, 900 and 5000.
+
+## 26.12.0
+
+Answering a permission prompt from an app's buttons (cl_quick's "Waiting on you" list: Allow and Deny on a permission
+row), the kit's part: one PermissionRequest hook entry, its helper, and the app's side of the channel. Additions only;
+`Waiting.Row`, `Waiting.Reason`, the `Board` and the shared hook entries are unchanged, and cl_audit's list stays view
+only: it never installs, removes or reads any of this.
+
+- **`Waiting.Ask` (Auth/WaitingAsk.swift): the entry and its helper.** A piece of its own, beside the shared Waiting
+  entries and not part of them.
+  - One PermissionRequest entry per Claude Code folder, however many apps or profiles point at it. It is known by its
+    start (`Ask.mark`, `: cl_kit_ask;`), not by the helper's path, so `install` takes out every marked entry (an older
+    copy, another app's, one in a group the person edited) and adds exactly one; two entries that both answer would
+    leave open which one wins (undocumented), so the kit never makes two. `isInstalled(folder:)` is true only for exactly
+    one entry that can answer: a command, not async, a whole-second timeout.
+  - `install(helper:ask:cap:folder:backup:claudeVersion:)`, `remove(folder:backup:)`, `isInstalled(folder:)`,
+    `installed(helper:ask:cap:folder:)` (strict), `planInstall`, `planRemove`, `details`, `command`, `writeHelper`.
+    Only cl_quick calls install and remove. The shared hooks never name PermissionRequest and their removal takes only
+    entries naming their own helper, so cl_audit's install and turn-off neither add nor remove this entry (checked).
+    Install is refused below Claude Code 2.1.326 like the shared entries (`Waiting.Refusal.claudeTooOld`). Edited
+    through `ClaudeSettings`: a backup, copyfile before the sync, never through a link, the person's bytes kept, adding
+    then removing gives the file back byte for byte.
+  - The `timeout` is always set: the helper's wait plus 15 s (default cap 120, so 135; the cap is clamped to 5...540 at
+    install), never Claude Code's 600 s default. `onFailure` stays unset.
+  - The helper (zsh, `helperScript`): with nobody listening it prints nothing at once (a heartbeat file in the app's ask
+    folder, fresh within 10 s and naming a live pid; the ask folder, `req/`, `ans/`, `end/` and the heartbeat each a real
+    owner-only folder or file of this user, never a link); otherwise it writes the request whole (`req/<id>`: a header
+    line, then the hook's JSON as it came) and waits for `ans/<id>`: `allow <digest>` prints the allow decision, `deny
+    <digest>` prints a denial with the fixed words "Denied from cl_quick", anything else prints nothing. The digest is
+    the SHA-256 (hex) of the request file the helper published, so an answer is for what the app showed (a request
+    rewritten after publishing gets no decision). Only terminal CLI sessions are asked: the entrypoint (`cli`, from
+    `CLAUDE_CODE_ENTRYPOINT`, else the session's status file) and a tty are required; the desktop app's Code tab,
+    `claude -p` and SDK runs were never tried live and are deliberately out. It stops and prints nothing when claude is
+    gone, the app stops beating, the session's status file says busy or idle since a moment after the request (the
+    person answered in the terminal: the main signal, looked at every 0.3 s without a fork), a `tool_result` line or,
+    once the status isn't waiting, a user line was written to the transcript (a hint: only new complete lines are
+    read), or its cap runs out (120 s unless the install says otherwise). Before a decision is printed it looks once
+    more. It removes its request and answer on every end, SIGTERM, HUP and INT included (signals are ignored from the
+    moment an answer is read), leaving a one-word mark in `end/` first. It prints only the decision, drops stderr, logs
+    nothing; the tool's input is in the request file (0600) until the helper ends. Input over 256 KB, another event,
+    AskUserQuestion and ExitPlanMode (a question and a plan, not tried live), and a tool name with a control character
+    are never asked.
+  - Not known without a live session: whether a hook's answer after the session moved on is ignored by Claude Code (the
+    helper never sends one it knows is stale). Tried live (Claude Code 2.1.335): `CLAUDE_PID` is set, the status file
+    goes waiting then busy or idle, no user line is written to the transcript during a dialog, a terminal answer shows in
+    the status file after about 1.5 s and in the transcript after 4 to 6 s.
+- **`Waiting.Ask.Listener` and its value types (Auth/WaitingAskChannel.swift): the app's side, Foundation only.**
+  - `Request` (id, session, cwd, tool, the tool's whole input as compact JSON text, permission mode, transcript, claude's
+    pid and tty, the helper's pid, time, cap, `expires`; `parse`), `Decision` (`allow`, `deny`), `End` (`answered`,
+    `elsewhere`, `gone`, `timedOut`, `ignored`), `Ended`, `Update` (the requests waiting, the oldest first, and the ones
+    that ended since the last look).
+  - `Listener(folder:)`: `start(every:queue:beatQueue:onChange:)` makes the folder owner only, begins the heartbeat (its
+    pid, 0600, renewed every 3 s on the main queue, so a hung app goes stale) and feeds `onChange` when the requests
+    change or one ended; `stop()` takes the heartbeat away (a stopped flag under the lock: a renewal already queued does
+    nothing after it); `poll()` is the cheap pull; `answer(id:_:)` writes `allow <digest>` or `deny <digest>`, the first
+    one only, for a request still waiting and whose file still hashes to `Request.digest`. A request whose file
+    vanished without a word, whose helper died, or that has run 30 s past its cap ends as `gone`.
+- **`Waiting.Ask.Display` (Auth/WaitingAskDisplay.swift): what a person is shown before Allow.** `Request.displayText`
+  (the command, else the file, url, path or pattern, else the input) and `Request.inputText` (every field) as `Display`:
+  a summary line, further lines counted ("⏎ 3 more lines"), every control, bidi, invisible or format character and odd
+  space shown as `⟦U+XXXX⟧`, a cut flagged; `needsFullView` says the summary alone isn't enough. `Request.needsFullView`
+  is the one property for the app's rule: true when either text needs its full view or the input has fields beyond the
+  shown one and `description` / `timeout` (a Write's content, an Edit's new_string, a Bash's dangerouslyDisableSandbox);
+  Allow is never offered on a view that isn't the whole text while it is true.
+- **Review round 2 (the helper).** Once `waiting` has been seen, any change from it to busy or idle ends the request,
+  whatever `statusUpdatedAt` says (the 1.5 s margin only while waiting was never seen); the request's digest is of the bytes
+  the helper wrote, hashed from memory; `claude -p` / `--print` (claude's own arguments) is not asked; a `tool_result`
+  line is gated like a user line (it ends the request only once the status isn't waiting, or when there is no status
+  file); the transcript read passes over a 4 MB chunk with no line end and skips to the next one, and reads nothing while
+  its size hasn't changed.
+- **Checks.** A new suite, `ask` (410 checks), in `Checks/run.sh` and CI: the entry (once, replaced never doubled, its
+  timeout, byte for byte back), the shared entries beside it in both orders, nobody listening (timed, a dozen ways), allow,
+  deny, garbage answers, every early exit, SIGTERM, claude's pid, `Request.parse` and the listener. Silent and headless.
+  Internal: `Waiting.removals(matching:events:in:)`, the removal walk the shared entries already used, for any entries a
+  predicate names.
+
 ## 26.11.12
 
 Waiting on you, in the kit for both apps (the operator, 2026-11-30: "Yes, build it"; the spec is cl_audit's
