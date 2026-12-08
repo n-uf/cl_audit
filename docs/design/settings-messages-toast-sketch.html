@@ -1,0 +1,165 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings messages as notes (sketch)</title>
+<style>
+:root{--bg:#121214;--panel:#1f1f21;--line:#ffffff12;--text:#ececee;--muted:#9a9aa0;--faint:#6e6e74;--green:#22c55e;--amber:#f59e0b;--red:#ef4444;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);padding:28px 16px 48px}
+main{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+h1{font-size:20px;font-weight:600;margin:0}
+.lead{color:var(--muted);margin:4px 0 0;max-width:780px}
+.sec{background:#18181a;border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.sec h2{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sec>p{margin:0;color:var(--muted);font-size:13px;max-width:800px}
+.sec ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px}
+.tag{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:#ffffff14;color:var(--muted)}
+.tag.rec{background:#22c55e26;color:var(--green)}
+.cap{font-size:11.5px;color:var(--faint);margin-bottom:5px}
+/* the window */
+.win{position:relative;background:#19191b;border:1px solid #ffffff14;border-radius:10px;padding:10px;min-height:250px;overflow:hidden}
+.strip{display:flex;align-items:center;gap:8px;background:#141416;border-radius:7px;padding:7px;min-width:0}
+.tile{flex:none;display:flex;align-items:center;gap:8px;background:linear-gradient(#5b5b5f,#46464a);border-radius:6px;padding:6px 10px 6px 6px;box-shadow:0 1px 0 #0009}
+.ic{width:34px;height:34px;border-radius:7px;background:#111;display:grid;place-items:center;font:700 8px var(--font);color:#ddd}
+.tn{display:flex;flex-direction:column;line-height:1.15}
+.tn b{font-size:12px;letter-spacing:1.5px;display:flex;align-items:center;gap:5px}
+.tn b i{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 5px #22c55e99}
+.tn small{font:11px var(--mono);color:#d8d8dc}
+.plus{flex:none;width:44px;height:46px;border-radius:6px;background:linear-gradient(#5b5b5f,#46464a);display:grid;place-items:center;font-size:22px;font-weight:200;color:#eee}
+.i{flex:none;display:inline-grid;place-items:center;width:14px;height:14px;border:1px solid var(--faint);border-radius:50%;font:600 9px var(--font);color:var(--faint)}
+.msg{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.page{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.ph{height:12px;border-radius:4px;background:#ffffff0a}
+.ph.s{width:60%}.ph.m{width:80%}
+/* the floating note: the plate "What this does now" already uses */
+.note{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:min(470px,calc(100% - 24px));display:flex;gap:10px;align-items:flex-start;padding:11px 14px 10px;border-radius:8px;background:linear-gradient(#343437,#29292b);box-shadow:inset 0 1px 0 #ffffff1a,0 0 0 1px #000,0 10px 18px #0009}
+.note .b{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.disp{align-self:flex-start;font:600 11px var(--font);letter-spacing:.3px;padding:2px 8px;border-radius:4px;background:#0c0c0e;box-shadow:inset 0 1px 2px #000;color:#cfe9d6}
+.disp em{font-style:normal;color:var(--muted);font-weight:500}
+.disp.red{color:#ffb4b4}.disp.amber{color:#ffd58a}
+.note p{margin:0;font-size:12px;color:#c8c8cc}
+.x{flex:none;width:20px;height:18px;border-radius:5px;background:linear-gradient(#56565a,#3f3f43);display:grid;place-items:center;font-size:9px;font-weight:700;color:#ddd}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+table{border-collapse:collapse;font-size:12.5px;width:100%}
+td,th{border-top:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;white-space:nowrap}
+td code{font:11.5px var(--mono);color:#d8d8dc}
+.k{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:5px;white-space:nowrap}
+.k.n{background:#ffffff14;color:var(--muted)}.k.t{background:#22c55e26;color:var(--green)}.k.e{background:#ef444426;color:var(--red)}.k.a{background:#f59e0b26;color:var(--amber)}.k.s{background:#60a5fa26;color:#93c5fd}
+@media (max-width:720px){.pair{grid-template-columns:1fr}.tile .tn small{display:none}}
+</style></head><body><main>
+
+<div>
+  <h1>Settings: messages as notes, not a line in the strip</h1>
+  <p class="lead">Sketch, 2026-12-07. Right of the profile tiles, Settings writes one grey line for whatever just happened:
+  saved, added, removed, cancelled, couldn't. The examples use a sample profile, "work".</p>
+</div>
+
+<section class="sec">
+  <h2>Today <span class="tag">for comparison</span></h2>
+  <div class="win">
+    <div class="strip">
+      <div class="tile"><div class="ic">MAIN</div><div class="tn"><b><i></i>MAIN</b><small>~/.claude</small></div></div>
+      <div class="plus">+</div>
+      <span class="i">i</span>
+      <span class="msg">Cancelled work; the folder it made and its sign-in were removed</span>
+    </div>
+    <div class="page"><div class="ph m"></div><div class="ph s"></div><div class="ph m"></div></div>
+  </div>
+  <p>What's wrong with it:</p>
+  <ul>
+    <li><b>Far from the action.</b> You press Cancel at the foot of the New profile sheet, and the answer shows up at the top right,
+      past the tiles.</li>
+    <li><b>Every kind looks the same.</b> "Saved", "Couldn't save: the disk is full" and "Removed work, but couldn't delete
+      ~/.claude-work" are all one muted line. An error reads like a confirmation.</li>
+    <li><b>It never goes away.</b> Only "Saved" clears itself (after 2 s). "Cancelled work…" stays until something else
+      replaces it, long after it means anything.</li>
+    <li><b>It's cut off.</b> One line, truncated: the longer messages, which are mostly the failures, lose their end.</li>
+    <li><b>The ⓘ looks like it belongs to the message.</b> It's the profile-order help (drag tiles to reorder) and has
+      nothing to do with the line after it.</li>
+    <li><b>It repeats the status display.</b> "Saving…", "Saved" and "Not saved" already show in the window's status display.</li>
+  </ul>
+</section>
+
+<section class="sec">
+  <h2>What shows in that spot today</h2>
+  <table>
+    <tr><th>Kind</th><th>Messages</th><th>Proposed</th></tr>
+    <tr><td><span class="k s">status</span></td><td>Saved · Applying… · the install log (e.g. "Installed work")</td>
+      <td>Nothing new: the status display already says Saving… and Saved. The install log goes.</td></tr>
+    <tr><td><span class="k t">done</span></td><td>Added work · Removed work · Removed work; deleting its folders… · Cancelled work; … removed / … kept</td>
+      <td>A note, closes after 6 s</td></tr>
+    <tr><td><span class="k a">heads-up</span></td><td>Waiting on you is off: its helper was taken out of the old folder… · the Claude window was kept · Nothing to move: …</td>
+      <td>A note with an amber title, closes after 6 s</td></tr>
+    <tr><td><span class="k e">failed</span></td><td>Couldn't save: … · Removed work, but couldn't delete … · ~/x doesn't exist · ~/x isn't a Claude Code folder · Claude Code isn't installed …</td>
+      <td>A note with a red title that stays until you close it</td></tr>
+    <tr><td><span class="k e">not saved</span></td><td>A name or label that couldn't be saved (red)</td>
+      <td>Stays where it is told today, under the field; the status display says "Not saved · see below"</td></tr>
+  </table>
+</section>
+
+<section class="sec">
+  <h2>Proposed: one place for news <span class="tag rec">recommended</span></h2>
+  <p>Settings already has a note, "What this does now": a small dark plate that floats over the bottom of the page after you
+  change a setting. It holds a title in a display window and one plain sentence, closes after 6 s (not while the pointer is on
+  it) or with ×, and a newer note replaces it. Everything that happened goes there, so the strip holds only the tiles, + and
+  their ⓘ.</p>
+  <div class="pair">
+    <div>
+      <div class="cap">Cancel in a New profile sheet</div>
+      <div class="win">
+        <div class="strip">
+          <div class="tile"><div class="ic">MAIN</div><div class="tn"><b><i></i>MAIN</b><small>~/.claude</small></div></div>
+          <div class="plus">+</div><span class="i">i</span>
+        </div>
+        <div class="page"><div class="ph m"></div><div class="ph s"></div></div>
+        <div class="note"><div class="b"><span class="disp">Cancelled <em>· work</em></span>
+          <p>The folder it made, ~/.claude-work, and its sign-in were removed. Nothing else changed.</p></div><span class="x">✕</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="cap">Remove, when a folder couldn't be deleted</div>
+      <div class="win">
+        <div class="strip">
+          <div class="tile"><div class="ic">MAIN</div><div class="tn"><b><i></i>MAIN</b><small>~/.claude</small></div></div>
+          <div class="plus">+</div><span class="i">i</span>
+        </div>
+        <div class="page"><div class="ph m"></div><div class="ph s"></div></div>
+        <div class="note"><div class="b"><span class="disp red">Removed, folder kept <em>· work</em></span>
+          <p>The profile is gone, but ~/.claude-work couldn't be deleted: it's in use. Delete it in Finder when Claude Code is closed.</p></div><span class="x">✕</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="pair">
+    <div>
+      <div class="cap">Added</div>
+      <div class="win" style="min-height:180px">
+        <div class="strip">
+          <div class="tile"><div class="ic">MAIN</div><div class="tn"><b><i></i>MAIN</b><small>~/.claude</small></div></div>
+          <div class="tile"><div class="ic">WORK</div><div class="tn"><b><i></i>WORK</b><small>~/.claude-work</small></div></div>
+          <div class="plus">+</div><span class="i">i</span>
+        </div>
+        <div class="note"><div class="b"><span class="disp">Added <em>· work</em></span>
+          <p>Its usage is read from now on. Its Dock icon is in the Dock.</p></div><span class="x">✕</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="cap">A folder picked that can't be used</div>
+      <div class="win" style="min-height:180px">
+        <div class="strip">
+          <div class="tile"><div class="ic">MAIN</div><div class="tn"><b><i></i>MAIN</b><small>~/.claude</small></div></div>
+          <div class="plus">+</div><span class="i">i</span>
+        </div>
+        <div class="note"><div class="b"><span class="disp red">Can't use this folder</span>
+          <p>~/projects isn't a Claude Code folder and isn't empty. Pick a Claude Code folder, or an empty one.</p></div><span class="x">✕</span></div>
+      </div>
+    </div>
+  </div>
+  <ul>
+    <li>Titles say what happened in a few words, with the profile after a dot. The sentence says what it means for you.</li>
+    <li>Failures stay until closed, and every other note closes after 6 s. Only one note shows at a time; the newest wins.</li>
+    <li>The same plate, sizes and motion as "What this does now": no new component, only a red or amber title for the two
+      kinds that need one.</li>
+    <li>VoiceOver reads a new note when it appears.</li>
+  </ul>
+</section>
+
+</main></body></html>

@@ -65,9 +65,13 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   per-surface setting "Time gone: Mark · Bar" beside each look picker (Bar on the dashboard and widget, Mark on the Dock
   icon by default); cl_quick's usage menu follows the same look.
 - [new-profile-sign-in-first-sketch.html](new-profile-sign-in-first-sketch.html): New profile, signing in made obvious
-  (2026-12-07): step 1 is lit but its only way in is the last item of the Account pop-up. A lights the pop-up green ("Sign in
-  to an account", a STEP 1 tag, a green line), B gives step 1 its own Sign in key, C does both (recommended); today for
-  comparison.
+  (2026-12-07), round 2. Round 1 lit the Account pop-up green and gave step 1 its own Sign in key. Round 2 (the operator: a
+  typed address can't decide the account) drops the address field: Sign in takes the browser's claude.ai account; the pop-up
+  lists only folders really signed in, then "Sign in with your browser's account"; an account another profile has is one
+  amber line with the address plain (open: the Switch page and Settings ▸ Accounts say the same fact muted and in cyan).
+- [settings-messages-toast-sketch.html](settings-messages-toast-sketch.html): Settings' grey line right of the profile tiles
+  (saved, added, removed, cancelled, couldn't) moves into the floating note "What this does now" already uses (2026-12-07):
+  failures red and kept until closed, the rest gone after 6 s; Saved and Saving stay in the status display only.
 - [stale-icon-sketch.html](stale-icon-sketch.html): old numbers in the menu bar icon (2026-12-05): the hatched bars read
   like a level, so one sign of "old" replaces what the icon draws: A an amber warning triangle, B an amber clock, C the
   age ("48m"), D the triangle and the age together (the operator's idea, recommended); today's hatched bars for
