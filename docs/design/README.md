@@ -64,6 +64,10 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   dashboard card, the macOS widget and the Dock icon; also over the Segments look. Approved 2026-12-06, all of it, with a
   per-surface setting "Time gone: Mark · Bar" beside each look picker (Bar on the dashboard and widget, Mark on the Dock
   icon by default); cl_quick's usage menu follows the same look.
+- [new-profile-sign-in-first-sketch.html](new-profile-sign-in-first-sketch.html): New profile, signing in made obvious
+  (2026-12-07): step 1 is lit but its only way in is the last item of the Account pop-up. A lights the pop-up green ("Sign in
+  to an account", a STEP 1 tag, a green line), B gives step 1 its own Sign in key, C does both (recommended); today for
+  comparison.
 - [stale-icon-sketch.html](stale-icon-sketch.html): old numbers in the menu bar icon (2026-12-05): the hatched bars read
   like a level, so one sign of "old" replaces what the icon draws: A an amber warning triangle, B an amber clock, C the
   age ("48m"), D the triangle and the age together (the operator's idea, recommended); today's hatched bars for
