@@ -65,12 +65,12 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   per-surface setting "Time gone: Mark · Bar" beside each look picker (Bar on the dashboard and widget, Mark on the Dock
   icon by default); cl_quick's usage menu follows the same look.
 - [new-profile-sign-in-first-sketch.html](new-profile-sign-in-first-sketch.html): New profile, signing in (2026-12-07),
-  round 3, redrawn in the app's look. The Account row is the pop-up (only folders really signed in) plus a Sign in key;
-  Sign in opens a panel that says what happens (Terminal, check the account in the browser, come back: cl_audit comes to the
-  front by itself) and then follows it live; the current step is a solid light disc on a lighter row (green only for done);
-  no typed address (the operator: it can't decide the account); an account another profile has is one amber line with the
-  address plain (open: the Switch page and Settings ▸ Accounts say the same fact grey and in cyan). Rounds 1–2 lit the
-  pop-up green and put a Sign in key in step 1.
+  round 4, from what a sign-in can and can't do (a table: the browser decides the account, `--email` only pre-fills, a
+  sign-in is a Keychain item named after its folder and is never copied, an existing signed-in folder is used where it is).
+  So the Account pop-up goes: Folder first (new, or a signed-in folder no profile uses), then "Signed in" with a Sign in key;
+  the sign-in panel says what happens, including coming back, and follows it live; yellow means needs you now (a solid
+  yellow disc, a yellow lamp on the key), green only done; an account another profile has is one amber line. Rounds 1–3 lit
+  the pop-up green, kept "Choose an account", and used a white disc for the current step.
 - [settings-messages-toast-sketch.html](settings-messages-toast-sketch.html): Settings' grey line right of the profile tiles
   (saved, added, removed, cancelled, couldn't) moves into the floating note "What this does now" already uses (2026-12-07):
   failures red and kept until closed, the rest gone after 6 s; Saved and Saving stay in the status display only. Approved
