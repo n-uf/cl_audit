@@ -64,14 +64,17 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
   dashboard card, the macOS widget and the Dock icon; also over the Segments look. Approved 2026-12-06, all of it, with a
   per-surface setting "Time gone: Mark · Bar" beside each look picker (Bar on the dashboard and widget, Mark on the Dock
   icon by default); cl_quick's usage menu follows the same look.
-- [new-profile-sign-in-first-sketch.html](new-profile-sign-in-first-sketch.html): New profile, signing in made obvious
-  (2026-12-07), round 2. Round 1 lit the Account pop-up green and gave step 1 its own Sign in key. Round 2 (the operator: a
-  typed address can't decide the account) drops the address field: Sign in takes the browser's claude.ai account; the pop-up
-  lists only folders really signed in, then "Sign in with your browser's account"; an account another profile has is one
-  amber line with the address plain (open: the Switch page and Settings ▸ Accounts say the same fact muted and in cyan).
+- [new-profile-sign-in-first-sketch.html](new-profile-sign-in-first-sketch.html): New profile, signing in (2026-12-07),
+  round 3, redrawn in the app's look. The Account row is the pop-up (only folders really signed in) plus a Sign in key;
+  Sign in opens a panel that says what happens (Terminal, check the account in the browser, come back: cl_audit comes to the
+  front by itself) and then follows it live; the current step is a solid light disc on a lighter row (green only for done);
+  no typed address (the operator: it can't decide the account); an account another profile has is one amber line with the
+  address plain (open: the Switch page and Settings ▸ Accounts say the same fact grey and in cyan). Rounds 1–2 lit the
+  pop-up green and put a Sign in key in step 1.
 - [settings-messages-toast-sketch.html](settings-messages-toast-sketch.html): Settings' grey line right of the profile tiles
   (saved, added, removed, cancelled, couldn't) moves into the floating note "What this does now" already uses (2026-12-07):
-  failures red and kept until closed, the rest gone after 6 s; Saved and Saving stay in the status display only.
+  failures red and kept until closed, the rest gone after 6 s; Saved and Saving stay in the status display only. Approved
+  2026-12-07, with an addition: the top display shows the note's short title too ("CANCELLED · WORK"); being built.
 - [stale-icon-sketch.html](stale-icon-sketch.html): old numbers in the menu bar icon (2026-12-05): the hatched bars read
   like a level, so one sign of "old" replaces what the icon draws: A an amber warning triangle, B an amber clock, C the
   age ("48m"), D the triangle and the age together (the operator's idea, recommended); today's hatched bars for
@@ -124,6 +127,14 @@ Older sketches (earlier rounds, kept for the record):
 - [settings-widget-sketch.html](settings-widget-sketch.html), [sketch-round2.html](sketch-round2.html): settings,
   widget and menu bar sketches, and round 2.
 - [unsaved-name-sketch.html](unsaved-name-sketch.html): a name or label changed but not saved.
+
+## Theme proposals
+
+Looks kept for later, not built.
+
+- [theme-flat-graphite.html](theme-flat-graphite.html): Flat graphite (2026-12-07), the skin of the settings-messages sketch,
+  which the operator liked: flatter than Std (no grain or engraving), soft two-stop keys, hairlines, a dark display with
+  coloured text. A possible fourth face in cl_ui.
 
 ## Architecture
 

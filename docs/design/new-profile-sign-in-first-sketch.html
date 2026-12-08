@@ -1,251 +1,304 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>New profile: sign in first (sketch, round 2)</title>
+<title>New profile: signing in (sketch, round 3)</title>
 <style>
-:root{--bg:#121214;--panel:#1f1f21;--well:#0d0d0f;--line:#ffffff12;--text:#ececee;--muted:#9a9aa0;--faint:#6e6e74;--green:#22c55e;--amber:#f59e0b;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+:root{--bg:#161617;--text:#e8e8ea;--soft:#c9c9cd;--muted:#a3a3a8;--faint:#77777c;--green:#4ade80;--led:#5ee38a;--amber:#f5a524;--orange:#f0773e;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:"SF Mono",ui-monospace,Menlo,monospace}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--font);padding:28px 16px 48px}
-main{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+main{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
 h1{font-size:20px;font-weight:600;margin:0}
-.lead{color:var(--muted);margin:4px 0 0;max-width:780px}
-.sec{background:#18181a;border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.lead{color:var(--muted);margin:4px 0 0;max-width:800px}
+.sec{border-top:1px solid #ffffff14;padding-top:16px;display:flex;flex-direction:column;gap:12px}
 .sec h2{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.sec>p{margin:0;color:var(--muted);font-size:13px;max-width:800px}
+.sec>p{margin:0;color:var(--muted);font-size:13px;max-width:820px}
 .sec ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px}
 .tag{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:#ffffff14;color:var(--muted)}
-.tag.rec{background:#22c55e26;color:var(--green)}
-.tag.q{background:#f59e0b24;color:var(--amber)}
-.pair{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;align-items:start}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
-.cap{font-size:11.5px;color:var(--faint);margin-bottom:5px}
-.pn{background:var(--panel);border:1px solid #ffffff10;border-radius:10px;padding:12px 14px;box-shadow:inset 0 1px 0 #ffffff0a,0 2px 6px #0006}
-.ct{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:2px;color:var(--muted)}
-.ct .rule{flex:1;height:1px;background:#ffffff14}
-.i{display:inline-grid;place-items:center;width:13px;height:13px;border:1px solid var(--faint);border-radius:50%;font:600 8.5px var(--font);color:var(--faint);letter-spacing:0;flex:none}
-.st{font-size:9.5px;font-weight:700;letter-spacing:.5px;padding:1px 6px;border-radius:5px;background:#22c55e2e;color:var(--green)}
-.row{display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #ffffff0d}
-.row:first-of-type{border-top:0}
-.lb{font-size:13px;display:flex;align-items:center;gap:6px}
-.well{background:var(--well);border-radius:6px;padding:4px 10px;font-size:12.5px;display:flex;align-items:center;gap:8px;min-width:0}
+.tag.rec{background:#4ade8026;color:var(--green)}
+.tag.q{background:#f5a52424;color:var(--amber)}
+.cap{font-size:11.5px;color:var(--faint);margin-bottom:6px}
+.cols{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;align-items:start}
+/* the app's module: dark, a fine horizontal grain, raised */
+.mod{position:relative;border-radius:13px;padding:16px 18px;background:repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 3px),linear-gradient(#2c2c2e,#262628);box-shadow:inset 0 1px 0 #ffffff14,0 0 0 1px #00000099,0 3px 8px #0008}
+.hd{display:flex;align-items:center;gap:10px;font-size:11px;font-weight:700;letter-spacing:3px;color:var(--muted);margin-bottom:6px}
+.hd .rule{flex:1;height:1px;background:linear-gradient(#00000080,#ffffff10)}
+.i{display:inline-grid;place-items:center;width:14px;height:14px;border:1.2px solid var(--faint);border-radius:50%;font:600 9px var(--font);color:var(--faint);letter-spacing:0;flex:none}
+.now-tag{font-size:9.5px;font-weight:700;letter-spacing:1.5px;padding:1px 7px;border-radius:5px;background:#ffffff1c;color:var(--text)}
+.lbl{font-size:14.5px;color:var(--text);display:flex;align-items:center;gap:8px;padding:10px 0 6px}
+.rowline{border-top:1px solid #00000066;box-shadow:0 1px 0 #ffffff08 inset}
+.ctl{display:flex;gap:8px;align-items:center}
+.well{flex:1;min-width:0;background:#0f0f11;border-radius:6px;padding:5px 12px;font-size:14px;display:flex;align-items:center;gap:8px;box-shadow:inset 0 1px 2px #000}
 .well span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.well.mono{font:12px var(--mono)}
+.well.mono{font:13.5px var(--mono)}
+.well.dim span{color:var(--faint)}
 .well .ud{color:var(--muted);font-size:9px;font-style:normal}
-.well.lit{box-shadow:0 0 0 1.5px var(--green),0 0 8px #22c55e55}
-.well.lit span{color:var(--green);font-weight:500}
-.well .warn{color:var(--amber);font-size:12px;font-style:normal}
-.amb{color:var(--amber)!important}
-.line{font-size:11.5px;color:var(--muted);padding:0 0 6px}
-.line.go{color:var(--green)}
+.line{font-size:12.5px;color:var(--muted);padding:4px 0 2px}
 .line.am{color:var(--amber);display:flex;gap:6px;align-items:baseline}
 .line.am b{font-weight:400;flex:none}
-.led{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 5px #f59e0b}
-.signing{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--amber)}
-.signing .sp{flex:1}
-.mini{font-size:11px;padding:1px 9px;border-radius:999px;background:#ffffff14;color:var(--text)}
-.step{display:flex;gap:10px;padding:7px 0;border-top:1px solid #ffffff0d}
-.step:first-child{border-top:0}
-.n{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;border:1.5px solid #9a9aa0b3;color:var(--muted)}
-.n.now{border:2px solid var(--green);color:var(--green)}
-.n.held{border:1.5px solid var(--amber);color:var(--amber)}
-.n.done{background:var(--green);border:0;color:#000b;font-size:11px}
-.sb{display:flex;flex-direction:column;gap:3px;min-width:0}
-.sb b{font-size:13px;font-weight:600}
-.sb small{font-size:11.5px;color:var(--muted)}
+/* keys */
+.key{flex:none;display:inline-flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:2px;padding:6px 13px;border-radius:6px;background:linear-gradient(#6b6b6f,#4b4b4f);color:#f1f1f3;box-shadow:inset 0 1px 0 #ffffff26,0 1px 0 #000,0 2px 4px #0008;white-space:nowrap}
+.key .l{width:7px;height:7px;border-radius:50%;background:#2c2c2e;box-shadow:inset 0 1px 1px #000}
+.key.go .l{background:var(--led);box-shadow:0 0 6px var(--led)}
+.key.am .l{background:var(--amber);box-shadow:0 0 6px var(--amber)}
+.key.prim{background:linear-gradient(#f0f0f2,#c8c8cc);color:#161617;box-shadow:inset 0 1px 0 #fff,0 1px 0 #000,0 2px 5px #0009}
+.key.off{opacity:.45}
+.key.sm{font-size:10px;padding:4px 10px;letter-spacing:1.6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 2px}
+.chip{position:relative;font-size:10.5px;font-weight:700;letter-spacing:2px;padding:6px 12px;border-radius:5px;background:linear-gradient(#5d5d61,#47474b);color:#eee;box-shadow:inset 0 1px 0 #ffffff22,0 1px 0 #000}
+.chip.lit::before{content:"";position:absolute;left:8px;right:8px;top:2px;height:2px;border-radius:2px;background:var(--orange);box-shadow:0 0 4px var(--orange)}
+/* steps */
+.step{display:flex;gap:12px;padding:10px 8px;margin:0 -8px;border-radius:8px}
+.step+.step{border-top:1px solid #00000055}
+.step.cur{background:#ffffff0c}
+.n{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;border:1.6px solid #8e8e93;color:var(--muted)}
+.n.cur{background:#ececee;border-color:#ececee;color:#1a1a1b;box-shadow:0 0 0 3px #ffffff1f}
+.n.done{background:#3fbf6a;border-color:#3fbf6a;color:#0b2414;font-size:12px}
+.n.held{border-color:var(--amber);color:var(--amber)}
+.n.oldnow{border:2px solid #5bd68a;color:#5bd68a}
+.sb{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sb b{font-size:15px;font-weight:600}
+.step:not(.cur) .sb b{color:var(--soft)}
+.sb small{font-size:12.5px;color:var(--muted)}
 .sb small.am{color:var(--amber)}
-.key{align-self:flex-start;font-size:11.5px;font-weight:600;padding:2px 11px;border-radius:6px;background:linear-gradient(#2e7d48,#1f6438);color:#eafff1;box-shadow:0 0 0 1px #22c55e88,0 0 6px #22c55e55;margin-top:3px}
-.foot{display:flex;align-items:center;gap:8px;padding-top:8px}
-.foot .cancel{color:var(--muted);font-size:12.5px}
-.foot .hint{margin-left:auto;font-size:11px;color:var(--faint)}
-.create{font-size:10.5px;font-weight:700;letter-spacing:1.5px;padding:4px 12px;border-radius:6px;background:#2a2a2d;color:#ececee55;box-shadow:inset 0 0 0 1px #ffffff10}
-.create.on{background:linear-gradient(#e8e8ea,#c9c9cd);color:#111}
-.arow{display:grid;grid-template-columns:96px 1fr auto auto;gap:8px;align-items:center;padding:7px 0}
-.fld{background:var(--well);border-radius:6px;padding:5px 10px;font-size:12.5px;color:var(--faint);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pk{font-size:10.5px;font-weight:700;letter-spacing:1.5px;padding:4px 10px;border-radius:6px;background:linear-gradient(#5b5b5f,#46464a);color:#eee;box-shadow:0 1px 0 #0009;display:flex;align-items:center;gap:6px;white-space:nowrap}
-.pk i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 4px #22c55e}
+.foot{display:flex;align-items:center;gap:10px;padding-top:10px}
+.foot .cancel{color:var(--muted);font-size:14px}
+.foot .hint{margin-left:auto;font-size:11.5px;color:var(--faint)}
+/* the sign-in panel: a sheet over New profile, in the app's chassis */
+.sheetwrap{position:relative;border-radius:12px;padding:26px 18px;background:#0b0b0cc0;box-shadow:inset 0 0 0 1px #ffffff0d}
+.sheet{max-width:470px;margin:0 auto;border-radius:12px;padding:18px 20px 16px;background:repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 3px),linear-gradient(#323235,#29292b);box-shadow:inset 0 1px 0 #ffffff1c,0 0 0 1px #000,0 16px 40px #000c}
+.sheet h3{margin:0 0 4px;font-size:16px;font-weight:600}
+.sheet .sub{margin:0 0 10px;font-size:12.5px;color:var(--muted)}
+.how{display:flex;flex-direction:column;gap:0;margin:4px 0 12px}
+.how .s{display:flex;gap:11px;padding:8px 0}
+.how .s+.s{border-top:1px solid #00000055}
+.how .s .n{width:20px;height:20px;font-size:11px}
+.how .s p{margin:0;font-size:13px;color:var(--soft)}
+.how .s p em{font-style:normal;color:var(--text);font-weight:600}
+.how .s small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.disp{display:inline-flex;align-items:center;gap:8px;font:600 12px var(--font);padding:4px 10px;border-radius:5px;background:#0b0b0d;box-shadow:inset 0 1px 2px #000;color:var(--soft)}
+.disp .led{width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 6px var(--amber)}
+.disp.ok{color:#bdf5cf}.disp.ok .led{background:var(--led);box-shadow:0 0 6px var(--led)}
+.disp em{font-style:normal;color:var(--muted);font-weight:500}
+.sheet .keys{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.sheet .keys .left{margin-right:auto;color:var(--muted);font-size:13.5px}
 /* a macOS menu */
-.menu{background:#2b2b2e;border:1px solid #ffffff1a;border-radius:8px;padding:5px;box-shadow:0 10px 24px #000a;font-size:12.5px;max-width:440px}
+.menu{background:#2b2b2e;border:1px solid #ffffff1a;border-radius:8px;padding:5px;box-shadow:0 10px 24px #000a;font-size:13px;max-width:440px}
 .menu .h{font-size:11px;color:var(--faint);padding:3px 10px 2px;font-weight:600}
 .menu .it{padding:3px 10px;border-radius:4px;display:flex;gap:10px;white-space:nowrap;overflow:hidden}
-.menu .it .p{color:var(--muted);font-family:var(--mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
+.menu .it .p{color:var(--muted);font-family:var(--mono);font-size:12px;overflow:hidden;text-overflow:ellipsis}
 .menu .it.hi{background:#2563eb;color:#fff}.menu .it.hi .p{color:#dbe6ff}
-.menu .it.off{color:#ececee55}
-.menu hr{border:0;border-top:1px solid #ffffff17;margin:4px 6px}
-.note{font-size:12px;color:var(--faint)}
-@media (max-width:720px){.pair,.two{grid-template-columns:1fr}.row{grid-template-columns:1fr;gap:4px}.arow{grid-template-columns:1fr auto auto}.arow .lb{grid-column:1/-1}}
+.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:12.5px;color:var(--muted);align-items:center}
+.legend span{display:inline-flex;gap:8px;align-items:center}
+.note{font-size:12.5px;color:var(--faint)}
+@media (max-width:760px){.cols,.two,.three{grid-template-columns:1fr}.ctl{flex-wrap:wrap}}
 </style></head><body><main>
 
 <div>
-  <h1>New profile: sign in first <span class="tag">round 2</span></h1>
-  <p class="lead">Sketch, 2026-12-07. Round 1 made the first step easy to find. Round 2 adds what the operator found next:
-  a typed address can't decide which account signs in, so the field goes and the browser's account is the only one taken; and
-  an account already in another profile is said in one amber line, with the address left plain. The examples use sample
-  profiles, "work" and "main".</p>
+  <h1>New profile: signing in <span class="tag">round 3, from the ground up</span></h1>
+  <p class="lead">Sketch, 2026-12-07, drawn in the app's own look (from the New profile renders). It changes three things. The
+  Account card gets its own <b>Sign in</b> key beside the pop-up. Sign in opens a short panel that says what will happen,
+  including coming back here. The current step stops looking done. The address field is gone: the account signed in to
+  claude.ai in your browser is the one the profile gets. The examples use a sample profile, "Work".</p>
 </div>
 
 <section class="sec">
   <h2>Today <span class="tag">for comparison</span></h2>
-  <p>Step 1 is current but has nothing to click; the way in is the last item of the Account pop-up. That item opens an address
-  field, but the address only pre-fills Claude Code's sign-in: claude.ai in the browser decides which account signs in. When
-  it comes out different, the address only turns amber with a ⚠, and if that account is in another profile too, the line
-  under it talks about sharing instead of the mix-up.</p>
-  <div class="pair">
-    <div class="pn">
-      <div class="ct">ACCOUNT <span class="i">i</span><span class="rule"></span></div>
-      <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span>Choose an account</span><i class="ud">▲▼</i></div></div>
+  <p>Signing in is hidden as the last item of "Choose an account". Step 1's green ring reads as "done" before anything has
+  happened.</p>
+  <div class="cols">
+    <div class="mod">
+      <div class="hd">ACCOUNT <span class="i">i</span><span class="rule"></span></div>
+      <div class="lbl">Account <span class="i">i</span></div>
+      <div class="ctl"><div class="well"><span>Choose an account</span><i class="ud">▲▼</i></div></div>
       <div class="line">No free folder here is signed in: Sign in to another account… in the pop-up.</div>
-      <div class="row"><div class="lb">Folder <span class="i">i</span></div><div class="well mono"><span>New folder ~/.claude-work</span><i class="ud">▲▼</i></div></div>
+      <div class="rowline"></div>
+      <div class="lbl">Folder <span class="i">i</span></div>
+      <div class="ctl"><div class="well mono"><span>New folder ~/.claude-work</span><i class="ud">▲▼</i></div></div>
     </div>
-    <div class="pn">
-      <div class="step"><span class="n now">1</span><div class="sb"><b>Sign in</b><small>~/.claude-work, then Claude Code in Terminal</small></div></div>
-      <div class="step"><span class="n">2</span><div class="sb"><b>Start reading usage</b><small>cl_audit reads its usage from now on; nothing is installed and the Dock isn't touched</small></div></div>
-      <div class="foot"><span class="cancel">Cancel</span><span class="hint"></span><span class="create">CREATE</span></div>
+    <div class="mod">
+      <div class="step"><span class="n oldnow">1</span><div class="sb"><b>Sign in</b><small>~/.claude-work, sharing 4 items from ~/.claude, then Claude Code in Terminal</small></div></div>
+      <div class="step"><span class="n">2</span><div class="sb"><b>Claude window</b><small>After Sign in</small></div></div>
+      <div class="step"><span class="n">3</span><div class="sb"><b>Add the Dock icon</b><small>Create installs “cl_audit Work” and puts it in the Dock</small></div></div>
+      <div class="foot"><span class="cancel">Cancel</span><span class="hint"></span><span class="key off"><span class="l"></span>CREATE</span></div>
     </div>
   </div>
-  <div class="two">
-    <div>
-      <div class="cap">The address field (it only pre-fills)</div>
-      <div class="pn">
-        <div class="arow"><div class="lb">Account <span class="i">i</span></div><div class="fld">ann@example.com</div><span class="pk"><i></i>SIGN IN</span><span class="pk">CANCEL</span></div>
-        <div class="line">Leave it empty to choose the account in your browser.</div>
-      </div>
-    </div>
-    <div>
-      <div class="cap">After: the browser signed in another account, which "main" has too</div>
-      <div class="pn">
-        <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span class="amb">bob@example.com</span><i class="warn">⚠</i><i class="ud">▲▼</i></div></div>
-        <div class="line">This account is also in use in “main”.<br>Both profiles show the same numbers.</div>
-      </div>
-    </div>
+</section>
+
+<section class="sec">
+  <h2>Step marks: what "now" looks like</h2>
+  <p>Green means done, and it lights a key that moves things on. The step you're on gets a solid light disc and a lighter row,
+  so it never looks finished. Steps still to come keep a grey ring.</p>
+  <div class="legend">
+    <span><span class="n done">✓</span>done</span>
+    <span><span class="n cur">1</span>now: the step to do</span>
+    <span><span class="n held">2</span>waiting (the browser, the desktop app)</span>
+    <span><span class="n">3</span>to come</span>
+    <span style="color:var(--faint)">today's "now": <span class="n oldnow">1</span></span>
   </div>
 </section>
 
 <section class="sec">
   <h2>1 · Before signing in <span class="tag rec">recommended</span></h2>
-  <p>The Account pop-up and step 1 are lit in the current step's green. Step 1's <b>Sign in</b> key starts Claude Code's sign-in
-  at once; there's no address to type. The green line says the one thing that matters: the account signed in to claude.ai in
-  your browser is the one this profile gets.</p>
-  <div class="pair">
-    <div class="pn">
-      <div class="ct">ACCOUNT <span class="i">i</span><span class="st">STEP 1</span><span class="rule"></span></div>
-      <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well lit"><span>Sign in</span><i class="ud">▲▼</i></div></div>
-      <div class="line go">Terminal opens, then claude.ai in your browser: the account signed in there is the one used. Switch it there first if needed.</div>
-      <div class="row"><div class="lb">Folder <span class="i">i</span></div><div class="well mono"><span>New folder ~/.claude-work</span><i class="ud">▲▼</i></div></div>
+  <p>Account is one row: the pop-up lists folders on this Mac that are already signed in, and the <b>Sign in</b> key beside it
+  signs in a new one. With no such folder the pop-up reads "None signed in on this Mac" and the key is the one lit. The card
+  gets a NOW tag while step 1 is the step to do.</p>
+  <div class="cols">
+    <div class="mod">
+      <div class="hd">ACCOUNT <span class="i">i</span><span class="now-tag">NOW</span><span class="rule"></span></div>
+      <div class="lbl">Account <span class="i">i</span></div>
+      <div class="ctl"><div class="well dim"><span>None signed in on this Mac</span><i class="ud">▲▼</i></div><span class="key go"><span class="l"></span>SIGN IN</span></div>
+      <div class="line">Sign in with the claude.ai account this profile is for.</div>
+      <div class="rowline"></div>
+      <div class="lbl">Folder <span class="i">i</span></div>
+      <div class="ctl"><div class="well mono"><span>New folder ~/.claude-work</span><i class="ud">▲▼</i></div></div>
+      <div class="rowline"></div>
+      <div class="lbl">Share from <span class="i">i</span></div>
+      <div class="ctl"><div class="well mono"><span>~/.claude</span><i class="ud">▲▼</i></div></div>
+      <div class="rowline"></div>
+      <div class="lbl">Shared <span class="i">i</span></div>
+      <div class="chips"><span class="chip lit">INSTRUCTIONS</span><span class="chip lit">AGENTS</span><span class="chip lit">SKILLS</span><span class="chip lit">COMMANDS</span><span class="chip">MEMORY &amp; HISTORY</span></div>
     </div>
-    <div class="pn">
-      <div class="step"><span class="n now">1</span><div class="sb"><b>Sign in</b><small>~/.claude-work, then Claude Code in Terminal</small><span class="key">Sign in</span></div></div>
-      <div class="step"><span class="n">2</span><div class="sb"><b>Start reading usage</b><small>cl_audit reads its usage from now on; nothing is installed and the Dock isn't touched</small></div></div>
-      <div class="foot"><span class="cancel">Cancel</span><span class="hint">Sign in first</span><span class="create">CREATE</span></div>
+    <div class="mod">
+      <div class="step cur"><span class="n cur">1</span><div class="sb"><b>Sign in</b><small>With the Sign in key in Account: ~/.claude-work, sharing 4 items from ~/.claude</small></div></div>
+      <div class="step"><span class="n">2</span><div class="sb"><b>Claude window</b><small>After Sign in</small></div></div>
+      <div class="step"><span class="n">3</span><div class="sb"><b>Add the Dock icon</b><small>Create installs “cl_audit Work” and puts it in the Dock</small></div></div>
+      <div class="foot"><span class="cancel">Cancel</span><span class="hint">Sign in first</span><span class="key off"><span class="l"></span>CREATE</span></div>
     </div>
   </div>
-  <p class="note">With a free folder on this Mac already signed in, the pop-up reads "Choose or sign in" and the line says "Pick
-  a folder that's signed in, or sign in with your browser's account."</p>
-</section>
-
-<section class="sec">
-  <h2>2 · The Account pop-up</h2>
-  <p>Only accounts that are really signed in can be picked: folders on this Mac that no profile uses. Then one item signs in with
-  the browser's account. Other profiles' accounts leave the menu: picking one could only ask the browser for it, never make
-  it. If the browser is on an account another profile has, the profile shares it, and line 4 says so.</p>
   <div class="two">
     <div>
-      <div class="cap">Today</div>
-      <div class="menu">
-        <div class="it">ann@example.com <span class="p">(in “main”)</span></div>
-        <div class="it">cara@example.com <span class="p">in ~/.claude-old</span></div>
-        <hr>
-        <div class="it hi">Sign in to another account…</div>
+      <div class="cap">With folders on this Mac already signed in: pick one, or sign in a new one</div>
+      <div class="mod">
+        <div class="lbl" style="padding-top:0">Account <span class="i">i</span></div>
+        <div class="ctl"><div class="well"><span>Choose an account</span><i class="ud">▲▼</i></div><span class="key go"><span class="l"></span>SIGN IN</span></div>
+        <div class="line">Pick an account signed in on this Mac, or sign in a new one.</div>
       </div>
     </div>
     <div>
-      <div class="cap">Proposed</div>
+      <div class="cap">The pop-up: only accounts really signed in</div>
       <div class="menu">
         <div class="h">Signed in on this Mac</div>
-        <div class="it">cara@example.com <span class="p">~/.claude-old</span></div>
-        <hr>
-        <div class="it hi">Sign in with your browser's account</div>
+        <div class="it hi">cara@example.com <span class="p">~/.claude-old</span></div>
+        <div class="it">dan@example.com <span class="p">~/.claude-lab</span></div>
       </div>
+      <p class="note" style="margin:8px 0 0">"Sign in to another account…" leaves the menu: the key does it. Other profiles'
+      accounts leave it too: picking one could only ask the browser for that account, not make it sign in.</p>
     </div>
   </div>
 </section>
 
 <section class="sec">
-  <h2>3 · Signing in, then signed in</h2>
-  <div class="pair">
-    <div class="pn">
-      <div class="ct">ACCOUNT <span class="i">i</span><span class="rule"></span></div>
-      <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="signing"><span class="led"></span>signing in… <span class="sp"></span><span class="mini">Cancel</span></div></div>
-      <div class="line">Finish in the browser with the claude.ai account this profile is for.</div>
-    </div>
-    <div class="pn">
-      <div class="step"><span class="n held">1</span><div class="sb"><b>Sign in</b><small class="am">Waiting for the browser…</small></div></div>
-      <div class="step"><span class="n">2</span><div class="sb"><b>Start reading usage</b><small>cl_audit reads its usage from now on; nothing is installed and the Dock isn't touched</small></div></div>
+  <h2>2 · The sign-in panel</h2>
+  <p>Sign in opens a panel over New profile, in the same chassis as "Install Claude Code". It says what is about to happen,
+  including the part people miss: coming back here. Once you press Start, it follows the sign-in live, and when the account
+  shows up cl_audit comes back to the front by itself.</p>
+  <div class="cap">Before: what will happen</div>
+  <div class="sheetwrap">
+    <div class="sheet">
+      <h3>Sign in to Claude</h3>
+      <p class="sub">For the profile “Work”, in ~/.claude-work.</p>
+      <div class="how">
+        <div class="s"><span class="n">1</span><p><em>Terminal opens</em> with Claude Code's own sign-in.<small>Nothing to type there: it opens your browser.</small></p></div>
+        <div class="s"><span class="n">2</span><p><em>In your browser, check the account</em> signed in to claude.ai, then press Authorize.<small>That account is the one this profile gets. Is it another one? Switch accounts on claude.ai first.</small></p></div>
+        <div class="s"><span class="n">3</span><p><em>Come back to cl_audit.</em> It sees the sign-in by itself and goes on with the next step.<small>It comes to the front on its own; if not, click its Dock icon.</small></p></div>
+      </div>
+      <div class="keys"><span class="left">Cancel</span><span class="key prim">START</span></div>
     </div>
   </div>
-  <div class="pair">
-    <div class="pn">
-      <div class="ct">ACCOUNT <span class="i">i</span><span class="rule"></span></div>
-      <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span>ann@example.com</span><i class="ud">▲▼</i></div></div>
-      <div class="row"><div class="lb">Folder <span class="i">i</span></div><div class="well mono"><span>~/.claude-work</span><i class="ud">▲▼</i></div></div>
+  <div class="two">
+    <div>
+      <div class="cap">While it waits for the browser</div>
+      <div class="sheetwrap" style="padding:18px 12px">
+        <div class="sheet">
+          <h3>Sign in to Claude</h3>
+          <p class="sub"><span class="disp"><span class="led"></span>Waiting for the browser <em>· 0:42</em></span></p>
+          <div class="how">
+            <div class="s"><span class="n done">✓</span><p>Terminal is open with Claude Code's sign-in.</p></div>
+            <div class="s"><span class="n held">2</span><p><em>In your browser, check the account</em> signed in to claude.ai, then press Authorize.</p></div>
+            <div class="s"><span class="n">3</span><p>Then come back here; this goes on by itself.</p></div>
+          </div>
+          <div class="keys"><span class="left">Cancel sign-in</span><span class="key sm">SHOW TERMINAL</span></div>
+        </div>
+      </div>
     </div>
-    <div class="pn">
+    <div>
+      <div class="cap">Signed in: cl_audit is in front again</div>
+      <div class="sheetwrap" style="padding:18px 12px">
+        <div class="sheet">
+          <h3>Signed in</h3>
+          <p class="sub"><span class="disp ok"><span class="led"></span>ann@example.com</span></p>
+          <div class="how">
+            <div class="s"><span class="n done">✓</span><p>Claude Code in ~/.claude-work is signed in as ann@example.com.</p></div>
+            <div class="s"><span class="n cur">2</span><p><em>Next: the Claude window.</em> Continue to set it up.</p></div>
+          </div>
+          <div class="keys"><span class="left">Sign in again</span><span class="key prim">CONTINUE</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">If the sign-in window is closed or refused, the panel says so in its display (red) and offers Try again;
+  Cancel sign-in stops it and removes nothing but what this sign-in made.</p>
+</section>
+
+<section class="sec">
+  <h2>3 · Back in New profile</h2>
+  <p>Step 1 has its green check and the account is plain text. Step 2 is now the solid disc, with its own key in the step.
+  Create lights up only when every step is done.</p>
+  <div class="cols">
+    <div class="mod">
+      <div class="hd">ACCOUNT <span class="i">i</span><span class="rule"></span></div>
+      <div class="lbl">Account <span class="i">i</span></div>
+      <div class="ctl"><div class="well"><span>ann@example.com</span><i class="ud">▲▼</i></div></div>
+      <div class="rowline"></div>
+      <div class="lbl">Folder <span class="i">i</span></div>
+      <div class="ctl"><div class="well mono"><span>~/.claude-work</span><i class="ud">▲▼</i></div></div>
+    </div>
+    <div class="mod">
       <div class="step"><span class="n done">✓</span><div class="sb"><b>Sign in</b><small>Signed in as ann@example.com</small></div></div>
-      <div class="step"><span class="n now">2</span><div class="sb"><b>Start reading usage</b><small>cl_audit reads its usage from now on; nothing is installed and the Dock isn't touched</small></div></div>
-      <div class="foot"><span class="cancel">Cancel</span><span class="hint"></span><span class="create on">CREATE</span></div>
+      <div class="step cur"><span class="n cur">2</span><div class="sb"><b>Claude window</b><small>Its own window, with its own sign-in</small><span class="key go sm" style="align-self:flex-start;margin-top:5px"><span class="l"></span>SET UP THE CLAUDE WINDOW</span></div></div>
+      <div class="step"><span class="n">3</span><div class="sb"><b>Add the Dock icon</b><small>Create installs “cl_audit Work” and puts it in the Dock</small></div></div>
+      <div class="foot"><span class="cancel">Cancel</span><span class="hint">Set up the Claude window next</span><span class="key off"><span class="l"></span>CREATE</span></div>
     </div>
   </div>
-  <p class="note">The address is always plain text. The pop-up keeps "Sign in again with your browser's account" for the
-  folder this sheet made, so a wrong account is fixed by switching the browser and signing in again.</p>
 </section>
 
 <section class="sec">
   <h2>4 · An account another profile has too</h2>
-  <p>The address stays plain, without amber or ⚠. One amber line under it, on a single row, says the fact and what it
+  <p>The address stays plain, with no amber and no ⚠. One amber line under it, on a single row, says the fact and what it
   means.</p>
   <div class="two">
     <div>
       <div class="cap">Today</div>
-      <div class="pn">
-        <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span class="amb">bob@example.com</span><i class="warn">⚠</i><i class="ud">▲▼</i></div></div>
-        <div class="line">This account is also in use in “main”.<br>Both profiles show the same numbers.</div>
+      <div class="mod">
+        <div class="lbl" style="padding-top:0">Account <span class="i">i</span></div>
+        <div class="ctl"><div class="well"><span style="color:var(--amber)">bob@example.com</span><i style="color:var(--amber);font-style:normal">⚠</i><i class="ud">▲▼</i></div></div>
+        <div class="line">This account is also in use in “Main”.<br>Both profiles show the same numbers.</div>
       </div>
     </div>
     <div>
       <div class="cap">Proposed</div>
-      <div class="pn">
-        <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span>bob@example.com</span><i class="ud">▲▼</i></div></div>
-        <div class="line am"><b>⚠</b><span>Also in use in “main”: both profiles show the same numbers.</span></div>
+      <div class="mod">
+        <div class="lbl" style="padding-top:0">Account <span class="i">i</span></div>
+        <div class="ctl"><div class="well"><span>bob@example.com</span><i class="ud">▲▼</i></div></div>
+        <div class="line am"><b>⚠</b><span>Also in use in “Main”: both profiles show the same numbers.</span></div>
       </div>
     </div>
   </div>
-  <div class="two">
-    <div>
-      <div class="cap">On standby in another profile</div>
-      <div class="pn">
-        <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span>bob@example.com</span><i class="ud">▲▼</i></div></div>
-        <div class="line am"><b>⚠</b><span>Also on standby in “main”.</span></div>
-      </div>
-    </div>
-    <div>
-      <div class="cap">In use in several</div>
-      <div class="pn">
-        <div class="row"><div class="lb">Account <span class="i">i</span></div><div class="well"><span>bob@example.com</span><i class="ud">▲▼</i></div></div>
-        <div class="line am"><b>⚠</b><span>Also in use in “main” and “studio”: all of them show the same numbers.</span></div>
-      </div>
-    </div>
-  </div>
-  <p class="note"><span class="tag q">to decide</span> The same note is shown in two other places: the Switch page (muted grey
-  today, two lines) and Settings ▸ Accounts (one line in an info cyan, approved 2026-12-01). The rule written in the code says
-  "a fact, not a fault: never amber". Either all three go amber in this one-line form, or only this sheet does.</p>
+  <p class="note"><span class="tag q">to decide</span> The same fact shows on the Switch page (grey, two lines) and on
+  Settings ▸ Accounts (one line in an info cyan, approved 2026-12-01). Either all three take this amber line, or only New
+  profile does.</p>
 </section>
 
 <section class="sec">
-  <h2>What stays the same</h2>
+  <h2>What else follows</h2>
   <ul>
-    <li>Signing in itself: Claude Code's own sign-in in Terminal, then approval in the browser, checked afterwards by account
-      and organisation ids.</li>
-    <li>Before the profile has a name, everything stays off and the line says "Name the profile first."</li>
-    <li>Create stays plain until the steps are done. Its hint reads "Sign in first" (today it's a tooltip only).</li>
-    <li>Cancel's result moves from the strip's grey line into a note at the bottom of the window (the settings-messages
-      sketch).</li>
+    <li>The first-run page (Set up cl_audit ▸ 2 · Account) drops its address field too and opens the same panel.</li>
+    <li>"Sign in again" (in this panel, or the pop-up for the folder this sheet made) is how a wrong account is fixed: switch
+      accounts on claude.ai, then sign in again.</li>
+    <li>Cancel's result ("Cancelled Work; the folder it made… removed") moves from the strip's grey line into a note at the
+      bottom of the window (the settings-messages sketch).</li>
+    <li>Unchanged: Claude Code's own sign-in, the check afterwards by account and organisation ids, "Name the profile first"
+      before anything else.</li>
   </ul>
 </section>
 

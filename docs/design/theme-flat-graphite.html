@@ -1,0 +1,130 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Theme proposal: Flat graphite</title>
+<style>
+/* the proposal's tokens: the skin of settings-messages-toast-sketch.html (2026-12-07) */
+:root{
+  --fg-bg:#121214;        /* window background */
+  --fg-section:#18181a;   /* a card or section */
+  --fg-window:#19191b;    /* an inner window */
+  --fg-strip:#141416;     /* the top strip */
+  --fg-line:#ffffff12;    /* hairlines and borders */
+  --fg-text:#ececee; --fg-muted:#9a9aa0; --fg-faint:#6e6e74;
+  --fg-key-top:#5b5b5f; --fg-key-bottom:#46464a;   /* keys and tiles: a soft two-stop gradient, no grain */
+  --fg-display:#0c0c0e;   /* display windows */
+  --fg-plate-top:#343437; --fg-plate-bottom:#29292b;   /* floating plates */
+  --fg-green:#22c55e; --fg-amber:#f59e0b; --fg-red:#ef4444; --fg-blue:#93c5fd;
+  --fg-radius:12px; --fg-radius-small:6px;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fg-bg);color:var(--fg-text);font:14px/1.5 var(--font);padding:28px 16px 48px}
+main{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+h1{font-size:20px;font-weight:600;margin:0}
+.lead{color:var(--fg-muted);margin:4px 0 0;max-width:760px}
+.sec{background:var(--fg-section);border:1px solid var(--fg-line);border-radius:var(--fg-radius);padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.sec h2{font-size:15px;font-weight:600;margin:0}
+.sec>p{margin:0;color:var(--fg-muted);font-size:13px}
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.sw div{border:1px solid var(--fg-line);border-radius:8px;overflow:hidden;font-size:11.5px}
+.sw i{display:block;height:38px}
+.sw span{display:block;padding:4px 8px;color:var(--fg-muted)}
+.sw code{font:11px var(--mono);color:var(--fg-text)}
+.win{position:relative;background:var(--fg-window);border:1px solid #ffffff14;border-radius:10px;padding:10px;min-height:230px;overflow:hidden}
+.strip{display:flex;align-items:center;gap:8px;background:var(--fg-strip);border-radius:7px;padding:7px;min-width:0;flex-wrap:wrap}
+.tile{flex:none;display:flex;align-items:center;gap:8px;background:linear-gradient(var(--fg-key-top),var(--fg-key-bottom));border-radius:var(--fg-radius-small);padding:6px 10px 6px 6px;box-shadow:0 1px 0 #0009}
+.ic{width:34px;height:34px;border-radius:7px;background:#111;display:grid;place-items:center;font:700 8px var(--font);color:#ddd}
+.tn{display:flex;flex-direction:column;line-height:1.15}
+.tn b{font-size:12px;letter-spacing:1.5px;display:flex;align-items:center;gap:5px}
+.tn b i{width:8px;height:8px;border-radius:50%;background:var(--fg-green);box-shadow:0 0 5px #22c55e99}
+.tn small{font:11px var(--mono);color:#d8d8dc}
+.plus{flex:none;width:44px;height:46px;border-radius:var(--fg-radius-small);background:linear-gradient(var(--fg-key-top),var(--fg-key-bottom));display:grid;place-items:center;font-size:22px;font-weight:200;color:#eee}
+.disp{font:600 11px var(--font);letter-spacing:1.5px;padding:5px 10px;border-radius:4px;background:var(--fg-display);box-shadow:inset 0 1px 2px #000;color:#bdf5cf;white-space:nowrap}
+.disp em{font-style:normal;color:var(--fg-muted);font-weight:500}
+.disp.red{color:#ffb4b4}.disp.amber{color:#ffd58a}
+.note{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:min(460px,calc(100% - 24px));display:flex;gap:10px;align-items:flex-start;padding:11px 14px 10px;border-radius:8px;background:linear-gradient(var(--fg-plate-top),var(--fg-plate-bottom));box-shadow:inset 0 1px 0 #ffffff1a,0 0 0 1px #000,0 10px 18px #0009}
+.note .b{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.note .b .disp{align-self:flex-start;letter-spacing:.3px}
+.note p{margin:0;font-size:12px;color:#c8c8cc}
+.x{flex:none;width:20px;height:18px;border-radius:5px;background:linear-gradient(#56565a,#3f3f43);display:grid;place-items:center;font-size:9px;font-weight:700;color:#ddd}
+.card{background:#232325;border:1px solid var(--fg-line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;max-width:380px}
+.card .hd{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.led{width:7px;height:7px;border-radius:50%;background:var(--fg-green);box-shadow:0 0 5px #22c55e99}
+.lim .top{display:flex;align-items:center;gap:6px;font-size:13px}
+.lim .top b{margin-left:auto;font-variant-numeric:tabular-nums}
+.bar{position:relative;height:8px;border-radius:99px;background:#ffffff1c;margin:4px 0}
+.bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:linear-gradient(90deg,#22c55eb3,#22c55e);box-shadow:0 0 6px #22c55e80}
+.keys{display:flex;gap:8px;flex-wrap:wrap}
+.key{font-size:10.5px;font-weight:700;letter-spacing:1.5px;padding:5px 12px;border-radius:var(--fg-radius-small);background:linear-gradient(var(--fg-key-top),var(--fg-key-bottom));color:#eee;box-shadow:0 1px 0 #0009;display:inline-flex;align-items:center;gap:6px}
+.key i{width:6px;height:6px;border-radius:50%;background:var(--fg-green);box-shadow:0 0 4px #22c55e}
+.key.prim{background:linear-gradient(#ececee,#c9c9cd);color:#111}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+ul{margin:0;padding-left:18px;color:var(--fg-muted);font-size:13px}
+@media (max-width:700px){.pair{grid-template-columns:1fr}.tile .tn small{display:none}}
+</style></head><body><main>
+
+<div>
+  <h1>Theme proposal: Flat graphite</h1>
+  <p class="lead">Stashed 2026-12-07 at the operator's ask: the skin of the settings-messages sketch, which looks a little
+  different from the app and was liked. It's flatter than Std: no grain or engraving, soft two-stop keys, thin hairlines,
+  and a dark display window with coloured text. Kept as a possible fourth face beside Std, Black and Silver. Nothing is built.</p>
+</div>
+
+<section class="sec">
+  <h2>Tokens</h2>
+  <div class="sw">
+    <div><i style="background:#121214"></i><span>window <code>#121214</code></span></div>
+    <div><i style="background:#18181a"></i><span>section <code>#18181a</code></span></div>
+    <div><i style="background:#141416"></i><span>strip <code>#141416</code></span></div>
+    <div><i style="background:linear-gradient(#5b5b5f,#46464a)"></i><span>key, tile <code>#5b5b5f → #46464a</code></span></div>
+    <div><i style="background:#0c0c0e"></i><span>display <code>#0c0c0e</code></span></div>
+    <div><i style="background:linear-gradient(#343437,#29292b)"></i><span>plate <code>#343437 → #29292b</code></span></div>
+    <div><i style="background:#ececee"></i><span>text <code>#ececee</code></span></div>
+    <div><i style="background:#9a9aa0"></i><span>muted <code>#9a9aa0</code></span></div>
+    <div><i style="background:#22c55e"></i><span>ok <code>#22c55e</code></span></div>
+    <div><i style="background:#f59e0b"></i><span>caution <code>#f59e0b</code></span></div>
+    <div><i style="background:#ef4444"></i><span>danger <code>#ef4444</code></span></div>
+    <div><i style="background:#ffffff12"></i><span>hairline <code>#ffffff12</code></span></div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>The top strip, a display and a note</h2>
+  <div class="win">
+    <div class="strip">
+      <div class="tile"><div class="ic">MAIN</div><div class="tn"><b><i></i>MAIN</b><small>~/.claude</small></div></div>
+      <div class="tile"><div class="ic">WORK</div><div class="tn"><b><i></i>WORK</b><small>~/.claude-work</small></div></div>
+      <div class="plus">+</div>
+      <span style="margin-left:auto" class="disp">READING USAGE <em>· EVERY 2 MIN</em></span>
+    </div>
+    <div class="note"><div class="b"><span class="disp">Added <em>· work</em></span>
+      <p>Its usage is read from now on. Its Dock icon is in the Dock.</p></div><span class="x">✕</span></div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>A dashboard card and keys</h2>
+  <div class="pair">
+    <div class="card">
+      <div class="hd"><span class="led"></span>WORK <span style="margin-left:auto;color:var(--fg-muted);font-weight:500;font-size:11.5px">Max</span></div>
+      <div class="lim"><div class="top">5-hour <b>38%</b></div><div class="bar"><i style="width:38%"></i></div></div>
+      <div class="lim"><div class="top">Week <b>22%</b></div><div class="bar"><i style="width:22%"></i></div></div>
+      <div class="keys"><span class="key"><i></i>OPEN CLAUDE</span><span class="key">SWITCH ACCOUNT</span></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="disp">SAVED <em>· JUST NOW</em></span>
+      <span class="disp amber">NOT UPDATING <em>· AGENT PAUSED</em></span>
+      <span class="disp red">COULDN'T SAVE <em>· DISK FULL</em></span>
+      <div class="keys"><span class="key prim">CREATE</span><span class="key">CANCEL</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec">
+  <h2>If it's ever built</h2>
+  <ul>
+    <li>It would be a face in cl_ui (beside Std, Black and Silver), made only of tokens: the same parts, a different finish.</li>
+    <li>Both apps would get it at once, since cl_quick uses the same faces.</li>
+    <li>Open questions: whether the Dock icons and menu bar follow the face, and whether the grain stays as an option.</li>
+  </ul>
+</section>
+
+</main></body></html>
