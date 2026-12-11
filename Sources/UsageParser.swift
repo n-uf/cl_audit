@@ -78,6 +78,20 @@ enum UsageParser {
         return nil
     }
 
+    /// Claude Code answered the `get_usage` request for `id` successfully, with `rate_limits` null (or not there): what it says
+    /// for a folder with no plan, and for one with no sign-in at all. Never for an error answer, no answer, or limits with no
+    /// numbers in them.
+    static func claudeCodeSaidNoLimits(_ output: Data, id: String) -> Bool {
+        for raw in output.split(separator: 0x0A) {
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(raw))) as? [String: Any], o["type"] as? String == "control_response",
+                  let r = o["response"] as? [String: Any], r["request_id"] as? String == id else { continue }
+            guard r["subtype"] as? String == "success" else { return false }
+            let body = r["response"] as? [String: Any]
+            return body != nil && (body?["rate_limits"] == nil || body?["rate_limits"] is NSNull)
+        }
+        return false
+    }
+
     /// What extra_usage adds where spend (read first, by the kit's Credits.parse) gave nothing:
     /// - on or off: extra_usage's is_enabled when spend is there without its own `enabled` boolean (an empty spend);
     /// - each amount on its own, the amount spent (used_credits) only where spend gave none and the cap (monthly_limit) the

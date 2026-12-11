@@ -8,6 +8,9 @@ import Foundation
 /// "failed(\"HTTP 500\")"), so the case names are data: they must not change.
 enum FetchState: Equatable {
     case idle, ok, noLogin, expired, denied, unreadable, rateLimited, failed(String)
+    /// The account has no Claude plan (ended, or none): signed in, nothing to read. Written "noPlan"; since when is the record's
+    /// `noPlanSince` (the machine's `noPlanSince`).
+    case noPlan
 }
 
 /// A sign-in as read, without its token: what the reader decides on. The app reads it and keeps the token itself; here it

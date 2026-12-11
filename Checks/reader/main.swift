@@ -954,6 +954,232 @@ do {
 
 }
 
+// ============ no plan: the profile reply's plan facts, and the reader's "no plan" state (an account whose plan ended) ============
+do {
+    // --- the profile reply's plan facts (sample replies: made-up ids, example.com addresses)
+    func profile(account: String, organization: String) -> Data {
+        Data(#"{"account":{"uuid":"00000000-0000-4000-8000-000000000001","email_address":"ann@example.com","full_name":"Ann Sample",\#(account)},"organization":{"uuid":"00000000-0000-4000-8000-000000000002","name":"Ann's org",\#(organization)}}"#.utf8)
+    }
+    let maxPlan = PlanFacts.parse(profile(account: #""has_claude_max":true,"has_claude_pro":false"#,
+                                          organization: #""organization_type":"claude_max","rate_limit_tier":"default_claude_max_20x","billing_type":"stripe_subscription","subscription_created_at":"2026-11-10T09:30:00Z","subscription_status":"active""#))
+    check(maxPlan?.hasMax == true && maxPlan?.hasPro == false && maxPlan?.orgType == "claude_max" && maxPlan?.tier == "default_claude_max_20x"
+          && maxPlan?.billing == "stripe_subscription" && maxPlan?.status == "active" && maxPlan?.subscriptionCreatedAt == UsageParser.date("2026-11-10T09:30:00Z")
+          && maxPlan?.verdict == .paid, "plan facts: a Max reply is read, and is a plan")
+    let ended = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#, organization: #""organization_type":"claude_free","billing_type":"none""#))
+    check(ended?.verdict == PlanFacts.Verdict.none && ended?.billing == "none" && ended?.tier == nil, "plan facts: neither Max nor Pro, a free organisation: no plan")
+    let proOnly = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":true"#, organization: #""organization_type":"claude_free""#))
+    check(proOnly?.verdict == .paid, "plan facts: Pro on the account is a plan whatever the organisation says")
+    for type in ["claude_team", "claude_enterprise", "claude_pro", "claude_max", "some_new_paid_type"] {
+        let f = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#, organization: #""organization_type":"\#(type)""#))
+        check(f?.verdict == .paid, "plan facts: a paid organisation type (\(type)) is a plan even with neither flag")
+    }
+    let noOrg = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#, organization: #""x":1"#))
+    check(noOrg?.verdict == PlanFacts.Verdict.none, "plan facts: both flags false and no organisation type: no plan")
+    let noFlags = PlanFacts.parse(profile(account: #""x":1"#, organization: #""organization_type":"claude_free""#))
+    check(noFlags?.verdict == .unclear && noFlags?.hasMax == nil && noFlags?.hasPro == nil, "plan facts: no flags at all: not clear (never \"no plan\" by itself)")
+    let oddTypes = PlanFacts.parse(Data(#"{"account":{"has_claude_max":"yes","has_claude_pro":1},"organization":{"organization_type":7}}"#.utf8))
+    check(oddTypes?.hasMax == nil && oddTypes?.hasPro == nil && oddTypes?.orgType == nil && oddTypes?.verdict == .unclear,
+          "plan facts: fields of another type are not known, not guessed")
+    check(PlanFacts.parse(Data("[1,2]".utf8)) == nil && PlanFacts.parse(Data("junk".utf8)) == nil && PlanFacts.parse(Data()) == nil, "plan facts: a body that isn't an object: none")
+    check(PlanFacts.parse(Data("{}".utf8))?.verdict == .unclear, "plan facts: an empty object: not clear")
+    // the log line: the plan words and the key names, never a value of anything else
+    let line = ended!.logFields
+    check(line.hasPrefix("org_type=claude_free tier=- billing=none max=false pro=false status=- created=-")
+          && line.contains("account_keys=email_address,full_name,has_claude_max,has_claude_pro,uuid")
+          && line.contains("organization_keys=billing_type,name,organization_type,uuid"), "plan facts: the log line's format: \(line)")
+    check(!line.contains("ann@example.com") && !line.contains("Ann") && !line.contains("0000-4000") && !line.contains("Sample"),
+          "plan facts: the log line has no address, name or id")
+    check(maxPlan!.logFields.contains("created=2026-11-10") && PlanFacts.logWord("a b") == "?" && PlanFacts.logWord("x@y.z") == "?"
+          && PlanFacts.logWord(String(repeating: "a", count: 41)) == "?" && PlanFacts.logWord(nil) == "-",
+          "plan facts: a word with anything but plain characters is logged as ?")
+    // Claude Code's answer with no limits
+    func ccAnswer(_ body: String, subtype: String = "success") -> Data {
+        Data((#"{"type":"control_response","response":{"subtype":"\#(subtype)","request_id":"u1"\#(body)}}"# + "\n").utf8)
+    }
+    check(UsageParser.claudeCodeSaidNoLimits(ccAnswer(#","response":{"session":{},"rate_limits":null}"#), id: "u1")
+          && UsageParser.claudeCodeSaidNoLimits(ccAnswer(#","response":{"session":{}}"#), id: "u1"),
+          "Claude Code said no limits: success with rate_limits null or missing")
+    check(!UsageParser.claudeCodeSaidNoLimits(ccAnswer(#","response":{"rate_limits":{"seven_day":{"utilization":3}}}"#), id: "u1")
+          && !UsageParser.claudeCodeSaidNoLimits(ccAnswer(#","response":{"rate_limits":{}}"#), id: "u1")
+          && !UsageParser.claudeCodeSaidNoLimits(ccAnswer(#","response":{"rate_limits":null}"#, subtype: "error"), id: "u1")
+          && !UsageParser.claudeCodeSaidNoLimits(ccAnswer(#","response":{"rate_limits":null}"#), id: "other")
+          && !UsageParser.claudeCodeSaidNoLimits(Data(), id: "u1") && !UsageParser.claudeCodeSaidNoLimits(Data("junk".utf8), id: "u1"),
+          "…not numbers, empty limits, an error answer, another request's, nothing, junk")
+
+    // --- the machine
+    let mo = Seat(account: uuid(61), organization: uuid(71), email: "mo@example.com")
+    let pat = Seat(account: uuid(62), organization: uuid(71), email: "pat@example.com")
+    func machine() -> ReaderMachine {
+        ReaderMachine(timing: ReaderMachine.Timing(poll: 300, endpointSource: "endpoint"), linked: mo, firstFetch: t0)
+    }
+    func tick(_ m: inout ReaderMachine, _ now: Date) -> [ReaderMachine.Action] { m.handle(.tick(now: now, statusLine: nil, folderThere: true)) }
+    func req(_ key: String = "k1", _ gen: Int = 0, _ at: Date = t0) -> ReaderMachine.Request { .init(key: key, generation: gen, asked: at) }
+    let token = SignInRead.token(key: "k1", expiresAt: t0.addingTimeInterval(48 * 3600), plan: "max")
+    func has(_ a: [ReaderMachine.Action], _ f: (ReaderMachine.Action) -> Bool) -> Bool { a.contains(where: f) }
+    func isLookUpPlan(_ a: ReaderMachine.Action) -> Bool { if case .lookUpPlan = a { return true }; return false }
+    func isFetch(_ a: ReaderMachine.Action) -> Bool { if case .fetchUsage = a { return true }; return false }
+    func isBegan(_ a: ReaderMachine.Action) -> Bool { if case .noPlanBegan = a { return true }; return false }
+    /// A machine that read its sign-in, asked the account and the usage, with the account back.
+    func reading() -> ReaderMachine {
+        var x = machine()
+        _ = tick(&x, t0); _ = x.handle(.signInRead(token, generation: 0, now: t0))
+        _ = x.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0))
+        return x
+    }
+    func facts(_ verdict: PlanFacts.Verdict) -> PlanFacts {
+        var f = PlanFacts()
+        switch verdict {
+        case .paid: f.hasMax = true; f.hasPro = false; f.orgType = "claude_max"
+        case .none: f.hasMax = false; f.hasPro = false; f.orgType = "claude_free"
+        case .unclear: f.orgType = nil
+        }
+        return f
+    }
+    func looked(_ f: PlanFacts?, _ now: Date, key: String = "k1") -> ReaderMachine.Event {
+        .planLooked(f, key: key, asked: t0, generation: 0, now: now)
+    }
+    let t1 = t0.addingTimeInterval(2)
+    check("\(FetchState.noPlan)" == "noPlan", "FetchState.noPlan is written as noPlan")
+
+    // the real case: busy, Claude Code answers with no limits, the profile doesn't settle it: no plan
+    var real = reading()
+    check(real.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)) == [.askThroughClaude(req())], "(the 429: Claude Code is asked)")
+    let afterNo = real.handle(.usageFailed(.noLimits, asked: t0, generation: 0, now: t1))
+    check(afterNo.contains(.lookUpPlan(req("k1", 0, t1))) && real.state == .rateLimited && real.noPlanSince == nil && real.claudeNoLimitsKey == "k1",
+          "no limits from Claude Code, no plan facts yet: the profile is looked at; still just busy")
+    let began = real.handle(looked(facts(.unclear), t1))
+    check(real.state == .noPlan && real.noPlanSince == t1 && has(began, isBegan) && began.contains(.planResetRead(nil)) && began.last == .save
+          && !real.failing && real.usage == nil, "the profile doesn't settle it, Claude Code said no limits: no plan since then, not an error")
+    check(real.nextPlanCheck == t1.addingTimeInterval(3600) && real.nextFetch == real.nextPlanCheck, "…the next look in an hour, no read at the busy pace")
+
+    // a 429 alone never enters it
+    var busy = reading()
+    _ = busy.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+    let busyEnd = busy.handle(.usageFailed(.network("Claude Code gave no numbers"), asked: t0, generation: 0, now: t1))
+    check(busyEnd == [.save] && busy.state == .rateLimited && busy.noPlanSince == nil && busy.backoff == 120, "a 429 and an ask that failed: busy, never no plan")
+    var busy2 = reading()
+    check(!has(busy2.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)), isBegan) && busy2.state == .idle, "a 429 alone: not no plan")
+    // the profile alone doesn't settle it when it isn't clear; unclear facts with no "no limits" never enter
+    var vague = reading()
+    _ = vague.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+    _ = vague.handle(.usageFailed(.network("x"), asked: t0, generation: 0, now: t1))
+    check(!has(vague.handle(looked(facts(.unclear), t1)), isBegan) && vague.state == .rateLimited, "plan facts that aren't clear, no \"no limits\": not no plan")
+    // a paid plan is never overruled by Claude Code's "no limits" (a folder with no sign-in says the same)
+    var paid = reading()
+    _ = paid.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+    _ = paid.handle(.usageFailed(.noLimits, asked: t0, generation: 0, now: t1))
+    check(!has(paid.handle(looked(facts(.paid), t1)), isBegan) && paid.state == .rateLimited && paid.noPlanSince == nil,
+          "a plan in the profile reply, Claude Code saying no limits: not no plan")
+    // facts that are fresh are judged at once, without a second look
+    var fresh = reading()
+    _ = fresh.handle(looked(facts(.unclear), t0))
+    _ = fresh.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+    let freshEnd = fresh.handle(.usageFailed(.noLimits, asked: t0, generation: 0, now: t1))
+    check(!has(freshEnd, isLookUpPlan) && has(freshEnd, isBegan) && fresh.state == .noPlan, "recent plan facts and Claude Code's \"no limits\": judged at once")
+    // older facts are looked at again
+    var older = reading()
+    _ = older.handle(looked(facts(.unclear), t0))
+    _ = older.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t0.addingTimeInterval(700)))
+    check(has(older.handle(.usageFailed(.noLimits, asked: t0, generation: 0, now: t0.addingTimeInterval(700))), isLookUpPlan) && older.state == .rateLimited,
+          "plan facts older than ten minutes: the profile is looked at again")
+
+    // the profile alone, with neither Max nor Pro: no plan (also when it comes before the usage answer)
+    var alone = reading()
+    check(has(alone.handle(looked(facts(.none), t0)), isBegan) && alone.state == .noPlan && alone.noPlanSince == t0, "the profile says neither Max nor Pro: no plan")
+    check(alone.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)) == [.save]
+          && alone.state == .noPlan && alone.noPlanSince == t0 && alone.backoff == 0 && !alone.failing,
+          "…the usage read that was under way failing after it changes nothing: Claude Code isn't asked, still no plan, no backoff")
+    // numbers that were read outrank a profile reply that raced them
+    var raced = reading()
+    _ = raced.handle(.usageAnswer(Usage(fiveHour: nil, fiveHourResets: nil, weekly: 30, weeklyResets: t0.addingTimeInterval(86400), fetchedAt: t0, source: "endpoint"),
+                                  key: "k1", asked: t0, generation: 0, now: t0))
+    check(raced.state == .ok && !has(raced.handle(looked(facts(.none), t0)), isBegan) && raced.state == .ok, "numbers read this moment: a profile reply saying none doesn't take them away")
+
+    // while there is no plan
+    var np = reading()
+    _ = np.handle(looked(facts(.none), t0))
+    check(tick(&np, t0.addingTimeInterval(300)) == [.save] && tick(&np, t0.addingTimeInterval(1800)) == [.save] && tick(&np, t0.addingTimeInterval(3599)) == [.save],
+          "no plan: no read at the interval (300 s), none for the first hour")
+    let hour = tick(&np, t0.addingTimeInterval(3600))
+    check(hour == [.lookUpPlan(req("k1", 0, t0.addingTimeInterval(3600))), .save] && !has(hour, isFetch) && np.inFlight && np.nextPlanCheck == t0.addingTimeInterval(7200),
+          "…at the hour only the profile is looked at: \(hour)")
+    check(tick(&np, t0.addingTimeInterval(3700)) == [.save], "…and not again while that look is under way")
+    check(np.handle(looked(facts(.none), t0.addingTimeInterval(3601))) == [.save] && np.state == .noPlan && np.noPlanSince == t0 && !np.inFlight
+          && np.nextPlanCheck == t0.addingTimeInterval(3601 + 3600), "still no plan at the look: the same \"since\", the next look in an hour")
+    // a failed look: tried again in five minutes
+    let at2 = t0.addingTimeInterval(3601 + 3600)
+    _ = tick(&np, at2)
+    _ = np.handle(looked(nil, at2.addingTimeInterval(1)))
+    check(np.state == .noPlan && np.nextPlanCheck == at2.addingTimeInterval(1 + 300) && !np.inFlight, "a look that failed: no plan stays, tried again in five minutes")
+    // Refresh now looks at once
+    _ = np.handle(.refreshRequested)
+    // (it reads the sign-in again first, as a refresh does; then only the profile is asked, never the usage)
+    let refreshTick = tick(&np, at2.addingTimeInterval(10))
+    check(np.nextPlanCheck != .distantPast && np.rewriteDue && refreshTick.contains { if case .readSignIn = $0 { return true }; return false } && !has(refreshTick, isFetch),
+          "Refresh now: the sign-in is read again at the next tick: \(refreshTick)")
+    let refreshAsk = np.handle(.signInRead(token, generation: 0, now: at2.addingTimeInterval(11)))
+    check(refreshAsk.contains { isLookUpPlan($0) } && !has(refreshAsk, isFetch), "…then the profile is looked at, not the usage: \(refreshAsk)")
+    _ = np.handle(looked(facts(.none), at2.addingTimeInterval(12)))
+    // a plan again: normal reads at once
+    _ = np.handle(.written)
+    let backAt = at2.addingTimeInterval(20)
+    let back = np.handle(looked(facts(.paid), backAt))
+    check(back.first == .planBack && back.contains(.tick) && np.state == .idle && np.noPlanSince == nil && np.nextFetch == .distantPast && np.rewriteDue,
+          "a plan seen again: back to normal at once")
+    check(has(tick(&np, backAt), isFetch) || has(tick(&np, backAt), { if case .readSignIn = $0 { return true }; return false }), "…and the next tick reads the usage")
+    // the sign-in's account changed: the facts are the old account's
+    var other = reading()
+    _ = other.handle(looked(facts(.none), t0))
+    _ = other.handle(.folderLooked(changed: true, seen: pat, now: t1))
+    check(other.state == .idle && other.noPlanSince == nil && other.planFacts == nil && other.nextFetch == .distantPast, "the folder signed in to another account: no plan is forgotten, read afresh")
+    // a reply for another sign-in is dropped
+    var wrongKey = reading()
+    check(wrongKey.handle(looked(facts(.none), t0, key: "k9")) == [] && wrongKey.state == .idle, "plan facts of another sign-in's key: dropped")
+    var oldGen = reading()
+    check(oldGen.handle(.planLooked(facts(.none), key: "k1", asked: t0, generation: 5, now: t0)) == [] && oldGen.state == .idle, "plan facts of an old generation: dropped")
+    // numbers coming back end it
+    var nums = reading()
+    _ = nums.handle(looked(facts(.none), t0))
+    let gotNumbers = nums.handle(.numbers(Usage(fiveHour: 5, fiveHourResets: t0.addingTimeInterval(3600), weekly: 9, weeklyResets: t0.addingTimeInterval(86400), fetchedAt: t0, source: "endpoint"), now: t1))
+    check(nums.state == .ok && nums.noPlanSince == nil && gotNumbers.first == .planBack, "numbers read: no plan ends")
+    // adopting what was saved
+    var ad = machine()
+    _ = ad.handle(.adoptNoPlan(since: t0.addingTimeInterval(-86400)))
+    check(ad.state == .noPlan && ad.noPlanSince == t0.addingTimeInterval(-86400) && ad.nextPlanCheck == .distantPast && !ad.failing,
+          "saved \"no plan\" is adopted at the start, its first day kept, looked at again at once")
+    let adTick = tick(&ad, t0)
+    check(adTick == [.readSignIn(generation: 0), .save] && !has(adTick, isFetch), "…its first tick reads the sign-in, never the usage")
+    check(ad.handle(.signInRead(token, generation: 0, now: t0)) == [.keepSignIn, .lookUpPlan(req("k1", 0, t0))], "…then only the profile is asked, not the account and the usage")
+    // a lapsed sign-in while there is no plan stays no plan (renewal considered)
+    var lapsed = machine()
+    _ = lapsed.handle(.adoptNoPlan(since: t0))
+    _ = tick(&lapsed, t0)
+    let lapsedOut = lapsed.handle(.signInRead(.token(key: "k1", expiresAt: t0.addingTimeInterval(-60), plan: nil), generation: 0, now: t0))
+    check(lapsedOut == [.keepSignIn, .save, .considerRenew] && lapsed.state == .noPlan && !lapsed.inFlight, "a lapsed sign-in: still no plan, a renewal considered")
+    // no sign-in at all while there is no plan: that is the state ("no sign-in"), the first day kept for when it is back
+    var gone = machine()
+    _ = gone.handle(.adoptNoPlan(since: t0))
+    _ = tick(&gone, t0)
+    _ = gone.handle(.signInRead(.notFound, generation: 0, now: t0))
+    check(gone.state == .noLogin && gone.noPlanSince == t0, "no sign-in any more: the sign-in state shows, the first day is kept")
+    // the status line never brings numbers back while there is no plan
+    var viaLine = reading()
+    _ = viaLine.handle(looked(facts(.none), t0))
+    _ = viaLine.handle(.tick(now: t0.addingTimeInterval(60), statusLine: Usage(fiveHour: 3, fiveHourResets: t0.addingTimeInterval(3600), weekly: 4, weeklyResets: t0.addingTimeInterval(86400),
+                                                                                 fetchedAt: t0.addingTimeInterval(59), source: "status line"), folderThere: true))
+    check(viaLine.usage == nil && viaLine.state == .noPlan, "a status line file while there is no plan: no numbers")
+
+    // --- the record
+    var rec = StatusRecord(state: "noPlan")
+    rec.noPlanSince = t0; rec.weekly = 40; rec.fiveHour = 12; rec.plan = "Max"; rec.noFiveHour = true; rec.updatedAt = t0
+    let back2 = StatusCodec.decode(StatusCodec.encode(rec)!)
+    check(back2?.noPlanSince == t0 && back2?.state == "noPlan" && back2?.noPlan == true, "the record keeps \"noPlan\" and noPlanSince through its codec")
+    let cur = rec.current(now: t0)
+    check(cur.weekly == nil && cur.fiveHour == nil && cur.plan == nil && cur.noFiveHour == nil && cur.noPlanSince == t0 && cur.signedIn, "no plan: no numbers and no plan name shown, signed in still")
+    check(StatusCodec.decode(Data(#"{"state":"ok"}"#.utf8))?.noPlanSince == nil && StatusCodec.decode(StatusCodec.encode(StatusRecord(state: "ok"))!)?.noPlan == false,
+          "a record without the field decodes with it empty")
+}
+
 // ============ the second channel through the reader's seam (Claude Code asked when a direct read fails; never a real `claude`) ============
 do {
     let ownSeam = UsageReader.claudeUsageSeam
@@ -986,6 +1212,7 @@ do {
     }
     var asked: [(path: String, wanted: Bool)] = []
     var claudeRuns = 0
+    var saysNoLimits = false              // the run answers, successfully, with no limits (a folder with no plan, or no sign-in)
     /// The seam as ClaudeUsageAsk would be: `wanted` asked first (`honorWanted`: a no starts nothing, and `done` gets nil),
     /// else the run's answer; `whileQueued` is what happens while the ask waits for its turn, `beforeAnswer` what happens on
     /// the Mac while claude runs.
@@ -995,10 +1222,10 @@ do {
             whileQueued()
             let w = wanted()
             asked.append((folder.path, w))
-            if honorWanted, !w { done(nil); return }
+            if honorWanted, !w { done(nil, false); return }
             claudeRuns += 1
             beforeAnswer()
-            done(answer(folder.path))
+            done(answer(folder.path), saysNoLimits)
         }
     }
     func claudeNumbers(_ week: Double) -> Usage {
@@ -1070,6 +1297,38 @@ do {
           && f2.reader.machine.backoff == 120 && Store.status("fb-test-7")?.weekly == nil,
           "…and when it runs anyway, its answer is refused")
     f1.reader.stop(); f2.reader.stop()
+
+    // no plan, end to end through the reader: a 429, Claude Code answering with no limits, the profile reply not settling it
+    // (no flags): the record says "noPlan" with its first day, no numbers, nothing busy, and the profile is asked, not the usage
+    let ownProfile = UsageReader.profileSeam
+    var profileAsks = 0
+    UsageReader.profileSeam = { _, done in
+        profileAsks += 1
+        done(Data(#"{"account":{"uuid":"00000000-0000-4000-8000-000000000081"},"organization":{"organization_type":"claude_free"}}"#.utf8), true)
+    }
+    let g = fbReader()
+    asked = []; claudeRuns = 0
+    saysNoLimits = true
+    claudeGives { _ in nil }
+    g.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: g.reader.generation, key: fbKey)
+    spin()
+    saysNoLimits = false
+    let gRec = Store.status("fb-test-8")
+    check(asked.count == 1 && profileAsks == 1 && g.reader.state == .noPlan && !g.reader.failing && g.reader.machine.noPlanSince != nil,
+          "a 429, Claude Code with no limits, the profile not settling it: the reader's state is no plan")
+    // (the record keeps whole seconds)
+    check(gRec?.state == "noPlan" && abs(gRec?.noPlanSince?.timeIntervalSince(g.reader.machine.noPlanSince ?? .distantPast) ?? 99) < 1
+          && gRec?.weekly == nil && gRec?.problem == nil,
+          "…and the saved record says noPlan, since when, with no numbers and no busy words: \(gRec?.state ?? "nil") \(String(describing: gRec?.noPlanSince)) vs \(String(describing: g.reader.machine.noPlanSince)) \(String(describing: gRec?.problem))")
+    // a 429 where Claude Code fails outright (no `claude`): busy, as ever, and no profile look
+    let h = fbReader()
+    profileAsks = 0
+    claudeGives { _ in nil }
+    h.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: h.reader.generation, key: fbKey)
+    spin()
+    check(h.reader.state == .rateLimited && profileAsks == 0 && Store.status("fb-test-9")?.state == "rateLimited", "a 429 and no answer from Claude Code: busy, the profile not asked")
+    g.reader.stop(); h.reader.stop()
+    UsageReader.profileSeam = ownProfile
 
     UsageReader.claudeUsageSeam = ownSeam
     UsageReader.testPoster = nil

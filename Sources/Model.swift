@@ -252,7 +252,7 @@ extension FetchState {
 
     var menuText: String? {
         switch self {
-        case .idle, .ok: return nil
+        case .idle, .ok, .noPlan: return nil        // (no plan: its words are the surfaces' own, NoPlanWords)
         case .noLogin: return "No Terminal sign-in for this profile"
         case .expired: return "Sign-in expired: Sign in…, or use Claude Code once to renew it"
         case .denied: return Self.deniedWords

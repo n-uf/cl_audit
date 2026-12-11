@@ -21,7 +21,12 @@
 // - the endpoint busy (429): a backoff, doubled each time (`Timing.backoffFloor` to `backoffCap`), the whole wait to the
 //   next try at most `busyWaitCap` (10 minutes); a rejected sign-in
 //   (401/403) is expired, and a renewal is considered (neither asks Claude Code);
-// - a full limit whose reset has passed is read again at once (at most every `Timing.resetRereadFloor`).
+// - a full limit whose reset has passed is read again at once (at most every `Timing.resetRereadFloor`);
+// - no plan (`.noPlan`): the profile reply's plan facts (PlanFacts) say the account has neither Max nor Pro and no paid
+//   organisation type, or they don't settle it while Claude Code answered with no limits (`Failure.noLimits`) for the
+//   folder's sign-in. Never from a busy answer alone. Then no usage is read at the interval's pace: the profile is looked at
+//   about every hour (`Timing.noPlanRecheck`; five minutes after a look that failed; at once on Refresh now), and a plan
+//   seen again, or numbers read, ends it. A sign-in change forgets it (it is read afresh); `noPlanSince` is the first day.
 // The one "is it another account" rule is `belongs(_:)`.
 
 import Foundation
@@ -48,6 +53,13 @@ struct ReaderMachine: Equatable {
         /// The account lookup failing: tried again after this, doubled each time, at most the cap.
         var lookupRetry: TimeInterval = 60
         var lookupCap: TimeInterval = 1800
+        /// An account with no plan isn't read for numbers: its profile is looked at this often (and right after a sign-in
+        /// change), and a plan seen again reads at once.
+        var noPlanRecheck: TimeInterval = 3600
+        /// A profile look that failed while there is no plan is tried again after this.
+        var noPlanRetry: TimeInterval = 300
+        /// The profile is looked at again for a failed read Claude Code had no limits for at most this often.
+        var planCheckFloor: TimeInterval = 600
         /// Right after the folder signed in to another account, the store can still hold the old sign-in: within this
         /// window, a sign-in whose account isn't the folder's is read again, at most `newSignInRetries` times, `newSignInStep`
         /// more seconds apart each time.
@@ -82,6 +94,9 @@ struct ReaderMachine: Equatable {
         case network(String)
         /// A 200 whose body isn't a usage answer.
         case unexpectedReply
+        /// Only for Claude Code's ask (never the direct read): it answered, successfully, with no limits at all, for a folder
+        /// that has a sign-in. Supporting evidence that the account has no plan; the direct failure stands.
+        case noLimits
     }
 
     /// What the app asks the endpoint (or the lookup) with: the kept sign-in's key, the generation it was asked in, and when.
@@ -130,6 +145,11 @@ struct ReaderMachine: Equatable {
         /// The token `key`'s account is known (as a lookup's return).
         case accountFound(email: String, key: String, expected: String?, now: Date, account: String? = nil, organization: String? = nil)
         case lookupFailed(now: Date)
+        /// The profile reply's plan facts for the sign-in `key` (nil: the look failed). From the account lookup, and from a
+        /// plan look (`.lookUpPlan`).
+        case planLooked(PlanFacts?, key: String, asked: Date, generation: Int, now: Date)
+        /// What was saved last said there is no plan, since `since`: adopted at the start (read again soon).
+        case adoptNoPlan(since: Date)
         /// Numbers to take (as a good reading's): what alerts they call for is the app's.
         case numbers(Usage, now: Date)
         /// A renewal was not started (`note`: the app's words why).
@@ -155,6 +175,12 @@ struct ReaderMachine: Equatable {
         case lookUp(Request)
         /// Fetch the usage with the kept sign-in (`request.key`).
         case fetchUsage(Request)
+        /// Look at the profile reply for the kept sign-in's plan (`request.key`): answered as `.planLooked`.
+        case lookUpPlan(Request)
+        /// The account has no plan from now on (`since`: the first time seen): no alerts, no planned read.
+        case noPlanBegan(since: Date)
+        /// A plan is seen again: normal reads from now on.
+        case planBack
         /// The direct read failed: ask Claude Code for the same numbers at once (it needs no token of ours), and hand its
         /// answer back as `.usageAnswer` (or its failure as `.usageFailed`) with this request's key, generation and time.
         /// Never asked for the failure of this ask itself.
@@ -239,6 +265,18 @@ struct ReaderMachine: Equatable {
     private(set) var organizationByKey: [String: String] = [:]
     private(set) var lookupFails = 0
     private(set) var nextLookup = Date.distantPast
+
+    // the plan: the profile reply's facts (the state is `.noPlan` while the account has none)
+    /// The first time the account was seen with no plan; nil while it has one (or isn't known to lack one).
+    private(set) var noPlanSince: Date?
+    /// The plan facts of the profile reply last read, and for which sign-in key and when.
+    private(set) var planFacts: PlanFacts?
+    private(set) var planKey: String?
+    private(set) var planCheckedAt = Date.distantPast
+    /// Claude Code answered with no limits at all (for this sign-in key) since numbers were last taken.
+    private(set) var claudeNoLimitsKey: String?
+    /// While there is no plan: when the profile is looked at next.
+    private(set) var nextPlanCheck = Date.distantPast
 
     // the sign-in and the schedule
     private(set) var kept: SignInRead?
@@ -365,6 +403,7 @@ struct ReaderMachine: Equatable {
         case let .folderMoved(now):
             loginEmail = nil; loginAccount = nil; loginOrganization = nil; profileFor = nil; nextFetch = .distantPast; kept = nil
             numbersOwner = nil; numbersAccount = nil; numbersOrganization = nil; numbersKey = nil; held = nil; heldReads = 0; unconfirmed = false
+            forgetPlan()
             generation += 1
             signInChangedAt = now
             return [.forgetSignIn]
@@ -372,7 +411,7 @@ struct ReaderMachine: Equatable {
             nextFetch = .distantPast
             return []
         case .refreshRequested:
-            nextFetch = .distantPast; forceLoginRead = true; rewriteDue = true
+            nextFetch = .distantPast; forceLoginRead = true; rewriteDue = true; nextPlanCheck = .distantPast
             return []
         case let .adopt(u, email, owner, p, note, ownerAccount, ownerOrganization):
             usage = u; loginEmail = email; numbersOwner = owner; plan = p; renewNote = note
@@ -398,6 +437,12 @@ struct ReaderMachine: Equatable {
             if let email { out = found(email, account: account, organization: organization, key: key, expected: expected, now: now) }
             else { lookupFailed(now: now); out = [] }
             return out + [.save]
+        case let .planLooked(facts, key, asked, gen, now):
+            return planLooked(facts, key: key, asked: asked, generation: gen, now: now)
+        case let .adoptNoPlan(since):
+            guard !stopped, state == .idle, usage == nil else { return [] }
+            state = .noPlan; noPlanSince = since; nextPlanCheck = .distantPast
+            return []
         case let .accountFound(email, key, expected, now, account, organization):
             return found(email, account: account, organization: organization, key: key, expected: expected, now: now)
         case let .lookupFailed(now):
@@ -432,7 +477,7 @@ struct ReaderMachine: Equatable {
 
     private mutating func tick(now: Date, statusLine: Usage?, folderThere: Bool) -> [Action] {
         guard !stopped else { return [] }
-        if var local = statusLine, local.fetchedAt > (usage?.fetchedAt ?? .distantPast),
+        if state != .noPlan, var local = statusLine, local.fetchedAt > (usage?.fetchedAt ?? .distantPast),
            local.fetchedAt > (signInChangedAt ?? .distantPast) {
             // the status line has only the two limits: the model limits and credits stay as the endpoint last gave them
             local.scoped = usage?.scoped ?? []; local.credits = usage?.credits
@@ -453,15 +498,75 @@ struct ReaderMachine: Equatable {
             nextFetch = .distantPast
         }
         var out: [Action] = []
+        // no plan: no usage reads at the interval's pace; the profile is looked at about every hour
+        if state == .noPlan {
+            if now >= nextPlanCheck, folderThere { out += checkPlan(now: now) }
+            return out + [.save]
+        }
         if now >= nextFetch, folderThere { out += fetch(now: now) }
         return out + [.save]
+    }
+
+    // MARK: no plan
+
+    /// The profile's plan facts forgotten, and with them "no plan": another account, or another folder.
+    private mutating func forgetPlan() {
+        noPlanSince = nil; planFacts = nil; planKey = nil; planCheckedAt = .distantPast; claudeNoLimitsKey = nil
+        nextPlanCheck = .distantPast
+    }
+
+    /// While there is no plan: the sign-in is read when needed, then only the profile is asked (the same path as a read).
+    private mutating func checkPlan(now: Date) -> [Action] {
+        guard !inFlight else { return [] }
+        nextPlanCheck = now.addingTimeInterval(timing.noPlanRecheck)
+        inFlight = true
+        if needsSignInRead(now: now) { return [.readSignIn(generation: generation)] }
+        return ask(kept ?? .notFound, generation: generation, now: now)
+    }
+
+    /// What the plan facts of `key`'s sign-in say, with what Claude Code said: begins "no plan" (a profile reply that says
+    /// there is none; or one that doesn't settle it, with Claude Code answering without limits for the same sign-in), or
+    /// ends it (a plan seen). Numbers read for the sign-in outrank a profile reply that raced them (state `.ok`).
+    private mutating func judgePlan(now: Date) -> [Action] {
+        guard let facts = planFacts, let key = planKey else { return [] }
+        switch facts.verdict {
+        case .paid:
+            guard state == .noPlan else { return [] }
+            noPlanSince = nil; state = .idle; nextFetch = .distantPast; backoff = 0; rewriteDue = true
+            return [.planBack, .tick]
+        case .none, .unclear:
+            let evidence = facts.verdict == .none || claudeNoLimitsKey == key
+            guard evidence, state != .ok else { return [] }
+            if state == .noPlan { nextPlanCheck = now.addingTimeInterval(timing.noPlanRecheck); return [] }
+            let since = noPlanSince ?? now
+            noPlanSince = since; state = .noPlan; backoff = 0; held = nil; heldReads = 0
+            usage = nil; creditsAt = nil; inFlight = false            // (a read still under way answers into "no plan": nothing changes)
+            nextPlanCheck = now.addingTimeInterval(timing.noPlanRecheck); nextFetch = nextPlanCheck
+            rewriteDue = true
+            return [.noPlanBegan(since: since), .planResetRead(nil)]
+        }
+    }
+
+    private mutating func planLooked(_ facts: PlanFacts?, key: String, asked: Date, generation gen: Int, now: Date) -> [Action] {
+        let checking = state == .noPlan             // the hourly look ends here (a look that came with a first lookup isn't it)
+        if checking { inFlight = false }
+        guard !stopped, gen == generation else { return checking ? [.tick] : [] }
+        if let at = signInChangedAt, asked < at { return [] }
+        if case let .token(k, _, _)? = kept, k != key { return [] }       // the sign-in moved on since it was asked for
+        guard let facts else {
+            // the look failed: a profile with no plan looks again soon (not at the hour)
+            if checking { nextPlanCheck = now.addingTimeInterval(timing.noPlanRetry) }
+            return [.save]
+        }
+        planFacts = facts; planKey = key; planCheckedAt = now
+        return judgePlan(now: now) + [.save]
     }
 
     /// The folder signed in to another account: the kept sign-in, the numbers and the alert marks are the old account's.
     private mutating func startOver(now: Date) -> [Action] {
         kept = nil; forceLoginRead = true; loginRejected = false
         loginEmail = nil; loginAccount = nil; loginOrganization = nil; profileFor = nil; plan = nil; renewNote = nil
-        usage = nil; creditsAt = nil; state = .idle; backoff = 0
+        usage = nil; creditsAt = nil; state = .idle; backoff = 0; forgetPlan()
         numbersOwner = nil; numbersAccount = nil; numbersOrganization = nil; numbersKey = nil; held = nil; heldReads = 0; unconfirmed = false
         signInChangedAt = now; signInRetries = 0
         generation += 1                           // answers under way are the old account's
@@ -494,6 +599,11 @@ struct ReaderMachine: Equatable {
         }
         plan = p
         askedKey = key
+        // no plan: only the profile is asked (a lapsed sign-in stays "no plan"; it may be renewed, and is looked at again)
+        if state == .noPlan {
+            if let expiresAt, expiresAt < now { inFlight = false; rewriteDue = true; return [.save, .considerRenew] }
+            return [.lookUpPlan(Request(key: key, generation: gen, asked: now))]
+        }
         if let expiresAt, expiresAt < now { inFlight = false; rewriteDue = true; state = .expired; return [.save, .considerRenew] }
         var out: [Action] = []
         // the token's account: looked up once per token (a confirmed one keeps its owner), again with backoff while it fails
@@ -509,7 +619,7 @@ struct ReaderMachine: Equatable {
     /// renewal path is its own).
     static func triesClaudeCode(after failure: Failure) -> Bool {
         switch failure {
-        case .signInRejected, .signInGone: return false
+        case .signInRejected, .signInGone, .noLimits: return false
         case .network(let why): return why != OldNumbers.offline
         case .rateLimited, .http, .unexpectedReply: return true
         }
@@ -525,15 +635,17 @@ struct ReaderMachine: Equatable {
         if let at = signInChangedAt, asked < at { nextFetch = .distantPast; return [] }
         // the direct read failed: Claude Code is asked for the numbers at once, the read still under way (only a direct
         // failure asks; the failure of that ask ends here, with the direct one's backoff)
-        if direct == nil, case .failed(let failure) = result, Self.triesClaudeCode(after: failure), let askKey = key ?? askedKey {
+        if direct == nil, state != .noPlan, case .failed(let failure) = result, Self.triesClaudeCode(after: failure), let askKey = key ?? askedKey {
             fallingBackFrom = failure; inFlight = true
             return [.askThroughClaude(Request(key: askKey, generation: gen, asked: asked))]
         }
         rewriteDue = true                        // a read's answer: written, changed or not
         var result = result
+        var saidNoLimits = false
         if let direct {
             // Claude Code's ask failed, or said nothing: the direct failure stands, as it always did
             if case .answer(nil) = result { result = .failed(direct) }
+            if case .failed(.noLimits) = result { saidNoLimits = true }
             if case .failed = result { result = .failed(direct) }
         }
         var out: [Action] = []
@@ -541,8 +653,11 @@ struct ReaderMachine: Equatable {
         case .answer(let answer):
             guard let u = answer else { break }      // an empty answer: nothing changes; else it replaces the numbers
             out = reading(u, key: key, now: now)
+        case .failed where state == .noPlan:
+            break                                    // no plan: a failed read says nothing more (the profile is looked at, by the hour)
         case .failed(let failure):
             switch failure {
+            case .noLimits: break                    // (only ever an ask's, handled above)
             case .network(let why): state = .failed(why)
             case .unexpectedReply: state = .failed("unexpected reply")
             case .signInGone: state = .failed("the sign-in to ask with is gone")
@@ -557,6 +672,13 @@ struct ReaderMachine: Equatable {
             case .http(let code):
                 state = .failed("HTTP \(code)")
             }
+        }
+        // Claude Code answered, successfully, with no limits while the folder has this sign-in: supporting evidence for "no
+        // plan", judged with the profile's plan facts (looked at again when they are older than the floor)
+        if saidNoLimits, let k = key ?? askedKey {
+            claudeNoLimitsKey = k
+            if planKey == k, planFacts != nil, now.timeIntervalSince(planCheckedAt) < timing.planCheckFloor { out += judgePlan(now: now) }
+            else { out.append(.lookUpPlan(Request(key: k, generation: gen, asked: now))) }
         }
         return out + [.save]
     }
@@ -597,6 +719,10 @@ struct ReaderMachine: Equatable {
         // (when they were read: this reading's time when it gave them, else the carried ones' own)
         creditsAt = u.credits == nil ? nil : readNow ? u.fetchedAt : creditsAt
         usage = u; state = .ok; backoff = 0
+        // numbers are a plan: no "no plan" any more (the facts of a profile reply that lagged are not believed over them)
+        let wasNoPlan = noPlanSince != nil
+        noPlanSince = nil; claudeNoLimitsKey = nil
+        if wasNoPlan { return [.planBack, .numbersTaken(u, creditsBefore: before, now: now), .planResetRead(resetReadAt(now: now))] }
         return [.numbersTaken(u, creditsBefore: before, now: now), .planResetRead(resetReadAt(now: now))]
     }
 

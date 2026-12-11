@@ -49,18 +49,21 @@ enum ClaudeUsageAsk {
     /// there, it didn't end in time, it said no or gave no numbers), on the main thread. The run is on a queue of its own,
     /// behind any other. `stillWanted` is asked on the main thread just before the run would start (a reader removed or
     /// its folder or account moved on while the ask waited): when it says no, nothing is started and `done` gets nil.
+    /// (`done`'s second word, `noLimits`: Claude Code answered, successfully, with no limits at all: what it says for a folder
+    /// whose account has no plan, and for one with no sign-in. A failed run, no answer or an error answer is not this.)
     static func ask(folder: AuthFolder, now: @escaping () -> Date = Date.init, source: String, stillWanted: @escaping () -> Bool,
-                    done: @escaping (Usage?) -> Void) {
+                    done: @escaping (Usage?, _ noLimits: Bool) -> Void) {
         queue.async {
-            let usage = DispatchQueue.main.sync(execute: stillWanted) ? run(folder: folder, now: now, source: source) : nil
-            DispatchQueue.main.async { done(usage) }
+            let answer = DispatchQueue.main.sync(execute: stillWanted) ? run(folder: folder, now: now, source: source) : (nil, false)
+            DispatchQueue.main.async { done(answer.0, answer.1) }
         }
     }
 
     /// The run itself (blocks up to `timeout` + `grace` and a second: off the main thread).
-    private static func run(folder: AuthFolder, now: () -> Date, source: String) -> Usage? {
-        guard FolderGuard.folderReady(folder.path), let claude = ClaudeCLI.find() else { return nil }
-        guard let ran = Runs.Runner.run(program(claude: claude, folder: folder, base: ProcessInfo.processInfo.environment)) else { return nil }
-        return UsageParser.fromClaudeCode(ran.output, id: requestID, now: now(), source: source)
+    private static func run(folder: AuthFolder, now: () -> Date, source: String) -> (Usage?, Bool) {
+        guard FolderGuard.folderReady(folder.path), let claude = ClaudeCLI.find() else { return (nil, false) }
+        guard let ran = Runs.Runner.run(program(claude: claude, folder: folder, base: ProcessInfo.processInfo.environment)) else { return (nil, false) }
+        let usage = UsageParser.fromClaudeCode(ran.output, id: requestID, now: now(), source: source)
+        return (usage, usage == nil && UsageParser.claudeCodeSaidNoLimits(ran.output, id: requestID))
     }
 }

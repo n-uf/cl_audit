@@ -61,8 +61,14 @@ struct StatusRecord: Codable, Equatable {
     /// The paces and the newest jump of the limits (LimitMarks), as the agent's reader last worked them out from its percent
     /// log. nil: none, or a record from before the field.
     var limitMarks: LimitMarks? = nil
+    /// The first time the account was seen with no Claude plan (state "noPlan"; its plan ended, or it never had one). nil in
+    /// every other state, and in a record from before the field.
+    var noPlanSince: Date? = nil
 
     init(state: String) { self.state = state }
+
+    /// The account has no plan (the reader's state "noPlan"): signed in, nothing to read. Its limits show nowhere.
+    var noPlan: Bool { state == "noPlan" }
 
     /// The waiting rows (none when off or from before the field).
     var waitingLines: [WaitingLine] { waiting?.lines ?? [] }
@@ -141,7 +147,8 @@ struct StatusRecord: Codable, Equatable {
         (s.fiveHour, s.fiveHourResets) = Freshness.current(s.fiveHour, resets: s.fiveHourResets, now: now)
         (s.weekly, s.weeklyResets) = Freshness.current(s.weekly, resets: s.weeklyResets, now: now)
         s.scoped = s.scoped.map { $0.map { $0.current(now: now) } }
-        if !s.signedIn { s.dropNumbers() }
+        if !s.signedIn || s.noPlan { s.dropNumbers() }
+        if s.noPlan { s.plan = nil; s.noFiveHour = nil }                  // (the plan is gone: its name, "Max", is the old one's)
         return s
     }
 
@@ -257,6 +264,47 @@ struct ResolvedAccount: Codable, Equatable {
                               differs: differs, elsewhere: false, switchWaits: switchWaits == true,
                               readStale: readStale == true, unconfirmed: unconfirmed)
     }
+}
+
+/// An account whose Claude plan has ended (the record's state "noPlan"), said the same on every surface: nothing is read for
+/// it, so no bars, no ring, no numbers and no "reading" anywhere; the day it was first seen (`noPlanSince`) is the one date.
+enum NoPlanWords {
+    /// After the label, in place of the icon (the menu bar, the Dock icon, the Launcher's tile): "PDFRIX ended".
+    static let ended = "ended"
+    /// The plan badge (the card's, the Switch page's): its top, and its bottom with the day.
+    static let badgeTop = "NO PLAN"
+    /// Under the account row, in place of "Usage service busy · retrying later" (the Dock icon's menu).
+    static let underRow = "No plan to read"
+    /// The widget's profile, with no bars.
+    static let widget = "Plan ended"
+
+    /// "11 Dec": the day, like the app's other short dates.
+    static func day(_ d: Date, calendar: Calendar = .current) -> String {
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "d MMM"
+        return f.string(from: d)
+    }
+    /// "SINCE 11 DEC": the badge's bottom (without the day, "NO PLAN" says it alone: "ENDED").
+    static func badgeBottom(_ since: Date?, calendar: Calendar = .current) -> String {
+        since.map { "SINCE " + day($0, calendar: calendar).uppercased() } ?? "ENDED"
+    }
+    /// "Plan ended · no Claude plan on this account since 11 Dec": the profile menu's line, in place of "No numbers yet".
+    static func menuLine(_ since: Date?, calendar: Calendar = .current) -> String {
+        "Plan ended · no Claude plan on this account" + (since.map { " since " + day($0, calendar: calendar) } ?? "")
+    }
+    /// The limits area's one muted line (the card, the Dock panel).
+    static func limitsLine(_ since: Date?, calendar: Calendar = .current) -> String {
+        "This account's plan ended" + (since.map { " on " + day($0, calendar: calendar) } ?? "") + ". Its limits come back when it has a plan again."
+    }
+    /// The Launcher row's sub-line.
+    static func launcherLine(_ since: Date?, calendar: Calendar = .current) -> String {
+        "Plan ended" + (since.map { " " + day($0, calendar: calendar) } ?? "")
+    }
+}
+
+extension StatusRecord {
+    /// When the account was first seen with no plan: the record's day, only in that state.
+    var planEndedSince: Date? { noPlan ? noPlanSince : nil }
 }
 
 /// When a profile's numbers were read, said the same on every surface. Fresh: "Updated 14:02 · 12 min ago" (the menu's
@@ -522,6 +570,7 @@ enum StatusCodec {
         s.fiveHour = percent(s.fiveHour); s.weekly = percent(s.weekly)
         s.fiveHourResets = time(s.fiveHourResets); s.weeklyResets = time(s.weeklyResets); s.updatedAt = time(s.updatedAt)
         s.nextTry = time(s.nextTry)
+        s.noPlanSince = time(s.noPlanSince)
         s.claudeStatus = s.claudeStatus.flatMap { $0.drawable(now: now) }
         s.scoped = s.scoped?.map { ScopedLimit(name: $0.name, percent: percent($0.percent), resets: time($0.resets)) }
         s.resolved = s.resolved.map(migrated)

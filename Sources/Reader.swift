@@ -95,6 +95,12 @@ final class UsageReader {
             case .forgetSignIn: cachedLogin = nil; forgetSignInWords()
             case .lookUp(let req): lookUpEmail(req)
             case .fetchUsage(let req): fetchUsage(req)
+            case .lookUpPlan(let req): lookUpPlan(req)
+            case .noPlanBegan:
+                agentLog.log("reader \(self.id, privacy: .public): the account has no plan; its profile is looked at about every hour")
+                resetRead?.cancel(); resetRead = nil
+            case .planBack:
+                agentLog.log("reader \(self.id, privacy: .public): the account has a plan again; reading its numbers")
             case .askThroughClaude(let req): askThroughClaude(req)
             case .considerRenew: maybeRenew()
             case let .numbersTaken(u, before, now):
@@ -127,6 +133,10 @@ final class UsageReader {
     /// the old account's, and `only(for:)` leaves them out). A saved status that names no account is taken only by a
     /// profile not linked to one.
     private func adoptSaved() {
+        // (no plan, saved for this profile's account: it carries on, and its profile is looked at again at once)
+        if let s = Store.status(entry.id), s.noPlan, let since = s.noPlanSince, !s.readForAnother(than: entry.seat?.email) {
+            send(.adoptNoPlan(since: since))
+        }
         guard let saved = Store.status(entry.id), entry.seat == nil || saved.readFor != nil,
               let s = Optional(saved.only(for: entry.seat?.email)), let at = s.updatedAt, s.fiveHour != nil || s.weekly != nil else { return }
         let u = Usage(fiveHour: s.fiveHour, fiveHourResets: s.fiveHourResets, weekly: s.weekly,
@@ -329,7 +339,7 @@ final class UsageReader {
             guard let self else { return false }
             return !self.machine.stopped && self.machine.generation == req.generation && self.keptSignInHolds(req.key)
         }
-        Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage in
+        Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage, noLimits in
             guard let self else { return }
             let now = Date()
             if let usage {
@@ -342,6 +352,11 @@ final class UsageReader {
             } else if !self.keptSignInHolds(req.key) {
                 agentLog.log("reader \(self.id, privacy: .public): the folder's sign-in changed since it was read; Claude Code was not asked")
                 self.send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: now, key: req.key))
+            } else if noLimits {
+                // answered, with no limits at all, for a folder that has this sign-in: the direct failure stands, and the profile's
+                // plan is looked at (no plan says exactly this)
+                agentLog.log("reader \(self.id, privacy: .public): Claude Code answered with no limits")
+                self.send(.usageFailed(.noLimits, asked: req.asked, generation: req.generation, now: now, key: req.key))
             } else {
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code gave no numbers either")
                 self.send(.usageFailed(.network(Self.claudeFailure), asked: req.asked, generation: req.generation, now: now, key: req.key))
@@ -361,9 +376,10 @@ final class UsageReader {
 
     /// How Claude Code is asked (the folder, whether the ask is still wanted; its numbers, or nil, on the main thread): a check
     /// build never runs `claude` (CL_AUDIT_CHECKS: no numbers, at once), and a check gives its own.
-    typealias ClaudeUsageSeam = (_ folder: AuthFolder, _ stillWanted: @escaping () -> Bool, _ done: @escaping (Usage?) -> Void) -> Void
+    /// (`done`'s `noLimits`: Claude Code answered, successfully, with no limits at all.)
+    typealias ClaudeUsageSeam = (_ folder: AuthFolder, _ stillWanted: @escaping () -> Bool, _ done: @escaping (Usage?, _ noLimits: Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { _, _, done in done(nil) }
+    nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { _, _, done in done(nil, false) }
 #else
     nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { folder, wanted, done in
         ClaudeUsageAsk.ask(folder: folder, source: claudeSource, stillWanted: wanted, done: done)
@@ -470,8 +486,7 @@ final class UsageReader {
             send(.lookupAnswer(email: nil, key: req.key, asked: req.asked, generation: req.generation, expected: expectedEmail, now: Date()))
             return
         }
-        URLSession.shared.dataTask(with: Self.request("profile", token: token)) { [weak self] data, resp, _ in
-            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
+        Self.profileSeam(token) { [weak self] data, ok in
             let email = ok ? data.flatMap(UsageParser.email) : nil
             // (the reply's account id too: whose the numbers are, known by the id where the folder's record has no address)
             let account = ok ? data.flatMap(UsageParser.accountID) : nil
@@ -479,14 +494,47 @@ final class UsageReader {
             let organization = ok ? data.flatMap(UsageParser.organizationID) : nil
             // (and its name: a running claude names its organisation by name only, so the short ask's word is compared by it)
             let organizationName = ok ? data.flatMap(Self.organizationName) : nil
+            // (and its plan: no plan is told from this reply, PlanFacts)
+            let plan = ok ? data.flatMap(PlanFacts.parse) : nil
             DispatchQueue.main.async {
                 guard let self else { return }
                 if ok { self.readingOrganizationName = (req.key, organizationName) }      // (a failed lookup changes nothing)
                 self.send(.lookupAnswer(email: email, key: req.key, asked: req.asked, generation: req.generation,
                                         expected: self.expectedEmail, now: Date(), account: account, organization: organization))
+                if let plan { self.planSeen(plan, req) }
             }
+        }
+    }
+
+    /// The profile's plan facts (from a lookup of the account or a plan look): logged (the plan words and the key names only),
+    /// then to the machine.
+    private func planSeen(_ plan: PlanFacts?, _ req: ReaderMachine.Request) {
+        if let plan { agentLog.log("reader \(self.id, privacy: .public): plan from profile: \(plan.logFields, privacy: .public)") }
+        send(.planLooked(plan, key: req.key, asked: req.asked, generation: req.generation, now: Date()))
+    }
+
+    /// The profile reply looked at for the plan alone (no plan: about every hour; a failed read Claude Code had no limits for).
+    /// Answered as `.planLooked`, nil when it failed (also when there is no kept sign-in for the key).
+    private func lookUpPlan(_ req: ReaderMachine.Request) {
+        guard let token = token(for: req) else { planSeen(nil, req); return }
+        Self.profileSeam(token) { [weak self] data, ok in
+            let plan = ok ? data.flatMap(PlanFacts.parse) : nil
+            DispatchQueue.main.async { self?.planSeen(plan, req) }
+        }
+    }
+
+    /// How the profile endpoint is asked (the kept sign-in's token; its body and whether it was a 200, on any thread): a check
+    /// gives its own.
+    typealias ProfileSeam = (_ token: String, _ done: @escaping (Data?, Bool) -> Void) -> Void
+#if CL_AUDIT_CHECKS
+    nonisolated(unsafe) static var profileSeam: ProfileSeam = { _, done in done(nil, false) }      // (a check build never asks the network)
+#else
+    nonisolated(unsafe) static var profileSeam: ProfileSeam = { token, done in
+        URLSession.shared.dataTask(with: request("profile", token: token)) { data, resp, _ in
+            done(data, (resp as? HTTPURLResponse)?.statusCode == 200)
         }.resume()
     }
+#endif
 
     /// The account of the token `key` came back: it is the sign-in's address, and the owner of the numbers read with that
     /// token. A reading held for it (read before its owner was known) is taken now, with its alerts.
@@ -937,6 +985,7 @@ final class UsageReader {
         status.creditsAt = usage?.credits == nil ? nil : m.creditsAt
         status.noFiveHour = usage?.noFiveHour == true ? true : nil
         status.limitMarks = usage == nil ? nil : limitMarker.marks
+        status.noPlanSince = state == .noPlan ? m.noPlanSince : nil
         // (whether the folder's Claude Code offers week resets, for the Dock panel's key: the icon never reads .claude.json)
         status.offersWeekResets = WeekReset.offered(account, now: Date()) ? true : nil
         // decided here, for every surface: no percent past its limit's reset, and an expired sign-in with no fresh numbers
