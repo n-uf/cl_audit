@@ -44,29 +44,31 @@ enum Capacity {
         init?(_ r: ClaudeFiles.Record) {
             self.init(name: r.plan, organizationType: r.organizationType, organizationTier: r.organizationRateLimitTier,
                       userTier: r.userRateLimitTier, seatTier: r.seatTier, billingType: r.billingType,
-                      startedAt: r.subscriptionCreatedAt.flatMap(Capacity.parseDate))
+                      startedAt: r.subscriptionCreatedAt.flatMap { Capacity.parseDate($0) })
             if self == PlanFacts() { return nil }
         }
 
-        /// A team seat: its organisation pays, so it has no renewal of its own.
-        var isTeam: Bool { clean(organizationType)?.lowercased() == "claude_team" }
+        private var type: String { clean(organizationType)?.lowercased() ?? "" }
 
-        /// The record still shows a plan: it names one, or carries a usage tier.
-        var isShown: Bool { clean(name) != nil || tier != nil }
+        /// Paid by an organisation, so no renewal of its own: any organisation type that isn't personal (a team or an
+        /// enterprise one: the same rule as Accounts' "Personal").
+        var isTeam: Bool { type.contains("team") || type.contains("enterprise") }
+
+        /// The record still shows a paid plan: the usage tier gives a size, or the organisation's type is a paid one (Max,
+        /// Pro, team, enterprise). A free-type record, or one with a name only, shows none.
+        var isShown: Bool { multiple != nil || ["max", "pro", "team", "enterprise"].contains { type.contains($0) } }
 
         /// The tier that sizes it: the seat's own when it has one, else the organisation's.
         var tier: String? { clean(userTier) ?? clean(organizationTier) }
 
-        /// The usage multiple (20, 5, 1), or nil when it isn't known: a tier that ends in `_<n>x` says n; a tier with no
-        /// multiple and a Pro plan are 1; no tier (and not Pro), or a tier with no multiple under a plan whose own name
-        /// says Max or Ultra, is not known, never guessed.
+        /// The usage multiple (20, 5, 1), or nil when it isn't known, never guessed: the seat's own tier, else the
+        /// organisation's, says it when it ends in `_<n>x` (an organisation tier with no multiple, such as "default_raven",
+        /// says nothing); a Pro plan (by its name or its organisation type) is 1; anything else is not known.
         var multiple: Double? {
-            let named = clean(name)?.lowercased() ?? ""
-            if let t = tier?.lowercased() {
-                if let n = Capacity.trailingMultiple(t) { return n }
-                return named.contains("max") || named.contains("ultra") ? nil : 1
+            for t in [clean(userTier), clean(organizationTier)] {
+                if let t, let n = Capacity.trailingMultiple(t.lowercased()) { return n }
             }
-            return named == "pro" ? 1 : nil
+            return clean(name)?.lowercased() == "pro" || type == "claude_pro" ? 1 : nil
         }
 
         private func clean(_ s: String?) -> String? {
@@ -81,10 +83,19 @@ enum Capacity {
         return Double(n)
     }
 
-    /// A date as the record writes it (ISO 8601, with or without fractions of a second, or a day alone).
-    static func parseDate(_ s: String) -> Date? {
+    /// A date as the record writes it (ISO 8601, with or without fractions of a second), or a day alone, which is that day in
+    /// `calendar` (the user's own by default: midnight of the day where they are, not in UTC).
+    static func parseDate(_ s: String, calendar: Calendar = .current) -> Date? {
         let t = s.trimmingCharacters(in: .whitespaces)
-        for f in [isoFractions, isoPlain, isoDay] { if let d = f.date(from: t) { return d } }
+        for f in [isoFractions, isoPlain] { if let d = f.date(from: t) { return d } }
+        let parts = t.split(separator: "-", omittingEmptySubsequences: false)
+        if parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+           let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) {
+            // (a day that isn't one, such as the 45th, isn't rolled into the next month)
+            guard let date = calendar.date(from: DateComponents(year: y, month: m, day: d)) else { return nil }
+            let back = calendar.dateComponents([.year, .month, .day], from: date)
+            return back.year == y && back.month == m && back.day == d ? date : nil
+        }
         // more fractional digits than the formatter takes (".123456Z"): the fraction is dropped
         if let dot = t.firstIndex(of: "."), let end = t[dot...].firstIndex(where: { !$0.isNumber && $0 != "." }) {
             return isoPlain.date(from: String(t[..<dot]) + String(t[end...]))
@@ -96,9 +107,6 @@ enum Capacity {
     }()
     private static let isoPlain: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
-    }()
-    private static let isoDay: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withFullDate]; return f
     }()
 
     // MARK: what goes in
@@ -140,8 +148,10 @@ enum Capacity {
         case otherAccountsNumbers
         /// No weekly reading now (none yet, signed out, or the week's reset has passed since the last one).
         case noReading
-        /// A cancelled plan whose end has passed and that the record no longer shows (derived, never stored).
-        case ended
+        /// A cancelled plan whose end (typed, or estimated from when it was cancelled) has passed: out of the totals from that
+        /// moment, whatever the record still shows. (`Payment.Kind.ended` says, besides, that the record no longer shows
+        /// the plan: the label.)
+        case endPassed(Date)
 
         var words: String {
             switch self {
@@ -149,7 +159,7 @@ enum Capacity {
             case .unknownSize: return "Plan size not known (no usage tier in Claude Code's record)"
             case .otherAccountsNumbers: return "Its numbers were read for another account"
             case .noReading: return "No weekly reading yet"
-            case .ended: return "Plan ended"
+            case .endPassed(let d): return "Ended " + d.formatted(date: .abbreviated, time: .omitted)
             }
         }
     }
@@ -176,8 +186,10 @@ enum Capacity {
         var isFull = false
         /// The numbers' account couldn't be confirmed (shown as read).
         var unconfirmed = false
-        /// Extra credits spent (the reader's `credits.used`), in the credits' currency.
+        /// Extra credits spent this month (the reader's `credits.used`), in the credits' currency; only from a reading made
+        /// this calendar month. nil with `creditsUnknown`: the last reading with credits is older.
         var creditsSpent: Double?
+        var creditsUnknown = false
         var payment: Payment
         /// The account's weekly readings: the profile that read last, its newest account's readings only.
         var history: [LimitSnapshot] = []
@@ -218,8 +230,14 @@ enum Capacity {
                       calendar: Calendar = .current) -> [Line] {
         var order: [String] = []
         var groups: [String: [ProfileInput]] = [:]
+        // a seat that records no organisation joins the account that has the same id with one, when there is just one
+        var withOrg: [String: Set<String>] = [:]
         for i in inputs {
-            let k = key(i.seat, profile: i.id)
+            if let s = i.seat, !s.account.isEmpty, !(s.organization ?? "").isEmpty { withOrg[AccountID.normal(s.account), default: []].insert(key(s, profile: i.id)) }
+        }
+        for i in inputs {
+            var k = key(i.seat, profile: i.id)
+            if let s = i.seat, !s.account.isEmpty, (s.organization ?? "").isEmpty, let only = withOrg[AccountID.normal(s.account)], only.count == 1 { k = only.first! }
             if groups[k] == nil { order.append(k) }
             groups[k, default: []].append(i)
         }
@@ -236,7 +254,7 @@ enum Capacity {
     }
 
     private static func line(_ key: String, _ group: [ProfileInput], prefs: CapacityPrefs, now: Date, calendar: Calendar) -> Line {
-        let seat = group.first?.seat
+        let seat = group.first(where: { !($0.seat?.organization ?? "").isEmpty })?.seat ?? group.first?.seat
         // each profile's numbers, as they are now; numbers read for another account than the profile's don't count
         var readings: [Reading] = []
         for (n, i) in group.enumerated() {
@@ -265,12 +283,17 @@ enum Capacity {
             line.stale = s.updatedAt.map { now.timeIntervalSince($0) > staleAfter } ?? true
             line.unconfirmed = s.ownerUnconfirmed == true
         }
-        // credits: the newest reading that carries them
-        line.creditsSpent = byRead.compactMap { $0.status?.credits?.used }.first(where: { $0.isFinite && $0 >= 0 })
-        line.history = accountHistory(group.map(\.history))
+        // credits: the newest reading made this month that carries them; ones from an earlier month are not this month's
+        let month = calendar.dateInterval(of: .month, for: now)
+        for r in byRead {
+            guard let s = r.status, let used = s.credits?.used, used.isFinite, used >= 0 else { continue }
+            if let at = s.creditsAt ?? s.updatedAt, month?.contains(at) ?? false { line.creditsSpent = used; line.creditsUnknown = false; break }
+            line.creditsUnknown = true
+        }
+        line.history = accountHistory(group.map(\.history), account: seat?.account)
 
         if key.hasPrefix("profile/") { line.excluded = .noAccount }
-        else if payment.kind == .ended { line.excluded = .ended }
+        else if (payment.kind == .ends || payment.kind == .ended), let end = payment.date, end <= now { line.excluded = .endPassed(end) }
         else if size == nil { line.excluded = .unknownSize }
         else if primary == nil { line.excluded = readings.contains { $0.otherAccount } ? .otherAccountsNumbers : .noReading }
         return line
@@ -278,9 +301,15 @@ enum Capacity {
 
     /// The account's weekly readings out of its profiles' histories: the list whose newest reading is newest, and of that
     /// list only the readings of the account it ended on (`who`: another account's readings, after a switch, are not this
-    /// one's). Oldest first.
-    static func accountHistory(_ lists: [[LimitSnapshot]]) -> [LimitSnapshot] {
-        let kept = lists.filter { !$0.isEmpty }
+    /// one's). With `account` (its id), a list whose newest reading names that account (`who` is `Account.sha8` of its id, in
+    /// either case) is preferred to any other. Oldest first.
+    static func accountHistory(_ lists: [[LimitSnapshot]], account: String? = nil) -> [LimitSnapshot] {
+        var kept = lists.filter { !$0.isEmpty }
+        if let account, !account.isEmpty {
+            let mine: Set<String> = [Account.sha8(account), Account.sha8(account.lowercased())]
+            let named = kept.filter { $0.last?.who.map(mine.contains) ?? false }
+            if !named.isEmpty { kept = named }
+        }
         guard let best = kept.max(by: { ($0.last?.at ?? .distantPast) < ($1.last?.at ?? .distantPast) }) else { return [] }
         let who = best.last?.who
         return best.filter { $0.who == who }.sorted { $0.at < $1.at }
