@@ -109,6 +109,19 @@ do {
           && Capacity.trailingMultiple("default_0x") == nil && Capacity.trailingMultiple("default_20") == nil && Capacity.trailingMultiple("") == nil,
           "the multiple is the last _<n>x, n above 0")
     check(plan("Team", tier: nil, type: "claude_team").isTeam && !plan("Max", tier: ultra).isTeam, "a team seat is organisationType claude_team")
+    check(plan("Ent", tier: nil, type: "claude_enterprise").isTeam && plan("Ent", tier: nil, type: "Team").isTeam
+          && ![plan("Pro", tier: nil, type: "claude_pro"), plan("Max", tier: nil, type: "individual"), plan(nil, tier: nil, type: "")].contains { $0.isTeam },
+          "any organisation type that isn't personal (team, enterprise) is paid by the organisation; a personal or missing type is not")
+    // an unknown tier is never sized as Pro: a team seat whose organisation's tier is only "default_raven" has no size
+    check(plan("Team", tier: "default_raven", type: "claude_team").multiple == nil && plan("Team", tier: "default_raven", type: "claude_team").tier != nil
+          && plan("Team", tier: "default_raven", type: "claude_team", user: "default_claude_max_5x").multiple == 5,
+          "a team seat with only default_raven has no size; its own default_claude_max_5x sizes it")
+    check(plan(nil, tier: "default_raven", type: "claude_pro").multiple == 1 && plan("Pro", tier: nil, type: "individual").multiple == 1
+          && plan("Claude Pro", tier: "default_raven", type: "claude_max").multiple == nil && plan(nil, tier: "default_raven", type: "claude_max").multiple == nil,
+          "Pro is its name or its organisation type; any other tier with no multiple is not known")
+    check(plan("Free", tier: nil, type: "free").multiple == nil && !plan("Free", tier: nil, type: "free").isShown && !plan("Free", tier: "default_raven", type: "free").isShown
+          && plan("Max", tier: max5, type: "free").isShown && plan("Team", tier: "default_raven", type: "claude_team").isShown && plan(nil, tier: nil, type: "claude_pro").isShown,
+          "a free-type record shows no plan; a known size, a team or a paid type does")
 
     // size against the compared plan
     let five = plan("Max", tier: max5)
@@ -138,8 +151,13 @@ do {
     check(ClaudeFiles.oauthBlock(at: cfg + "/.claude.json")?["billingType"] == nil && ClaudeFiles.oauthBlock(at: cfg + "/.claude.json")?["planDisplayName"] as? String == "Ultra",
           "the kit's parse (oauthBlock) is unchanged")
     check(Capacity.PlanFacts(ClaudeFiles.Record(["emailAddress": "x@example.com", "accessToken": "t"])) == nil, "a record with no plan fields has no plan facts")
-    check(Capacity.parseDate("2026-11-22T12:00:00Z") == D(2026, 11, 22, 12) && Capacity.parseDate("2026-11-22") == D(2026, 11, 22)
-          && Capacity.parseDate("soon") == nil, "start dates: with or without fractions, a day alone, junk is none")
+    check(Capacity.parseDate("2026-11-22T12:00:00Z") == D(2026, 11, 22, 12) && Capacity.parseDate("2026-11-22", calendar: utc) == D(2026, 11, 22)
+          && Capacity.parseDate("soon") == nil && Capacity.parseDate("2026-13-45", calendar: utc) == nil, "start dates: with or without fractions, a day alone, junk is none")
+    // a day alone is that day where the user is: midnight of the 22nd west of UTC is 08:00 UTC, east of it the 21st at 15:00
+    var la = Calendar(identifier: .gregorian); la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+    var tk = Calendar(identifier: .gregorian); tk.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+    check(Capacity.parseDate("2026-11-22", calendar: la) == D(2026, 11, 22, 8) && Capacity.parseDate("2026-11-22", calendar: tk) == D(2026, 11, 21, 15)
+          && Capacity.parseDate("2026-11-22T12:00:00Z", calendar: la) == D(2026, 11, 22, 12), "a day-only date parses in the local calendar west and east of UTC; a full time is an instant")
 }
 
 // MARK: 2. accounts, not profiles
@@ -153,17 +171,29 @@ do {
     check(ls.count == 2 && ls[0].profiles == ["p1", "p2"] && ls[0].label == "Work", "two profiles on one account (ids in any case) are one line, named for the first profile")
     check(ls[0].weekUsed == 55 && ls[0].readAt == now.addingTimeInterval(-60), "the newest reading of the account's profiles is the one used")
     check(near(Capacity.totals(ls).left, 45 + 90) && Capacity.totals(ls).accounts == 2, "the account counts once in the totals: 45 + 90, not 45 + 45 + 90")
-    // a personal plan and a team seat on one account id are two accounts
-    ls = Capacity.lines([prof("p1", "Me", account: work, plan: shared, status: status(10, resets: H(5), read: read)),
-                         prof("p2", "Team", account: work, org: id(91), plan: shared, status: status(20, resets: H(5), read: read))], now: now, calendar: utc)
+    // the same account id in two organisations is two accounts; a seat that records no organisation joins the one group
+    // with its account id, but when two organisations have it, it stays alone (never guessed)
+    let inA = prof("p1", "A", account: work, org: id(91), plan: shared, status: status(10, resets: H(5), read: now.addingTimeInterval(-300)))
+    let inB = prof("p2", "B", account: work, org: id(92), plan: shared, status: status(20, resets: H(5), read: read))
+    let noOrg = prof("p3", "None", account: work, plan: shared, status: status(30, resets: H(5), read: now.addingTimeInterval(-60)))
+    ls = Capacity.lines([inA, inB], now: now, calendar: utc)
     check(ls.count == 2 && ls[0].key != ls[1].key, "the same account id in another organisation is another account")
+    ls = Capacity.lines([inA, noOrg], now: now, calendar: utc)
+    check(ls.count == 1 && ls[0].profiles == ["p1", "p3"] && ls[0].key == key(work, id(91)) && ls[0].weekUsed == 30,
+          "a seat with no organisation joins the only group with its account id (one account, not two)")
+    ls = Capacity.lines([noOrg, inA], now: now, calendar: utc)
+    check(ls.count == 1 && ls[0].profiles == ["p3", "p1"] && ls[0].key == key(work, id(91)), "...whichever profile comes first")
+    ls = Capacity.lines([inA, inB, noOrg], now: now, calendar: utc)
+    check(ls.count == 3 && Set(ls.map(\.key)).count == 3, "with two organisations holding the account id, the seat with none stays its own account")
+    ls = Capacity.lines([noOrg, prof("p4", "Other", account: main, org: id(91), plan: shared, status: status(5, resets: H(5), read: read))], now: now, calendar: utc)
+    check(ls.count == 2, "...and one with no group of its account id is alone")
     // a profile with no account is never merged with another and is left out, with its reason
     ls = Capacity.lines([prof("p1", "Nobody", account: nil, plan: shared, status: status(10, resets: H(5), read: read)),
                          prof("p2", "Also nobody", account: nil, plan: shared, status: status(10, resets: H(5), read: read))], now: now, calendar: utc)
     check(ls.count == 2 && ls.allSatisfy { $0.excluded == .noAccount }, "profiles with no account: each its own, left out as no account")
     // numbers read for another account are not this account's; with no other reading it has none
     ls = Capacity.lines([prof("p1", "Work", account: work, plan: shared, status: status(40, resets: H(30), read: read, account: main))], now: now, calendar: utc)
-    check(ls[0].excluded == .otherAccountsNumbers && ls[0].weekUsed == nil, "a reading for another account is dropped, and said so")
+    check(ls[0].excluded == Capacity.Exclusion.otherAccountsNumbers && ls[0].weekUsed == nil, "a reading for another account is dropped, and said so")
     ls = Capacity.lines([prof("p1", "Work", account: work, plan: shared, status: status(40, resets: H(30), read: read, account: main)),
                          prof("p2", "Work 2", account: work, plan: shared, status: status(25, resets: H(30), read: now.addingTimeInterval(-3600), account: work))],
                         now: now, calendar: utc)
@@ -254,6 +284,16 @@ do {
     // two profiles on one account: the history whose newest reading is newest
     let two = Capacity.accountHistory([[snap(-100, 1, resets: H(50)), snap(-10, 5, resets: H(50))], [snap(-100, 1, resets: H(50)), snap(-1, 6, resets: H(50))]])
     check(two.last?.week == 6, "of two profiles' histories, the newer one is the account's")
+    // ...but a history that names the account (who = Account.sha8 of its id) is preferred to a newer one of another account
+    let mine = [snap(-100, 1, resets: H(50), who: Account.sha8(work)), snap(-20, 7, resets: H(50), who: Account.sha8(work))]
+    let theirs = [snap(-100, 1, resets: H(50), who: Account.sha8(main)), snap(-1, 9, resets: H(50), who: Account.sha8(main))]
+    check(Capacity.accountHistory([mine, theirs], account: work).last?.week == 7 && Capacity.accountHistory([mine, theirs], account: work.uppercased()).last?.week == 7
+          && Capacity.accountHistory([mine, theirs], account: id(77)).last?.week == 9 && Capacity.accountHistory([mine, theirs]).last?.week == 9,
+          "the history whose who names the account is the account's, in either case of its id; none naming it: the newest")
+    let viaLines = Capacity.lines([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra), status: status(40, resets: H(50), read: read), history: mine),
+                                   prof("b", "B", account: work, plan: plan("Ultra", tier: ultra), status: status(40, resets: H(50), read: read), history: theirs)],
+                                  now: now, calendar: utc)
+    check(viaLines.count == 1 && viaLines[0].history.last?.week == 7, "an account's profile holding another account's newer history doesn't give it its readings")
 }
 
 // MARK: 5. the timeline
@@ -269,8 +309,10 @@ do {
     check(t.events[0].isFull && t.events[0].change == 0 && t.events[2].isFull && t.events[2].change == 0, "Lab's and Test's resets (full accounts) bring back 0, and are listed as such")
     // Work: 92 used + what's expected before the reset, never over a full week
     check(near(t.events[1].change, 100) && !t.events[1].isFull, "Work's reset brings back its used 92 + expected use, capped at its week (100)")
-    // Main: 30 used so far + its share of the pace over 83 hours
-    check(near(t.events[3].change, 100 - (70 - (30.0 / 3.5) * (83.0 / 24))), "Main's reset brings back what it has used by then: \(t.events[3].change)")
+    // Main: 30 used so far + its own share of the pace, and all of the pace from when Work (8 left) runs out until Work's reset
+    let wRate = 92 / (130.0 / 24), mRate = 30 / 3.5
+    let workOut = 8 / wRate, mainLeftAtReset = 70 - mRate * workOut - P * (1.25 - workOut) - mRate * (83.0 / 24 - 1.25)
+    check(near(t.events[3].change, 100 - mainLeftAtReset), "Main's reset brings back what it has used by then, with Work's share spilled onto it while Work is out: \(t.events[3].change)")
     // an end takes what the account has left then
     check(near(t.events[5].change, -25) && t.events[5].price == 100, "Side ends: -25 (a full Max week), leaving the totals")
     check(t.events[4].change == 0 && t.events[4].price == 20, "Test's renewal on the 15th, $20, with no effect on what's left")
@@ -306,16 +348,42 @@ do {
     check(short.timeline.future.contains { $0.value == 0 && abs($0.at.timeIntervalSince(hit)) < 0.01 } && short.timeline.future.contains(Capacity.Point(at: H(83), value: 0)),
           "the line touches 0 at that time and stays there until the reset")
     check(near(short.timeline.events[0].change, 100), "...and the reset still brings back the full week (everything used)")
-    // a reset that comes first: covered (even if it runs short later, past the reset)
+    // a reset that comes first doesn't cover the rest of the window: short whenever the line reaches 0 in it
     let soon = [prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(92, resets: H(5), read: read),
                      history: [snap(-100, 0, resets: H(5)), snap(-50, 40, resets: H(5)), snap(0, 92, resets: H(5))])]
     let cov = Capacity.model(soon, now: now, calendar: utc)
-    check(cov.timeline.cover == .covered && cov.timeline.runsOutAt != nil && cov.timeline.runsOutAt! > H(5), "a reset before it runs out: covered; it runs out later, which runsOutAt still says")
+    var covFrom: Date? = nil
+    if case .short(let f) = cov.timeline.cover { covFrom = f }
+    check(cov.timeline.runsOutAt != nil && cov.timeline.runsOutAt! > H(5) && covFrom == cov.timeline.runsOutAt && cov.timeline.nextBack?.at == H(5),
+          "a reset before it runs out still leaves it short, from when the line reaches 0 later in the window (not covered)")
+    // fix 4: the split adds up. Work has 8 left and takes all of a 20-a-day pace; Lab (a full Max, 25) resets on day 2. When Work is
+    // out, its share goes to Lab, so Lab's reset brings back the 25 it really used, and the line goes up there
+    let spillWork = [snap(-96, 12, resets: H(100)), snap(0, 92, resets: H(100))]
+    let spillIn = [prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(92, resets: H(100), read: read), history: spillWork),
+                   prof("b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(0, resets: H(48), read: read))]
+    let sp = Capacity.model(spillIn, now: now, calendar: utc).timeline
+    let labBack = sp.events.first { $0.label == "Lab" && $0.kind == .reset }
+    check(near(Capacity.model(spillIn, now: now, calendar: utc).pace?.perDay, 20) && near(labBack?.change, 25) && labBack?.isFull == true,
+          "Work 8 left, Lab full at 25 resetting on day 2, 20 a day all on Work: Lab's reset brings back its 25")
+    check(sp.future.first?.value == 33 && sp.future.contains { abs($0.at.timeIntervalSince(H(48))) < 0.01 && abs($0.value) < 1e-6 }
+          && sp.future.contains { abs($0.at.timeIntervalSince(H(48))) < 0.01 && abs($0.value - 25) < 1e-6 },
+          "...and the line, which reached 0 before that, goes up by 25 there")
+    check(abs((sp.runsOutAt?.timeIntervalSince(now) ?? 0) - 33.0 / 20 * 86400) < 0.01, "...the line reaches 0 when both are used up: 33 at 20 a day")
+    check(sp.future.allSatisfy { $0.value >= -1e-9 && $0.value <= 125 + 1e-9 }, "...never below 0 or above the ceiling")
+    // fix 13: events at one time and of one kind with one label are ordered by the account's key, whatever order the profiles come in
+    func tie(_ ps: [Capacity.ProfileInput]) -> [String] {
+        Capacity.model(ps, now: now, calendar: utc).timeline.events.filter { $0.kind == .reset }.map(\.account)
+    }
+    let t1 = prof("a", "Same", account: work, plan: plan("Ultra", tier: ultra), status: status(50, resets: H(30), read: read))
+    let t2 = prof("b", "Same", account: main, plan: plan("Ultra", tier: ultra), status: status(50, resets: H(30), read: read))
+    check(tie([t1, t2]) == [key(work), key(main)] && tie([t2, t1]) == [key(work), key(main)], "events of the same time, kind and label: ordered by the account key")
     // several weekly resets in a long window, a full account's every one listed as 0
     let long = Capacity.model(soon + [prof("b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(0, resets: H(20), read: read))], now: now, days: 21, calendar: utc)
     let wr = long.timeline.events.filter { $0.label == "Work" && $0.kind == .reset }, lr = long.timeline.events.filter { $0.label == "Lab" && $0.kind == .reset }
     check(wr.map(\.at) == [H(5), H(5 + 168), H(5 + 336)] && lr.map(\.at) == [H(20), H(20 + 168), H(20 + 336)], "21 days: three weekly resets of each account")
-    check(lr.allSatisfy { $0.change == 0 && $0.isFull } && near(wr[1].change, min(100, long.pace!.byAccount[key(work)]! * 7 * 1)), "...a full account's all 0; a later one brings back a week of expected use, capped")
+    check(lr[0].change == 0 && lr[0].isFull && near(wr[1].change, min(100, long.pace!.byAccount[key(work)]! * 7 * 1)),
+          "...a full account's reset brings back 0 while nothing is used on it; a later reset of Work brings back a week of expected use, capped")
+    check(near(lr[1].change, 25) && near(lr[2].change, 25), "...Lab's later resets bring back what the spill used (Work's out by then): its whole 25")
     // a cancelled account's end ahead of its reset: the reset isn't listed after it; an ended plan is out already
     var ended = sketchPrefs(); ended.update(key(work)) { $0.cancelled = true; $0.renewal = H(10) }
     let em = Capacity.model(sketch(), prefs: ended, now: now, calendar: utc)
@@ -325,19 +393,43 @@ do {
     check(near(em.timeline.events.first { $0.label == "Work" && $0.kind == .end }!.change, -workLeft), "...taking what it has left by then")
     var past = sketchPrefs(); past.update(key(work)) { $0.cancelled = true; $0.renewal = H(-5) }
     let pm = Capacity.model(sketch(), prefs: past, now: now, calendar: utc)
-    check(pm.lines[0].excluded == nil && pm.lines[0].payment.kind == .ends && near(pm.totals.left, 133),
-          "cancelled, its day passed, and the record still shows the plan: not ended (the plan is still there), still counted")
-    check(!pm.timeline.events.contains { $0.label == "Work" && $0.kind == .end }, "...and its past end is no event")
+    check(pm.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && pm.lines[0].payment.kind == .ends && near(pm.totals.left, 125) && pm.totals.counted == 4
+          && pm.totals.excluded.map(\.reason) == [.endPassed(H(-5))],
+          "cancelled and its end has passed, whatever the record still shows: out of the totals at once (end passed), with its reason")
+    check(!pm.timeline.events.contains { $0.label == "Work" }, "...and it has no events on the timeline, resets included")
+    check(pm.lines[0].excluded?.words.hasPrefix("Ended ") == true && pm.lines[0].weekUsed == 92, "...the label says Ended <date>; its reading is kept")
+    check(!pm.spend.paying.contains(key(work)) && pm.spend.paying.contains(key(main)), "...and it pays nothing this month (no phantom payment)")
     var gone = sketch(); gone[0].plan = nil
     let gm = Capacity.model(gone, prefs: past, now: now, calendar: utc)
-    check(gm.lines[0].excluded == .ended && gm.lines[0].payment.kind == .ended && near(gm.totals.left, 125) && gm.totals.counted == 4,
+    check(gm.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && gm.lines[0].payment.kind == .ended && near(gm.totals.left, 125) && gm.totals.counted == 4,
           "cancelled, its day passed and the record no longer shows the plan: ended (derived), out of the totals")
     check(!gm.spend.paying.contains(key(work)), "...and out of this month's spend")
+    // fix 1: a cancelled account with no typed end ends on the first renewal day after it was cancelled, and stays there
+    var cprefs = sketchPrefs(); cprefs.setCancelled(true, key: key(work), now: D(2026, 12, 1))
+    cprefs.update(key(work)) { $0.renewal = nil }
+    let c1 = Capacity.model(sketch(), prefs: cprefs, now: now, calendar: utc)
+    check(cprefs.account(key(work)).cancelledAt == D(2026, 12, 1) && cprefs.account(key(work)).cancelled, "setCancelled(true) records when it was cancelled")
+    check(c1.lines[0].payment.kind == .ends && c1.lines[0].payment.date == D(2026, 12, 22, 12) && c1.lines[0].payment.estimated && c1.lines[0].excluded == nil,
+          "cancelled on 1 Dec with the plan renewing on the 22nd: it ends on 22 Dec 12:00, the next renewal after the cancellation (estimated)")
+    for later in [D(2026, 12, 21), D(2026, 12, 22, 11)] {
+        check(Capacity.model(sketch(), prefs: cprefs, now: later, calendar: utc).lines[0].payment.date == D(2026, 12, 22, 12), "its end doesn't move as time passes (\(later))")
+    }
+    let after = Capacity.model(sketch(), prefs: cprefs, now: D(2026, 12, 23), calendar: utc)
+    check(after.lines[0].payment.date == D(2026, 12, 22, 12) && after.lines[0].payment.kind == .ends && after.lines[0].excluded == Capacity.Exclusion.endPassed(D(2026, 12, 22, 12)),
+          "once now is past the estimated end it is out of the totals (end passed), not pushed to January")
+    check(!after.spend.paying.contains(key(work)) && !after.timeline.events.contains { $0.label == "Work" },
+          "...with no payment this month and no events (no phantom last payment)")
     // the past: from history, ends at now
     check(m.timeline.past.last == Capacity.Point(at: now, value: 133) && !m.timeline.pastComplete, "the past ends at now with what's left; it isn't complete while some accounts have no readings")
     check(m.timeline.past.first.map { $0.at >= H(-48) && $0.at < H(-47) } == true && m.timeline.past.count > 90, "the past is the last two days, every half hour")
+    let lateOne = Capacity.model([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(50), read: read),
+                                        history: [snap(-0.5, 5, resets: H(50)), snap(0, 10, resets: H(50))])], now: now, calendar: utc).timeline
+    check(lateOne.past.isEmpty, "readings under an hour long: no past")
+    // fix 12: a profile added just now doesn't erase the past of the others; it is held at its first reading
     let late = Capacity.model(sketch(workSpan: 0.5), prefs: sketchPrefs(), now: now, calendar: utc).timeline
-    check(late.past.isEmpty, "readings under an hour long: no past")
+    check(late.past.count > 90 && near(late.past.first?.at.timeIntervalSince(H(-48)), 0) && !late.pastComplete && near(late.past.first?.value, 100 + 100 + 55),
+          "a late starter (Work, readings from half an hour ago) is held at its first reading, the past stays, and it isn't complete")
+    check(near(late.past.last?.value, 133), "...and the past still ends at what's left now")
     check(near(m.timeline.past.first?.value, 30 + 100 + 55), "two days ago: Work at its reading by then (70% used: 30 left), Main (0 used: 100), the three with no readings held at 55")
 }
 
@@ -366,6 +458,9 @@ do {
     // no billing, a team seat, nothing to go by
     let nb = pay(plan("Max", tier: max5, billing: "none", start: start31), CapacityPrefs.AccountPrefs(price: 50), at: now)
     check(nb.kind == .noBilling && nb.date == nil && !nb.pays, "billing type none: no payment, even with a start date and a price")
+    check(pay(plan("Ent", tier: max5, type: "claude_enterprise", start: start31), typed, at: now).kind == .organisation
+          && pay(plan("Team", tier: "default_raven", type: "claude_team", start: start31), typed, at: now).kind == .organisation,
+          "any organisation type that isn't personal is paid by the organisation (enterprise, a team seat of unknown size)")
     let team = pay(plan("Team", tier: max5, type: "claude_team", start: start31), typed, at: now)
     check(team.kind == .organisation && team.date == nil && !team.pays, "a team seat: its organisation pays, no renewal of its own, even with a typed date")
     check(pay(plan("Max", tier: max5), at: now).kind == .unknown && pay(nil, at: now).kind == .unknown, "no start date and no typed one: unknown, no guess")
@@ -375,13 +470,58 @@ do {
     let cest = pay(plan("Max", tier: max5, start: D(2026, 7, 3, 9)), CapacityPrefs.AccountPrefs(cancelled: true), at: now)
     check(cest.kind == .ends && cest.date == D(2027, 1, 3, 9) && cest.estimated && cest.thisMonth == D(2026, 12, 3, 9), "cancelled with none typed: ends at the next estimated renewal; this month's earlier payment was made")
     check(pay(plan("Max", tier: max5), CapacityPrefs.AccountPrefs(cancelled: true), at: now).kind == .unknown, "cancelled with no date to go by: unknown")
+    // fix 10: with a typed end, this month's earlier payment (on the start's day) is still counted
+    let ct = pay(plan("Max", tier: max5, start: D(2026, 7, 3, 9)), CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 12, 18)), at: now)
+    check(ct.kind == .ends && ct.date == D(2026, 12, 18) && !ct.estimated && ct.thisMonth == D(2026, 12, 3, 9) && ct.pays,
+          "cancelled, ending the 18th, started on the 3rd: the payment on 3 Dec was made, and counts")
+    check(pay(nil, CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 12, 18)), at: now).thisMonth == nil, "...with no start known there is no payment to count")
+    // fix 1: the end is where the cancellation puts it, and stays
+    let cs = plan("Max", tier: max5, start: D(2026, 7, 3, 9))
+    let ca = CapacityPrefs.AccountPrefs(cancelled: true, cancelledAt: D(2026, 9, 10))
+    check(pay(cs, ca, at: now).date == D(2026, 10, 3, 9) && pay(cs, ca, at: now).kind == .ends && pay(cs, ca, at: now).estimated && !pay(cs, ca, at: now).pays,
+          "cancelled on 10 Sep, renewing on the 3rd: it ends on 3 Oct, still, in December (the plan is still shown); no payment this month")
+    check(pay(cs, ca, at: D(2026, 9, 20)).date == D(2026, 10, 3, 9) && pay(cs, ca, at: D(2026, 10, 3, 8)).date == D(2026, 10, 3, 9), "...and the same date on every run before it")
+    check(pay(nil, CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 10, 1)), at: now).kind == .ended, "a typed end that passed, no plan shown any more: ended")
+    // fix 2: a cancelled plan that ended into a free organisation is ended, though the record still has a name
+    let freeNow = plan("Free", tier: "default_raven", type: "free", start: D(2026, 7, 3, 9))
+    check(pay(freeNow, CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 10, 1)), at: now).kind == .ended
+          && pay(plan("Max", tier: max5, start: D(2026, 7, 3, 9)), CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 10, 1)), at: now).kind == .ends,
+          "cancelled, its day passed, the record now shows a free organisation: ended; one that still shows a Max: still ends")
+    // setCancelled: every editor sets cancelledAt the same way
+    var sc = CapacityPrefs()
+    sc.setCancelled(true, key: "a/", now: D(2026, 12, 1))
+    check(sc.account("a/").cancelled && sc.account("a/").cancelledAt == D(2026, 12, 1) && sc.account("a/").state == .cancelled, "setCancelled(true) sets the state and when")
+    sc.setCancelled(true, key: "a/", now: D(2026, 12, 9))
+    check(sc.account("a/").cancelledAt == D(2026, 12, 1), "...switching it on again keeps the first moment")
+    sc.update("a/") { $0.renewal = D(2026, 12, 20); $0.price = 50 }
+    sc.setCancelled(false, key: "a/", now: D(2026, 12, 10))
+    check(!sc.account("a/").cancelled && sc.account("a/").cancelledAt == nil && sc.account("a/").renewal == nil && sc.account("a/").price == 50,
+          "...switching it off clears the state, the moment and the end date (the price stays)")
+    sc.setCancelled(true, key: "a/", now: D(2026, 12, 12))
+    check(sc.account("a/").cancelledAt == D(2026, 12, 12), "...and on again starts from the new moment")
+    sc.setCancelled(false, key: "b/", now: now)
+    check(sc.accounts["b/"] == nil, "switching off an account never touched leaves no entry")
     // the year's day list
     let ds = Capacity.occurrences(of: start31, in: D(2026, 2, 1)...D(2026, 6, 30, 23), calendar: utc, includeAnchor: false)
     check(ds == [D(2026, 2, 28, 10, 30), D(2026, 3, 31, 10, 30), D(2026, 4, 30, 10, 30), D(2026, 5, 31, 10, 30), D(2026, 6, 30, 10, 30)], "occurrences month by month, each from the 31st")
-    // a time zone shows in the day: 23:30 UTC on the 31st is the 1st elsewhere
+    // fix 9: the subscription's day and time are read in UTC, whatever the user's calendar; the date is an instant
     var tokyo = Calendar(identifier: .gregorian); tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
-    check(Capacity.payment(plan("Max", tier: max5, start: D(2026, 1, 31, 23, 30)), prefs: none, now: D(2026, 2, 10), calendar: tokyo).date == D(2026, 2, 28, 23, 30),
-          "the day is the one in the user's calendar: 31 Jan 23:30 UTC is the 1st in Tokyo, so the next renewal is 1 Mar there (28 Feb 23:30 UTC)")
+    var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
+    let s30 = plan("Max", tier: max5, start: D(2026, 1, 30, 23, 30))
+    check(Capacity.payment(s30, prefs: none, now: D(2026, 2, 10), calendar: tokyo).date == D(2026, 2, 28, 23, 30)
+          && Capacity.payment(s30, prefs: none, now: D(2026, 2, 10), calendar: utc).date == D(2026, 2, 28, 23, 30),
+          "started on the 30th at 23:30 UTC: February renews on the 28th at 23:30 UTC, in Tokyo's calendar too (not the 28th there, which is 27 Feb in UTC)")
+    let dst = plan("Max", tier: max5, start: D(2026, 1, 15, 12))
+    check(Capacity.payment(dst, prefs: none, now: D(2026, 3, 20), calendar: ny).date == D(2026, 4, 15, 12)
+          && Capacity.payment(dst, prefs: none, now: D(2026, 2, 20), calendar: ny).date == D(2026, 3, 15, 12),
+          "across New York's DST change the renewal stays at 12:00 UTC (it does not slide an hour)")
+    check(Capacity.occurrences(of: dst.startedAt!, in: D(2026, 2, 1)...D(2026, 5, 1), calendar: Capacity.utc, includeAnchor: false)
+          == [D(2026, 2, 15, 12), D(2026, 3, 15, 12), D(2026, 4, 15, 12)], "occurrences month by month over the DST change keep the hour in UTC")
+    // the month it is paid in is the user's: a payment at 23:30 UTC on the 28th is in March for Tokyo (the 1st, 08:30 there)
+    let late28 = plan("Max", tier: max5, start: D(2026, 1, 28, 23, 30))
+    check(Capacity.payment(late28, prefs: none, now: D(2026, 2, 28, 10), calendar: tokyo).thisMonth == nil
+          && Capacity.payment(late28, prefs: none, now: D(2026, 2, 28, 10), calendar: utc).thisMonth == D(2026, 2, 28, 23, 30),
+          "this month's payment is the one inside the user's month: the 28 Feb 23:30 UTC payment is March for Tokyo, February for UTC")
 }
 
 // MARK: 7. this month's spend
@@ -423,6 +563,23 @@ do {
     for k in [key(work), key(main, id(91)), key(lab)] { sp.update(k) { $0.price = 100 } }
     let sm = Capacity.model(sharedCredits, prefs: sp, now: now, calendar: utc)
     check(near(sm.spend.plans, 100) && near(sm.spend.credits, 15) && sm.spend.paying == [key(work)], "a team seat and an account with no billing add no plan; a shared account's credits (its newest reading's) count once")
+    // fix 8: credits count for this month only; a reading from an earlier month is unknown, not this month's, and an account
+    // that is left out of the totals adds none
+    let oldCredits = [prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)),
+                           status: status(10, resets: H(30), read: D(2026, 11, 28), credits: 40)),
+                      prof("p2", "Main", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 6, 3, 10)),
+                           status: status(10, resets: H(30), read: read, credits: 7)),
+                      prof("p3", "Odd", account: odd, plan: plan("Ultra", tier: nil, start: D(2026, 5, 9)), status: status(10, resets: H(30), read: read, credits: 90))]
+    let om = Capacity.model(oldCredits, now: now, calendar: utc)
+    check(om.lines[0].creditsSpent == nil && om.lines[0].creditsUnknown && om.lines[1].creditsSpent == 7 && !om.lines[1].creditsUnknown
+          && near(om.spend.credits, 7) && om.spend.creditsUnknown == [key(work)],
+          "credits from last month are not this month's: the account is named as unknown for credits and adds nothing")
+    check(om.lines[2].excluded == Capacity.Exclusion.unknownSize && near(om.spend.credits, 7), "an account left out of the totals adds no credits")
+    // an older reading doesn't hide the newer one of the account's other profile; the month's own reading wins
+    let two2 = [prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(30), read: D(2026, 11, 28), credits: 40)),
+                prof("p2", "Work 2", account: work, plan: plan("Ultra", tier: ultra), status: status(12, resets: H(30), read: now.addingTimeInterval(-60), credits: 15))]
+    let tm = Capacity.model(two2, now: now, calendar: utc)
+    check(tm.lines.count == 1 && tm.lines[0].creditsSpent == 15 && !tm.lines[0].creditsUnknown && near(tm.spend.credits, 15), "...the credits of this month's reading of the account are used")
     // a cancelled plan with an earlier payment this month: that payment counts
     var cp = CapacityPrefs(); cp.update(key(work)) { $0.price = 200; $0.cancelled = true }
     let cm = Capacity.model([prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 7, 3, 9)), status: status(10, resets: H(30), read: read))], prefs: cp, now: now, calendar: utc)
@@ -443,31 +600,57 @@ do {
     check(Capacity.Placement.allCases.map(\.rawValue) == ["top", "firstCard", "aboveHistory", "topStrip", "off"], "the five placements")
     var p = sketchPrefs()
     p.compared = .max; p.placement = .aboveHistory; p.launcherBlock = false
+    p.update(key(side)) { $0.cancelledAt = D(2026, 12, 1) }
     let key0 = "capacityPrefs"
-    UserDefaults.standard.removeObject(forKey: key0)
-    check(CapacityPrefsStore.load() == CapacityPrefs(), "nothing kept: the defaults")
-    CapacityPrefsStore.save(p)
-    check(CapacityPrefsStore.load() == p && CapacityPrefsStore.load().account(key(side)).renewal == sideEnd && CapacityPrefsStore.load().account(key(side)).cancelled,
+    // fix 7: the store is read and written in the process's own defaults (here the app's domain, in the throwaway home), and
+    // every call says which; the checks use a suite of their own besides, so they never depend on that
+    let std = UserDefaults(suiteName: Installer.managerID)!
+    let suite = "capacity-checks-\(getpid())"
+    let ud = UserDefaults(suiteName: suite)!
+    ud.removePersistentDomain(forName: suite)
+    std.removeObject(forKey: key0)
+    check(CapacityPrefsStore.load(ud) == CapacityPrefs(), "nothing kept: the defaults")
+    CapacityPrefsStore.save(p, to: ud)
+    check(CapacityPrefsStore.load(ud) == p && CapacityPrefsStore.load(ud).account(key(side)).renewal == sideEnd && CapacityPrefsStore.load(ud).account(key(side)).cancelled,
           "saved and read back whole: compared plan, placement, the launcher switch, each account's price, cancelled and date")
-    UserDefaults.standard.removeObject(forKey: key0)
+    check(std.data(forKey: key0) == nil && UserDefaults.standard.data(forKey: key0) == nil, "...in the defaults it was given, nowhere else")
+    CapacityPrefsStore.save(p)
+    check(std.data(forKey: key0) != nil && CapacityPrefsStore.load() == p && CapacityPrefsStore.defaults.data(forKey: key0) != nil && UserDefaults.standard.data(forKey: key0) == nil,
+          "a process that isn't the app (the agent, a helper, this check) reads and writes the app's domain, not its own")
+    std.removeObject(forKey: key0)
+    ud.removeObject(forKey: key0)
     // an entry that says nothing isn't kept
     var e = CapacityPrefs(); e.update("a/") { $0.price = 5 }; e.update("a/") { $0.price = nil }
     check(e.accounts.isEmpty, "an account with nothing said is dropped")
     // versions: an older value (fewer fields), a newer one (more), unknown names, junk
     let older = Data(#"{"version":1,"compared":"max"}"#.utf8)
-    UserDefaults.standard.set(older, forKey: key0)
-    check(CapacityPrefsStore.load().compared == .max && CapacityPrefsStore.load().placement == .top && CapacityPrefsStore.load().launcherBlock, "a value with fewer fields reads with the rest at their defaults")
+    ud.set(older, forKey: key0)
+    check(CapacityPrefsStore.load(ud).compared == .max && CapacityPrefsStore.load(ud).placement == .top && CapacityPrefsStore.load(ud).launcherBlock, "a value with fewer fields reads with the rest at their defaults")
     let newer = Data(#"{"version":9,"compared":"ultra","placement":"floating","somethingNew":{"a":1},"launcherBlock":false,"accounts":{"a/":{"price":40,"cancelled":true,"renewal":1800000000,"tier":"x"},"b/":{"price":-3,"renewal":"soon"}}}"#.utf8)
-    UserDefaults.standard.set(newer, forKey: key0)
-    let n = CapacityPrefsStore.load()
+    ud.set(newer, forKey: key0)
+    let stampAt = D(2026, 12, 11, 9)
+    let n = CapacityPrefsStore.load(ud, now: stampAt)
     check(n.placement == .top && !n.launcherBlock && n.account("a/").price == 40 && n.account("a/").cancelled && n.account("a/").renewal == Date(timeIntervalSince1970: 1_800_000_000),
           "a newer value keeps what this build knows; a placement it has no name for is the default")
     check(n.account("b/").price == nil && n.account("b/").renewal == nil, "a negative price and a date that isn't one are none")
-    CapacityPrefsStore.save(n)
-    check(CapacityPrefsStore.load().version == CapacityPrefs.currentVersion, "saved in this build's version")
-    UserDefaults.standard.set(Data("{not json".utf8), forKey: key0)
-    check(CapacityPrefsStore.load() == CapacityPrefs(), "junk is the defaults")
-    UserDefaults.standard.removeObject(forKey: key0)
+    // old prefs with a cancelled account and no moment: the first load that sees it takes that moment, and saves it once
+    check(n.account("a/").cancelledAt == stampAt && n.account("b/").cancelledAt == nil, "a cancelled account with no cancelledAt gets the first load's moment")
+    check(CapacityPrefsStore.load(ud, now: D(2027, 1, 1)).account("a/").cancelledAt == stampAt, "...saved at once: a later load keeps the first moment")
+    CapacityPrefsStore.save(n, to: ud)
+    check(CapacityPrefsStore.load(ud).version == CapacityPrefs.currentVersion, "saved in this build's version")
+    ud.set(Data("{not json".utf8), forKey: key0)
+    check(CapacityPrefsStore.load(ud) == CapacityPrefs(), "junk is the defaults")
+    // fix 6: one malformed account entry doesn't wipe the others
+    ud.set(Data(#"{"version":1,"compared":"max","accounts":{"a/":{"price":40,"cancelled":true,"cancelledAt":1790000000},"b/":5,"c/":"x","d/":null,"e/":[1],"f/":{"price":"cheap","renewal":1800000000}}}"#.utf8), forKey: key0)
+    let mal = CapacityPrefsStore.load(ud)
+    check(mal.compared == .max && mal.account("a/").price == 40 && mal.account("a/").cancelledAt == Date(timeIntervalSince1970: 1_790_000_000)
+          && mal.accounts.keys.contains("a/") && !mal.accounts.keys.contains("b/") && !mal.accounts.keys.contains("c/") && !mal.accounts.keys.contains("d/")
+          && !mal.accounts.keys.contains("e/") && mal.account("f/").price == nil && mal.account("f/").renewal == Date(timeIntervalSince1970: 1_800_000_000),
+          "an entry that isn't an object is dropped, the others stay (a bad field in an object is that field's default)")
+    ud.set(Data(#"{"version":1,"compared":"pro","accounts":5}"#.utf8), forKey: key0)
+    check(CapacityPrefsStore.load(ud).compared == .pro && CapacityPrefsStore.load(ud).accounts.isEmpty, "accounts that isn't an object: none, the rest kept")
+    ud.removePersistentDomain(forName: suite)
+    std.removeObject(forKey: key0)
     check(Capacity.ComparedPlan.allCases.map(\.multiple) == [20, 5, 1] && Capacity.ComparedPlan.ultra.title == "Ultra", "compared plans: Ultra 20, Max 5, Pro 1")
 }
 
