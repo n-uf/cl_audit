@@ -13,8 +13,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## App sketches
 
-- [capacity-widget-sketch.html](capacity-widget-sketch.html): capacity across all accounts (2026-12-11, sketch 3, to
-  calibrate). What's left now as a percentage of an Ultra week (the plan to compare with is set in Settings; plan sizes
+- [capacity-widget-sketch.html](capacity-widget-sketch.html): capacity across all accounts. Approved 2026-12-11 (sketch
+  3), with a setting for where it shows on the Dashboard: the top (default), the first card, above usage history, the
+  top strip (compact) or off; being built. What's left now as a percentage of an Ultra week (the plan to compare with is set in Settings; plan sizes
   from each account's usage tier), how many accounts are full, one timeline (last two days, now, the next seven at your
   pace) with every known reset, renewal and a cancelled account's end on it, Ultra ticks on the y-axis (100% always),
   whether your pace is covered, and the month's spend. Shown in the widget (three sizes), on top of the launcher (the
