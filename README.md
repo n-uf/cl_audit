@@ -114,13 +114,15 @@ that tool.
 It keeps only the short-lived access token, in memory, and discards the rest (including the long-lived
 renewal token). It never writes, renews, copies or logs your login. On your Mac only, it also reads the
 account email in Claude Code's settings file (`.claude.json`) and, for the usage history, Claude Code's
-session logs (only time, model, token counts, project folder and surface of each reply). Settings ▸ General ▸
-Privacy ▸ **Usage history** turns that off.
+session logs (only time, model, token counts, project folder, surface and session id of each reply). Settings ▸
+General ▸ Privacy ▸ **Usage history** turns that off.
 
 **Where it goes: only to Anthropic.** cl_audit uses the token for two requests to Anthropic's own server:
 `api.anthropic.com/api/oauth/usage` (your 5-hour and weekly figures) and `api.anthropic.com/api/oauth/profile`
-(which account a profile is signed in to). There is no cl_audit server, no analytics and no sign-up, and
-nothing else goes over the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt
+(which account a profile is signed in to). The one other request is for Claude's own public status page,
+`status.claude.com/api/v2/summary.json`: with no cookies, no login and nothing about you or your accounts, at most every
+5 minutes, and never when Settings ▸ General ▸ Privacy ▸ **Show Claude's status problems** is off. There is no cl_audit
+server, no analytics and no sign-up, and nothing else goes over the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt
 when the saved access key has run out, so Claude Code fetches a fresh one itself; cl_audit never writes it.
 
 **What it doesn't change.** Any app running under your macOS user can read Claude Code's saved login the
@@ -506,14 +508,15 @@ have no such row. When Anthropic's reply has it, the cards, the panels and the m
 doesn't take the full-limit box or the countdown face, because the profile can still work with the other models. The
 Dock icon keeps its two bars.
 
-**Usage credits** carry a profile on past its plan limits, and they're paid for. While a profile is spending them (credits
-on and a limit full, or the amount spent went up within the hour), its card, panels and menu bar menu say so: "Using usage
-credits · $4.20 spent". At other times nothing about credits is shown.
+**Usage credits** carry a profile on past its plan limits, and they're paid for. They have a row of their own, like the
+limits: see [Usage credits](#usage-credits). The menu bar menu also says "Using usage credits · $4.20 spent" while a
+profile is spending them.
 
 Below the cards, **Usage history** (24 h / 7 d / 30 d) is read from the session files Claude Code writes
-on this Mac (only time, model, token counts, project folder and surface of each reply): when you use
-Claude, tokens per day per profile, and where they go (by project, model and surface). The period and
-the **Show** chips next to it filter the charts and are kept between launches. Usage from claude.ai
+on this Mac (only time, model, token counts, project folder and surface of each reply): an Overview of your use, when you
+use Claude, tokens per day per profile, and where they go (by project, model and surface). The period and the chart keys
+next to the title (Overview, Limit, When you use Claude, Tokens per day, Where it goes) filter the charts, the profile
+keys at the top of the dashboard choose whose use they count, and all are kept between launches. Usage from claude.ai
 chats, other computers or cloud sessions isn't there. The **CSV** key saves the period as a CSV file: one row per
 day, profile and model (optionally split by project, by folder name only), with the replies and each kind of token
 (input, output, 5-minute and 1-hour cache writes, cache reads) and the cost estimate. cl_audit reads a session file
@@ -526,6 +529,20 @@ what the same tokens would cost on the API, per model, with 5-minute and 1-hour 
 apart (fast mode and US-only inference too). It's not your bill: use on a Pro, Max, Ultra or Team plan is paid for
 by the plan. Models without a published price are left out, never guessed. The prices are built in, dated (see
 `Sources/Pricing.swift`), and updated with cl_audit releases.
+
+The first chart, **Overview** (its own key beside the others, on by default), shows for 7 d, 30 d or All: sessions,
+replies, tokens, active days, your streak (and your best), the hour and weekday you use Claude most and your favourite
+model, with a 26-week map of replies per day (point at a day for its count). It counts the profiles the keys above it
+leave on.
+
+- "All" starts at the oldest session Claude Code still keeps on this Mac and says so ("since 3 Nov"). Days before it are
+  shown as a small grey dot in the map ("no session kept"), not as quiet days, because Claude Code's own clean-up deletes
+  the terminal's old sessions.
+- It is worked out on this Mac from the session files cl_audit already reads (time, model, token counts and session id of
+  each reply; never your messages), only while the Overview is showing, and never leaves the Mac. Days and hours are your
+  Mac's own, in the time zone it is in now.
+- It counts this Mac's session files only: sessions on another Mac or in claude.ai aren't in them, so a streak here can
+  be shorter than yours.
 
 cl_audit stays in the Dock as a launcher:
 
@@ -698,17 +715,44 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
   - **Import:** **Import…** opens the Import page ([Importing an export](#importing-an-export)): "From an export of this profile,
     another profile or another Mac." After an import, **Undo last import** is there too ("Last import 5 Nov 18:40: 210 sessions
     added from cl_audit Work 2026-10-30") until it is undone.
-- **Alerts:** how often the agent reads the usage, and a notification from cl_audit when a limit
-  reaches a set level (once per limit and reset). When a limit is full, a notification says when it's back
+- **Alerts:** **Refresh every** (2, 5, 10 or 15 min: how often the agent reads the usage), **Notify at** (a
+  notification from cl_audit when a limit reaches a set level, once per limit and reset; off turns every alert of the
+  profile off) and **Notify when back**. When a limit is full, a notification says when it's back
   ("Claude Work: 5-hour limit full · Back at 15:28, in 1h 42m"), and, when the profile has another account on standby,
   offers it ("You can switch to its other account…"; with several, the one that had the most of its week left when it
   was last in use, with no figure, since standby accounts show no usage) with **Switch account…** and **Later** (see
   [When a limit is full](#when-a-limit-is-full)). **Notify when back** (on by default) sends one
   more when a full limit resets ("Claude Work is back · The 5-hour limit reset at 15:28"); while the other limit
   is still full, it waits for that one. Fable's weekly limit alerts the same way ("Claude Main: Fable weekly limit
-  full · Back Thu 09:00", "Claude Main: Fable is back"). With alerts on, one more when a profile starts spending
-  usage credits ("Claude Work is using usage credits · The 5-hour limit is full · $0.40 spent so far") and one when
-  they run out.
+  full · Back Thu 09:00", "Claude Main: Fable is back"). All of the alerts below come under the same Notify at switch.
+  - **Usage credits.** One more when a profile starts spending usage credits with a limit full ("Claude Work is using
+    usage credits · The 5-hour limit is full · $0.40 spent so far") and one when they run out. With a spending cap, one
+    as the spend crosses half the cap ("Claude Work has spent $82.00 of $164.00 in usage credits (50%)"), 80%, and the cap
+    itself ("Claude Work reached its usage-credits cap ($164.00)", which stands in for "out of usage credits"). Each comes
+    once a month, as the spend crosses it. A level already passed when cl_audit first reads the profile, or when the cap
+    changes, isn't alerted, and a refund doesn't bring a level's alert back.
+  - **Credits spent while the plan has room.** Claude should spend usage credits only once a limit is used up (the
+    5-hour, the week, or a model's own week such as Fable's). If the spend goes up at two reads in a row while none is
+    full, you get one alert: "Claude Work is spending usage credits while its plan has room", with "5-hour at 42%, week
+    at 61% · $3.10 spent since 14:02". For a quarter hour after a full limit resets, the spend going up doesn't count
+    (credits spent before the reset can show up late). It comes again only after two reads in which the spend didn't go
+    up, or a quarter hour with no rise. The credits alerts are never sent for numbers older than the read interval, and
+    come once for profiles that share an account.
+  - **A week that jumps.** When a profile's week rises 15 points or more within an hour, one alert: "Claude Work's week
+    rose 18 points in the last hour", with the likely drivers under it ("Likely: project atlas · Opus 5.5 · 3 sessions").
+    The drivers are the projects and models that used the most tokens in that hour, an estimate: Anthropic gives the
+    percent and Claude Code's session files the tokens, so they don't match exactly. One alert per spike: a week that
+    goes on rising is the same spike, and the next one needs the week to have been quiet for 20 minutes. None for old
+    numbers or at a profile's first reading. With Usage history off there are no drivers to name, and the alert says
+    where the week is now. cl_audit keeps a small record of each profile's percents for this (two weeks at most, in its
+    own folder, readable only by you, no addresses and no message text).
+  - **Terminal's sign-in lost.** A profile whose Terminal sign-in was working tells you once when it's gone ("Claude
+    Work's Terminal sign-in is gone", once a second read a minute later still finds none), or when it expired and won't
+    come back by itself ("Claude Work's Terminal sign-in expired"): Anthropic refused it before its time, or cl_audit's
+    own renewal failed twice in a row while the Mac was online. The everyday lapse of an unused profile's sign-in, which
+    Claude Code renews the next time it runs, sends nothing, and neither does a renewal that failed offline. Sign in
+    again from cl_audit to keep reading its usage.
+  - **Waiting on you** has its own notifications under [Waiting on you](#waiting-on-you).
 - **Claude window** (run by the agent, whether or not cl_audit is open):
   - **Claude window:** on ("its own window", or "the usual Claude app"), a Claude window signed
     in to the profile's account; off ("none"), none, and nothing opens one. The window's data folder and its sign-in are kept, so
@@ -718,6 +762,9 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     folder, and a profile on its own window that the offer below applies to has **Make the default profile…** here.
     A profile on its own window also has a small "own window" mark on its dashboard card and its tile. The card has
     only this switch: whether a Dock click opens the window is the Dock icon card's **Open Claude**.
+- **Waiting on you:** its own card, right after Claude window, open like the others and shown with the Claude window off
+  too, since it watches every Claude Code session on the profile, the ones in Terminal included. Off by default.
+  See [Waiting on you](#waiting-on-you) for the switch, **Notify when**, **Sound** and **Details**.
 - **Dock icon** (run by the agent, whether or not cl_audit is open):
   - **Usage in the Dock:** on ("shows the usage"), a Dock icon shows the profile's usage (click it for details);
     off ("no Dock icon"), it quits, is unpinned and its app is removed with what macOS keeps for it. Turn it back
@@ -740,8 +787,10 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
   - **Press and hold** (the details panel lives here; a double-click or ⌥-click opens it too), then the **Usage panel** design as keys (Glow, Rings, Numbers, Segments, Pace) with one
     large preview under them, the panel's limits at this profile's numbers, like General ▸ Card style; then the
     **Icon** style as tiles: Two numbers, Rings (outer = 5-hour, inner = week), Big number; Twin rings, Segmented, Pace
-    bars (a white tick for how much of the window has passed); and, where colours follow the levels, Tile, Gauge,
-    Worst, Tile + bar, Bars, Batteries, Gauge + bar. Then the icon's **Colour**, an optional **Frame** and the
+    bars (how much of the window has passed); and, where colours follow the levels, Tile, Gauge,
+    Worst, Tile + bar, Bars, Batteries, Gauge + bar. With Pace bars, a **Time gone** row follows: **Mark** (a white
+    tick, the default, as the icon is tiny) or **Bar** (a thin bar above each limit's bar; see
+    [Time gone](#time-gone-and-where-a-limit-is-heading)). Then the icon's **Colour**, an optional **Frame** and the
     **Claude open dot** ("while its window is open" or "none"; hidden while the Claude window is off), and the preview
     strip: not running, then as the limit fills up. With Usage in the Dock off, the card has nothing else.
 
@@ -762,14 +811,21 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
   - **Label:** none, or the profile's label before its icon ("MAIN").
   - **When full:** the countdown beside the icon ("1h 42m"), or crimson only.
 
-  A click opens the profile's menu: its name with the account in use under it, its limits (Fable's when the plan has
-  one, when each resets, usage credits while they're spent), when they were read; then the accounts (the one in use
+  Beside the icon the menu bar can also show: a small amber count while a session [waits for you](#waiting-on-you); a
+  small amber dot (red for an outage) while [Claude reports a problem](#old-numbers-and-when-claude-has-a-problem), a
+  separate mark over the icon so the System look keeps the menu bar's ink; and, while the profile's numbers are old, an
+  amber warning triangle and the age ("WORK ⚠ 48m") in place of hatched bars.
+
+  A click opens the profile's menu: its name with the account in use under it, Claude's problem in one line when there
+  is one, its limits (Fable's when the plan has one, when each resets, a Credits row while usage
+  credits are on), **Use a week reset…** after the week line when the week is low or full (see
+  [Use a week reset](#use-a-week-reset)), the sessions waiting on you under the Week line, when the numbers were read; then the accounts (the one in use
   ticked, each standby account by its address, **Sign in to another account…**; see the dashboard's Another account
   above); then **Claude window ▸**, **Quick chat**, **Refresh now**, **Dashboard**, **Profile settings…** and **Hide
   from the menu bar**.
 
-The cards sit in three columns: Profile, Claude Code, Sessions, Claude window and Alerts on the left, the Dock icon in the
-middle, the menu bar on the right. In two columns the menu bar goes under the left cards and the Dock icon stays
+The cards sit in three columns: Profile, Claude Code, Claude window, Waiting on you, Alerts and Sessions on the left (in
+that order, whatever the order of the list above), the Dock icon in the middle, the menu bar on the right. In two columns the menu bar goes under the left cards and the Dock icon stays
 beside them; in one column everything follows in that order.
 
 ### General settings
