@@ -410,6 +410,61 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
 MainActor.assumeIsolated { timeGoneRenders() }
 if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== capacity settings (RENDER_ONLY=capacity-; CAPACITY_ONLY=1: this alone)
+// docs/design/capacity-widget-sketch.html, "Settings · display only" and "Billing": the Capacity card, the Billing card (the sketch's
+// five accounts, a team seat, an ended plan) and the account page's billing line, on Std and Silver, in a 420 pt and a 340 pt column.
+// Sample accounts only (Work, Main, Lab, Side, Test, Org, Old). Files capacity-<what>-<face>-w<width>.png.
+@MainActor func capacityRenders() {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func day(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date { utc.date(from: DateComponents(year: y, month: m, day: d, hour: h))! }
+    func acct(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
+    func plan(_ name: String, _ tier: String, type: String = "claude_max", start: Date?) -> Capacity.PlanFacts {
+        Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: "stripe_subscription", startedAt: start)
+    }
+    func input(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?) -> Capacity.ProfileInput {
+        var s = StatusRecord(state: "ok"); s.weekly = 20; s.weeklyResets = now.addingTimeInterval(86400 * 3); s.updatedAt = now.addingTimeInterval(-120)
+        return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s)
+    }
+    let inputs = [input("p-work", "Work", 1, plan("Ultra", "default_claude_max_20x", start: day(2026, 11, 22))),
+                  input("p-main", "Main", 2, plan("Ultra", "default_claude_max_20x", start: day(2026, 6, 3, 10))),
+                  input("p-lab", "Lab", 3, plan("Max", "default_claude_max_5x", start: day(2026, 8, 21, 9))),
+                  input("p-side", "Side", 4, plan("Max", "default_claude_max_5x", start: day(2026, 7, 18, 9))),
+                  input("p-test", "Test", 5, plan("Pro", "default_claude_ai", start: day(2026, 9, 15, 8))),
+                  input("p-org", "Org", 6, plan("Team", "default_claude_max_5x", type: "claude_team", start: day(2026, 5, 2))),
+                  input("p-old", "Old", 7, nil)]
+    let key = "capacityPrefs"
+    UserDefaults.standard.removeObject(forKey: key)
+    var prefs = CapacityPrefs()
+    func k(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
+    prefs.update(k(1)) { $0.price = 200 }
+    prefs.update(k(2)) { $0.price = 200; $0.renewal = day(2027, 1, 3, 10) }
+    prefs.update(k(4)) { $0.cancelled = true; $0.renewal = day(2026, 12, 18, 9) }
+    prefs.update(k(7)) { $0.cancelled = true; $0.renewal = day(2026, 12, 2) }
+    CapacityPrefsStore.save(prefs, to: .standard)
+    let bill = CapacityBilling(defaults: .standard, calendar: utc, clock: { now }, gather: { inputs })
+    bill.refresh(force: true)
+    defer { UserDefaults.standard.removeObject(forKey: key) }
+    for f in [Face.std, .silver] {
+        let face = FaceTheme.of(f)
+        func framed(_ v: some View, _ w: CGFloat) -> some View {
+            v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+        }
+        for w in [CGFloat(420), 340] {
+            snapshot(framed(CapacitySettingsCard(feed: bill.choices, options: CapacityBilling.options, change: bill.setChoices), w), "capacity-card-\(f.rawValue)-w\(Int(w))", w + 32, 380)
+            snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 560)
+            snapshot(framed(AccountBilling(profile: "p-work", source: bill.source), w), "capacity-account-\(f.rawValue)-w\(Int(w))", w + 32, 120)
+            snapshot(framed(AccountBilling(profile: "p-side", source: bill.source), w), "capacity-account-ends-\(f.rawValue)-w\(Int(w))", w + 32, 120)
+        }
+    }
+}
+if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capacity-") == true || ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil {
+    MainActor.assumeIsolated { capacityRenders() }
+}
+if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== what used my limit (RENDER_ONLY=limit-; LIMIT_ONLY=1: this alone)
 // The pace ticks on the card's bars and the line about the week's newest jump (docs/design/what-used-my-limit-sketch.html, A):
 // the 5-hour under pace (a neutral tick short of the end, "≈61% at reset"), the week over pace (the tick at the end in red,
