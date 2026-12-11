@@ -432,8 +432,8 @@ do {
           && zip(args, args.dropFirst()).contains { $0 == "--output-format" && $1 == "stream-json" } && args.contains("--verbose"),
           "the run: stream-json in and out, no session kept, no settings, tools, slash commands or hooks: \(args)")
     check(prog.input.map { String(decoding: $0, as: UTF8.self) } == "{\"type\":\"control_request\",\"request_id\":\"u1\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n"
-          && prog.folder == .at(f.path) && prog.timeout == 30 && prog.keepOutput && prog.ownGroup && prog.killAfterGrace,
-          "the one get_usage request on its input, run on the profile's folder alone, 30 s, killed when it doesn't end")
+          && prog.folder == .temporary && prog.timeout == 30 && prog.keepOutput && prog.ownGroup && prog.killAfterGrace,
+          "the one get_usage request on its input, run in a temporary folder (never the profile's), 30 s, killed when it doesn't end")
     let env = prog.environment ?? [:]
     check(env["CLAUDE_CONFIG_DIR"] == f.path && env["ANTHROPIC_API_KEY"] == nil && env["CLAUDE_CODE_OAUTH_TOKEN"] == nil
           && env["ANTHROPIC_BASE_URL"] == nil && env["CLAUDE_CODE_AGENTS_MD_ROWS_EVERY_PROCESS"] == "1" && env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1",
@@ -942,6 +942,85 @@ do {
     _ = lost.handle(.lookupAnswer(email: nil, key: "k1", asked: t0, generation: 0, expected: nil, now: t0))
     check(lost.lookupFails == 1 && lost.nextLookup == t0.addingTimeInterval(60), "the lookup not sent: a failed lookup, tried again in a minute")
 
+}
+
+// ============ the second channel through the reader's seam (Claude Code asked when a direct read fails; never a real `claude`) ============
+do {
+    let ownSeam = UsageReader.claudeUsageSeam
+    UsageReader.testPoster = { _, _, _, _, _ in 0 }
+    let ownAnnounce = Store.announceStatus
+    Store.announceStatus = { _ in }                     // (the record's save would post the real notice)
+    let mine = Seat(account: uuid(81), organization: uuid(91), email: "fb@example.com")
+    let theirs = Seat(account: uuid(82), organization: uuid(91), email: "someone-else-entirely@example.com")
+    func writeSeat(_ dir: String, _ s: Seat) {
+        mkdir(dir)
+        let j: [String: Any] = ["numStartups": Int.random(in: 1...999),
+                                "oauthAccount": ["accountUuid": s.account, "organizationUuid": s.organization ?? "", "emailAddress": s.email ?? ""]]
+        try? JSONSerialization.data(withJSONObject: j).write(to: URL(fileURLWithPath: dir + "/.claude.json"))
+    }
+    let busy429 = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 429, httpVersion: nil, headerFields: nil)
+    var made = 0
+    /// A reader on its own folder, signed in to `mine`, whose key "k1" has its account looked up.
+    func fbReader() -> (reader: UsageReader, dir: String) {
+        made += 1
+        let dir = home + "/.claude-fb-\(made)"
+        writeSeat(dir, mine)
+        var e = AccountEntry(id: "fb-test-\(made)", name: "Fb", label: "FB", configDir: dir)
+        e.seat = mine
+        let r = UsageReader(e, defaults: UserDefaults(suiteName: "cl-audit-fb-test-\(getpid())-\(made)")!, startIn: 3600)
+        r.profileFound("fb@example.com", key: "k1")
+        return (r, dir)
+    }
+    var asked: [(path: String, wanted: Bool)] = []
+    func claudeGives(_ answer: @escaping (String) -> Usage?, beforeAnswer: @escaping () -> Void = {}) {
+        UsageReader.claudeUsageSeam = { folder, wanted, done in
+            beforeAnswer()
+            asked.append((folder.path, wanted()))
+            done(answer(folder.path))
+        }
+    }
+    func claudeNumbers(_ week: Double) -> Usage {
+        Usage(fiveHour: 5, fiveHourResets: Date().addingTimeInterval(3600), weekly: week, weeklyResets: Date().addingTimeInterval(86400),
+              fetchedAt: Date(), source: UsageReader.claudeSource)
+    }
+
+    // numbers from Claude Code: the reading, named as its source, ok, no backoff
+    let a = fbReader()
+    claudeGives { _ in claudeNumbers(33) }
+    a.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: a.reader.generation, key: "k1")
+    check(asked.count == 1 && asked[0].path == a.dir && asked[0].wanted, "a 429: Claude Code is asked once, on the profile's folder, still wanted")
+    check(a.reader.state == .ok && a.reader.usage?.weekly == 33 && a.reader.usage?.source == "Claude Code" && !a.reader.failing
+          && a.reader.machine.backoff == 0, "its numbers: the reading, from \"Claude Code\", ok, no backoff")
+    check(Store.status("fb-test-1")?.weekly == 33 && Store.status("fb-test-1")?.source == "Claude Code", "…and the saved record says so")
+    a.reader.stop()
+
+    // nothing from Claude Code: the 429's backoff
+    let b = fbReader()
+    asked = []
+    claudeGives { _ in nil }
+    b.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: b.reader.generation, key: "k1")
+    check(asked.count == 1 && b.reader.state == .rateLimited && b.reader.failing && b.reader.machine.backoff == 120 && b.reader.usage == nil
+          && !b.reader.machine.inFlight, "no numbers from Claude Code: busy, the 2-minute backoff, asked no second time")
+    b.reader.stop()
+
+    // the folder signed in to another account while Claude Code was asked: its numbers are never filed
+    let c = fbReader()
+    asked = []
+    claudeGives({ _ in claudeNumbers(91) }, beforeAnswer: { writeSeat(c.dir, theirs) })
+    c.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: c.reader.generation, key: "k1")
+    check(asked.count == 1 && c.reader.usage == nil && c.reader.state == .rateLimited && c.reader.machine.backoff == 120
+          && Store.status("fb-test-3")?.weekly == nil, "the folder's sign-in changed meanwhile: the numbers aren't taken, the 429 stands")
+
+    // the reader removed while it waits: not wanted any more (the run would not start)
+    let d = fbReader()
+    asked = []
+    claudeGives({ _ in nil }, beforeAnswer: { d.reader.stop() })
+    d.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: d.reader.generation, key: "k1")
+    check(asked.count == 1 && !asked[0].wanted, "a reader that was stopped: the ask is not wanted")
+
+    UsageReader.claudeUsageSeam = ownSeam
+    UsageReader.testPoster = nil
+    Store.announceStatus = ownAnnounce
 }
 
 // ============ 10. the status record, its codec, and a profile's small picture (StatusFace) ============

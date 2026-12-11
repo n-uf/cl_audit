@@ -1,8 +1,9 @@
 // ClaudeUsageAsk: the usage numbers asked of Claude Code itself (the reader's second channel, ReaderMachine.askThroughClaude).
 //
 // When a direct read of Anthropic's usage endpoint fails (busy, a server error, an odd reply), Claude Code, signed in to
-// the same folder, is asked for the same numbers: one `claude -p` run on the profile's folder, with one `get_usage` control
-// request on its input, which is closed. Nothing is sent to a model, nothing is kept (no session, no transcript, no tools, no
+// the same folder, is asked for the same numbers: one `claude -p` run with the profile's folder as its config folder (and a
+// temporary one as its working folder, so it records no project in the profile's .claude.json), with one `get_usage`
+// control request on its input, which is closed. Nothing is sent to a model, nothing is kept (no session, no transcript, no tools, no
 // MCP servers, no settings files, no slash commands, no hooks: settings that can hold them are never loaded and
 // `disableAllHooks` is passed as well), and no token of cl_audit's is involved: Claude Code uses the folder's own sign-in.
 // The run is stopped after `timeout`, killed by its own process (and its group) when it doesn't end. At most one run at a
@@ -34,20 +35,24 @@ enum ClaudeUsageAsk {
     /// One run at a time, across every profile.
     private static let queue = DispatchQueue(label: "local.usage-n-uf.claude-usage", qos: .utility)
 
-    /// The program for a folder: `claude` on it alone, the cleaned traceless environment (Runs' allow-list; never a key, a
-    /// token or another provider), the one request as its input. Pure, for the checks.
+    /// The program for a folder: `claude` with that config folder alone, run in the temporary folder (never the profile's:
+    /// Claude Code would note the working folder as a project in the record the watch reads), the cleaned traceless
+    /// environment (Runs' allow-list; never a key, a token or another provider), the one request as its input. Pure, for the
+    /// checks.
     static func program(claude: String, folder: AuthFolder, base: [String: String]) -> Runs.Program {
-        Runs.Program(claude, arguments, environment: folder.environment(base, claude: claude, traceless: true), folder: .at(folder.path),
+        Runs.Program(claude, arguments, environment: folder.environment(base, claude: claude, traceless: true), folder: .temporary,
                 input: input, timeout: timeout, grace: grace, killAfterGrace: true, keepOutput: true, outputCap: outputCap,
                 ownGroup: true)
     }
 
-    /// Asks Claude Code on `folder`; `done` gets the numbers, or nil (no `claude`, the folder not there, it didn't end in
-    /// time, it said no or gave no numbers), on the main thread. The run is on a queue of its own, behind any other.
-    static func ask(folder: AuthFolder, now: @escaping () -> Date = Date.init, source: String,
+    /// Asks Claude Code on `folder`; `done` gets the numbers, or nil (the ask no longer wanted, no `claude`, the folder not
+    /// there, it didn't end in time, it said no or gave no numbers), on the main thread. The run is on a queue of its own,
+    /// behind any other. `stillWanted` is asked on the main thread just before the run would start (a reader removed or
+    /// its folder or account moved on while the ask waited): when it says no, nothing is started and `done` gets nil.
+    static func ask(folder: AuthFolder, now: @escaping () -> Date = Date.init, source: String, stillWanted: @escaping () -> Bool,
                     done: @escaping (Usage?) -> Void) {
         queue.async {
-            let usage = run(folder: folder, now: now, source: source)
+            let usage = DispatchQueue.main.sync(execute: stillWanted) ? run(folder: folder, now: now, source: source) : nil
             DispatchQueue.main.async { done(usage) }
         }
     }
