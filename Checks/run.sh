@@ -187,7 +187,7 @@ fresh_home() {
 
 # The checks' preference suites land in the real ~/Library/Preferences whatever CFFIXED_USER_HOME says (cfprefsd writes them,
 # sometimes a moment after the run ends). Only these names are ever removed, and only when no run of ours is alive:
-#  - cl-audit-{signin,hide,switch,plan,surfaces}-test-<pid>.plist, when that pid is dead (the suites' own domains, pid in the name);
+#  - cl-audit-{signin,hide,switch,plan,surfaces,capacity}-test-<pid>.plist, when that pid is dead (the suites' own domains, pid in the name);
 #  - <binary name>.plist for the binaries this script builds (cl_audit-checks-signin, -backup, -surfaces, -docktile, -accounts, -firstrun, -retention, -setup, -window, -move, -resume, -sidefiles, -claudestatus, -render-pages,
 #    -render-firstrun, -scan): a process's name is its preference domain, and these names belong to no other program;
 #  - cl_audit-backwatch-test.plist and cl_audit-reader-switch-test.plist (named by the suites' own code, no pid), only when
@@ -202,7 +202,7 @@ clean_prefs() {   # clean_prefs BIN
   sleep 2
   local f p n had b alive=0
   pgrep -f "$WORK/[^ ]*/cl_audit-checks-" >/dev/null 2>&1 && alive=1
-  for f in "$HOME"/Library/Preferences/cl-audit-{signin,hide,switch,plan,surfaces}-test-*.plist; do
+  for f in "$HOME"/Library/Preferences/cl-audit-{signin,hide,switch,plan,surfaces,capacity}-test-*.plist; do
     [[ -e "$f" ]] || continue
     p="${f##*-}"; p="${p%.plist}"
     [[ "$p" =~ ^[0-9]+$ ]] || continue

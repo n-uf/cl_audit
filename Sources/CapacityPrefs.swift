@@ -71,12 +71,9 @@ struct CapacityPrefs: Codable, Equatable {
 
         /// The billing state as the three editors (Settings' Billing list, the Dashboard's panel, the account's page) say it:
         /// Active (the default) or Cancelled, in which case `renewal` is the end date. "Ended" is derived, never stored
-        /// (Capacity.Payment.Kind.ended).
+        /// (Capacity.Payment.Kind.ended). Read-only: `CapacityPrefs.setCancelled` is the one way to change it.
         enum State: String, Equatable { case active, cancelled }
-        var state: State {
-            get { cancelled ? .cancelled : .active }
-            set { cancelled = newValue == .cancelled }
-        }
+        var state: State { cancelled ? .cancelled : .active }
 
         /// Says nothing (the defaults): such an entry isn't kept.
         var isEmpty: Bool { price == nil && !cancelled && renewal == nil }
@@ -128,27 +125,19 @@ struct CapacityPrefs: Codable, Equatable {
     }
 
     /// Switches Cancelled on or off for an account: every editor goes through this, so `cancelledAt` is always set the same
-    /// way. On (it wasn't): `cancelledAt` is `now`; switching it on again while it is on changes nothing. Off: the state, the
-    /// moment and the typed end date are cleared (the end date was for the cancellation).
+    /// way. On (it wasn't): `cancelledAt` is `now`; switching it on again while it is on changes nothing. Off: the state and
+    /// the moment are cleared; a typed `renewal` stays (it is still valid as the next renewal). It has no effect on a plan
+    /// the record says is not billed (billingType "none", Capacity.Payment.Kind.notBilled): the money ignores it there, and
+    /// the editors don't show the switch for it.
     mutating func setCancelled(_ on: Bool, key: String, now: Date) {
         update(key) { p in
             if on {
                 if !p.cancelled || p.cancelledAt == nil { p.cancelledAt = now }
                 p.cancelled = true
             } else {
-                p.cancelled = false; p.cancelledAt = nil; p.renewal = nil
+                p.cancelled = false; p.cancelledAt = nil
             }
         }
-    }
-
-    /// Fills `cancelledAt` for a cancelled account that has none (prefs written before it existed): `now`. True when it
-    /// changed something.
-    mutating func stampCancellations(now: Date) -> Bool {
-        var changed = false
-        for (k, p) in accounts where p.cancelled && p.cancelledAt == nil {
-            accounts[k]?.cancelledAt = now; changed = true
-        }
-        return changed
     }
 }
 
@@ -162,23 +151,41 @@ enum CapacityPrefsStore {
     }
     private static func decoder() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970; return d }
 
-    /// Which preferences this process reads: the app's own, or, for any other process (the agent, a helper), the app's domain
-    /// (`Installer.managerID`), as ClaudeStatusSetting does. (The widget is sandboxed and reads neither these nor Claude's
-    /// files: a later stage has the app write a snapshot of the model for it to ~/Library/Application Support/usage-n-uf/.)
-    static var defaults: UserDefaults {
-        Bundle.main.bundleIdentifier == Installer.managerID ? .standard : (UserDefaults(suiteName: Installer.managerID) ?? .standard)
+    /// The app's own preference domain. Injectable: the checks point it at a suite of their own, so a run never touches the
+    /// operator's real prefs (a suite lands in the real ~/Library/Preferences whatever the home is).
+    static var domain = Installer.managerID
+    /// The app's bundle identifier: the process whose bundle it is reads `.standard`.
+    static let appID = Installer.managerID
+
+    enum Source: Equatable {
+        case standard
+        case suite(String)
     }
 
-    /// The prefs in `defaults`, or the defaults when none are kept or the bytes aren't ours. A cancelled account with no
-    /// `cancelledAt` (kept before it existed) gets `now` the first time it is seen here, and that is saved at once.
-    static func load(_ defaults: UserDefaults, now: Date = Date()) -> CapacityPrefs {
-        guard let data = defaults.data(forKey: key), var p = try? decoder().decode(CapacityPrefs.self, from: data) else { return CapacityPrefs() }
-        if p.stampCancellations(now: now) { save(p, to: defaults) }
+    /// Which preferences a process reads (pure): the app itself its own (`.standard`), any other process (the agent, a
+    /// helper) the app's domain, as ClaudeStatusSetting does.
+    static func source(bundleID: String?, appID: String, domain: String) -> Source {
+        bundleID == appID ? .standard : .suite(domain)
+    }
+
+    /// The preferences this process reads. (The widget is sandboxed and reads neither these nor Claude's files: a later
+    /// stage has the app write a snapshot of the model for it to ~/Library/Application Support/usage-n-uf/.)
+    static var defaults: UserDefaults {
+        switch source(bundleID: Bundle.main.bundleIdentifier, appID: appID, domain: domain) {
+        case .standard: return .standard
+        case .suite(let name): return UserDefaults(suiteName: name) ?? .standard
+        }
+    }
+
+    /// The prefs in `defaults`, or the defaults when none are kept or the bytes aren't ours. Read-only: the agent loads these
+    /// too, and a load never writes.
+    static func load(_ defaults: UserDefaults) -> CapacityPrefs {
+        guard let data = defaults.data(forKey: key), let p = try? decoder().decode(CapacityPrefs.self, from: data) else { return CapacityPrefs() }
         return p
     }
 
     /// The prefs this process reads (`defaults`).
-    static func load(now: Date = Date()) -> CapacityPrefs { load(defaults, now: now) }
+    static func load() -> CapacityPrefs { load(defaults) }
 
     /// Keeps `p` where this process reads them (`defaults`).
     static func save(_ p: CapacityPrefs) { save(p, to: defaults) }
