@@ -398,16 +398,26 @@ do {
     check(ccU?.scoped == [ScopedLimit(name: "Fable", percent: 40, resets: UsageParser.date("2099-01-02T00:00:00Z"))],
           "…the model limits from model_scoped")
     check(ccU?.credits == Credits(enabled: true, used: 12.5, cap: 50, currency: "USD", out: false), "…the credits from extra_usage: \(String(describing: ccU?.credits))")
-    // an idle five-hour window (none, or one with no reset): 0%, no reset; a plan with no 5-hour limit at all stays so
-    let ccIdle = UsageParser.fromClaudeCode(claudeOutput(#"{"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#), id: "u1", now: t0, source: "s")
+    // an idle five-hour window (no number while limits[] lists a session limit): 0%, no reset; a real number is kept as it is,
+    // reset or not; no limits[] at all: no number; limits[] with no session limit (Ultra): no 5-hour limit
+    let sessionLimits = #""limits":[{"kind":"session","group":"session","percent":0,"resets_at":null},{"kind":"weekly_all","group":"weekly","percent":12,"resets_at":"2099-01-02T00:00:00Z"}]"#
+    let ccIdle = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":null,"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"},"# + sessionLimits + "}"),
+                                            id: "u1", now: t0, source: "s")
     check(ccIdle?.fiveHour == 0 && ccIdle?.fiveHourResets == nil && ccIdle?.weekly == 12 && ccIdle?.noFiveHour == false && ccIdle?.scoped == [],
-          "no five_hour: an idle window, 0% with no reset")
-    let ccNull = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":null,"resets_at":null},"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#),
+          "five_hour null, a session limit listed: an idle window, 0% with no reset")
+    let ccNull = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":null,"resets_at":null},"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"},"# + sessionLimits + "}"),
                                             id: "u1", now: t0, source: "s")
     check(ccNull?.fiveHour == 0 && ccNull?.fiveHourResets == nil, "a five_hour with no number and no reset: idle, 0%")
-    let ccNoReset = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":0},"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#),
+    let ccNoReset = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":30},"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"},"# + sessionLimits + "}"),
                                                id: "u1", now: t0, source: "s")
-    check(ccNoReset?.fiveHour == 0 && ccNoReset?.fiveHourResets == nil, "a five_hour at 0 with no reset: idle")
+    check(ccNoReset?.fiveHour == 30 && ccNoReset?.fiveHourResets == nil, "a real five-hour number with no resets_at: kept, not turned into 0")
+    let ccBare = UsageParser.fromClaudeCode(claudeOutput(#"{"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#), id: "u1", now: t0, source: "s")
+    check(ccBare?.fiveHour == nil && ccBare?.weekly == 12 && ccBare?.noFiveHour == false, "no limits[] and no five_hour: the five-hour limit has no number (not 0)")
+    let ccEmptyLimits = UsageParser.fromClaudeCode(claudeOutput(#"{"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"},"limits":[]}"#), id: "u1", now: t0, source: "s")
+    check(ccEmptyLimits?.fiveHour == nil, "an empty limits[]: no number either")
+    let ccUltraNull = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":null,"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"},"limits":[{"kind":"weekly_all","group":"weekly","percent":12,"resets_at":"2099-01-02T00:00:00Z"}]}"#),
+                                                 id: "u1", now: t0, source: "s")
+    check(ccUltraNull?.fiveHour == nil && ccUltraNull?.noFiveHour == true, "five_hour null and no session limit listed (Ultra's real answer): no 5-hour limit")
     let ccUltra = UsageParser.fromClaudeCode(claudeOutput(ultra), id: "u1", now: t0, source: "s")
     check(ccUltra?.weekly == 12 && ccUltra?.fiveHour == nil && ccUltra?.noFiveHour == true, "limits[] with no session limit: no 5-hour limit, as the endpoint's body says")
     let ccLimits = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":5,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":{"utilization":6,"resets_at":"2099-01-02T00:00:00Z"},"limits":[{"kind":"weekly_scoped","percent":9,"resets_at":"2099-01-02T00:00:00Z","scope":{"model":{"display_name":"Opus"}}}],"model_scoped":[{"display_name":"Fable","utilization":1}]}"#),

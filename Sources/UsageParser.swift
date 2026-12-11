@@ -52,8 +52,9 @@ enum UsageParser {
     /// Claude Code's own answer to a `get_usage` control request, read from its output (stream-json, one JSON object a line):
     /// the `control_response` for request `id`, its `response.response.rate_limits` the usage endpoint's own body (the same
     /// field names), so `fromAPI` reads it. Where it differs from the endpoint's body:
-    /// - an idle five-hour window (no `five_hour`, or one with no `resets_at`, on a plan that has the limit) is 0%, with no
-    ///   reset, not "no number";
+    /// - an idle five-hour window (no five-hour number, while `limits[]` lists a session limit: the plan has one) is 0%, with
+    ///   no reset, not "no number"; a number is kept whether or not it has a reset, and an answer with no `limits[]` leaves
+    ///   the five-hour limit without a number; a plan whose `limits[]` list no session limit has none (`noFiveHour`);
     /// - the model limits come from `model_scoped` ([{display_name, utilization, resets_at}]) when `limits` named none.
     /// nil: no such answer, an error answer, `rate_limits` null or empty of numbers. Never reads, logs or keeps a token.
     static func fromClaudeCode(_ output: Data, id: String, now: Date = Date(), source: String) -> Usage? {
@@ -63,7 +64,9 @@ enum UsageParser {
             guard r["subtype"] as? String == "success", let limits = (r["response"] as? [String: Any])?["rate_limits"] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: limits), var u = fromAPI(data, now: now, source: source)
             else { return nil }
-            if u.fiveHourResets == nil, !u.noFiveHour { u.fiveHour = 0 }
+            // (the answer lists its limits and names no five-hour number: the window is idle. A real number is kept whatever
+            // its reset; with no limits[] in the answer nothing says the window exists, so it stays without a number)
+            if u.fiveHour == nil, !u.noFiveHour, !((limits["limits"] as? [Any]) ?? []).isEmpty { u.fiveHour = 0 }
             if u.scoped.isEmpty, let rows = limits["model_scoped"] as? [[String: Any]] {
                 u.scoped = rows.compactMap { w in
                     guard let name = w["display_name"] as? String, !name.isEmpty else { return nil }
