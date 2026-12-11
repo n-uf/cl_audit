@@ -457,7 +457,16 @@ do {
     check(pay(nil, typed, at: now).date == D(2026, 12, 22, 12), "a typed date needs no start date")
     // no billing, a team seat, nothing to go by
     let nb = pay(plan("Max", tier: max5, billing: "none", start: start31), CapacityPrefs.AccountPrefs(price: 50), at: now)
-    check(nb.kind == .noBilling && nb.date == nil && !nb.pays, "billing type none: no payment, even with a start date and a price")
+    check(nb.kind == .notBilled && nb.date == nil && !nb.estimated && nb.pays && nb.price == 50 && !nb.priceIsDefault && nb.anchor == nil,
+          "billing type none with a plan shown, a start date and a typed price: not billed, no renewal and no end estimated; the price puts it in spend")
+    let nb0 = pay(plan("Max", tier: max5, billing: "none", start: start31), at: now)
+    check(nb0.kind == .notBilled && nb0.date == nil && !nb0.pays && nb0.price == nil && !nb0.priceIsDefault && nb0.thisMonth == nil,
+          "...with no typed price: no default price, nothing paid, no renewal")
+    check(pay(plan("Max", tier: max5, billing: "none", start: start31), CapacityPrefs.AccountPrefs(renewal: D(2026, 12, 20)), at: now).date == D(2026, 12, 20)
+          && pay(plan("Max", tier: max5, billing: "none", start: start31), CapacityPrefs.AccountPrefs(price: 50, renewal: D(2026, 12, 1)), at: now).pays == false,
+          "...its end is the typed date only; once that has passed it pays nothing, whatever the price")
+    check(pay(plan("Free", tier: nil, type: "free", billing: "none", start: start31), CapacityPrefs.AccountPrefs(price: 50), at: now).kind == .noBilling,
+          "billing type none with no plan shown: no billing, nothing")
     check(pay(plan("Ent", tier: max5, type: "claude_enterprise", start: start31), typed, at: now).kind == .organisation
           && pay(plan("Team", tier: "default_raven", type: "claude_team", start: start31), typed, at: now).kind == .organisation,
           "any organisation type that isn't personal is paid by the organisation (enterprise, a team seat of unknown size)")
@@ -560,9 +569,33 @@ do {
                          prof("p3", "Team", account: main, org: id(91), plan: plan("Team", tier: max5, type: "claude_team", start: D(2026, 5, 4)), status: status(10, resets: H(30), read: read)),
                          prof("p4", "Free", account: lab, plan: plan("Max", tier: max5, billing: "none", start: D(2026, 5, 4)), status: status(10, resets: H(30), read: read))]
     var sp = CapacityPrefs()
-    for k in [key(work), key(main, id(91)), key(lab)] { sp.update(k) { $0.price = 100 } }
+    for k in [key(work), key(main, id(91))] { sp.update(k) { $0.price = 100 } }
     let sm = Capacity.model(sharedCredits, prefs: sp, now: now, calendar: utc)
-    check(near(sm.spend.plans, 100) && near(sm.spend.credits, 15) && sm.spend.paying == [key(work)], "a team seat and an account with no billing add no plan; a shared account's credits (its newest reading's) count once")
+    check(near(sm.spend.plans, 100) && near(sm.spend.credits, 15) && sm.spend.paying == [key(work)], "a team seat and an account billed none (no price typed) add no plan; a shared account's credits (its newest reading's) count once")
+    // a plan that isn't billed on the account (billing none, a plan shown): counts while shown, no spend, no renewal; its typed end
+    // is an end event, and once that has passed it leaves the totals as "Ended <date>" (the record lags and still shows the plan)
+    func gift(_ p: CapacityPrefs.AccountPrefs?) -> Capacity.Model {
+        var gp = CapacityPrefs()
+        if let p { gp.update(key(odd)) { $0 = p } }
+        return Capacity.model([prof("g", "Gift", account: odd, plan: plan("Ultra", tier: ultra, billing: "none", start: D(2026, 11, 10)),
+                                    status: status(30, resets: H(40), read: read))], prefs: gp, now: now, calendar: utc)
+    }
+    let g0 = gift(nil)
+    check(g0.lines[0].payment.kind == .notBilled && g0.lines[0].excluded == nil && g0.totals.counted == 1 && near(g0.totals.left, 70)
+          && g0.spend.paying.isEmpty && near(g0.spend.plans, 0) && g0.spend.unpriced.isEmpty && !g0.timeline.events.contains { $0.kind == .renewal || $0.kind == .end },
+          "billing none with a start date and no typed end: counted, no spend, no renewal, no end event")
+    let g1 = gift(.init(renewal: H(50)))
+    check(g1.lines[0].excluded == nil && g1.lines[0].payment.date == H(50) && !g1.lines[0].payment.estimated
+          && g1.timeline.events.contains { $0.kind == .end && $0.label == "Gift" && $0.at == H(50) && near($0.change, -100) },
+          "a typed end in the future: counted, and an end event on the timeline")
+    let g2 = gift(.init(price: 50, renewal: H(-5)))
+    check(g2.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && g2.totals.counted == 0 && near(g2.totals.left, 0) && g2.spend.paying.isEmpty
+          && g2.timeline.events.isEmpty && g2.lines[0].excluded?.words.hasPrefix("Ended ") == true,
+          "a typed end that has passed: out of the totals as Ended <date>, though the record still shows the plan; no spend")
+    let g3 = gift(.init(price: 50))
+    check(g3.lines[0].excluded == nil && g3.spend.paying == [key(odd)] && near(g3.spend.plans, 50) && g3.lines[0].payment.date == nil
+          && !g3.timeline.events.contains { $0.kind == .renewal },
+          "a typed price: in this month's spend, still no renewal")
     // fix 8: credits count for this month only; a reading from an earlier month is unknown, not this month's, and an account
     // that is left out of the totals adds none
     let oldCredits = [prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)),

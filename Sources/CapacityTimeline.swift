@@ -91,13 +91,13 @@ extension Capacity {
         let eps = 1e-9
         var accts: [Acct] = lines.filter { $0.counted && $0.size != nil && $0.weekUsed != nil }.map { l in
             Acct(line: l, cap: l.capacity ?? 0, left: l.left ?? 0, rate: max(0, pace?.byAccount[l.key] ?? 0), nextReset: l.weekResets,
-                 end: l.payment.kind == .ends ? l.payment.date : nil)
+                 end: l.payment.kind == .ends || l.payment.kind == .notBilled ? l.payment.date : nil)
         }
 
         // renewals of every account, and the end of one that isn't counted (no effect on what's left)
         var events: [Event] = []
         for l in lines {
-            if !l.counted, l.payment.kind == .ends, let e = l.payment.date, e > now, e <= to {
+            if !l.counted, l.payment.kind == .ends || l.payment.kind == .notBilled, let e = l.payment.date, e > now, e <= to {
                 events.append(Event(at: e, kind: .end, account: l.key, label: l.label, change: 0, isFull: l.isFull, price: l.payment.price))
             }
             if l.payment.kind == .renews, let anchor = l.payment.anchor {

@@ -14,6 +14,10 @@
 //   it was switched on (`cancelledAt`), and the end that wasn't typed is the first estimated renewal after that moment, so
 //   it stays where it is as time passes. The end passed means out of the totals from then on (Exclusion.endPassed);
 //   "ended" (Payment.Kind.ended) says besides that the record no longer shows a paid plan;
+// - billingType "none" with a plan shown is a fixed-term plan not billed on the account (a gift, a promotion): `.notBilled`.
+//   It has no renewal and no default price, and pays only when a price was typed. The record can't say when it ends, so the
+//   end is the typed date only (`AccountPrefs.renewal`); once that has passed the account leaves the totals as "Ended
+//   <date>", though the record, which lags, may still show the plan. With no plan shown it is simply `.noBilling`;
 // - the price is what the person typed; until then it is filled in from the plan where the plan has one list price (Pro 1x:
 //   20, Max 5x: 100; Ultra 20x has none: it stays empty until typed). A team seat and an account billed "none" have none.
 
@@ -37,8 +41,14 @@ extension Capacity {
             case ends
             /// Cancelled, its end has passed and the record no longer shows a paid plan: over. Left out of billing and spend.
             case ended
-            /// Billing type "none": nothing is paid.
+            /// Billing type "none" and no plan shown by the record: nothing is paid, nothing to count.
             case noBilling
+            /// Billing type "none" with a plan shown: a fixed-term plan not billed on the account (a gift, a promotion).
+            /// No renewal and no default price; it pays this month only when a price was typed. `date` is the typed end
+            /// (`AccountPrefs.renewal`), nil while none is typed: the term is unknown, never estimated. The line counts while
+            /// the plan is shown and leaves the totals (`Exclusion.endPassed`) once the typed end has passed, whatever the
+            /// record still says (it lags).
+            case notBilled
             /// A team seat: its organisation pays; no renewal of its own.
             case organisation
             /// Nothing to go by: no start date, no typed date.
@@ -76,8 +86,16 @@ extension Capacity {
             return pay
         }
         if plan?.isTeam == true { return make(.organisation) }
-        if plan?.billingType?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { return make(.noBilling) }
         let start = plan?.startedAt
+        if plan?.billingType?.trimmingCharacters(in: .whitespaces).lowercased() == "none" {
+            guard plan?.isShown == true else { return make(.noBilling) }
+            var pay = make(.notBilled, p.renewal)
+            // only a typed price puts it in this month's spend (until it has ended)
+            if p.price != nil, !(p.renewal.map { $0 <= now } ?? false) {
+                pay.thisMonth = start.flatMap { occurrence(of: $0, in: calendar.dateInterval(of: .month, for: now) ?? DateInterval(start: now, duration: 31 * 86400), calendar: utc) } ?? now
+            }
+            return pay
+        }
         if p.cancelled {
             // the end: the typed day, else the first renewal day after the moment it was cancelled (the moment is kept, so the
             // end doesn't move as time goes on); the payments before it fall on the start's day where the start is known

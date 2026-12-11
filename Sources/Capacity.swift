@@ -293,7 +293,7 @@ enum Capacity {
         line.history = accountHistory(group.map(\.history), account: seat?.account)
 
         if key.hasPrefix("profile/") { line.excluded = .noAccount }
-        else if (payment.kind == .ends || payment.kind == .ended), let end = payment.date, end <= now { line.excluded = .endPassed(end) }
+        else if [.ends, .ended, .notBilled].contains(payment.kind), let end = payment.date, end <= now { line.excluded = .endPassed(end) }
         else if size == nil { line.excluded = .unknownSize }
         else if primary == nil { line.excluded = readings.contains { $0.otherAccount } ? .otherAccountsNumbers : .noReading }
         return line

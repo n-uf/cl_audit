@@ -48,7 +48,9 @@ struct CapacityPrefs: Codable, Equatable {
         /// The plan was cancelled: it ends at `renewal` (or at the estimated next renewal) and leaves the totals then.
         var cancelled = false
         /// The next renewal date, where the estimate (the subscription's day each month) is off. Later months follow its day.
-        /// For a cancelled account: the day it ends.
+        /// For a cancelled account: the day it ends. For a plan the record says is not billed (billingType "none" with a plan
+        /// shown: a gift or a promotion, Capacity.Payment.Kind.notBilled): the day that plan ends (its term isn't known, so
+        /// it is never estimated). The same field, so the editors need no other.
         var renewal: Date?
         /// When Cancelled was switched on (set by `CapacityPrefs.setCancelled`, never typed). A cancelled plan with no typed
         /// end ends on the first renewal day after this moment, so its end stays put as time passes.
