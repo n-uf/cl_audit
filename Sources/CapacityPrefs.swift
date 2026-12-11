@@ -9,7 +9,9 @@
 //   Dashboard's panel and the account's own page all edit these fields (a price left unset shows the plan's own where it has
 //   one: Capacity.defaultPrice);
 // - where the Dashboard shows the capacity card (`Capacity.Placement`; the Dashboard stage reads it);
-// - whether the launcher shows the capacity block.
+// - whether the launcher shows the capacity block;
+// - when the menu bar item shows (always, only when little is left, off) and the level that means "little" (a percent of the
+//   compared plan's week; the item lights up below it). Version 2.
 //
 // Foundation only (no view), so the agent can read it. The agent is another process with its own preferences: it reads the
 // app's domain (`UserDefaults(suiteName: Installer.managerID)`, as ClaudeStatusSetting does), which `CapacityPrefsStore.defaults`
@@ -34,12 +36,46 @@ extension Capacity {
     /// Where the Dashboard shows the capacity card (the next stage draws it).
     enum Placement: String, Codable, CaseIterable, Equatable {
         case top, firstCard, aboveHistory, topStrip, off
+
+        /// As Settings ▸ General ▸ Capacity words it.
+        var title: String {
+            switch self {
+            case .top: return "Top of the Dashboard"
+            case .firstCard: return "First card"
+            case .aboveHistory: return "Above usage history"
+            case .topStrip: return "Top panel"
+            case .off: return "Off"
+            }
+        }
+    }
+
+    /// When the menu bar item (the total and the next reset) shows.
+    enum MenuBarItem: String, Codable, CaseIterable, Equatable {
+        case always, whenLow, off
+
+        var title: String {
+            switch self {
+            case .always: return "Always"
+            case .whenLow: return "Only when little is left"
+            case .off: return "Off"
+            }
+        }
+    }
+
+    /// "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%": what each plan's full week is worth, against the compared plan.
+    static func planSizesLine(compared: ComparedPlan) -> String {
+        func percent(_ p: ComparedPlan) -> String { "\(Int((p.multiple / compared.multiple * 100).rounded()))%" }
+        return "Ultra 20× = \(percent(.ultra)) · Max 5× = \(percent(.max)) · Pro = \(percent(.pro))"
     }
 }
 
 struct CapacityPrefs: Codable, Equatable {
     /// The shape this build writes.
-    static let currentVersion = 1
+    static let currentVersion = 2
+
+    /// The menu bar item's level: a percent of the compared plan's week, from 1 to 999 (the total can pass 100%).
+    static let menuBarLevels = 1...999
+    static let defaultMenuBarBelow = 30
 
     /// What the person says about one account.
     struct AccountPrefs: Codable, Equatable {
@@ -86,10 +122,13 @@ struct CapacityPrefs: Codable, Equatable {
     var placement: Capacity.Placement = .top
     /// The capacity block on top of the launcher.
     var launcherBlock = true
+    /// When the menu bar item shows, and below which total (percent of the compared plan's week) it counts as "little left".
+    var menuBar: Capacity.MenuBarItem = .always
+    var menuBarBelow = CapacityPrefs.defaultMenuBarBelow
 
     init() {}
 
-    private enum Keys: String, CodingKey { case version, compared, accounts, placement, launcherBlock }
+    private enum Keys: String, CodingKey { case version, compared, accounts, placement, launcherBlock, menuBar, menuBarBelow }
     private struct AnyKey: CodingKey {
         var stringValue: String
         var intValue: Int? { nil }
@@ -109,6 +148,9 @@ struct CapacityPrefs: Codable, Equatable {
         }
         placement = (try? c.decodeIfPresent(Capacity.Placement.self, forKey: .placement)).flatMap { $0 } ?? .top
         launcherBlock = (try? c.decodeIfPresent(Bool.self, forKey: .launcherBlock)).flatMap { $0 } ?? true
+        menuBar = (try? c.decodeIfPresent(Capacity.MenuBarItem.self, forKey: .menuBar)).flatMap { $0 } ?? .always
+        menuBarBelow = (try? c.decodeIfPresent(Int.self, forKey: .menuBarBelow)).flatMap { $0 }.flatMap { Self.menuBarLevels.contains($0) ? $0 : nil }
+            ?? Self.defaultMenuBarBelow
     }
 
     /// What is said about an account (by `Capacity.key`), or nothing.

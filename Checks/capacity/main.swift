@@ -711,6 +711,31 @@ do {
     ud.removePersistentDomain(forName: suite)
     CapacityPrefsStore.domain = Installer.managerID
     check(Capacity.ComparedPlan.allCases.map(\.multiple) == [20, 5, 1] && Capacity.ComparedPlan.ultra.title == "Ultra", "compared plans: Ultra 20, Max 5, Pro 1")
+
+    // the display choices (Settings ▸ General ▸ Capacity): the menu bar item and its level, version 2
+    check(CapacityPrefs.currentVersion == 2 && d.menuBar == .always && d.menuBarBelow == 30, "defaults: the menu bar item always, lit below 30%")
+    check(Capacity.MenuBarItem.allCases.map(\.rawValue) == ["always", "whenLow", "off"], "three menu bar choices")
+    check(Capacity.MenuBarItem.allCases.map(\.title) == ["Always", "Only when little is left", "Off"], "the menu bar choices in plain words")
+    check(Capacity.Placement.allCases.map(\.title) == ["Top of the Dashboard", "First card", "Above usage history", "Top panel", "Off"], "the placements in plain words")
+    var mb = CapacityPrefs(); mb.menuBar = .whenLow; mb.menuBarBelow = 45; mb.placement = .topStrip; mb.launcherBlock = false
+    CapacityPrefsStore.save(mb)
+    check(CapacityPrefsStore.load() == mb && CapacityPrefsStore.load().menuBar == .whenLow && CapacityPrefsStore.load().menuBarBelow == 45,
+          "the menu bar choice and its level are saved and read back")
+    UserDefaults.standard.set(Data(#"{"version":1,"compared":"max","placement":"off"}"#.utf8), forKey: key0)
+    let v1 = CapacityPrefsStore.load()
+    check(v1.compared == .max && v1.placement == .off && v1.menuBar == .always && v1.menuBarBelow == 30, "a version 1 value reads with the menu bar fields at their defaults")
+    for bad in ["0", "-5", "1000", "\"30\"", "null", "2.5"] {
+        UserDefaults.standard.set(Data(#"{"version":2,"menuBar":"whenLow","menuBarBelow":\#(bad)}"#.utf8), forKey: key0)
+        let b = CapacityPrefsStore.load()
+        check(b.menuBar == .whenLow && b.menuBarBelow == 30, "a menu bar level of \(bad) is the default, the rest is kept")
+    }
+    UserDefaults.standard.set(Data(#"{"version":2,"menuBar":"sometimes","menuBarBelow":999}"#.utf8), forKey: key0)
+    check(CapacityPrefsStore.load().menuBar == .always && CapacityPrefsStore.load().menuBarBelow == 999, "a menu bar choice this build has no name for is the default; 999 is a level")
+    UserDefaults.standard.removeObject(forKey: key0)
+    // the plan sizes line follows the compared plan
+    check(Capacity.planSizesLine(compared: .ultra) == "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%", "plan sizes against Ultra, as the sketch says them")
+    check(Capacity.planSizesLine(compared: .max) == "Ultra 20× = 400% · Max 5× = 100% · Pro = 20%", "plan sizes against Max")
+    check(Capacity.planSizesLine(compared: .pro) == "Ultra 20× = 2000% · Max 5× = 500% · Pro = 100%", "plan sizes against Pro")
 }
 
 // MARK: 9. from the Mac's own records, in the throwaway home
