@@ -33,9 +33,9 @@ struct PlanFacts: Equatable {
     enum Verdict: Equatable {
         /// A plan: Max or Pro on the account, or a paid organisation type.
         case paid
-        /// Neither Max nor Pro said, and no paid organisation type.
+        /// Neither Max nor Pro on the account, and the organisation's type is said to be a free one.
         case none
-        /// The reply names no plan fact that settles it (the flags are missing).
+        /// The reply doesn't settle it (no organisation type, no flag that is true).
         case unclear
     }
 
@@ -51,8 +51,10 @@ struct PlanFacts: Equatable {
 
     var verdict: Verdict {
         if hasMax == true || hasPro == true || paidType { return .paid }
-        // neither flag is true; "no plan" needs the reply to say so (at least one flag false), else it isn't clear
-        return hasMax == false || hasPro == false ? .none : .unclear
+        // neither flag is true and the type isn't a paid one. "No plan" needs the reply to SAY the organisation is a free one
+        // ("claude_free", "none"): a missing type is never free (a Team seat has false flags and a paid type; a reply that
+        // lost its type must not read as no plan)
+        return orgType != nil && Self.isFreeType(orgType) ? .none : .unclear
     }
 
     /// The facts out of a profile reply's bytes; nil when it isn't a JSON object.
@@ -75,12 +77,19 @@ struct PlanFacts: Equatable {
 
     // MARK: the log line
 
-    /// A word as the log carries it: plain letters, digits and `_ - .` only, 40 characters at most; anything else is "?".
-    /// ("-": not in the reply.)
+    /// A word as the log carries it: lower-case letters, digits and `_` only, with at least one letter, 40 characters at
+    /// most, and no run of 8 or more hex digits (an id, a hash, a token's start); anything else is "?". ("-": not in the
+    /// reply.)
     static func logWord(_ s: String?) -> String {
         guard let s else { return "-" }
-        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.")
-        return !s.isEmpty && s.count <= 40 && s.allSatisfy { allowed.contains($0) } ? s : "?"
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_")
+        guard !s.isEmpty, s.count <= 40, s.allSatisfy({ allowed.contains($0) }), s.contains(where: { $0.isLetter }) else { return "?" }
+        var run = 0
+        for c in s {
+            run = c.isHexDigit ? run + 1 : 0
+            if run >= 8 { return "?" }
+        }
+        return s
     }
 
     /// `org_type=… tier=… billing=… max=… pro=…` and the rest of the plan fields, then the key names the reply has: what the

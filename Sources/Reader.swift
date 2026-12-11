@@ -134,7 +134,9 @@ final class UsageReader {
     /// profile not linked to one.
     private func adoptSaved() {
         // (no plan, saved for this profile's account: it carries on, and its profile is looked at again at once)
-        if let s = Store.status(entry.id), s.noPlan, let since = s.noPlanSince, !s.readForAnother(than: entry.seat?.email) {
+        // (as for numbers: a profile linked to an account takes it only from a record that names whose it was)
+        if let s = Store.status(entry.id), s.noPlan, let since = s.noPlanSince, entry.seat == nil || s.readFor != nil,
+           !s.readForAnother(than: entry.seat?.email) {
             send(.adoptNoPlan(since: since))
         }
         guard let saved = Store.status(entry.id), entry.seat == nil || saved.readFor != nil,
@@ -501,9 +503,18 @@ final class UsageReader {
                 if ok { self.readingOrganizationName = (req.key, organizationName) }      // (a failed lookup changes nothing)
                 self.send(.lookupAnswer(email: email, key: req.key, asked: req.asked, generation: req.generation,
                                         expected: self.expectedEmail, now: Date(), account: account, organization: organization))
-                if let plan { self.planSeen(plan, req) }
+                // (right after a switch the store can still hold the old sign-in: its reply names another address than the
+                // folder's, and its plan isn't the account's; the machine drops it too while the new sign-in is retrying)
+                if let plan, self.isFoldersAccount(email) { self.planSeen(plan, req) }
             }
         }
+    }
+
+    /// The address a profile reply named is the folder's account (or none is expected): only then are its plan facts used.
+    private func isFoldersAccount(_ address: String?) -> Bool {
+        guard let expected = expectedEmail, !expected.isEmpty else { return true }
+        guard let address else { return false }
+        return address.caseInsensitiveCompare(expected) == .orderedSame
     }
 
     /// The profile's plan facts (from a lookup of the account or a plan look): logged (the plan words and the key names only),
@@ -519,7 +530,9 @@ final class UsageReader {
         guard let token = token(for: req) else { planSeen(nil, req); return }
         Self.profileSeam(token) { [weak self] data, ok in
             let plan = ok ? data.flatMap(PlanFacts.parse) : nil
-            DispatchQueue.main.async { self?.planSeen(plan, req) }
+            let address = ok ? data.flatMap(UsageParser.email) : nil
+            // (another account's reply counts as a look that failed)
+            DispatchQueue.main.async { guard let self else { return }; self.planSeen(self.isFoldersAccount(address) ? plan : nil, req) }
         }
     }
 

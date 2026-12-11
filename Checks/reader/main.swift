@@ -974,7 +974,21 @@ do {
         check(f?.verdict == .paid, "plan facts: a paid organisation type (\(type)) is a plan even with neither flag")
     }
     let noOrg = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#, organization: #""x":1"#))
-    check(noOrg?.verdict == PlanFacts.Verdict.none, "plan facts: both flags false and no organisation type: no plan")
+    check(noOrg?.verdict == .unclear && noOrg?.orgType == nil, "plan facts: both flags false and no organisation type: not clear (a missing type is never free)")
+    // the real shapes (the installed head's log lines, sample ids): the ended account, a Team seat (paid only by its type), Max
+    let realEnded = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#,
+                                            organization: #""organization_type":"claude_free","rate_limit_tier":"default_claude_ai","billing_type":"none","subscription_status":"canceled""#))
+    check(realEnded?.verdict == PlanFacts.Verdict.none && realEnded?.status == "canceled" && realEnded?.tier == "default_claude_ai",
+          "plan facts: the ended account's real reply (claude_free, billing none, canceled): no plan")
+    let teamSeat = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#,
+                                           organization: #""organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x","billing_type":"stripe_subscription","subscription_status":"active""#))
+    check(teamSeat?.verdict == .paid, "plan facts: a Team seat (false flags, paid type): a plan")
+    let teamNoType = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#,
+                                             organization: #""rate_limit_tier":"default_claude_max_5x","billing_type":"stripe_subscription","subscription_status":"active""#))
+    check(teamNoType?.verdict == .unclear && teamNoType?.verdict != PlanFacts.Verdict.none,
+          "plan facts: a Team reply that has no organisation type: not clear, never no plan")
+    let noneType = PlanFacts.parse(profile(account: #""has_claude_max":false,"has_claude_pro":false"#, organization: #""organization_type":"none""#))
+    check(noneType?.verdict == PlanFacts.Verdict.none, "plan facts: the type \"none\" is no plan")
     let noFlags = PlanFacts.parse(profile(account: #""x":1"#, organization: #""organization_type":"claude_free""#))
     check(noFlags?.verdict == .unclear && noFlags?.hasMax == nil && noFlags?.hasPro == nil, "plan facts: no flags at all: not clear (never \"no plan\" by itself)")
     let oddTypes = PlanFacts.parse(Data(#"{"account":{"has_claude_max":"yes","has_claude_pro":1},"organization":{"organization_type":7}}"#.utf8))
@@ -992,6 +1006,12 @@ do {
     check(maxPlan!.logFields.contains("created=2026-11-10") && PlanFacts.logWord("a b") == "?" && PlanFacts.logWord("x@y.z") == "?"
           && PlanFacts.logWord(String(repeating: "a", count: 41)) == "?" && PlanFacts.logWord(nil) == "-",
           "plan facts: a word with anything but plain characters is logged as ?")
+    check(PlanFacts.logWord("default_claude_max_20x") == "default_claude_max_20x" && PlanFacts.logWord("claude_free") == "claude_free"
+          && PlanFacts.logWord("Claude_Max") == "?" && PlanFacts.logWord("a-b") == "?" && PlanFacts.logWord("a.b") == "?"
+          && PlanFacts.logWord("12345") == "?" && PlanFacts.logWord("") == "?"
+          && PlanFacts.logWord("id_0123456789abcdef") == "?" && PlanFacts.logWord("id_0123456") == "id_0123456"
+          && PlanFacts.logWord("deadbeef") == "?" && PlanFacts.logWord("default") == "default",
+          "plan facts: log words are lower-case letters, digits and _ with a letter, and never 8 or more hex digits in a row")
     // Claude Code's answer with no limits
     func ccAnswer(_ body: String, subtype: String = "success") -> Data {
         Data((#"{"type":"control_response","response":{"subtype":"\#(subtype)","request_id":"u1"\#(body)}}"# + "\n").utf8)
@@ -1149,25 +1169,87 @@ do {
           "saved \"no plan\" is adopted at the start, its first day kept, looked at again at once")
     let adTick = tick(&ad, t0)
     check(adTick == [.readSignIn(generation: 0), .save] && !has(adTick, isFetch), "…its first tick reads the sign-in, never the usage")
-    check(ad.handle(.signInRead(token, generation: 0, now: t0)) == [.keepSignIn, .lookUpPlan(req("k1", 0, t0))], "…then only the profile is asked, not the account and the usage")
-    // a lapsed sign-in while there is no plan stays no plan (renewal considered)
+    // (a reader that started on a saved "no plan" doesn't know the account yet: the account is looked up with the plan, one reply)
+    let adAsk = ad.handle(.signInRead(token, generation: 0, now: t0))
+    check(adAsk == [.keepSignIn, .lookUp(req("k1", 0, t0))] && !has(adAsk, isFetch), "…then the account and its plan are looked up in one reply, not the usage: \(adAsk)")
+    // a lookup that failed in no plan: not stuck "in flight", looked at again in five minutes
+    let adFail = ad.handle(.lookupAnswer(email: nil, key: "k1", asked: t0, generation: 0, expected: nil, now: t0.addingTimeInterval(1)))
+    check(!ad.inFlight && ad.state == .noPlan && ad.nextPlanCheck == t0.addingTimeInterval(1 + 300) && adFail == [.save],
+          "a failed account lookup while there is no plan: not in flight, no plan stays, tried again in five minutes")
+    let adAgain = tick(&ad, t0.addingTimeInterval(1 + 300))
+    check(has(adAgain, { if case .lookUp = $0 { return true }; return false }) || has(adAgain, isLookUpPlan), "…and it is looked at then: \(adAgain)")
+    // once the account is known, only the plan is asked
+    var known = machine()
+    _ = known.handle(.adoptNoPlan(since: t0)); _ = tick(&known, t0); _ = known.handle(.signInRead(token, generation: 0, now: t0))
+    _ = known.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0.addingTimeInterval(1)))
+    check(!known.inFlight, "an account found while there is no plan ends the look that asked for it")
+    _ = known.handle(.planLooked(facts(.none), key: "k1", asked: t0, generation: 0, now: t0.addingTimeInterval(2)))
+    _ = known.handle(.refreshRequested)
+    _ = tick(&known, t0.addingTimeInterval(10)); let knownAsk = known.handle(.signInRead(token, generation: 0, now: t0.addingTimeInterval(10)))
+    check(knownAsk.contains { isLookUpPlan($0) } && !has(knownAsk, { if case .lookUp = $0 { return true }; return false }),
+          "a known account in no plan: only the plan is looked at")
+    // a lapsed sign-in while there is no plan is an expired one: its own words and renewal, the first day kept
     var lapsed = machine()
     _ = lapsed.handle(.adoptNoPlan(since: t0))
     _ = tick(&lapsed, t0)
     let lapsedOut = lapsed.handle(.signInRead(.token(key: "k1", expiresAt: t0.addingTimeInterval(-60), plan: nil), generation: 0, now: t0))
-    check(lapsedOut == [.keepSignIn, .save, .considerRenew] && lapsed.state == .noPlan && !lapsed.inFlight, "a lapsed sign-in: still no plan, a renewal considered")
-    // no sign-in at all while there is no plan: that is the state ("no sign-in"), the first day kept for when it is back
+    check(lapsedOut == [.keepSignIn, .save, .considerRenew] && lapsed.state == .expired && lapsed.noPlanSince == t0 && !lapsed.inFlight,
+          "a lapsed sign-in while there is no plan: expired (renewal considered), the first day kept")
+    // (once it is renewed, a profile reply that says no plan goes back to "no plan" with the first day)
+    var renewed = lapsed
+    _ = renewed.handle(.renewEnded(note: "", generation: 0))
+    check(renewed.nextPlanCheck == .distantPast, "a renewal that ended: the plan is looked at again at once")
+    let backNone = renewed.handle(looked(facts(.none), t0.addingTimeInterval(120)))
+    check(renewed.state == .noPlan && renewed.noPlanSince == t0 && has(backNone, isBegan), "…and no plan again, with the first day it had: \(backNone)")
+    var paidAfter = lapsed
+    _ = paidAfter.handle(looked(facts(.paid), t0.addingTimeInterval(120)))
+    check(paidAfter.noPlanSince == nil && paidAfter.state == .expired, "…a plan seen while expired: no first day kept")
+    // no sign-in at all while there is no plan: that is the state ("no sign-in"); no plan is over (nothing to look at)
     var gone = machine()
     _ = gone.handle(.adoptNoPlan(since: t0))
     _ = tick(&gone, t0)
     _ = gone.handle(.signInRead(.notFound, generation: 0, now: t0))
-    check(gone.state == .noLogin && gone.noPlanSince == t0, "no sign-in any more: the sign-in state shows, the first day is kept")
-    // the status line never brings numbers back while there is no plan
+    check(gone.state == .noLogin && gone.noPlanSince == nil, "no sign-in any more: the sign-in state shows, no first day kept")
+    // the folder moved: no plan is forgotten, and the state goes with it
+    var moved = reading()
+    _ = moved.handle(looked(facts(.none), t0))
+    _ = moved.handle(.folderMoved(now: t1))
+    check(moved.state == .idle && moved.noPlanSince == nil && moved.planFacts == nil, "the folder moved: not \"no plan\" any more (no state left without its day)")
+    // a status line written before the first day and the last look is the last plan's: not believed; a newer one is Claude Code
+    // reading limits, so there is a plan: it ends no plan
+    func lineAt(_ at: Date) -> Usage {
+        Usage(fiveHour: 3, fiveHourResets: t0.addingTimeInterval(7200), weekly: 4, weeklyResets: t0.addingTimeInterval(86400), fetchedAt: at, source: "status line")
+    }
     var viaLine = reading()
-    _ = viaLine.handle(looked(facts(.none), t0))
-    _ = viaLine.handle(.tick(now: t0.addingTimeInterval(60), statusLine: Usage(fiveHour: 3, fiveHourResets: t0.addingTimeInterval(3600), weekly: 4, weeklyResets: t0.addingTimeInterval(86400),
-                                                                                 fetchedAt: t0.addingTimeInterval(59), source: "status line"), folderThere: true))
-    check(viaLine.usage == nil && viaLine.state == .noPlan, "a status line file while there is no plan: no numbers")
+    _ = viaLine.handle(looked(facts(.none), t0.addingTimeInterval(100)))
+    let oldLine = viaLine.handle(.tick(now: t0.addingTimeInterval(160), statusLine: lineAt(t0.addingTimeInterval(50)), folderThere: true))
+    check(viaLine.usage == nil && viaLine.state == .noPlan && !has(oldLine, { if case .numbersTaken = $0 { return true }; return false }),
+          "a status line older than the look: no numbers, still no plan")
+    let newLine = viaLine.handle(.tick(now: t0.addingTimeInterval(200), statusLine: lineAt(t0.addingTimeInterval(190)), folderThere: true))
+    check(viaLine.state == .ok && viaLine.usage?.fiveHour == 3 && viaLine.noPlanSince == nil && newLine.first == .planBack,
+          "a status line newer than the first day and the last look: its numbers are taken, no plan ends: \(newLine)")
+    // Refresh now, a changed sign-in record and a renewal look at the plan at once (not at the hour)
+    for (what, event) in [("Refresh now", ReaderMachine.Event.refreshRequested), ("read now", .readNow),
+                          ("a changed sign-in record", .signInRecordChanged(now: t0.addingTimeInterval(7200), floor: 0)),
+                          ("a renewal that ended", .renewEnded(note: "", generation: 0))] {
+        var w = reading()
+        _ = w.handle(looked(facts(.none), t0))
+        _ = tick(&w, t0.addingTimeInterval(1800))       // (nothing: the hour isn't up)
+        _ = w.handle(event)
+        check(w.nextPlanCheck == .distantPast, "no plan: \(what) looks at the plan at once")
+    }
+    // after a sign-in switch the first lookups can still be the OLD account's (the store holds its sign-in for a moment): the
+    // plan facts that come with such a reply are not the folder's, so they judge nothing; the right account's do
+    var sw = machine()
+    _ = sw.handle(.folderLooked(changed: true, seen: pat, now: t0))
+    _ = tick(&sw, t0); _ = sw.handle(.signInRead(token, generation: 1, now: t0))
+    let oldAcct = sw.handle(.lookupAnswer(email: "old@example.com", key: "k1", asked: t0, generation: 1, expected: "new@example.com", now: t0.addingTimeInterval(1)))
+    check(oldAcct.contains(.signInNotThereYet), "the lookup named the old account after a switch: not there yet")
+    let oldFacts = sw.handle(.planLooked(facts(.none), key: "k1", asked: t0, generation: 1, now: t0.addingTimeInterval(1)))
+    check(!has(oldFacts, isBegan) && sw.state != .noPlan && sw.planFacts == nil, "…its plan facts are the old account's: dropped, not no plan")
+    _ = sw.handle(.lookupAnswer(email: "new@example.com", key: "k1", asked: t0, generation: 1, expected: "new@example.com", now: t0.addingTimeInterval(60)))
+    let newFacts = sw.handle(.planLooked(facts(.none), key: "k1", asked: t0, generation: 1, now: t0.addingTimeInterval(60)))
+    check(has(newFacts, isBegan) && sw.state == .noPlan, "…then the new account's facts judge it")
 
     // --- the record
     var rec = StatusRecord(state: "noPlan")
@@ -1304,7 +1386,7 @@ do {
     var profileAsks = 0
     UsageReader.profileSeam = { _, done in
         profileAsks += 1
-        done(Data(#"{"account":{"uuid":"00000000-0000-4000-8000-000000000081"},"organization":{"organization_type":"claude_free"}}"#.utf8), true)
+        done(Data(#"{"account":{"uuid":"00000000-0000-4000-8000-000000000081","email_address":"fb@example.com"},"organization":{"organization_type":"claude_free"}}"#.utf8), true)
     }
     let g = fbReader()
     asked = []; claudeRuns = 0
@@ -1327,7 +1409,32 @@ do {
     h.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: h.reader.generation, key: fbKey)
     spin()
     check(h.reader.state == .rateLimited && profileAsks == 0 && Store.status("fb-test-9")?.state == "rateLimited", "a 429 and no answer from Claude Code: busy, the profile not asked")
-    g.reader.stop(); h.reader.stop()
+    // a profile reply that names another address than the folder's (right after a switch the store can hold the old sign-in): its
+    // plan facts are not this account's, so it is not "no plan"
+    UsageReader.profileSeam = { _, done in
+        profileAsks += 1
+        done(Data(#"{"account":{"uuid":"00000000-0000-4000-8000-000000000082","email_address":"someone-else-entirely@example.com"},"organization":{"organization_type":"claude_free"}}"#.utf8), true)
+    }
+    let k = fbReader()
+    profileAsks = 0
+    saysNoLimits = true
+    claudeGives { _ in nil }
+    k.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: k.reader.generation, key: fbKey)
+    spin()
+    saysNoLimits = false
+    check(profileAsks == 1 && k.reader.state != .noPlan && k.reader.machine.noPlanSince == nil && Store.status("fb-test-10")?.state != "noPlan",
+          "another account's profile reply: its plan facts are dropped, not no plan (state \(k.reader.state))")
+    // a saved "no plan" is adopted at the start only when the record says whose it was (as saved numbers are)
+    UsageReader.profileSeam = { _, done in done(nil, false) }
+    for (what, login, adopted) in [("a record that names the account", Optional("fb@example.com"), true), ("a record that names none", nil, false)] {
+        var saved = StatusRecord(state: "noPlan"); saved.noPlanSince = Date().addingTimeInterval(-86400); saved.loginEmail = login
+        let id = "fb-test-\(made + 1)"
+        _ = Store.writeStatus(id, saved)
+        let a = fbReader()
+        check((a.reader.state == .noPlan) == adopted, "a saved \"no plan\" for \(what): \(adopted ? "adopted" : "not adopted") (state \(a.reader.state))")
+        a.reader.stop()
+    }
+    g.reader.stop(); h.reader.stop(); k.reader.stop()
     UsageReader.profileSeam = ownProfile
 
     UsageReader.claudeUsageSeam = ownSeam

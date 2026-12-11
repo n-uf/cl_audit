@@ -299,6 +299,9 @@ struct ReaderMachine: Equatable {
     /// When the folder signed in to another account: older answers and status lines are the old account's.
     private(set) var signInChangedAt: Date?
     private(set) var signInRetries = 0
+    /// The key whose account lookup named another account than the folder's, in the first minutes after a sign-in change
+    /// (the store still held the old sign-in): its profile reply's plan facts are not the folder's.
+    private var unsettledKey: String?
     /// Bumped when the folder or the account read changes: an answer asked for before is dropped.
     private(set) var generation = 0
 
@@ -408,7 +411,7 @@ struct ReaderMachine: Equatable {
             signInChangedAt = now
             return [.forgetSignIn]
         case .readNow:
-            nextFetch = .distantPast
+            nextFetch = .distantPast; nextPlanCheck = .distantPast
             return []
         case .refreshRequested:
             nextFetch = .distantPast; forceLoginRead = true; rewriteDue = true; nextPlanCheck = .distantPast
@@ -424,7 +427,7 @@ struct ReaderMachine: Equatable {
             return [.keepSignIn] + ask(read, generation: gen, now: now)
         case let .signInRecordChanged(now, floor):
             guard now.timeIntervalSince(lastLoginRead) >= floor else { return [] }
-            forceLoginRead = true; nextFetch = .distantPast
+            forceLoginRead = true; nextFetch = .distantPast; nextPlanCheck = .distantPast
             return [.recordChanged, .tick]
         case let .usageAnswer(answer, key, asked, gen, now):
             return answered(.answer(answer), key: key, asked: asked, generation: gen, now: now)
@@ -436,6 +439,12 @@ struct ReaderMachine: Equatable {
             let out: [Action]
             if let email { out = found(email, account: account, organization: organization, key: key, expected: expected, now: now) }
             else { lookupFailed(now: now); out = [] }
+            // no plan: this lookup was the hourly look (its plan facts follow as .planLooked when the reply had them); a
+            // failed one ends it here, tried again soon
+            if state == .noPlan {
+                inFlight = false
+                if email == nil { nextPlanCheck = now.addingTimeInterval(timing.noPlanRetry) }
+            }
             return out + [.save]
         case let .planLooked(facts, key, asked, gen, now):
             return planLooked(facts, key: key, asked: asked, generation: gen, now: now)
@@ -462,7 +471,7 @@ struct ReaderMachine: Equatable {
             guard !stopped else { return [] }
             renewing = false
             guard gen == generation else { return [] }
-            renewNote = note; nextFetch = .distantPast; forceLoginRead = true
+            renewNote = note; nextFetch = .distantPast; nextPlanCheck = .distantPast; forceLoginRead = true
             return [.tick]
         case .written:
             rewriteDue = false
@@ -477,8 +486,12 @@ struct ReaderMachine: Equatable {
 
     private mutating func tick(now: Date, statusLine: Usage?, folderThere: Bool) -> [Action] {
         guard !stopped else { return [] }
-        if state != .noPlan, var local = statusLine, local.fetchedAt > (usage?.fetchedAt ?? .distantPast),
-           local.fetchedAt > (signInChangedAt ?? .distantPast) {
+        var out: [Action] = []
+        // (no plan: a status line written since the first day and the last profile look is Claude Code reading limits, so
+        // there is a plan: its numbers end "no plan". One older than those is the last plan's, not believed)
+        let noPlanSeen = max(noPlanSince ?? .distantPast, planCheckedAt)
+        if state != .noPlan || (statusLine?.fetchedAt ?? .distantPast) > noPlanSeen, var local = statusLine,
+           local.fetchedAt > (usage?.fetchedAt ?? .distantPast), local.fetchedAt > (signInChangedAt ?? .distantPast) {
             // the status line has only the two limits: the model limits and credits stay as the endpoint last gave them
             local.scoped = usage?.scoped ?? []; local.credits = usage?.credits
             local.noFiveHour = usage?.noFiveHour ?? false
@@ -486,6 +499,7 @@ struct ReaderMachine: Equatable {
             usage = local
             numbersOwner = nil; numbersAccount = nil; numbersOrganization = nil; numbersKey = nil    // the status line names no account: whose these are isn't known
             if state == .expired { expiredLineAt = local.fetchedAt }
+            if state == .noPlan { out += take(local, now: now) }
         }
         // the kept sign-in expired (or was rejected), and Claude Code wrote its status line since it was read: Claude
         // Code is working, so it has renewed its own sign-in. Read it now (at most every `signInRetry`) rather than
@@ -497,7 +511,6 @@ struct ReaderMachine: Equatable {
         if let u = usage, Self.resetPassed(u, now: now), !failing, now.timeIntervalSince(lastAsked) >= timing.resetRereadFloor {
             nextFetch = .distantPast
         }
-        var out: [Action] = []
         // no plan: no usage reads at the interval's pace; the profile is looked at about every hour
         if state == .noPlan {
             if now >= nextPlanCheck, folderThere { out += checkPlan(now: now) }
@@ -513,6 +526,7 @@ struct ReaderMachine: Equatable {
     private mutating func forgetPlan() {
         noPlanSince = nil; planFacts = nil; planKey = nil; planCheckedAt = .distantPast; claudeNoLimitsKey = nil
         nextPlanCheck = .distantPast
+        if state == .noPlan { state = .idle }       // (another account or folder: it is read afresh, not "no plan" without a day)
     }
 
     /// While there is no plan: the sign-in is read when needed, then only the profile is asked (the same path as a read).
@@ -531,7 +545,7 @@ struct ReaderMachine: Equatable {
         guard let facts = planFacts, let key = planKey else { return [] }
         switch facts.verdict {
         case .paid:
-            guard state == .noPlan else { return [] }
+            guard state == .noPlan else { noPlanSince = nil; return [] }     // (a plan seen: no first day to keep, even from an expired state)
             noPlanSince = nil; state = .idle; nextFetch = .distantPast; backoff = 0; rewriteDue = true
             return [.planBack, .tick]
         case .none, .unclear:
@@ -553,6 +567,9 @@ struct ReaderMachine: Equatable {
         guard !stopped, gen == generation else { return checking ? [.tick] : [] }
         if let at = signInChangedAt, asked < at { return [] }
         if case let .token(k, _, _)? = kept, k != key { return [] }       // the sign-in moved on since it was asked for
+        // a reply for a sign-in that isn't the folder's yet (right after a switch the store can hold the old account's): its
+        // plan is the old account's, so it counts as a look that failed
+        let facts = unsettledKey == key ? nil : facts
         guard let facts else {
             // the look failed: a profile with no plan looks again soon (not at the hour)
             if checking { nextPlanCheck = now.addingTimeInterval(timing.noPlanRetry) }
@@ -592,6 +609,7 @@ struct ReaderMachine: Equatable {
         guard case let .token(key, expiresAt, p) = read else {
             inFlight = false
             rewriteDue = true                    // a read's answer: written, changed or not
+            if state == .noPlan { noPlanSince = nil }       // (no sign-in to look at any more: not "no plan" now, whatever it is)
             state = read.failure
             // no sign-in yet (or one it can't read): look again soon, not at the next read interval
             if read.waits { nextFetch = now.addingTimeInterval(timing.signInRetry) }
@@ -599,10 +617,15 @@ struct ReaderMachine: Equatable {
         }
         plan = p
         askedKey = key
-        // no plan: only the profile is asked (a lapsed sign-in stays "no plan"; it may be renewed, and is looked at again)
+        // no plan: only the profile is asked, and the account looked up with it when it isn't known yet (a reader that
+        // started on a saved "no plan"). A lapsed sign-in is an expired one (its own words and renewal), the first day kept:
+        // the next profile look that says no plan goes back to "no plan" with it
         if state == .noPlan {
-            if let expiresAt, expiresAt < now { inFlight = false; rewriteDue = true; return [.save, .considerRenew] }
-            return [.lookUpPlan(Request(key: key, generation: gen, asked: now))]
+            if let expiresAt, expiresAt < now { inFlight = false; rewriteDue = true; state = .expired; return [.save, .considerRenew] }
+            let req = Request(key: key, generation: gen, asked: now)
+            // (the account's lookup answers with the plan facts too: one reply, both)
+            if profileFor != key, ownerByKey[key] == nil, now >= nextLookup { return [.lookUp(req)] }
+            return [.lookUpPlan(req)]
         }
         if let expiresAt, expiresAt < now { inFlight = false; rewriteDue = true; state = .expired; return [.save, .considerRenew] }
         var out: [Action] = []
@@ -735,6 +758,7 @@ struct ReaderMachine: Equatable {
         let organization = account == nil ? nil : organization.flatMap { $0.isEmpty ? nil : $0 }
         loginEmail = email; loginAccount = account; loginOrganization = organization; profileFor = key
         var out = checkNewSignIn(email, organization: organization, expected: expected, now: now)
+        unsettledKey = out.isEmpty ? nil : key        // (a plan reply for this key, answered with it, is another account's)
         ownerByKey[key] = email; accountByKey[key] = account; organizationByKey[key] = organization
         lookupFails = 0; nextLookup = .distantPast
         if let h = held, h.key == key {

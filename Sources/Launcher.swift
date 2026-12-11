@@ -489,6 +489,7 @@ enum StripState: Equatable {
     case updating
     case noAnswer(ago: String, names: [String], tip: String)   // amber: Anthropic didn't answer for these
     case updated(ago: String?, tip: String)
+    case nothingToRead(tip: String)                   // every profile's plan has ended: no numbers to wait for, no words
 
     static func of(_ model: LauncherModel, _ starter: AgentStarter) -> StripState {
         let newest = model.rows.compactMap { $0.status?.updatedAt }.max()
@@ -511,6 +512,8 @@ enum StripState: Equatable {
         if case let .reading(n, lo, hi) = health {
             tip = "Reading usage for \(n) profile\(n == 1 ? "" : "s"), every \(lo == hi ? "\(lo)" : "\(lo)–\(hi)") min, in the background"
         }
+        // every profile's plan ended: nothing has numbers, and "Reading usage…" would wait for ones that never come
+        if ago == nil, !model.rows.isEmpty, model.rows.allSatisfy({ $0.show.planEnded }) { return .nothingToRead(tip: tip) }
         return .updated(ago: ago, tip: tip)
     }
 
@@ -537,6 +540,8 @@ enum StripState: Equatable {
             return ("Updated", "· \(ago) · " + (names.count == 1 ? "\(names[0]): no answer" : "\(names.count) profiles: no answer"), .amber, tip)
         case let .updated(ago, tip):
             return (ago == nil ? "Reading usage…" : "Updated", ago.map { "· \($0)" }, .normal, tip)
+        case let .nothingToRead(tip):
+            return ("", nil, .normal, tip)
         }
     }
 }
