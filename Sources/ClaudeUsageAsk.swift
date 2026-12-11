@@ -2,7 +2,7 @@
 //
 // When a direct read of Anthropic's usage endpoint fails (busy, a server error, an odd reply), Claude Code, signed in to
 // the same folder, is asked for the same numbers: one `claude -p` run with the profile's folder as its config folder (and a
-// temporary one as its working folder, so it records no project in the profile's .claude.json), with one `get_usage`
+// temporary one as its working folder: never the profile's folder), with one `get_usage`
 // control request on its input, which is closed. Nothing is sent to a model, nothing is kept (no session, no transcript, no tools, no
 // MCP servers, no settings files, no slash commands, no hooks: settings that can hold them are never loaded and
 // `disableAllHooks` is passed as well), and no token of cl_audit's is involved: Claude Code uses the folder's own sign-in.
@@ -35,8 +35,8 @@ enum ClaudeUsageAsk {
     /// One run at a time, across every profile.
     private static let queue = DispatchQueue(label: "local.usage-n-uf.claude-usage", qos: .utility)
 
-    /// The program for a folder: `claude` with that config folder alone, run in the temporary folder (never the profile's:
-    /// Claude Code would note the working folder as a project in the record the watch reads), the cleaned traceless
+    /// The program for a folder: `claude` with that config folder alone, run in the temporary folder (never the profile's
+    /// folder as its working folder), the cleaned traceless
     /// environment (Runs' allow-list; never a key, a token or another provider), the one request as its input. Pure, for the
     /// checks.
     static func program(claude: String, folder: AuthFolder, base: [String: String]) -> Runs.Program {
