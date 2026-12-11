@@ -53,8 +53,9 @@ struct PlanFacts: Equatable {
         if hasMax == true || hasPro == true || paidType { return .paid }
         // neither flag is true and the type isn't a paid one. "No plan" needs the reply to SAY the organisation is a free one
         // ("claude_free", "none"): a missing type is never free (a Team seat has false flags and a paid type; a reply that
-        // lost its type must not read as no plan)
-        return orgType != nil && Self.isFreeType(orgType) ? .none : .unclear
+        // lost its type must not read as no plan), and at least one flag to say false (a reply with no flags settles nothing)
+        let flagsSayNo = hasMax == false || hasPro == false
+        return flagsSayNo && orgType != nil && Self.isFreeType(orgType) ? .none : .unclear
     }
 
     /// The facts out of a profile reply's bytes; nil when it isn't a JSON object.
