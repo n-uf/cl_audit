@@ -39,7 +39,7 @@ extension Capacity {
             /// Cancelled: the plan ends on `date` and the account leaves the totals then (once `date` has passed, too: the
             /// line is out of the totals as `Exclusion.endPassed`).
             case ends
-            /// Cancelled, its end has passed and the record no longer shows a paid plan: over. Left out of billing and spend.
+            /// Cancelled, its end has passed and the record no longer shows a paid plan: over. No renewal; a payment made this month before its end still counts in spend (the same rule as `.ends`).
             case ended
             /// Billing type "none" and no plan shown by the record: nothing is paid, nothing to count.
             case noBilling
@@ -77,8 +77,8 @@ extension Capacity {
     static func payment(_ plan: PlanFacts?, prefs p: CapacityPrefs.AccountPrefs, now: Date, calendar: Calendar) -> Payment {
         func make(_ kind: Payment.Kind, _ date: Date? = nil, estimated: Bool = false, anchor: Date? = nil, anchorIsStart: Bool = false) -> Payment {
             var pay = Payment(kind: kind, date: date, estimated: estimated, price: p.price, anchor: anchor, anchorIsStart: anchorIsStart)
-            if p.price == nil, kind == .renews || kind == .ends || kind == .unknown, let d = defaultPrice(plan) { pay.price = d; pay.priceIsDefault = true }
-            if kind == .renews || kind == .ends, let anchor, let month = calendar.dateInterval(of: .month, for: now),
+            if p.price == nil, kind == .renews || kind == .ends || kind == .ended || kind == .unknown, let d = defaultPrice(plan) { pay.price = d; pay.priceIsDefault = true }
+            if kind == .renews || kind == .ends || kind == .ended, let anchor, let month = calendar.dateInterval(of: .month, for: now),
                let occ = occurrence(of: anchor, in: month, calendar: pay.calendar(local: calendar)), !anchorIsStart || occ >= anchor {
                 // a plan that ends pays this month only for a day before its end (the end day itself is no payment)
                 if kind == .renews || date.map({ occ < $0 }) == true { pay.thisMonth = occ }
@@ -181,16 +181,17 @@ extension Capacity {
         /// The accounts whose plan pays this month (by key), and those among them with no price told.
         var paying: [String]
         var unpriced: [String]
-        /// The counted accounts whose credits aren't known for this month: the last reading with credits is from an earlier
-        /// month, so it isn't added.
+        /// The accounts whose credits aren't known for this month: the last reading with credits is from an earlier month, so
+        /// it isn't added.
         var creditsUnknown: [String] = []
     }
 
     /// This month's spend: every account's plan that pays this month (a renewal that came already, or is still to come: the
     /// plan is paid for the month either way; a cancelled plan only for a payment before its end; a team seat or an account
-    /// with no billing, never) at its price, plus the credits spent this month by the accounts that count (a reading from an
-    /// earlier month isn't this month's: the account is named in `creditsUnknown`; an account left out of the totals adds no
-    /// credits). A paying plan with no price told adds nothing and is named in `unpriced`.
+    /// with no billing, never) at its price, plus the credits spent this month by every account that is known (a reading from
+    /// an earlier month isn't this month's: the account is named in `creditsUnknown`; an account left out of the capacity
+    /// totals still counts its credits, only a profile with no account doesn't). A paying plan with no price told adds
+    /// nothing and is named in `unpriced`.
     static func spend(_ lines: [Line], now: Date, calendar: Calendar) -> Spend {
         let month = calendar.dateInterval(of: .month, for: now) ?? DateInterval(start: now, duration: 31 * 86400)
         var plans = 0.0, credits = 0.0
@@ -200,7 +201,8 @@ extension Capacity {
                 paying.append(l.key)
                 if let p = l.payment.price { plans += p } else { unpriced.append(l.key) }
             }
-            guard l.counted else { continue }
+            // credits are money spent whatever the account's size or reading: every account but one that isn't known at all
+            guard l.excluded != .noAccount else { continue }
             credits += l.creditsSpent ?? 0
             if l.creditsUnknown { unknown.append(l.key) }
         }
