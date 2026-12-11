@@ -3,7 +3,8 @@
 // - Claude Code's record: a folder's .claude.json (or a `.claude.json.backup*` of it), its oauthAccount block, field by field as
 //   Claude Code wrote them (ids, the address, the organisation's type and name, the plan's name; never a token). It feeds
 //   ClaudeAuth's one folder reader (Account.records), which says which account the folder is signed in to as a guess: Claude
-//   Code writes it at another moment than the sign-in itself. Read bounded (`recordMax`, SafeFiles.readPlain), never blocking (a FIFO or a device named like the
+//   Code writes it at another moment than the sign-in itself. The plan's size and billing fields (usage tiers, billing type,
+//   start date) ride in the same record, for Capacity (no address or token is read for that). Read bounded (`recordMax`, SafeFiles.readPlain), never blocking (a FIFO or a device named like the
 //   file returns at once), through a link named by the path itself (~/.claude.json may be one to the real file), and parsed
 //   again only when the file changed (its size, date, status-change time and inode).
 // - The Claude app's sessions: claude-code-sessions/<account>/<organisation>/local_<id>.json in a window's data folder, by one
@@ -39,6 +40,14 @@ enum ClaudeFiles {
         var organizationType: String?
         var organizationName: String?
         var planDisplayName: String?
+        /// The plan's size and billing, as written (Capacity reads them; none is a secret): the organisation's usage tier
+        /// ("default_claude_max_20x"), a team seat's own tier (it wins over the organisation's), the seat's tier, how the
+        /// subscription is billed ("stripe_subscription", "none") and when it started (an ISO date, as text).
+        var organizationRateLimitTier: String?
+        var userRateLimitTier: String?
+        var seatTier: String?
+        var billingType: String?
+        var subscriptionCreatedAt: String?
 
         init(_ o: [String: Any]) {
             accountUuid = o["accountUuid"] as? String
@@ -47,6 +56,11 @@ enum ClaudeFiles {
             organizationType = o["organizationType"] as? String
             organizationName = o["organizationName"] as? String
             planDisplayName = o["planDisplayName"] as? String
+            organizationRateLimitTier = o["organizationRateLimitTier"] as? String
+            userRateLimitTier = o["userRateLimitTier"] as? String
+            seatTier = o["seatTier"] as? String
+            billingType = o["billingType"] as? String
+            subscriptionCreatedAt = o["subscriptionCreatedAt"] as? String
         }
 
         /// The account the record names (it has an account id): ids and the address, as written.
