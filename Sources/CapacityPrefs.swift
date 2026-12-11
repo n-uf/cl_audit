@@ -12,7 +12,9 @@
 // - whether the launcher shows the capacity block.
 //
 // Foundation only (no view), so the agent can read it. The agent is another process with its own preferences: it reads the
-// app's domain (`UserDefaults(suiteName: Installer.managerID)`, as LimitHistory.historyOn does), which `load(_:)` takes.
+// app's domain (`UserDefaults(suiteName: Installer.managerID)`, as ClaudeStatusSetting does), which `CapacityPrefsStore.defaults`
+// picks by the process. The widget is sandboxed: it can read neither these nor Claude's files, so a later stage has the app
+// write a snapshot of the model for it to ~/Library/Application Support/usage-n-uf/.
 //
 // Versioned: `version` is written with the value and only ever gains fields (optional or defaulted); a value from an older
 // build decodes with the new fields at their defaults, a value from a newer one keeps what this build knows, and a field
@@ -48,17 +50,21 @@ struct CapacityPrefs: Codable, Equatable {
         /// The next renewal date, where the estimate (the subscription's day each month) is off. Later months follow its day.
         /// For a cancelled account: the day it ends.
         var renewal: Date?
+        /// When Cancelled was switched on (set by `CapacityPrefs.setCancelled`, never typed). A cancelled plan with no typed
+        /// end ends on the first renewal day after this moment, so its end stays put as time passes.
+        var cancelledAt: Date?
 
-        init(price: Double? = nil, cancelled: Bool = false, renewal: Date? = nil) {
-            self.price = price; self.cancelled = cancelled; self.renewal = renewal
+        init(price: Double? = nil, cancelled: Bool = false, renewal: Date? = nil, cancelledAt: Date? = nil) {
+            self.price = price; self.cancelled = cancelled; self.renewal = renewal; self.cancelledAt = cancelledAt
         }
 
-        private enum Keys: String, CodingKey { case price, cancelled, renewal }
+        private enum Keys: String, CodingKey { case price, cancelled, renewal, cancelledAt }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             price = (try? c.decodeIfPresent(Double.self, forKey: .price)).flatMap { $0 }.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             cancelled = (try? c.decodeIfPresent(Bool.self, forKey: .cancelled)).flatMap { $0 } ?? false
             renewal = (try? c.decodeIfPresent(Date.self, forKey: .renewal)).flatMap { $0 }
+            cancelledAt = (try? c.decodeIfPresent(Date.self, forKey: .cancelledAt)).flatMap { $0 }
         }
 
         /// The billing state as the three editors (Settings' Billing list, the Dashboard's panel, the account's page) say it:
@@ -85,11 +91,23 @@ struct CapacityPrefs: Codable, Equatable {
     init() {}
 
     private enum Keys: String, CodingKey { case version, compared, accounts, placement, launcherBlock }
+    private struct AnyKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)).flatMap { $0 } ?? Self.currentVersion
         compared = (try? c.decodeIfPresent(Capacity.ComparedPlan.self, forKey: .compared)).flatMap { $0 } ?? .ultra
-        accounts = (try? c.decodeIfPresent([String: AccountPrefs].self, forKey: .accounts)).flatMap { $0 } ?? [:]
+        // each account on its own: an entry that isn't an object (or is garbled) is dropped, the others stay
+        // (a field this build doesn't know, from a newer one, isn't kept when the prefs are saved again)
+        if let nested = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: .accounts) {
+            for k in nested.allKeys {
+                if let p = try? nested.decode(AccountPrefs.self, forKey: k), !p.isEmpty { accounts[k.stringValue] = p }
+            }
+        }
         placement = (try? c.decodeIfPresent(Capacity.Placement.self, forKey: .placement)).flatMap { $0 } ?? .top
         launcherBlock = (try? c.decodeIfPresent(Bool.self, forKey: .launcherBlock)).flatMap { $0 } ?? true
     }
@@ -106,6 +124,30 @@ struct CapacityPrefs: Codable, Equatable {
         change(&p)
         set(key, p)
     }
+
+    /// Switches Cancelled on or off for an account: every editor goes through this, so `cancelledAt` is always set the same
+    /// way. On (it wasn't): `cancelledAt` is `now`; switching it on again while it is on changes nothing. Off: the state, the
+    /// moment and the typed end date are cleared (the end date was for the cancellation).
+    mutating func setCancelled(_ on: Bool, key: String, now: Date) {
+        update(key) { p in
+            if on {
+                if !p.cancelled || p.cancelledAt == nil { p.cancelledAt = now }
+                p.cancelled = true
+            } else {
+                p.cancelled = false; p.cancelledAt = nil; p.renewal = nil
+            }
+        }
+    }
+
+    /// Fills `cancelledAt` for a cancelled account that has none (prefs written before it existed): `now`. True when it
+    /// changed something.
+    mutating func stampCancellations(now: Date) -> Bool {
+        var changed = false
+        for (k, p) in accounts where p.cancelled && p.cancelledAt == nil {
+            accounts[k]?.cancelledAt = now; changed = true
+        }
+        return changed
+    }
 }
 
 /// Where the prefs are kept: one JSON value under one key.
@@ -118,14 +160,29 @@ enum CapacityPrefsStore {
     }
     private static func decoder() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970; return d }
 
-    /// The prefs in `defaults`, or the defaults when none are kept or the bytes aren't ours.
-    static func load(_ defaults: UserDefaults = .standard) -> CapacityPrefs {
-        guard let data = defaults.data(forKey: key), let p = try? decoder().decode(CapacityPrefs.self, from: data) else { return CapacityPrefs() }
+    /// Which preferences this process reads: the app's own, or, for any other process (the agent, a helper), the app's domain
+    /// (`Installer.managerID`), as ClaudeStatusSetting does. (The widget is sandboxed and reads neither these nor Claude's
+    /// files: a later stage has the app write a snapshot of the model for it to ~/Library/Application Support/usage-n-uf/.)
+    static var defaults: UserDefaults {
+        Bundle.main.bundleIdentifier == Installer.managerID ? .standard : (UserDefaults(suiteName: Installer.managerID) ?? .standard)
+    }
+
+    /// The prefs in `defaults`, or the defaults when none are kept or the bytes aren't ours. A cancelled account with no
+    /// `cancelledAt` (kept before it existed) gets `now` the first time it is seen here, and that is saved at once.
+    static func load(_ defaults: UserDefaults, now: Date = Date()) -> CapacityPrefs {
+        guard let data = defaults.data(forKey: key), var p = try? decoder().decode(CapacityPrefs.self, from: data) else { return CapacityPrefs() }
+        if p.stampCancellations(now: now) { save(p, to: defaults) }
         return p
     }
 
-    /// Keeps `p` (written in this build's version).
-    static func save(_ p: CapacityPrefs, to defaults: UserDefaults = .standard) {
+    /// The prefs this process reads (`defaults`).
+    static func load(now: Date = Date()) -> CapacityPrefs { load(defaults, now: now) }
+
+    /// Keeps `p` where this process reads them (`defaults`).
+    static func save(_ p: CapacityPrefs) { save(p, to: defaults) }
+
+    /// Keeps `p` (written in this build's version) in `defaults`.
+    static func save(_ p: CapacityPrefs, to defaults: UserDefaults) {
         var p = p
         p.version = CapacityPrefs.currentVersion
         if let data = try? encoder().encode(p) { defaults.set(data, forKey: key) }
