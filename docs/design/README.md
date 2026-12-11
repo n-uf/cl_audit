@@ -13,6 +13,11 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## App sketches
 
+- [capacity-widget-sketch.html](capacity-widget-sketch.html): capacity across all accounts (2026-12-11, sketch 1, to
+  calibrate). What's left now as a percentage of an Ultra week (the plan to compare with is set in Settings), how many
+  accounts are full, what comes back at each weekly reset at your pace, a cancelled account's end, whether your pace is
+  covered, and the month's spend. Shown in the large, medium and small widget, a Dock menu card and a Settings ▸ General
+  ▸ Capacity card (compare with, plan sizes, each account's renewal, price, cancelled).
 - [accounts-two-apps-sketch.html](accounts-two-apps-sketch.html): Settings ▸ Accounts when the Claude app and Terminal
   are on different accounts. Approved 2026-11-23; being built. The split is a warning in amber: one zone from the panel's
   top edge with the ACCOUNTS header inside it, Terminal's account (its numbers, a TERMINAL | APP badge, not selectable,

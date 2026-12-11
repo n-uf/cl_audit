@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cl_audit · Capacity across accounts (sketch 1)</title>
+<style>
+:root {
+  --page: #2a2a2d; --ink: #f2f2f4; --muted: rgba(242,242,244,.55); --faint: rgba(242,242,244,.32);
+  --plate: linear-gradient(180deg, #2b2b2e, #222225); --rule: rgba(255,255,255,.1); --track: rgba(255,255,255,.12);
+  --green: #22c55e; --amber: #f59e0b; --red: #ef4444; --cyan: #38bdf8;
+  --card: #1f1f22; --row: rgba(255,255,255,.035); --key: linear-gradient(180deg, #5b5b5f, #46464a);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 28px 16px 60px; }
+h1 { font-size: 22px; margin: 0 0 6px; }
+.lede { color: var(--muted); max-width: 900px; margin: 0 0 22px; }
+.opt { margin: 0 0 36px; }
+.opt h2 { font-size: 16px; margin: 0 0 2px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.opt h2 .tag { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.opt > p { margin: 0 0 12px; color: var(--muted); max-width: 900px; }
+.row { display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.col .cap { font-size: 12px; color: var(--faint); max-width: 364px; }
+.num { font-variant-numeric: tabular-nums; }
+.g { color: var(--green); } .a { color: var(--amber); } .m { color: var(--muted); }
+.tagc { display: inline-block; font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 0 5px;
+        border-radius: 4px; color: var(--amber); background: rgba(245,158,11,.14); vertical-align: 1px; }
+.tagc.cy { color: var(--cyan); background: rgba(56,189,248,.13); }
+
+/* facts table */
+table.facts { border-collapse: collapse; width: 100%; max-width: 900px; font-size: 13px; table-layout: fixed; }
+table.facts th, table.facts td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; overflow-wrap: anywhere; }
+table.facts th { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+table.facts td:first-child { width: 34%; }
+
+/* widgets: macOS sizes */
+.wg { border-radius: 22px; padding: 16px; background: var(--plate); display: flex; flex-direction: column; gap: 9px; overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06); }
+.wg.l { width: 364px; height: 382px; } .wg.md { width: 364px; height: 170px; } .wg.s { width: 170px; height: 170px; padding: 14px; gap: 6px; }
+.head { display: flex; align-items: center; gap: 6px; }
+.head b { font-size: 11.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.head .meta { margin-left: auto; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.rule { height: 1px; background: var(--rule); flex: none; }
+.big { display: flex; align-items: baseline; gap: 8px; }
+.big .n { font-size: 40px; font-weight: 800; line-height: 1; letter-spacing: -.01em; }
+.big .n small { font-size: 20px; font-weight: 700; }
+.big .l { font-size: 12px; color: var(--muted); line-height: 1.25; }
+.s .big .n { font-size: 34px; }
+.fullrow { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--muted); }
+.cells { display: flex; gap: 3px; }
+.cells span { width: 14px; height: 7px; border-radius: 2px; background: var(--track); position: relative; overflow: hidden; }
+.cells span i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); opacity: .85; }
+.cells span.w { width: 24px; }
+.chart { width: 100%; height: auto; display: block; }
+.chart text { font-size: 8.5px; fill: rgba(242,242,244,.45); font-family: inherit; }
+.list { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.list .h { font-size: 9.5px; font-weight: 700; letter-spacing: .14em; color: var(--muted); }
+.list div { display: flex; gap: 6px; white-space: nowrap; }
+.list div .w { width: 64px; color: var(--muted); flex: none; }
+.list div .r { margin-left: auto; font-weight: 600; }
+.foot { margin-top: auto; display: flex; gap: 8px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.foot span:last-child { margin-left: auto; }
+.needline { font-size: 11px; color: var(--muted); }
+.needline b { font-weight: 600; }
+
+/* Dock menu card */
+.menu { width: 340px; border-radius: 12px; background: rgba(36,36,39,.97); padding: 6px; box-shadow: 0 14px 34px rgba(0,0,0,.45); font-size: 13px; }
+.menu .mh { padding: 6px 8px 4px; display: flex; align-items: baseline; gap: 6px; }
+.menu .mh b { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.menu .mh span { margin-left: auto; font-size: 11px; color: var(--muted); }
+.acc { display: grid; grid-template-columns: 56px 1fr 52px; gap: 2px 8px; padding: 6px 8px; border-radius: 7px; align-items: center; }
+.acc:nth-child(odd) { background: var(--row); }
+.acc .nm { font-weight: 600; font-size: 12.5px; }
+.acc .pl { font-size: 10px; color: var(--muted); grid-column: 1; }
+.acc .bar { height: 6px; border-radius: 3px; background: var(--track); position: relative; overflow: hidden; }
+.acc .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); opacity: .85; border-radius: 3px; }
+.acc .p { text-align: right; font-weight: 600; font-size: 12px; }
+.acc .sub { grid-column: 2 / 4; font-size: 10.5px; color: var(--muted); display: flex; gap: 8px; }
+.acc .sub span:last-child { margin-left: auto; }
+.msep { height: 1px; background: var(--rule); margin: 5px 8px; }
+.mtot { padding: 4px 8px 6px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.mtot div { display: flex; } .mtot div span:last-child { margin-left: auto; font-weight: 600; }
+
+/* Settings card */
+.scard { width: 520px; max-width: 100%; border-radius: 12px; background: var(--card); border: 1px solid var(--rule); overflow: hidden; }
+.scard .st { padding: 10px 14px; font-weight: 600; display: flex; gap: 6px; align-items: center; }
+.scard .st .i { width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--faint); font-size: 10px; display: inline-grid; place-items: center; color: var(--muted); }
+.srow { display: flex; gap: 12px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--rule); font-size: 13px; flex-wrap: wrap; }
+.srow .lb { flex: 1 1 150px; min-width: 0; }
+.srow .lb small { display: block; color: var(--muted); font-size: 11.5px; }
+.pop { background: var(--key); border-radius: 6px; padding: 2px 22px 2px 9px; font-size: 12.5px; position: relative; white-space: nowrap; }
+.pop::after { content: "⌃"; position: absolute; right: 7px; top: 3px; font-size: 9px; transform: rotate(180deg); color: var(--muted); }
+.fld { background: rgba(0,0,0,.28); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 8px; font-size: 12.5px; min-width: 64px; text-align: right; }
+.sw { width: 30px; height: 18px; border-radius: 9px; background: var(--track); position: relative; flex: none; }
+.sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #ddd; }
+.sw.on { background: var(--amber); } .sw.on::after { left: 14px; background: #fff; }
+.mini { font-size: 11px; color: var(--muted); }
+
+.pick { margin-top: 10px; padding: 14px 16px; border-radius: 12px; background: rgba(255,255,255,.05); color: var(--muted); max-width: 900px; }
+.pick b { color: var(--ink); }
+.pick ol { margin: 6px 0 0; padding-left: 20px; } .pick li { margin: 3px 0; }
+@media (max-width: 420px) {
+  .wg.l, .wg.md { transform: scale(.92); transform-origin: top left; }
+  .wg.l { margin-bottom: -30px; } .wg.md { margin-bottom: -14px; }
+  table.facts td:first-child { width: 40%; }
+  .srow { gap: 8px 10px; } .srow .lb { flex-basis: 100%; }
+}
+</style></head><body><main>
+
+<h1>Capacity across accounts · sketch 1</h1>
+<p class="lede">One view over every account: how much is left now, what comes back at each weekly reset and when, whether that covers
+what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and Side (Max), Test (Pro). Side is cancelled and ends on
+18 Dec. Today in the sketch is Fri 11 Dec, 03:00.</p>
+
+<section class="opt">
+  <h2>The unit: a percentage of an Ultra week</h2>
+  <p>Each account's week counts by the size of its plan, compared with the plan picked in Settings (Ultra unless you change it).
+  100% is one full Ultra week. An empty Ultra account adds 0%, a full Max account adds its plan size. The plan sizes in this
+  sketch are made up; you set them in Settings.</p>
+  <table class="facts">
+    <tr><th>What it shows</th><th>Where it comes from</th></tr>
+    <tr><td>Plan of each account</td><td>Claude's own name for it, as Claude Code records it for the folder ("Ultra", "Max").</td></tr>
+    <tr><td>Week left, weekly reset day and time</td><td>The usage service, as cl_audit reads it today.</td></tr>
+    <tr><td>Plan size against Ultra</td><td>You, once, in Settings. Anthropic doesn't publish the sizes.</td></tr>
+    <tr><td>Renewal date, price, cancelled</td><td>You, once per account in Settings, unless Anthropic's sign-in record turns out to carry them (to check before building).</td></tr>
+    <tr><td>Extra credits spent this month</td><td>The usage service (what the Credits line shows today).</td></tr>
+    <tr><td>How much you need</td><td>Your pace: what all accounts used over the last 7 days, from cl_audit's limit history.</td></tr>
+    <tr><td>Each account once</td><td>Profiles that share an account count once.</td></tr>
+  </table>
+</section>
+
+<section class="opt">
+  <h2>The widget <span class="tag">large · medium · small</span></h2>
+  <p>Large: what's left, how many accounts are full, the week ahead as a line, what comes back next, and the spend. The line is
+  what's left at your pace: it falls as you use it, jumps at each reset by what that account gets back, and steps down when a
+  cancelled account ends. The dashed line is everything you have when all accounts are full.</p>
+  <div class="row">
+    <div class="col">
+      <div class="wg l">
+        <div class="head"><b>Capacity</b><span class="meta">5 accounts · read 2 min ago</span></div>
+        <div class="big"><span class="n num">133<small>%</small></span><span class="l">of an Ultra week left<br>of 255% when all are full</span></div>
+        <div class="fullrow"><span>3 of 5 full</span>
+          <span class="cells" style="margin-left:auto">
+            <span class="w"><i style="width:8%"></i></span><span class="w"><i style="width:70%"></i></span>
+            <span><i style="width:100%"></i></span><span><i style="width:100%"></i></span><span><i style="width:100%"></i></span>
+          </span></div>
+        <svg class="chart" viewBox="0 0 332 104" aria-label="what is left over the next 8 days at your pace">
+          <line x1="0" y1="90" x2="332" y2="90" stroke="rgba(255,255,255,.12)"/>
+          <path d="M0,1.8 L285.3,1.8 L285.3,10.4 L332,10.4" fill="none" stroke="rgba(242,242,244,.35)" stroke-dasharray="3 3"/>
+          <path d="M0,44 L51.9,54.7 L51.9,21.8 L143.5,40.9 L143.5,21.8 L285.3,51.2 L285.3,59.9 L332,69.6 L332,90 L0,90 Z" fill="rgba(242,242,244,.07)"/>
+          <path d="M0,44 L51.9,54.7 L51.9,21.8 L143.5,40.9 L143.5,21.8 L285.3,51.2 L285.3,59.9 L332,69.6" fill="none" stroke="#f2f2f4" stroke-width="1.6" stroke-linejoin="round"/>
+          <circle cx="51.9" cy="21.8" r="2.6" fill="#22c55e"/><circle cx="143.5" cy="21.8" r="2.6" fill="#22c55e"/>
+          <circle cx="285.3" cy="59.9" r="2.6" fill="#f59e0b"/>
+          <text x="0" y="101">Fri</text><text x="41" y="101">Sat</text><text x="124" y="101">Mon</text><text x="206" y="101">Wed</text><text x="276" y="101">Fri</text>
+        </svg>
+        <div class="list">
+          <div class="h">COMES BACK</div>
+          <div><span class="w">Sat 09:00</span><span>Work</span><span class="r g num">+95%</span></div>
+          <div><span class="w">Mon 14:00</span><span>Main</span><span class="r g num">+55%</span></div>
+          <div><span class="w">Fri 18 Dec</span><span>Side ends <span class="tagc">cancelled</span></span><span class="r a num">−25%</span></div>
+        </div>
+        <div class="needline">You use <b class="num">175%</b> a week · <b class="g">covered to every reset</b></div>
+        <div class="foot"><span>Dec: $540 + $12 credits</span><span>Next pay Tue 15 · Test $20</span></div>
+      </div>
+      <div class="cap">Large. "+95%" is what Work gets back at its reset at your pace: used so far plus what you'll use before Sat 09:00.
+      Lab, Side and Test also reset this week, but they're full, so nothing comes back and they aren't listed.</div>
+    </div>
+
+    <div class="col">
+      <div class="wg md">
+        <div class="head"><b>Capacity</b><span class="meta">3 of 5 full</span></div>
+        <div style="display:flex; gap:16px; align-items:flex-start">
+          <div class="big" style="flex-direction:column; gap:2px"><span class="n num">133<small>%</small></span><span class="l">Ultra week left</span></div>
+          <div class="list" style="flex:1">
+            <div class="h">COMES BACK</div>
+            <div><span class="w">Sat 09:00</span><span>Work</span><span class="r g num">+95%</span></div>
+            <div><span class="w">Mon 14:00</span><span>Main</span><span class="r g num">+55%</span></div>
+            <div><span class="w">Fri 18 Dec</span><span>Side ends</span><span class="r a num">−25%</span></div>
+          </div>
+        </div>
+        <div class="foot"><span class="g">Covered to every reset</span><span>Dec $552 · next pay Tue 15</span></div>
+      </div>
+      <div class="cap">Medium: the number, the next three changes, covered or not, the spend.</div>
+      <div class="row" style="gap:14px; margin-top:8px">
+        <div class="col">
+          <div class="wg s">
+            <div class="head"><b>Capacity</b></div>
+            <div class="big" style="flex-direction:column; gap:2px"><span class="n num">133<small>%</small></span><span class="l">Ultra week left</span></div>
+            <div class="list" style="margin-top:auto"><div><span>Sat 09:00</span><span class="r g num">+95%</span></div></div>
+            <div class="needline g">Covered</div>
+          </div>
+          <div class="cap">Small, covered.</div>
+        </div>
+        <div class="col">
+          <div class="wg s">
+            <div class="head"><b>Capacity</b></div>
+            <div class="big" style="flex-direction:column; gap:2px"><span class="n num">18<small>%</small></span><span class="l">Ultra week left</span></div>
+            <div class="list" style="margin-top:auto"><div><span>Mon 14:00</span><span class="r g num">+55%</span></div></div>
+            <div class="needline a">Short from Sun 20:00</div>
+          </div>
+          <div class="cap">Small, short: at your pace it runs out before the next reset.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>The Dock menu card <span class="tag">per account</span></h2>
+  <p>The same totals at the top, then one row per account: plan, week left, its reset, and its payment or end date. A cancelled
+  account says so with a tag; the address never shows.</p>
+  <div class="row">
+    <div class="col">
+      <div class="menu">
+        <div class="mh"><b>Capacity</b><span class="num">133% of an Ultra week · 3 of 5 full</span></div>
+        <div class="acc"><span class="nm">Work</span><span class="bar"><i style="width:8%"></i></span><span class="p num">8%</span>
+          <span class="pl">Ultra</span><span class="sub"><span>Resets Sat 09:00</span><span>Renews 22 Dec · $200</span></span></div>
+        <div class="acc"><span class="nm">Main</span><span class="bar"><i style="width:70%"></i></span><span class="p num">70%</span>
+          <span class="pl">Ultra</span><span class="sub"><span>Resets Mon 14:00</span><span>Renews 3 Jan · $200</span></span></div>
+        <div class="acc"><span class="nm">Lab</span><span class="bar"><i style="width:100%"></i></span><span class="p num">25%</span>
+          <span class="pl">Max</span><span class="sub"><span>Full · resets Fri 18:00</span><span>Renews 21 Dec · $100</span></span></div>
+        <div class="acc"><span class="nm">Side</span><span class="bar"><i style="width:100%"></i></span><span class="p num">25%</span>
+          <span class="pl">Max</span><span class="sub"><span>Full</span><span><span class="tagc">cancelled</span> ends 18 Dec</span></span></div>
+        <div class="acc"><span class="nm">Test</span><span class="bar"><i style="width:100%"></i></span><span class="p num">5%</span>
+          <span class="pl">Pro</span><span class="sub"><span>Full · resets Sun 11:00</span><span>Renews 15 Dec · $20</span></span></div>
+        <div class="msep"></div>
+        <div class="mtot">
+          <div><span class="m">You use a week</span><span class="num">175%</span></div>
+          <div><span class="m">Covered</span><span class="g">to every reset</span></div>
+          <div><span class="m">December</span><span class="num">$540 plans + $12 credits</span></div>
+        </div>
+      </div>
+      <div class="cap">Each bar is the account's own week; the number beside it is what it adds, against Ultra (Lab full = 25%).</div>
+    </div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>Settings <span class="tag">General ▸ Capacity</span></h2>
+  <p>What only you know: which plan to compare with, the plan sizes, and each account's renewal, price and whether it's cancelled.</p>
+  <div class="scard">
+    <div class="st">Capacity <span class="i">i</span></div>
+    <div class="srow"><span class="lb">Compare with<small>100% is one full week of this plan</small></span><span class="pop">Ultra</span></div>
+    <div class="srow"><span class="lb">Plan sizes<small>against Ultra; sample values</small></span>
+      <span class="mini">Max</span><span class="fld num">25%</span><span class="mini">Pro</span><span class="fld num">5%</span></div>
+    <div class="srow"><span class="lb">Work <span class="mini">Ultra</span></span><span class="mini">Renews</span><span class="fld">22 Dec</span><span class="fld num">$200</span><span class="mini">Cancelled</span><span class="sw"></span></div>
+    <div class="srow"><span class="lb">Side <span class="mini">Max</span></span><span class="mini">Ends</span><span class="fld">18 Dec</span><span class="fld num">$100</span><span class="mini">Cancelled</span><span class="sw on"></span></div>
+    <div class="srow"><span class="lb">Test <span class="mini">Pro</span></span><span class="mini">Renews</span><span class="fld">15 Dec</span><span class="fld num">$20</span><span class="mini">Cancelled</span><span class="sw"></span></div>
+  </div>
+  <p class="mini" style="margin-top:8px">Main and Lab rows left out of the sketch; they look the same. With Cancelled on, the date reads "Ends", and the account leaves the totals after it.</p>
+</section>
+
+<div class="pick"><b>To calibrate after you look</b>
+  <ol>
+    <li>Plan sizes: the made-up 25% and 5% are only placeholders; what should Max and Pro count as?</li>
+    <li>The 5-hour window is left out on purpose (it doesn't build up over the week). Say if you want "usable right now" too.</li>
+    <li>"You use 175% a week" is the last 7 days across all accounts. A different window, or a need you set yourself, is possible.</li>
+    <li>Renewal and cancellation: typed in Settings for now; if Anthropic's records turn out to carry them, they fill in by themselves.</li>
+  </ol>
+</div>
+
+</main></body></html>
