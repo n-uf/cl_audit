@@ -95,6 +95,29 @@ table.facts td:first-child { width: 34%; }
 .sw.on { background: var(--amber); } .sw.on::after { left: 14px; background: #fff; }
 .mini { font-size: 11px; color: var(--muted); }
 
+/* the menu bar itself */
+.mbar { display: flex; gap: 22px; align-items: center; height: 34px; padding: 0 16px; background: #1c1c1e; border-radius: 8px; max-width: 1000px;
+        font-size: 12px; font-weight: 700; letter-spacing: .08em; overflow-x: auto; white-space: nowrap; }
+.mbi2 { display: flex; gap: 7px; align-items: center; }
+.bars { display: flex; flex-direction: column; gap: 3px; }
+.bars span { width: 34px; height: 4px; border-radius: 2px; background: #5a5a5e; }
+.capitem { display: flex; gap: 6px; align-items: center; padding: 3px 9px; border-radius: 6px; background: rgba(255,255,255,.08); letter-spacing: .02em;
+           font-weight: 600; color: var(--muted); margin-left: auto; }
+.capitem .ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; transform: rotate(45deg); }
+.opt > .cap { font-size: 12px; color: var(--faint); }
+.capitem.lit { color: var(--ink); background: rgba(56,189,248,.22); box-shadow: inset 0 0 0 1px rgba(56,189,248,.7); }
+/* a profile's menu bar menu */
+.mb { width: 300px; padding: 6px 6px 4px; }
+.mbh { display: flex; align-items: center; gap: 6px; padding: 4px 8px 6px; font-size: 12.5px; }
+.mbh i { width: 8px; height: 8px; border-radius: 50%; } .mbh span { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+.mbl { display: grid; grid-template-columns: 52px 1fr 38px; gap: 8px; align-items: center; padding: 3px 8px; font-size: 12px; }
+.mbl .bar { height: 6px; border-radius: 3px; background: var(--track); position: relative; overflow: hidden; }
+.mbl .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink); opacity: .85; border-radius: 3px; }
+.mbl .num { text-align: right; font-weight: 600; }
+.mbn { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px 0; font-size: 12.5px; }
+.mbn span:last-child { margin-left: auto; font-size: 11.5px; }
+.mbs { padding: 1px 8px 5px; font-size: 11px; color: var(--muted); }
+.mbi { padding: 4px 8px; font-size: 13px; border-radius: 5px; }
 /* where it shows on the Dashboard: small layouts of the window */
 .places { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; max-width: 1000px; }
 .place { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -128,6 +151,7 @@ table.facts td:first-child { width: 34%; }
 @media (max-width: 520px) {
   .tstrip { flex-wrap: wrap; height: auto; } .tstrip .sdiv { display: none; } .tdisp { flex-basis: 100%; }
   .toprow .pkey { padding: 6px 8px; font-size: 9.5px; letter-spacing: .1em; }
+  .mbar { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 10px 14px; } .capitem { margin-left: 0; }
 }
 /* the launcher (Dock icon click) */
 .launch { width: 468px; max-width: 100%; border-radius: 16px; background: #1b1b1e; padding: 10px; display: flex; flex-direction: column; gap: 8px;
@@ -312,7 +336,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
       <div class="launch">
         <div class="lcap">
           <div class="lch"><b>Capacity</b><span class="num"><b class="ln">133%</b> of an Ultra week · 3 of 5 full</span></div>
-          <svg class="chart" viewBox="0 0 332 104" aria-label="capacity timeline, compact">
+          <svg class="chart" viewBox="0 0 332 104" aria-label="capacity timeline, compact"><g id="capmini" font-size="8.5" fill="rgba(242,242,244,.45)" font-family="-apple-system, BlinkMacSystemFont, system-ui, sans-serif">
             <g stroke-width="1">
               <line x1="119.9" y1="14" x2="119.9" y2="88" stroke="rgba(34,197,94,.55)"/>
               <line x1="201.4" y1="14" x2="201.4" y2="88" stroke="rgba(34,197,94,.55)"/>
@@ -335,7 +359,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
             <line x1="0" y1="88" x2="332" y2="88" stroke="rgba(255,255,255,.14)"/>
             <g text-anchor="middle"><text x="32.3" y="99">Thu</text><text x="73.8" y="99" style="fill:#f2f2f4;font-weight:700">now</text>
               <text x="106.1" y="99">Sat</text><text x="143" y="99">Sun</text><text x="179.9" y="99">Mon</text><text x="216.8" y="99">Tue</text>
-              <text x="253.7" y="99">Wed</text><text x="290.6" y="99">Thu</text></g>
+              <text x="253.7" y="99">Wed</text><text x="290.6" y="99">Thu</text></g></g>
           </svg>
           <div class="lnext"><span>You use 175% a week · <span class="g">covered</span></span><span>Dec $552 · Test renews Tue 15</span></div>
         </div>
@@ -379,6 +403,70 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
           <span class="pl">Pro</span><span class="sub"><span>Full · resets Sun 11:00</span><span>Renews 15 Dec · $20</span></span></div>
       </div>
       <div class="cap">Each bar is the account's own week; the number beside it is what it adds, against Ultra (Lab full = 25%).</div>
+    </div>
+  </div>
+</section>
+
+<section class="opt">
+  <h2>The menu bar <span class="tag">when the next N% comes back · N in Settings, 30% by default</span></h2>
+  <p>A capacity item of its own in the menu bar, after the profiles' icons: when the next 30% of an Ultra week comes back,
+  across all accounts. That's the earliest time the resets ahead, at your pace, add up to at least 30%; a reset of a full
+  account adds nothing and doesn't count. When every icon is red, this is the one thing to look at: it lights up.</p>
+  <div class="mbar"><span class="mbi2">WORK<span class="bars"><span style="background:#22c55e;width:4px"></span><span style="background:var(--red)"></span></span></span>
+    <span class="mbi2">MAIN<span class="bars"><span style="background:#22c55e;width:6px"></span><span style="background:#22c55e;width:12px"></span></span></span>
+    <span class="mbi2">LAB<span class="bars"><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span></span></span>
+    <span class="mbi2">SIDE<span class="bars"><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span></span></span>
+    <span class="mbi2">TEST<span class="bars"><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span></span></span>
+    <span class="capitem"><span class="ring"></span>+30% Sat 09:00</span></div>
+  <div class="cap" style="max-width:900px; margin:6px 0 14px">Some capacity left: the item stays quiet and says when the next 30% comes back.</div>
+  <div class="mbar"><span class="mbi2">WORK<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
+    <span class="mbi2">MAIN<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
+    <span class="mbi2">LAB<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
+    <span class="mbi2">SIDE<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
+    <span class="mbi2">TEST<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
+    <span class="capitem lit"><span class="ring"></span>+30% in 1 d 6 h</span></div>
+  <div class="cap" style="max-width:900px; margin:6px 0 14px">All red: less than 30% is left across all accounts. The item lights up and counts down to the reset that brings 30% back.</div>
+  <p>A click on the item opens its menu: the same answer with which account brings it, then the compact timeline. Each
+  profile's own menu carries the same line under its limits.</p>
+  <div class="row">
+    <div class="col">
+      <div class="menu mb">
+        <div class="mbh"><b>Capacity</b><span class="num">133% left · 3 of 5 full</span></div>
+        <div class="mbn"><span class="m">Next 30%</span><b class="num">Sat 09:00</b><span class="m num">in 1 d 6 h</span></div>
+        <div class="mbs">Work's reset brings back 95% of an Ultra week</div>
+        <div style="padding:2px 8px 4px"><svg class="chart" viewBox="0 0 332 104" aria-label="capacity timeline, compact"><use href="#capmini"/></svg></div>
+        <div class="msep"></div>
+        <div class="mbi">Open the Dashboard</div><div class="mbi">Capacity settings</div>
+      </div>
+      <div class="cap">The capacity item's menu.</div>
+    </div>
+    <div class="col">
+      <div class="menu mb">
+        <div class="mbh"><i style="background:#84cc16"></i><b>Claude Work</b><span>read 2 min ago</span></div>
+        <div class="mbl"><span>5-hour</span><span class="bar"><i style="width:3%"></i></span><span class="num">3%</span></div>
+        <div class="mbl"><span>Week</span><span class="bar"><i style="width:92%; background:var(--red)"></i></span><span class="num" style="color:var(--red)">92%</span></div>
+        <div class="msep"></div>
+        <div class="mbn"><span class="m">Next 30%</span><b class="num">Sat 09:00</b><span class="m num">in 1 d 6 h</span></div>
+        <div class="mbs">Work's reset brings back 95% of an Ultra week</div>
+        <div class="msep"></div>
+        <div class="mbi">Open Claude</div><div class="mbi">Dashboard</div><div class="mbi">Settings</div>
+      </div>
+      <div class="cap">A profile's own menu, with the same line under its limits. One reset is enough here: Work's on Saturday brings back 95%.</div>
+    </div>
+    <div class="col">
+      <div class="menu mb">
+        <div class="mbh"><i style="background:#8b5cf6"></i><b>Claude Main</b><span>read 1 min ago</span></div>
+        <div class="mbl"><span>Week</span><span class="bar"><i style="width:30%"></i></span><span class="num">30%</span></div>
+        <div class="msep"></div>
+        <div class="mbn"><span class="m">Next 30%</span><b class="num">Mon 14:00</b><span class="m num">in 3 d 11 h</span></div>
+        <div class="mbs">Test 5% on Sun, then Main 55% on Mon</div>
+      </div>
+      <div class="cap">It takes two resets: Test's small one on Sunday isn't enough alone, Main's on Monday tips it over 30%.</div>
+      <div class="menu mb" style="margin-top:10px">
+        <div class="mbn"><span class="m">Next 30%</span><b>not in 7 days</b></div>
+        <div class="mbs">Every account is full or nearly full; nothing much comes back</div>
+      </div>
+      <div class="cap">Nothing adds up to 30% within the week ahead.</div>
     </div>
   </div>
 </section>
@@ -436,6 +524,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
     <div class="st">Capacity <span class="i">i</span></div>
     <div class="srow"><span class="lb">Compare with<small>100% is one full week of this plan</small></span><span class="pop">Ultra</span></div>
     <div class="srow"><span class="lb">On the Dashboard<small>top, first card, above usage history, top strip or off</small></span><span class="pop">Top of the Dashboard</span></div>
+    <div class="srow"><span class="lb">Menu bar: next<small>when this much comes back; the item always, only when less is left, or off</small></span><span class="fld num">30%</span><span class="pop">Always</span></div>
     <div class="srow"><span class="lb">In the launcher<small>on top, above the search field</small></span><span class="sw on" style="background:var(--green)"></span></div>
     <div class="srow"><span class="lb">Plan sizes<small>from each account's usage tier</small></span>
       <span class="mini">Ultra 20× = 100% · Max 5× = 25% · Pro = 5%</span></div>
