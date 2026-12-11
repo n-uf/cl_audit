@@ -871,8 +871,8 @@ beside them; in one column everything follows in that order.
 ### General settings
 
 Three columns, each with its subject printed at the top: **cl_audit** (Usage in the background, Privacy, Backups,
-About),
-**How usage looks** (Face, Dashboard cards, Widget) and **The Dock** (App icon, Dock). In two columns the Dock goes
+Billing, About),
+**How usage looks** (Face, Dashboard cards, Widget, Capacity) and **The Dock** (App icon, Dock). In two columns the Dock goes
 under cl_audit; one column keeps the same order, top to bottom. Every row is one line.
 
 - **Usage in the background:** whether usage is being read ("Reading usage · 2 profiles · every 2–5 min", or red
@@ -901,6 +901,7 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
   hides it for that folder, and a folder you pick later shows it again (remembered per folder, since where the copies sit is
   what the line is about; cl_audit's own folder never shows it). See
   [Backups of a profile's sessions](#backups-of-a-profiles-sessions).
+- **Billing:** what each paid account costs and when it renews; see [Billing](#billing).
 - **Face:** the look of the cl_audit window, as on the home site: **Std** (a dark brushed panel, the
   default), **Black** (black anodised) or **Silver** (light brushed silver; the window takes the Mac's light
   appearance). Keys, display windows and LED switches throughout; the Dock icons keep their own designs.
@@ -916,6 +917,31 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
   Other apps keep their places. The card pictures your Dock with the changes marked; **Arrange Dock**
   applies them, and **Restore my Dock** puts back the pins saved before the first change.
 - **Widget:** see [Widget](#widget).
+- **Capacity:** the display choices for a capacity view that arrives in a later build; the view itself (a Dashboard
+  card, a menu bar item and a launcher block) isn't in this one yet. **Compare with** (Ultra, Max or Pro), **On the
+  Dashboard** (where its card will sit, or off), **Menu bar item** (Always, Only when little is left, with the level it
+  lights up below, 30% by default, or Off), **In the launcher** and a **Plan sizes** line. What you pay is in
+  [Billing](#billing).
+
+### Billing
+
+Settings ▸ General ▸ **Billing** lists every paid account once, one row each, so a renewal day, a price or a
+cancellation is quick to fix. The accounts come from the profiles you have signed in to.
+
+- **Each row** has when it renews ("Renews 22 Dec"), a price and **Active** or **Cancelled**. A renewal day marked
+  "est." is worked out from the day the plan started, the same day each month; type a day to set it yourself. Max and
+  Pro prices are filled in from the plan, and Ultra's starts empty until you type it. Nothing on this Mac says a plan
+  was cancelled, so that switch is yours: **Cancelled** says "Ends 18 Dec" and the account leaves the totals after that
+  day.
+- **A team seat** reads "paid by the organisation" and has nothing to set. **A plan that ended** is dimmed and reads
+  "Ended 3 Dec".
+- **A plan that isn't billed on the account** (a gift or a promotion) reads "Not billed here · since 10 Nov", with an
+  optional end day. Once that day passes it leaves the totals.
+- **The month's total** sits under the rows: "December $520 plans + $12 extra credits". A note under it names the
+  accounts that have no price yet, no renewal day yet or credits cl_audit can't tell this month ("Credits unknown this
+  month: Work."), so a missing figure is said, never counted as $0.
+- **The same fields** are on each account's own page (Settings ▸ the profile ▸ Accounts). Edit in either place and the
+  other changes at once.
 
 ### Adding a profile
 
