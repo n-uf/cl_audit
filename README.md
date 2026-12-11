@@ -119,7 +119,9 @@ General ▸ Privacy ▸ **Usage history** turns that off.
 
 **Where it goes: only to Anthropic.** cl_audit uses the token for two requests to Anthropic's own server:
 `api.anthropic.com/api/oauth/usage` (your 5-hour and weekly figures) and `api.anthropic.com/api/oauth/profile`
-(which account a profile is signed in to). The one other request is for Claude's own public status page,
+(which account a profile is signed in to). When that read fails, cl_audit may also run Claude Code itself to ask for the
+same numbers (see [How it works](#how-it-works)): Claude Code then uses the profile's own sign-in, no token of cl_audit's is
+involved, and nothing is sent to a model. The one other request is for Claude's own public status page,
 `status.claude.com/api/v2/summary.json`: with no cookies, no login and nothing about you or your accounts, at most every
 5 minutes, and never when Settings ▸ General ▸ Privacy ▸ **Show Claude's status problems** is off. There is no cl_audit
 server, no analytics and no sign-up, and nothing else goes over the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt
@@ -378,8 +380,14 @@ points or more within an hour also sends an alert (see Alerts under [Profile set
   read like a level). An amber warning triangle and the age take their place: "WORK ⚠ 48m", then "3h", "2d", in every
   icon style (bars, ring, numbers) and in the system's colours, the menu bar's ink. A full limit's countdown still shows
   after the triangle. The menu, the card and the Dock icon stay as they were.
-- **When the usage service is busy** (Anthropic turns a read away), the wait before the next try starts at 2 minutes and
-  doubles, but stops at 10 minutes in all. A profile whose own Refresh every is longer keeps it.
+- **When the usage service is busy** (Anthropic turns a read away, answers with a server error or something cl_audit
+  can't read, or the connection fails or times out), cl_audit asks Claude Code, signed in to the same profile, for the
+  same numbers right away instead of waiting for the next try. They show as usual, and the Refresh key's tip in the Dock
+  icon's panel says "numbers from Claude Code" when they came this way. Only if Claude Code has nothing either does the
+  wait apply: it starts at 2 minutes and doubles, but stops at 10 minutes in all. A profile whose own Refresh every is
+  longer keeps it. Claude Code isn't asked when your Mac has no internet, or when the profile's sign-in was refused (that
+  still goes the way it did: expired, renewed by Claude Code when it can), and its numbers are taken only while the
+  profile's sign-in is still the same one they were asked for, so they are never another account's.
 - **When Claude itself has a problem.** While Claude Code, claude.ai or the Claude API has an open incident on
   status.claude.com, a small amber dot (red for an outage) sits on each profile's menu bar icon and after its name on the
   dashboard card, with one line saying what it is: "Claude reports a problem: Elevated errors on Claude Code · since
@@ -1706,7 +1714,13 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
   so is a profile without its Claude window switch. Claude Code tasks that the quit stopped aren't restarted.
 - **Numbers:** the agent asks Anthropic's usage endpoint for every profile on its own interval (and backs
   off when Anthropic is busy: the wait before the next try starts at 2 minutes and doubles, but is never more than 10
-  minutes in all, unless the profile's own interval is longer), with the profile's Claude Code login (see
+  minutes in all, unless the profile's own interval is longer). When a direct read fails (busy, a server error, an
+  answer it can't read, a connection that failed or timed out, but not a Mac that is offline and not a refused sign-in),
+  the agent asks Claude Code itself for the same numbers at once, one ask at a time across all profiles, run on that
+  profile's folder, so the numbers come from the same sign-in. It sends nothing to a model, keeps no conversation and
+  runs none of the profile's hooks or tools; the numbers are taken only if the profile's sign-in is still the one they
+  were asked for, and the source then reads "Claude Code" instead of "Anthropic". Only if that has nothing either does
+  the busy wait apply. The direct reads use the profile's Claude Code login (see
   [Security](#security-how-cl_audit-handles-the-claude-login)). The login is kept in memory and read again
   only when it has expired or was refused, or when Claude Code was signed in to another account in the profile's
   folder: the agent sees its `.claude.json` name another account (it looks at the file's date on every round and
