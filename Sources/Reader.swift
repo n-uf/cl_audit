@@ -92,6 +92,9 @@ final class UsageReader {
             case .forgetSignIn: cachedLogin = nil; forgetSignInWords()
             case .lookUp(let req): lookUpEmail(req)
             case .fetchUsage(let req): fetchUsage(req)
+            case .askThroughClaude(let req):
+                // (the second channel isn't wired yet: answered as no numbers, so the direct failure applies as it always did)
+                send(.usageFailed(.network("Claude Code gave no numbers"), asked: req.asked, generation: req.generation, now: Date()))
             case .considerRenew: maybeRenew()
             case let .numbersTaken(u, before, now):
                 // a reading taken for its confirmed account: the one another profile on the same seat reuses (SharedReads)

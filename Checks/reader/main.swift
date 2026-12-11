@@ -418,6 +418,16 @@ do {
     }
     func req(_ key: String, _ gen: Int = 0, _ at: Date = t0) -> ReaderMachine.Request { .init(key: key, generation: gen, asked: at) }
     let token = SignInRead.token(key: "k1", expiresAt: t0.addingTimeInterval(8 * 3600), plan: "max")
+    func asksClaude(_ actions: [ReaderMachine.Action]) -> Bool {
+        actions.contains { if case .askThroughClaude = $0 { return true }; return false }
+    }
+    /// A direct read's failure, and, when the machine asks Claude Code about it, that ask failing too: the failure as it
+    /// applies when the second channel has nothing either.
+    func failBoth(_ m: inout ReaderMachine, _ f: ReaderMachine.Failure, asked: Date = t0, now: Date = t0) {
+        if asksClaude(m.handle(.usageFailed(f, asked: asked, generation: m.generation, now: now))) {
+            _ = m.handle(.usageFailed(.network("Claude Code gave no numbers"), asked: asked, generation: m.generation, now: now))
+        }
+    }
 
     // the record keeps the state's description: its words are data
     check("\(FetchState.failed("HTTP 500"))" == #"failed("HTTP 500")"# && "\(FetchState.rateLimited)" == "rateLimited"
@@ -535,7 +545,7 @@ do {
     _ = busy.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0))
     var backoffs: [TimeInterval] = [], busyWaits: [TimeInterval] = []
     for _ in 0..<6 {
-        _ = busy.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t0))
+        failBoth(&busy, .rateLimited)
         backoffs.append(busy.backoff); busyWaits.append(busy.nextFetch.timeIntervalSince(t0))
     }
     check(backoffs == [120, 240, 480, 600, 600, 600] && busyWaits == [420, 540, 600, 600, 600, 600] && busy.state == .rateLimited
@@ -546,14 +556,104 @@ do {
     // a profile's own interval longer than the cap is kept
     var slow = ReaderMachine(timing: ReaderMachine.Timing(poll: 15 * 60, endpointSource: "endpoint"), linked: mo, firstFetch: t0)
     _ = tick(&slow, t0); _ = slow.handle(.signInRead(token, generation: 0, now: t0))
-    _ = slow.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t0))
+    failBoth(&slow, .rateLimited)
     check(slow.nextFetch == t0.addingTimeInterval(15 * 60), "busy with a 15-minute interval: tried again at the interval, no backoff added")
     _ = busy.handle(.usageAnswer(endpoint(use(week: 10, at: t0)), key: "k1", asked: t0, generation: 0, now: t0))
     check(busy.backoff == 0 && busy.state == .ok && !busy.failing, "a good answer: no backoff, ok")
     for (f, s) in [(ReaderMachine.Failure.http(500), FetchState.failed("HTTP 500")), (.network("offline"), .failed("offline")),
                    (.unexpectedReply, .failed("unexpected reply"))] {
-        _ = busy.handle(.usageFailed(f, asked: t0, generation: 0, now: t0))
+        failBoth(&busy, f)
         check(busy.state == s && busy.failing && busy.usage?.weekly == 10, "\(f): \(s), the numbers kept")
+    }
+
+    // the second channel: a direct read that fails asks Claude Code at once, for the same request; its answer is a reading
+    // like the endpoint's, its failure lets the direct one's backoff apply, and it never asks again
+    func claudeAsk() -> ReaderMachine {
+        var x = machine()
+        _ = tick(&x, t0); _ = x.handle(.signInRead(token, generation: 0, now: t0))
+        _ = x.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0))
+        return x
+    }
+    do {
+        var fb = claudeAsk()
+        let t1 = t0.addingTimeInterval(2)
+        check(fb.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)) == [.askThroughClaude(req("k1", 0, t0))]
+              && fb.inFlight && fb.state == .idle && fb.backoff == 0 && fb.fallingBackFrom == .rateLimited,
+              "429: Claude Code is asked at once, for the same request; the read is still under way, no backoff yet")
+        check(tick(&fb, t0.addingTimeInterval(30)) == [.save], "…and a tick meanwhile starts no second read")
+        check(fb.handle(.usageAnswer(use(week: 40, at: t1, source: "Claude Code"), key: "k1", asked: t0, generation: 0, now: t1)).contains(.save)
+              && fb.state == .ok && fb.backoff == 0 && !fb.inFlight && fb.fallingBackFrom == nil && fb.usage?.weekly == 40
+              && fb.usage?.source == "Claude Code" && fb.numbersOwner == "mo@example.com" && !fb.failing,
+              "Claude Code's answer: ok, no backoff, the reading is the account's of the key asked with, its source named")
+        // its failure: the direct failure's backoff, as it was, and no second ask
+        var fail = claudeAsk()
+        _ = fail.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        let end = fail.handle(.usageFailed(.network("Claude Code gave no numbers"), asked: t0, generation: 0, now: t1))
+        check(end == [.save] && fail.state == .rateLimited && fail.backoff == 120 && fail.failing && !fail.inFlight
+              && fail.nextFetch == t1.addingTimeInterval(420) && fail.fallingBackFrom == nil && !asksClaude(end),
+              "its failure too: busy, the 2-minute backoff and the wait as before, no second ask")
+        var seq = claudeAsk(), backs: [TimeInterval] = [], waits2: [TimeInterval] = []
+        for _ in 0..<6 {
+            failBoth(&seq, .rateLimited)
+            backs.append(seq.backoff); waits2.append(seq.nextFetch.timeIntervalSince(t0))
+        }
+        check(backs == [120, 240, 480, 600, 600, 600] && waits2 == [420, 540, 600, 600, 600, 600],
+              "the backoff after a failed second try: 2, 4, 8, then 10 minutes, the whole wait at most 10: \(backs) \(waits2)")
+        // a failure of the ask that names a rejected sign-in or offline is still only a failure of the ask
+        var odd = claudeAsk()
+        _ = odd.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        let oddEnd = odd.handle(.usageFailed(.signInRejected, asked: t0, generation: 0, now: t1))
+        check(oddEnd == [.save] && odd.state == .rateLimited && !odd.loginRejected && odd.backoff == 120,
+              "Claude Code's ask failing as a rejection: the 429 stands, no expiry, no renewal")
+        // an answer of Claude Code that holds no numbers: the direct failure stands
+        var empty = claudeAsk()
+        _ = empty.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        _ = empty.handle(.usageAnswer(nil, key: "k1", asked: t0, generation: 0, now: t1))
+        check(empty.state == .rateLimited && empty.backoff == 120 && !empty.inFlight, "no numbers from Claude Code: the 429 stands")
+        // which failures ask: busy, another HTTP code, an odd reply, a network error; never offline or a rejected sign-in
+        for f in [ReaderMachine.Failure.rateLimited, .http(500), .http(404), .unexpectedReply, .network("The request timed out.")] {
+            var x = claudeAsk()
+            check(x.handle(.usageFailed(f, asked: t0, generation: 0, now: t1)) == [.askThroughClaude(req("k1", 0, t0))], "\(f): Claude Code is asked")
+        }
+        var off = claudeAsk()
+        check(off.handle(.usageFailed(.network(OldNumbers.offline), asked: t0, generation: 0, now: t1)) == [.save]
+              && off.state == .failed(OldNumbers.offline) && !off.inFlight, "offline: Claude Code isn't asked")
+        var in401 = claudeAsk()
+        check(in401.handle(.usageFailed(.signInRejected, asked: t0, generation: 0, now: t1)) == [.considerRenew, .save]
+              && in401.state == .expired && in401.loginRejected, "a rejected sign-in (401/403): Claude Code isn't asked, expired as before")
+        // another account or folder meanwhile: the second channel's answer is the old one's, dropped (and read again now)
+        var gone = claudeAsk()
+        _ = gone.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        _ = gone.handle(.folderLooked(changed: true, seen: pat, now: t1))
+        check(gone.handle(.usageAnswer(use(week: 99, at: t1, source: "Claude Code"), key: "k1", asked: t0, generation: 0, now: t1)) == [.tick]
+              && gone.usage == nil && !gone.inFlight && gone.fallingBackFrom == nil && gone.generation == 1,
+              "a second-channel answer for a generation that moved on: dropped, read again now")
+        var goneFail = claudeAsk()
+        _ = goneFail.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        _ = goneFail.handle(.folderLooked(changed: true, seen: pat, now: t1))
+        check(goneFail.handle(.usageFailed(.network("x"), asked: t0, generation: 0, now: t1)) == [.tick] && goneFail.backoff == 0
+              && goneFail.state == .idle, "…and its failure too: no backoff of the old account's")
+        var goneDirect = claudeAsk()
+        _ = goneDirect.handle(.folderLooked(changed: true, seen: pat, now: t1))
+        check(goneDirect.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)) == [.tick] && !goneDirect.inFlight,
+              "a direct failure for a generation that moved on: dropped, Claude Code isn't asked for the old account")
+        // asked before the sign-in changed (same generation, an older ask): dropped as ever, no ask
+        var older = claudeAsk()
+        _ = older.handle(.folderLooked(changed: true, seen: pat, now: t1))
+        check(older.handle(.usageFailed(.rateLimited, asked: t0, generation: older.generation, now: t1)) == [] && !older.inFlight,
+              "an ask made before the sign-in changed: its failure is dropped, no second channel")
+        // a stopped reader asks nobody
+        var stopped = claudeAsk()
+        _ = stopped.handle(.stop)
+        check(stopped.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)) == [] && !stopped.inFlight, "stopped: nothing asked")
+        // the second channel's source keeps no old credits (it names them, or none), as the endpoint's
+        var cr = claudeAsk()
+        var withCredits = use(week: 10, at: t0)
+        withCredits.credits = Credits(enabled: true, used: 3, cap: 50, currency: "USD", out: false)
+        _ = cr.handle(.usageAnswer(withCredits, key: "k1", asked: t0, generation: 0, now: t0))
+        _ = cr.handle(.usageFailed(.rateLimited, asked: t1, generation: 0, now: t1))
+        _ = cr.handle(.usageAnswer(use(week: 11, at: t1, source: "Claude Code"), key: "k1", asked: t1, generation: 0, now: t1))
+        check(cr.usage?.credits == nil && cr.usage?.weekly == 11, "Claude Code's answer with no credits: none kept, as the endpoint's")
     }
 
     // an account lookup outage: 1, 2, 4… minutes, at most 30; a second reading without an account: "account not confirmed"
@@ -735,7 +835,7 @@ do {
     var lost = machine()
     _ = tick(&lost, t0); _ = lost.handle(.signInRead(token, generation: 0, now: t0))
     check(lost.inFlight, "(a read under way)")
-    _ = lost.handle(.usageFailed(.network("the sign-in to ask with is gone"), asked: t0, generation: 0, now: t0))
+    failBoth(&lost, .network("the sign-in to ask with is gone"))
     check(!lost.inFlight && lost.failing && tick(&lost, t0.addingTimeInterval(300)).contains { if case .fetchUsage = $0 { return true }; return false },
           "the usage request not sent: the read ends as failed, the next one comes on time")
     _ = lost.handle(.lookupAnswer(email: nil, key: "k1", asked: t0, generation: 0, expected: nil, now: t0))

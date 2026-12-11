@@ -15,9 +15,12 @@
 // - whose numbers they are: the account looked up for the token they were read with. A reading whose token's account isn't
 //   known yet is held; at the second such reading it shows as "account not confirmed"; a token once confirmed keeps its
 //   account through a lookup outage;
+// - a direct read that fails (busy, another HTTP code, an odd reply, a network error that isn't "offline") asks Claude Code
+//   for the same numbers at once (`.askThroughClaude`, its answer or failure coming back as the same events, for the same
+//   key and generation); only when that fails too does the failure apply. A failure of that ask never asks again;
 // - the endpoint busy (429): a backoff, doubled each time (`Timing.backoffFloor` to `backoffCap`), the whole wait to the
 //   next try at most `busyWaitCap` (10 minutes); a rejected sign-in
-//   (401/403) is expired, and a renewal is considered;
+//   (401/403) is expired, and a renewal is considered (neither asks Claude Code);
 // - a full limit whose reset has passed is read again at once (at most every `Timing.resetRereadFloor`).
 // The one "is it another account" rule is `belongs(_:)`.
 
@@ -55,6 +58,9 @@ struct ReaderMachine: Equatable {
         var renewSpacing: TimeInterval = 30 * 60
         /// How the app names the usage endpoint as a source (its numbers carry no credits of their own when it gave none).
         var endpointSource: String
+        /// How the app names Claude Code's own answer as a source (the second channel): its numbers carry no credits of their
+        /// own when it gave none either, as the endpoint's.
+        var claudeSource = "Claude Code"
 
         init(poll: TimeInterval, endpointSource: String) { self.poll = poll; self.endpointSource = endpointSource }
     }
@@ -147,6 +153,10 @@ struct ReaderMachine: Equatable {
         case lookUp(Request)
         /// Fetch the usage with the kept sign-in (`request.key`).
         case fetchUsage(Request)
+        /// The direct read failed: ask Claude Code for the same numbers at once (it needs no token of ours), and hand its
+        /// answer back as `.usageAnswer` (or its failure as `.usageFailed`) with this request's key, generation and time.
+        /// Never asked for the failure of this ask itself.
+        case askThroughClaude(Request)
         /// An automatic renewal may be due: the app asks `mayRenewByItself` with what it reads now.
         case considerRenew
         /// Numbers taken (a good reading): the app's alerts for them (`creditsBefore`: the credits before them).
@@ -238,6 +248,10 @@ struct ReaderMachine: Equatable {
     private(set) var nextFetch: Date
     private(set) var backoff: TimeInterval = 0
     private(set) var inFlight = false
+    /// The key of the kept sign-in the read under way was asked with (what Claude Code's ask is answered under).
+    private(set) var askedKey: String?
+    /// The direct read's failure while Claude Code is asked about the same read (`.askThroughClaude`); nil: none is.
+    private(set) var fallingBackFrom: Failure?
     private(set) var lastAsked = Date.distantPast
     /// The next save writes the record even when nothing changed (a refresh asked for, every read's answer).
     private(set) var rewriteDue = false
@@ -477,6 +491,7 @@ struct ReaderMachine: Equatable {
             return [.save]
         }
         plan = p
+        askedKey = key
         if let expiresAt, expiresAt < now { inFlight = false; rewriteDue = true; state = .expired; return [.save, .considerRenew] }
         var out: [Action] = []
         // the token's account: looked up once per token (a confirmed one keeps its owner), again with backoff while it fails
@@ -487,13 +502,38 @@ struct ReaderMachine: Equatable {
 
     private enum Outcome { case answer(Usage?), failed(Failure) }
 
+    /// A direct read's failure Claude Code is asked about at once: busy (429), another HTTP code, a reply that isn't a usage
+    /// answer, a network error. Not "no internet" (Claude Code has none either) and not a rejected sign-in (the expiry and
+    /// renewal path is its own).
+    static func triesClaudeCode(after failure: Failure) -> Bool {
+        switch failure {
+        case .signInRejected: return false
+        case .network(let why): return why != OldNumbers.offline
+        case .rateLimited, .http, .unexpectedReply: return true
+        }
+    }
+
     private mutating func answered(_ result: Outcome, key: String?, asked: Date, generation gen: Int, now: Date) -> [Action] {
+        let direct = fallingBackFrom                 // set: this is Claude Code's answer, asked after that direct failure
+        fallingBackFrom = nil
         inFlight = false
         guard !stopped else { return [] }
         // asked for a folder or account it no longer reads, or with the old account's sign-in: not this account's numbers
         if gen != generation { nextFetch = .distantPast; return [.tick] }           // read again now, for what it reads now
         if let at = signInChangedAt, asked < at { nextFetch = .distantPast; return [] }
+        // the direct read failed: Claude Code is asked for the numbers at once, the read still under way (only a direct
+        // failure asks; the failure of that ask ends here, with the direct one's backoff)
+        if direct == nil, case .failed(let failure) = result, Self.triesClaudeCode(after: failure), let askedKey {
+            fallingBackFrom = failure; inFlight = true
+            return [.askThroughClaude(Request(key: askedKey, generation: gen, asked: asked))]
+        }
         rewriteDue = true                        // a read's answer: written, changed or not
+        var result = result
+        if let direct {
+            // Claude Code's ask failed, or said nothing: the direct failure stands, as it always did
+            if case .answer(nil) = result { result = .failed(direct) }
+            if case .failed = result { result = .failed(direct) }
+        }
         var out: [Action] = []
         switch result {
         case .answer(let answer):
@@ -549,7 +589,8 @@ struct ReaderMachine: Equatable {
         var u = u
         let before = usage?.credits, readNow = u.credits != nil
         // a status line file has no credits: keep the last ones the endpoint gave
-        u.credits = Credits.carry(u.credits, from: before, now: now) ?? (u.source == timing.endpointSource ? nil : before)
+        u.credits = Credits.carry(u.credits, from: before, now: now)
+            ?? (u.source == timing.endpointSource || u.source == timing.claudeSource ? nil : before)
         // (when they were read: this reading's time when it gave them, else the carried ones' own)
         creditsAt = u.credits == nil ? nil : readNow ? u.fetchedAt : creditsAt
         usage = u; state = .ok; backoff = 0
