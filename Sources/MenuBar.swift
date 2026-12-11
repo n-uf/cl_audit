@@ -116,7 +116,7 @@ struct MenuBarGlyph {
             if !measure { s.draw(at: NSPoint(x: x, y: mid - size.height / 2)) }
             x += ceil(size.width) + gapAfter
         }
-        // (a plan that ended says whose it is whatever the Label setting: "PDFRIX ended")
+        // (a plan that ended says whose it is whatever the Label setting: "SIDE ended")
         if (look.label || item.ended) && !item.label.isEmpty { put(text(item.label, size: 9, weight: .bold, colour: ink(dark), tracking: 0.6), gapAfter: 4) }
 
         // the system's colours can't turn crimson, so a full limit always shows its countdown there

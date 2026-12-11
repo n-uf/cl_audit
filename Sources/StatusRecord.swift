@@ -269,7 +269,7 @@ struct ResolvedAccount: Codable, Equatable {
 /// An account whose Claude plan has ended (the record's state "noPlan"), said the same on every surface: nothing is read for
 /// it, so no bars, no ring, no numbers and no "reading" anywhere; the day it was first seen (`noPlanSince`) is the one date.
 enum NoPlanWords {
-    /// After the label, in place of the icon (the menu bar, the Dock icon, the Launcher's tile): "PDFRIX ended".
+    /// After the label, in place of the icon (the menu bar, the Dock icon, the Launcher's tile): "SIDE ended".
     static let ended = "ended"
     /// The plan badge (the card's, the Switch page's): its top, and its bottom with the day.
     static let badgeTop = "NO PLAN"

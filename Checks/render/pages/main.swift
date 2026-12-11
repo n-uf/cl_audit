@@ -1350,13 +1350,13 @@ MainActor.assumeIsolated { staleRenders() }
 if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== an account whose plan ended (RENDER_ONLY=ended-; ENDED_ONLY=1: this alone)
-// "PDFRIX ended" in place of bars, ring or numbers: the menu bar icon in each style (levels colours and the system's), the Dock
+// "SIDE ended" in place of bars, ring or numbers: the menu bar icon in each style (levels colours and the system's), the Dock
 // icon's tile in each style, the card (Segmented, Std dark and Silver light) with the badge "NO PLAN / SINCE 11 DEC" and its one
 // muted line, the Dock icon's panel, the menu bar menu's row, and the widget (medium and small, one profile and two). The day
 // is fixed, 11 Dec. Files ended-<surface>-<case>.png. Sample names and addresses only.
 @MainActor func endedRenders() {
     let ann = Seat(account: uuid(45), organization: uuid(85), email: "ann@example.com")
-    var e = AccountEntry(id: "ended", name: "Pdfrix", label: "PDFRIX", configDir: "~/.claude-ended"); e.seat = ann
+    var e = AccountEntry(id: "ended", name: "Side", label: "SIDE", configDir: "~/.claude-ended"); e.seat = ann
     sign(e.configDir, ann)
     let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
     defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
@@ -1398,27 +1398,27 @@ if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exi
         // the menu bar icon: every style, with the label on and off (the word brings the label), and the system's colours
         for style in MenuBarStyle.allCases {
             var look = MenuBarLook(); look.style = style; look.label = false
-            let item = MenuBarGlyph.Item(label: "PDFRIX", accent: .systemOrange, five: nil, week: nil, ended: true)
+            let item = MenuBarGlyph.Item(label: "SIDE", accent: .systemOrange, five: nil, week: nil, ended: true)
             let img = MenuBarGlyph(look: look, item: item).image(dark: dark)
             snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
                      "ended-menubar-icon-\(style.rawValue)-\(mode)", img.size.width + 16, 34)
         }
         var sys = MenuBarLook(); sys.label = true; sys.colours = .system
-        let simg = MenuBarGlyph(look: sys, item: MenuBarGlyph.Item(label: "PDFRIX", accent: .systemOrange, five: nil, week: nil, ended: true)).image(dark: dark)
+        let simg = MenuBarGlyph(look: sys, item: MenuBarGlyph.Item(label: "SIDE", accent: .systemOrange, five: nil, week: nil, ended: true)).image(dark: dark)
         snapshot(Image(nsImage: simg).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
                  "ended-menubar-icon-system-\(mode)", simg.size.width + 16, 34)
     }
     // the Dock icon's tile (the launcher row's too), in four styles, large and at a small Dock's size
     for style in [IconStyle.bars, .rings, .number, .pace] {
         for px in [128, 56] {
-            let m = TileModel(label: "PDFRIX", fiveHour: nil, weekly: nil, stale: true, style: style, tint: .orange, ended: true)
+            let m = TileModel(label: "SIDE", fiveHour: nil, weekly: nil, stale: true, style: style, tint: .orange, ended: true)
             snapshot(Image(nsImage: Painter.image(m, pixels: px * 2)).resizable().frame(width: CGFloat(px), height: CGFloat(px)).padding(12).background(Color(white: 0.3)),
                      "ended-tile-\(style.rawValue)-\(px)", CGFloat(px) + 24, CGFloat(px) + 24)
         }
     }
     // the widget: medium with the ended profile beside a working one, small with it alone, and a row list
     var working = AgentFiles.demo[0]; working.ended = false
-    var gone = WidgetProfile(id: "pdfrix", name: "Pdfrix", accent: "teal", five: nil, fiveResets: nil, week: nil, weekResets: nil, fable: nil, plan: nil, updated: nil)
+    var gone = WidgetProfile(id: "side", name: "Side", accent: "teal", five: nil, fiveResets: nil, week: nil, weekResets: nil, fable: nil, plan: nil, updated: nil)
     gone.ended = true
     for (name, ps, size, w, h) in [("medium", [working, gone], WidgetSize.medium, 364, 170), ("small", [gone], .small, 170, 170),
                                    ("medium-one", [gone], .medium, 364, 170)] {
