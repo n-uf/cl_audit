@@ -13,6 +13,9 @@ A sketch shows what was proposed at the time. The app and the CHANGELOG say what
 
 ## App sketches
 
+- [plan-ended-sketch.html](plan-ended-sketch.html): an account whose Claude plan ended (2026-12-11, from a real expiry): "ended"
+  in the menu bar, "Plan ended · no Claude plan on this account since 11 Dec" in the menu, NO PLAN · SINCE 11 DEC on the card
+  with one muted line, the launcher and Dock tiles; detected from Anthropic's profile answer, re-checked hourly; being built.
 - [capacity-widget-sketch.html](capacity-widget-sketch.html): capacity across all accounts. Approved 2026-12-11 (sketch
   3), with a setting for where it shows on the Dashboard: the top (default), the first card, above usage history, the
   top panel (compact, in the header between the title and the page keys) or off; and a menu bar item for when the next
