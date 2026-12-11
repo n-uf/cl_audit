@@ -370,6 +370,16 @@ do {
           "...and the line, which reached 0 before that, goes up by 25 there")
     check(abs((sp.runsOutAt?.timeIntervalSince(now) ?? 0) - 33.0 / 20 * 86400) < 0.01, "...the line reaches 0 when both are used up: 33 at 20 a day")
     check(sp.future.allSatisfy { $0.value >= -1e-9 && $0.value <= 125 + 1e-9 }, "...never below 0 or above the ceiling")
+    // the projection can't stall: a balance the draw empties inside the time's resolution (1e-6 left, a million a day) is 0 at
+    // once, instead of leaving the clock where it is; the others go on to the end of the window
+    let stallIn = [prof("a", "Tiny", account: work, plan: plan("Ultra", tier: ultra), status: status(100 - 1e-6, resets: H(100), read: read)),
+                   prof("b", "Half", account: lab, plan: plan("Max", tier: max5), status: status(50, resets: H(120), read: read))]
+    let stallLines = Capacity.lines(stallIn, now: now, calendar: utc)
+    let stallPace = Capacity.Pace(perWeek: 7e6, byAccount: [key(work): 1e6], accounts: 1, of: 2, span: 4 * 86400)
+    let stall = Capacity.timeline(stallLines, pace: stallPace, now: now, calendar: utc)
+    check(stall.future.last?.at == stall.to && stall.future.count < 30 && stall.future.allSatisfy { $0.value.isFinite && $0.value >= 0 }
+          && abs((stall.runsOutAt?.timeIntervalSince(now) ?? 1e9)) < 5 && stall.cover == .short(from: stall.runsOutAt ?? now),
+          "a tiny balance and a high draw: the line runs out in seconds and goes on to the end of the window, with no stall")
     // fix 13: events at one time and of one kind with one label are ordered by the account's key, whatever order the profiles come in
     func tie(_ ps: [Capacity.ProfileInput]) -> [String] {
         Capacity.model(ps, now: now, calendar: utc).timeline.events.filter { $0.kind == .reset }.map(\.account)
@@ -496,6 +506,12 @@ do {
     check(pay(freeNow, CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 10, 1)), at: now).kind == .ended
           && pay(plan("Max", tier: max5, start: D(2026, 7, 3, 9)), CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 10, 1)), at: now).kind == .ends,
           "cancelled, its day passed, the record now shows a free organisation: ended; one that still shows a Max: still ends")
+    // an ended plan pays this month's earlier payment too (the same rule as ends): started on the 3rd, ended on the 8th of Dec
+    let endedEarly = pay(freeNow, CapacityPrefs.AccountPrefs(price: 100, cancelled: true, renewal: D(2026, 12, 8)), at: now)
+    check(endedEarly.kind == .ended && endedEarly.thisMonth == D(2026, 12, 3, 9) && endedEarly.pays && endedEarly.price == 100,
+          "ended on the 8th, paid on the 3rd: that payment counts in this month's spend")
+    check(pay(freeNow, CapacityPrefs.AccountPrefs(price: 100, cancelled: true, renewal: D(2026, 12, 2)), at: now).thisMonth == nil,
+          "...and one that ended before its payment day pays nothing this month")
     // setCancelled: every editor sets cancelledAt the same way
     var sc = CapacityPrefs()
     sc.setCancelled(true, key: "a/", now: D(2026, 12, 1))
@@ -504,8 +520,8 @@ do {
     check(sc.account("a/").cancelledAt == D(2026, 12, 1), "...switching it on again keeps the first moment")
     sc.update("a/") { $0.renewal = D(2026, 12, 20); $0.price = 50 }
     sc.setCancelled(false, key: "a/", now: D(2026, 12, 10))
-    check(!sc.account("a/").cancelled && sc.account("a/").cancelledAt == nil && sc.account("a/").renewal == nil && sc.account("a/").price == 50,
-          "...switching it off clears the state, the moment and the end date (the price stays)")
+    check(!sc.account("a/").cancelled && sc.account("a/").cancelledAt == nil && sc.account("a/").renewal == D(2026, 12, 20) && sc.account("a/").price == 50,
+          "...switching it off clears the state and the moment; a typed renewal stays (it is the next renewal), and so does the price")
     sc.setCancelled(true, key: "a/", now: D(2026, 12, 12))
     check(sc.account("a/").cancelledAt == D(2026, 12, 12), "...and on again starts from the new moment")
     sc.setCancelled(false, key: "b/", now: now)
@@ -559,10 +575,11 @@ do {
           && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == nil && Capacity.defaultPrice(plan("Max", tier: nil)) == nil
           && Capacity.payment(plan("Max", tier: max5, billing: "none"), prefs: .init(), now: now, calendar: utc).price == nil,
           "no default for a team seat, an Ultra, an unknown plan, or an account billed none")
-    var st = CapacityPrefs.AccountPrefs()
+    let st = CapacityPrefs.AccountPrefs()
     check(st.state == .active, "billing state: Active by default")
-    st.state = .cancelled
-    check(st.cancelled && st.state == .cancelled && !st.isEmpty, "...Cancelled sets the flag")
+    var stp = CapacityPrefs()
+    stp.setCancelled(true, key: "a/", now: now)
+    check(stp.account("a/").cancelled && stp.account("a/").state == .cancelled && !stp.account("a/").isEmpty, "...setCancelled(true) makes it Cancelled (state is read-only)")
     // team seat and no billing pay nothing; credits of a shared account count once
     let sharedCredits = [prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(10, resets: H(30), read: read, credits: 12)),
                          prof("p2", "Work 2", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(10, resets: H(30), read: now.addingTimeInterval(-60), credits: 15)),
@@ -605,9 +622,13 @@ do {
                       prof("p3", "Odd", account: odd, plan: plan("Ultra", tier: nil, start: D(2026, 5, 9)), status: status(10, resets: H(30), read: read, credits: 90))]
     let om = Capacity.model(oldCredits, now: now, calendar: utc)
     check(om.lines[0].creditsSpent == nil && om.lines[0].creditsUnknown && om.lines[1].creditsSpent == 7 && !om.lines[1].creditsUnknown
-          && near(om.spend.credits, 7) && om.spend.creditsUnknown == [key(work)],
+          && near(om.spend.credits, 7 + 90) && om.spend.creditsUnknown == [key(work)],
           "credits from last month are not this month's: the account is named as unknown for credits and adds nothing")
-    check(om.lines[2].excluded == Capacity.Exclusion.unknownSize && near(om.spend.credits, 7), "an account left out of the totals adds no credits")
+    check(om.lines[2].excluded == Capacity.Exclusion.unknownSize && near(om.spend.credits, 7 + 90),
+          "an account left out of the totals (size not known) still counts its credits: they are money spent")
+    let noAcct = Capacity.model(oldCredits + [prof("p4", "Nobody", account: nil, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(30), read: read, credits: 33))],
+                                now: now, calendar: utc)
+    check(noAcct.lines[3].excluded == Capacity.Exclusion.noAccount && near(noAcct.spend.credits, 7 + 90), "...a profile with no account adds none")
     // an older reading doesn't hide the newer one of the account's other profile; the month's own reading wins
     let two2 = [prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(30), read: D(2026, 11, 28), credits: 40)),
                 prof("p2", "Work 2", account: work, plan: plan("Ultra", tier: ultra), status: status(12, resets: H(30), read: now.addingTimeInterval(-60), credits: 15))]
@@ -635,22 +656,29 @@ do {
     p.compared = .max; p.placement = .aboveHistory; p.launcherBlock = false
     p.update(key(side)) { $0.cancelledAt = D(2026, 12, 1) }
     let key0 = "capacityPrefs"
-    // fix 7: the store is read and written in the process's own defaults (here the app's domain, in the throwaway home), and
-    // every call says which; the checks use a suite of their own besides, so they never depend on that
-    let std = UserDefaults(suiteName: Installer.managerID)!
-    let suite = "capacity-checks-\(getpid())"
+    // fix 7: the store reads and writes the process's own defaults. A suite lands in the real ~/Library/Preferences whatever the
+    // home is, so the checks never touch the app's real domain (Installer.managerID): the rule is proved on a pure function, and
+    // the store's domain is pointed at a suite of this run's own (Checks/run.sh's clean_prefs removes it once the pid is dead)
+    guard Bundle.main.bundleIdentifier != CapacityPrefsStore.appID else { print("refusing: this run is the app itself"); exit(2) }
+    check(CapacityPrefsStore.source(bundleID: "x.app", appID: "x.app", domain: "x.domain") == .standard
+          && CapacityPrefsStore.source(bundleID: "x.agent", appID: "x.app", domain: "x.domain") == .suite("x.domain")
+          && CapacityPrefsStore.source(bundleID: nil, appID: "x.app", domain: "x.domain") == .suite("x.domain")
+          && CapacityPrefsStore.source(bundleID: CapacityPrefsStore.appID, appID: CapacityPrefsStore.appID, domain: CapacityPrefsStore.domain) == .standard
+          && CapacityPrefsStore.source(bundleID: nil, appID: CapacityPrefsStore.appID, domain: CapacityPrefsStore.domain) == .suite(Installer.managerID),
+          "the app reads its own defaults; any other process (the agent, a helper, a check) the app's domain")
+    let suite = "cl-audit-capacity-test-\(getpid())"
+    CapacityPrefsStore.domain = suite
     let ud = UserDefaults(suiteName: suite)!
     ud.removePersistentDomain(forName: suite)
-    std.removeObject(forKey: key0)
-    check(CapacityPrefsStore.load(ud) == CapacityPrefs(), "nothing kept: the defaults")
+    check(CapacityPrefsStore.load(ud) == CapacityPrefs() && CapacityPrefsStore.load() == CapacityPrefs(), "nothing kept: the defaults")
     CapacityPrefsStore.save(p, to: ud)
     check(CapacityPrefsStore.load(ud) == p && CapacityPrefsStore.load(ud).account(key(side)).renewal == sideEnd && CapacityPrefsStore.load(ud).account(key(side)).cancelled,
           "saved and read back whole: compared plan, placement, the launcher switch, each account's price, cancelled and date")
-    check(std.data(forKey: key0) == nil && UserDefaults.standard.data(forKey: key0) == nil, "...in the defaults it was given, nowhere else")
+    check(UserDefaults.standard.data(forKey: key0) == nil, "...in the defaults it was given, nowhere else")
+    ud.removeObject(forKey: key0)
     CapacityPrefsStore.save(p)
-    check(std.data(forKey: key0) != nil && CapacityPrefsStore.load() == p && CapacityPrefsStore.defaults.data(forKey: key0) != nil && UserDefaults.standard.data(forKey: key0) == nil,
-          "a process that isn't the app (the agent, a helper, this check) reads and writes the app's domain, not its own")
-    std.removeObject(forKey: key0)
+    check(ud.data(forKey: key0) != nil && CapacityPrefsStore.load() == p && CapacityPrefsStore.defaults.data(forKey: key0) != nil && UserDefaults.standard.data(forKey: key0) == nil,
+          "a process that isn't the app reads and writes the store's domain (here the check's own suite), not its own")
     ud.removeObject(forKey: key0)
     // an entry that says nothing isn't kept
     var e = CapacityPrefs(); e.update("a/") { $0.price = 5 }; e.update("a/") { $0.price = nil }
@@ -661,14 +689,12 @@ do {
     check(CapacityPrefsStore.load(ud).compared == .max && CapacityPrefsStore.load(ud).placement == .top && CapacityPrefsStore.load(ud).launcherBlock, "a value with fewer fields reads with the rest at their defaults")
     let newer = Data(#"{"version":9,"compared":"ultra","placement":"floating","somethingNew":{"a":1},"launcherBlock":false,"accounts":{"a/":{"price":40,"cancelled":true,"renewal":1800000000,"tier":"x"},"b/":{"price":-3,"renewal":"soon"}}}"#.utf8)
     ud.set(newer, forKey: key0)
-    let stampAt = D(2026, 12, 11, 9)
-    let n = CapacityPrefsStore.load(ud, now: stampAt)
+    let n = CapacityPrefsStore.load(ud)
     check(n.placement == .top && !n.launcherBlock && n.account("a/").price == 40 && n.account("a/").cancelled && n.account("a/").renewal == Date(timeIntervalSince1970: 1_800_000_000),
           "a newer value keeps what this build knows; a placement it has no name for is the default")
     check(n.account("b/").price == nil && n.account("b/").renewal == nil, "a negative price and a date that isn't one are none")
-    // old prefs with a cancelled account and no moment: the first load that sees it takes that moment, and saves it once
-    check(n.account("a/").cancelledAt == stampAt && n.account("b/").cancelledAt == nil, "a cancelled account with no cancelledAt gets the first load's moment")
-    check(CapacityPrefsStore.load(ud, now: D(2027, 1, 1)).account("a/").cancelledAt == stampAt, "...saved at once: a later load keeps the first moment")
+    // a load never writes (the agent reads these too): a cancelled account with no cancelledAt stays as it is
+    check(n.account("a/").cancelled && n.account("a/").cancelledAt == nil && ud.data(forKey: key0) == newer, "loading changes nothing in the store, a missing cancelledAt included")
     CapacityPrefsStore.save(n, to: ud)
     check(CapacityPrefsStore.load(ud).version == CapacityPrefs.currentVersion, "saved in this build's version")
     ud.set(Data("{not json".utf8), forKey: key0)
@@ -683,7 +709,7 @@ do {
     ud.set(Data(#"{"version":1,"compared":"pro","accounts":5}"#.utf8), forKey: key0)
     check(CapacityPrefsStore.load(ud).compared == .pro && CapacityPrefsStore.load(ud).accounts.isEmpty, "accounts that isn't an object: none, the rest kept")
     ud.removePersistentDomain(forName: suite)
-    std.removeObject(forKey: key0)
+    CapacityPrefsStore.domain = Installer.managerID
     check(Capacity.ComparedPlan.allCases.map(\.multiple) == [20, 5, 1] && Capacity.ComparedPlan.ultra.title == "Ultra", "compared plans: Ultra 20, Max 5, Pro 1")
 }
 
