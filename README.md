@@ -78,7 +78,7 @@ profile by itself. Three steps; each says what it needs:
    needs no restart.
 2. **Account.** The first profile is the [default profile](#the-default-profile): `~/.claude` with the usual Claude
    app. A signed-in `~/.claude` is offered first, with its address (never a sign-in): one click (**Use**) takes it, as
-   it is, and the step says in one line that other accounts come later (by themselves, or New profile). Or **Sign in…**
+   it is, and the step says in one line that other accounts come later (by themselves, or New profile). Or **Sign in**
    when `~/.claude` has no sign-in yet: Claude Code's own browser sign-in opens in Terminal and signs in `~/.claude`
    (run with `CLAUDE_CONFIG_DIR` unset, which is what makes it the default folder, not a custom one); the address is
    optional, and the page goes on by itself when the account shows up. A separate folder and its own Claude window
@@ -803,8 +803,10 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
 
   Saved choices stay stored and apply again when they can. Older settings carried over: Open at login on → At
   login; "start or quit the Dock icon too" → With Claude; both off → When you start it (and With Claude without a
-  Claude window → When you start it); Click ▸ Open Claude → Open Claude on with Usage shows for at NONE; "open or quit
-  the Claude window too" → the window switch.
+  Claude window → When you start it); Click ▸ Open Claude → Open Claude on with Usage shows for at NONE; Click ▸ Usage,
+  then Claude → Open Claude on, its duration kept; Click ▸ Details panel, or Opens from ▸ Only when asked → Open Claude
+  off; "open or quit the Claude window too" → the window switch. A profile that had a click opening Claude with "With Dock
+  icon" off now has Open Claude on, so quitting its Dock icon quits Claude too: turn Open Claude off if you don't want that.
 - **Menu bar:** the profile's own icon in the menu bar, exactly like its Dock icon. **In the menu bar** (on for a
   profile made with New profile, off for the first profile and the default profile) switches it; the agent draws it, so it works with or without the Dock icon. The icons stand in
   the order of the profiles in Settings, left to right, and that order wins over a ⌘-drag in the menu bar.
@@ -1703,7 +1705,8 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
   updated to 1.2.0 · Reopened Work's window"). A window you closed yourself, or opened again first, is left alone;
   so is a profile without its Claude window switch. Claude Code tasks that the quit stopped aren't restarted.
 - **Numbers:** the agent asks Anthropic's usage endpoint for every profile on its own interval (and backs
-  off when Anthropic is busy), with the profile's Claude Code login (see
+  off when Anthropic is busy: the wait before the next try starts at 2 minutes and doubles, but is never more than 10
+  minutes in all, unless the profile's own interval is longer), with the profile's Claude Code login (see
   [Security](#security-how-cl_audit-handles-the-claude-login)). The login is kept in memory and read again
   only when it has expired or was refused, or when Claude Code was signed in to another account in the profile's
   folder: the agent sees its `.claude.json` name another account (it looks at the file's date on every round and
