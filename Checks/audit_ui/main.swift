@@ -122,5 +122,62 @@ check(TimeGoneBar.fraction(31) == 0.31 && TimeGoneBar.fraction(140) == 1 && Time
 check(TimeGoneBar.height == 3 && TimeGoneBar.gap == 3 && TimeGoneBar.fillStrength == 0.5 && TimeGoneBar.trackStrength == 0.07,
       "the thin bar is 3 pt high with a 3 pt gap, its fill half the ink and its track a fifteenth")
 
+// ---- Billing (Modules/audit_ui/BillingValues.swift): the words, what a field's text says, and the one source every place reads
+let bNow = utcDate(2026, 12, 11)
+check(BillingText.money(200) == "$200" && BillingText.money(12.5) == "$12.50" && BillingText.money(0) == "$0" && BillingText.money(19.999) == "$20",
+      "money: whole amounts have no cents, the rest two")
+check(BillingText.amount(200) == "200" && BillingText.amount(12.5) == "12.50", "a price field holds the number, the $ is printed before it")
+check(BillingText.parseMoney("200") == .set(200) && BillingText.parseMoney(" $200 ") == .set(200) && BillingText.parseMoney("12.5") == .set(12.5)
+      && BillingText.parseMoney("12,50") == .set(12.5) && BillingText.parseMoney("1,200") == .set(1200) && BillingText.parseMoney("0") == .set(0),
+      "a price typed in the usual ways")
+check(BillingText.parseMoney("") == .clear && BillingText.parseMoney("  ") == .clear && BillingText.parseMoney("$") == .clear, "an emptied price clears")
+check(BillingText.parseMoney("abc") == .invalid && BillingText.parseMoney("-5") == .invalid && BillingText.parseMoney("1.2.3") == .invalid
+      && BillingText.parseMoney("200000") == .invalid && BillingText.parseMoney("1e3") == .invalid, "a price that isn't one is refused, never guessed")
+func day(_ s: String, _ l: Locale = gb) -> BillingTyped<Date> { BillingText.parseDay(s, now: bNow, calendar: utc, locale: l) }
+check(day("22 Dec") == .set(utcDate(2026, 12, 22)) && day("22 dec") == .set(utcDate(2026, 12, 22)) && day("Dec 22") == .set(utcDate(2026, 12, 22))
+      && day("22 December") == .set(utcDate(2026, 12, 22)), "a day typed as the sketch writes it, in either order")
+check(day("3 Jan") == .set(utcDate(2027, 1, 3)) && day("2 Dec") == .set(utcDate(2026, 12, 2)) && day("30 Sep") == .set(utcDate(2026, 9, 30)),
+      "no year: the nearest one (3 Jan is next year, 2 Dec stays this one)")
+check(day("2026-12-22") == .set(utcDate(2026, 12, 22)) && day("22/12/2026") == .set(utcDate(2026, 12, 22)) && day("22.12") == .set(utcDate(2026, 12, 22))
+      && day("22 Dec 27") == .set(utcDate(2027, 12, 22)) && day("22 Dec 2027") == .set(utcDate(2027, 12, 22)), "numeric days and years")
+check(day("5/1") == .set(utcDate(2027, 1, 5)) && day("5/1", us) == .set(utcDate(2027, 5, 1)) && day("12/25", us) == .set(utcDate(2026, 12, 25)),
+      "an ambiguous 5/1 follows the Mac's order; a 25 can only be the day")
+check(day("") == .clear && day("  ") == .clear, "an emptied date clears")
+check(day("30 Feb") == .invalid && day("31 Apr") == .invalid && day("29 Feb 2027") == .invalid && day("soon") == .invalid && day("22") == .invalid
+      && day("32 Dec") == .invalid && day("22 Foo") == .invalid && day("22 Dec 3000") == .invalid && day("1 2 3 4") == .invalid, "a date that isn't one is refused")
+check(day("29 Feb 2028") == .set(utcDate(2028, 2, 29)), "a leap day is a day")
+check(BillingText.day(utcDate(2026, 12, 22), now: bNow, calendar: utc, locale: gb) == "22 Dec" && BillingText.day(utcDate(2027, 1, 3), now: bNow, calendar: utc, locale: gb) == "3 Jan",
+      "a near day has no year, even across New Year")
+check(BillingText.day(utcDate(2027, 12, 22), now: bNow, calendar: utc, locale: gb).contains("2027"), "a far day in another year has its year")
+let bAcc = BillingAccount(key: "k1", name: "Work", plan: "Ultra", kind: .renews, date: utcDate(2026, 12, 22), estimated: true, price: 200, profiles: ["p1"])
+check(BillingText.verb(.renews) == "Renews" && BillingText.verb(.ends) == "Ends" && BillingText.verb(.unknown) == "Renews", "Renews, or Ends once cancelled")
+check(BillingKind.renews.hasFields && BillingKind.ends.hasFields && BillingKind.unknown.hasFields && !BillingKind.ended.hasFields && !BillingKind.organisation.hasFields,
+      "a team seat and an ended plan have no fields")
+check(BillingText.plainLine(BillingAccount(key: "o", name: "Org", plan: "Team", kind: .organisation), now: bNow, calendar: utc, locale: gb) == "paid by the organisation"
+      && BillingText.plainLine(BillingAccount(key: "e", name: "Old", plan: "Pro", kind: .ended, date: utcDate(2026, 12, 2)), now: bNow, calendar: utc, locale: gb) == "Ended 2 Dec"
+      && BillingText.plainLine(BillingAccount(key: "e", name: "Old", plan: "", kind: .ended), now: bNow, calendar: utc, locale: gb) == "Ended"
+      && BillingText.plainLine(bAcc, now: bNow, calendar: utc, locale: gb) == nil, "the one-line rows say it in words; a row with fields says nothing")
+let tot = BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 540, credits: 12), calendar: utc, locale: gb)
+check(tot.0 == "December" && tot.1 == "$540 plans + $12 extra credits", "the total line: month, plans and extra credits (\(tot))")
+check(BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 0, credits: 0), calendar: utc, locale: gb).1 == "$0 plans + $0 extra credits", "an empty month says $0")
+check(BillingText.unpriced([]) == nil && BillingText.unpriced(["Work", "Main"]) == "Not in the total, no price yet: Work, Main.", "a plan with no price is named under the total")
+
+// the one source: rows set equal publish nothing, an edit goes to the app, a profile finds its account
+var bEdits: [String] = []
+let bSrc = BillingSource(edit: { k, e in bEdits.append("\(k) \(e)") })
+var bPub = 0
+let bSub = bSrc.objectWillChange.sink { _ in bPub += 1 }
+bSrc.set(accounts: [bAcc], total: BillingTotal(month: bNow, plans: 200, credits: 0))
+check(bPub == 2 && bSrc.account("k1") == bAcc && bSrc.account(profile: "p1")?.key == "k1" && bSrc.account(profile: "zz") == nil && bSrc.account("zz") == nil,
+      "rows set: published, found by key and by a profile on the account")
+bSrc.set(accounts: [bAcc], total: BillingTotal(month: bNow, plans: 200, credits: 0))
+check(bPub == 2, "the same rows again publish nothing")
+var bAcc2 = bAcc; bAcc2.price = 210
+bSrc.set(accounts: [bAcc2], total: BillingTotal(month: bNow, plans: 200, credits: 0))
+check(bPub == 3 && bSrc.account("k1")?.price == 210, "a changed row publishes once")
+bSrc.edit("k1", .price(300)); bSrc.edit("k1", .cancelled(true)); bSrc.edit("k1", .date(nil))
+check(bEdits == ["k1 price(Optional(300.0))", "k1 cancelled(true)", "k1 date(nil)"], "an edit reaches the app: \(bEdits)")
+bSub.cancel()
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
