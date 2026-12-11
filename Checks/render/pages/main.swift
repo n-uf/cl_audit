@@ -433,18 +433,20 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
                   input("p-test", "Test", 5, plan("Pro", "default_claude_ai", start: day(2026, 9, 15, 8))),
                   input("p-org", "Org", 6, plan("Team", "default_claude_max_5x", type: "claude_team", start: day(2026, 5, 2))),
                   input("p-old", "Old", 7, nil)]
-    let key = "capacityPrefs"
-    UserDefaults.standard.removeObject(forKey: key)
+    // a suite of this render's own (per process): never the app's domain
+    let suite = "cl-audit-capacity-test-\(getpid())"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
     var prefs = CapacityPrefs()
     func k(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
     prefs.update(k(1)) { $0.price = 200 }
     prefs.update(k(2)) { $0.price = 200; $0.renewal = day(2027, 1, 3, 10) }
     prefs.update(k(4)) { $0.cancelled = true; $0.renewal = day(2026, 12, 18, 9) }
     prefs.update(k(7)) { $0.cancelled = true; $0.renewal = day(2026, 12, 2) }
-    CapacityPrefsStore.save(prefs, to: .standard)
-    let bill = CapacityBilling(defaults: .standard, calendar: utc, clock: { now }, gather: { inputs })
+    CapacityPrefsStore.save(prefs, to: store)
+    let bill = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { inputs })
     bill.refresh(force: true)
-    defer { UserDefaults.standard.removeObject(forKey: key) }
+    defer { store.removePersistentDomain(forName: suite) }
     for f in [Face.std, .silver] {
         let face = FaceTheme.of(f)
         func framed(_ v: some View, _ w: CGFloat) -> some View {

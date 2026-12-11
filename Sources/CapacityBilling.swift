@@ -18,7 +18,12 @@ import Foundation
 import ProfileCore
 
 final class CapacityBilling {
+    #if CL_AUDIT_CHECKS
+    /// A check build never touches the app's own preferences or the Mac's profiles: its own per-process domain and nothing gathered.
+    static let shared = CapacityBilling(defaults: UserDefaults(suiteName: "cl-audit-capacity-test-\(getpid())") ?? .standard, gather: { [] })
+    #else
     static let shared: CapacityBilling = { let c = CapacityBilling(); c.watch(); return c }()
+    #endif
 
     let source: BillingSource
     let choices: Feed<CapacityChoices>
@@ -34,10 +39,10 @@ final class CapacityBilling {
     private var observer: NSObjectProtocol?
 
     /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks.
-    init(defaults: UserDefaults = CapacityBilling.prefsDefaults, calendar: Calendar = .current, clock: @escaping () -> Date = { Date() },
+    init(defaults: UserDefaults = CapacityPrefsStore.defaults, calendar: Calendar = .current, clock: @escaping () -> Date = { Date() },
          gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }) {
         self.defaults = defaults; self.calendar = calendar; self.clock = clock; self.gather = gather
-        let p = CapacityPrefsStore.load(defaults)
+        let p = CapacityPrefsStore.load(defaults, now: clock())
         prefs = p
         model = Capacity.model([], prefs: p, now: clock(), calendar: calendar)
         var holder: CapacityBilling?
@@ -54,11 +59,6 @@ final class CapacityBilling {
         watchers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
     }
 
-    /// The app's own preferences: the domain the agent reads too.
-    static var prefsDefaults: UserDefaults {
-        Bundle.main.bundleIdentifier == Installer.managerID ? .standard : (UserDefaults(suiteName: Installer.managerID) ?? .standard)
-    }
-
     // MARK: what goes in, what comes out
 
     /// Reads the profiles' values again (files) and pushes. Asked when a card shows and when the profiles change; at most once a
@@ -73,7 +73,7 @@ final class CapacityBilling {
 
     /// The prefs as they are stored now; pushes when they differ from the copy held.
     func reloadPrefs() {
-        let p = CapacityPrefsStore.load(defaults)
+        let p = CapacityPrefsStore.load(defaults, now: clock())
         guard p != prefs else { return }
         prefs = p
         push()
@@ -108,15 +108,10 @@ final class CapacityBilling {
         switch e {
         case .date(let d): p.update(key) { $0.renewal = d }
         case .price(let v): p.update(key) { $0.price = v }
-        case .cancelled(let c): Self.setCancelled(&p, key: key, c, now: clock())
+        // every editor goes through setCancelled: it records when it was cancelled, and Active again clears the typed end
+        case .cancelled(let c): p.setCancelled(c, key: key, now: clock())
         }
         save(p)
-    }
-
-    /// The one place Active | Cancelled is written. (Stage 1 is adding `CapacityPrefs.setCancelled(_:key:now:)`, which also records
-    /// when it was cancelled; this calls it once the branch has it.)
-    static func setCancelled(_ p: inout CapacityPrefs, key: String, _ cancelled: Bool, now: Date) {
-        p.update(key) { $0.cancelled = cancelled }
     }
 
     /// A change in the Capacity card.
@@ -144,33 +139,47 @@ final class CapacityBilling {
                         menuBarOff: Capacity.MenuBarItem.off.rawValue, levels: CapacityPrefs.menuBarLevels)
     }
 
-    /// One row per paid account (an account billed "none" isn't listed, nor one that shows no plan and has nothing to say).
+    /// One row per paid account, and per plan that is not billed on its account (a gift, a promotion, with a plan shown). An
+    /// account billed "none" with no plan shown isn't listed, nor one that shows no plan and has nothing to say. An account whose
+    /// end has passed (`Exclusion.endPassed`), or whose record shows no paid plan any more, is an Ended row, dimmed, with no choice.
     static func rows(_ m: Capacity.Model, prefs: CapacityPrefs) -> [BillingAccount] {
         m.lines.compactMap { l in
             let pay = l.payment
-            let kind: BillingKind
+            var kind: BillingKind
+            var date = pay.date
             switch pay.kind {
             case .noBilling: return nil
             case .organisation: kind = .organisation
             case .renews: kind = .renews
             case .ends: kind = .ends
+            case .notBilled: kind = .notBilled
             case .ended: kind = .ended
             case .unknown:
                 // no start date and none typed: a plan the record shows is listed (its date waits to be typed); no plan is no row
                 guard l.plan?.isShown == true else { return nil }
                 kind = .unknown
             }
-            let plan = kind == .organisation ? "Team" : (l.plan?.name?.trimmingCharacters(in: .whitespaces) ?? "")
-            return BillingAccount(key: l.key, name: l.label, plan: plan, kind: kind, date: pay.date, estimated: pay.estimated, price: pay.price,
-                                  priceIsDefault: pay.priceIsDefault, cancelled: prefs.account(l.key).cancelled, profiles: l.profiles)
+            if case .endPassed(let end)? = l.excluded { kind = .ended; date = end }
+            // plan words: its name, and "size unknown" when the usage tier doesn't say (never a guess)
+            var words: [String] = []
+            if kind == .organisation { words = ["Team"] }
+            else {
+                if let n = l.plan?.name?.trimmingCharacters(in: .whitespaces), !n.isEmpty { words.append(n) }
+                if l.plan != nil, l.multiple == nil, kind != .ended { words.append("size unknown") }
+            }
+            return BillingAccount(key: l.key, name: l.label, plan: words.joined(separator: " · "), kind: kind, date: date,
+                                  estimated: kind == .ended ? false : pay.estimated, price: pay.price, priceIsDefault: pay.priceIsDefault,
+                                  cancelled: prefs.account(l.key).cancelled, profiles: l.profiles, since: l.plan?.startedAt)
         }
     }
 
-    /// The month's line: the plans paying this month and the extra credits, with the paying accounts that have no price told.
+    /// The month's line: the plans paying this month and the extra credits, with the paying accounts that have no price told and
+    /// those whose credits aren't known this month (the last reading with credits is older: never $0).
     static func total(_ m: Capacity.Model, rows: [BillingAccount]) -> BillingTotal? {
         guard !rows.isEmpty else { return nil }
-        let names = m.spend.unpriced.compactMap { k in m.lines.first { $0.key == k }?.label }
+        func names(_ keys: [String]) -> [String] { keys.compactMap { k in m.lines.first { $0.key == k }?.label } }
         // the middle of the month: any moment of it names it, whatever zone the words are said in
-        return BillingTotal(month: m.spend.month.start.addingTimeInterval(m.spend.month.duration / 2), plans: m.spend.plans, credits: m.spend.credits, unpriced: names)
+        return BillingTotal(month: m.spend.month.start.addingTimeInterval(m.spend.month.duration / 2), plans: m.spend.plans, credits: m.spend.credits,
+                            unpriced: names(m.spend.unpriced), creditsUnknown: names(m.spend.creditsUnknown))
     }
 }
