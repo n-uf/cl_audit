@@ -382,6 +382,62 @@ do {
           && UsageParser.organizationID(Data(profile.utf8)) == nil && UsageParser.organizationID(Data(#"{"organization":{"uuid":""}}"#.utf8)) == nil
           && UsageParser.organizationID(Data(#"{"account":{"uuid":"a"}}"#.utf8)) == nil,
           "the profile reply's organisation id: organization.uuid only (never the account's), none when empty or missing")
+
+    // Claude Code's own answer to get_usage (the second channel): its rate_limits are the endpoint's body (made-up numbers)
+    func claudeOutput(_ limits: String?, id: String = "u1", subtype: String = "success") -> Data {
+        let body = limits.map { #","response":{"session":{},"rate_limits":\#($0)}"# } ?? ""
+        return Data(("{\"type\":\"system\",\"subtype\":\"init\"}\nnot json at all\n"
+                     + #"{"type":"control_response","response":{"subtype":"\#(subtype)","request_id":"\#(id)"\#(body)}}"# + "\n"
+                     + #"{"type":"result"}"# + "\n").utf8)
+    }
+    let ccFull = claudeOutput(#"{"five_hour":{"utilization":30,"utilization_precise":30.2,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":{"utilization":45,"resets_at":"2099-01-02T00:00:00Z"},"model_scoped":[{"display_name":"Fable","utilization":40,"utilization_precise":40.1,"resets_at":"2099-01-02T00:00:00Z"}],"extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":1250,"decimal_places":2,"currency":"USD"}}"#)
+    let ccU = UsageParser.fromClaudeCode(ccFull, id: "u1", now: t0, source: "Claude Code")
+    check(ccU?.fiveHour == 30 && ccU?.weekly == 45 && ccU?.fiveHourResets == UsageParser.date("2099-01-01T00:00:00Z")
+          && ccU?.source == "Claude Code" && ccU?.fetchedAt == t0 && ccU?.noFiveHour == false,
+          "Claude Code's answer: both limits, their resets, the source named, the time of the read")
+    check(ccU?.scoped == [ScopedLimit(name: "Fable", percent: 40, resets: UsageParser.date("2099-01-02T00:00:00Z"))],
+          "…the model limits from model_scoped")
+    check(ccU?.credits == Credits(enabled: true, used: 12.5, cap: 50, currency: "USD", out: false), "…the credits from extra_usage: \(String(describing: ccU?.credits))")
+    // an idle five-hour window (none, or one with no reset): 0%, no reset; a plan with no 5-hour limit at all stays so
+    let ccIdle = UsageParser.fromClaudeCode(claudeOutput(#"{"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#), id: "u1", now: t0, source: "s")
+    check(ccIdle?.fiveHour == 0 && ccIdle?.fiveHourResets == nil && ccIdle?.weekly == 12 && ccIdle?.noFiveHour == false && ccIdle?.scoped == [],
+          "no five_hour: an idle window, 0% with no reset")
+    let ccNull = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":null,"resets_at":null},"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#),
+                                            id: "u1", now: t0, source: "s")
+    check(ccNull?.fiveHour == 0 && ccNull?.fiveHourResets == nil, "a five_hour with no number and no reset: idle, 0%")
+    let ccNoReset = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":0},"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#),
+                                               id: "u1", now: t0, source: "s")
+    check(ccNoReset?.fiveHour == 0 && ccNoReset?.fiveHourResets == nil, "a five_hour at 0 with no reset: idle")
+    let ccUltra = UsageParser.fromClaudeCode(claudeOutput(ultra), id: "u1", now: t0, source: "s")
+    check(ccUltra?.weekly == 12 && ccUltra?.fiveHour == nil && ccUltra?.noFiveHour == true, "limits[] with no session limit: no 5-hour limit, as the endpoint's body says")
+    let ccLimits = UsageParser.fromClaudeCode(claudeOutput(#"{"five_hour":{"utilization":5,"resets_at":"2099-01-01T00:00:00Z"},"seven_day":{"utilization":6,"resets_at":"2099-01-02T00:00:00Z"},"limits":[{"kind":"weekly_scoped","percent":9,"resets_at":"2099-01-02T00:00:00Z","scope":{"model":{"display_name":"Opus"}}}],"model_scoped":[{"display_name":"Fable","utilization":1}]}"#),
+                                              id: "u1", now: t0, source: "s")
+    check(ccLimits?.scoped.map(\.name) == ["Opus"], "limits[]'s model limits win over model_scoped")
+    // no answer: an error answer, rate_limits null or without numbers, another request's answer, no answer line, junk
+    func ccNil(_ d: Data) -> Bool { UsageParser.fromClaudeCode(d, id: "u1", now: t0, source: "s") == nil }
+    check(ccNil(claudeOutput(nil, subtype: "error")) && ccNil(claudeOutput("null")) && ccNil(claudeOutput("{}"))
+          && ccNil(claudeOutput(#"{"seven_day":{}}"#)) && ccNil(claudeOutput(#"{"seven_day":{"utilization":1}}"#, id: "other"))
+          && ccNil(Data()) && ccNil(Data("{\"type\":\"result\"}\n".utf8)) && ccNil(Data("garbage".utf8)),
+          "an error answer, rate_limits null or empty, another request's answer, none, junk: no numbers")
+
+    // how it is run: arguments (nothing kept, nothing loaded, hooks off), the one request, the folder alone, no token's way in
+    let f = AuthFolder(path: home + "/profile-x", isDefault: false)
+    let prog = ClaudeUsageAsk.program(claude: "/x/claude", folder: f, base: ["HOME": home, "ANTHROPIC_API_KEY": "sk-not-real", "CLAUDE_CODE_OAUTH_TOKEN": "t",
+                                                                           "ANTHROPIC_BASE_URL": "https://elsewhere.example", "PATH": "/usr/bin"])
+    let args = prog.arguments
+    check(args.first == "-p" && args.contains("--no-session-persistence") && args.contains("--strict-mcp-config")
+          && args.contains("--disable-slash-commands") && args.contains(#"{"disableAllHooks":true}"#)
+          && zip(args, args.dropFirst()).contains { $0 == "--setting-sources" && $1 == "" } && zip(args, args.dropFirst()).contains { $0 == "--tools" && $1 == "" }
+          && zip(args, args.dropFirst()).contains { $0 == "--input-format" && $1 == "stream-json" }
+          && zip(args, args.dropFirst()).contains { $0 == "--output-format" && $1 == "stream-json" } && args.contains("--verbose"),
+          "the run: stream-json in and out, no session kept, no settings, tools, slash commands or hooks: \(args)")
+    check(prog.input.map { String(decoding: $0, as: UTF8.self) } == "{\"type\":\"control_request\",\"request_id\":\"u1\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n"
+          && prog.folder == .at(f.path) && prog.timeout == 30 && prog.keepOutput && prog.ownGroup && prog.killAfterGrace,
+          "the one get_usage request on its input, run on the profile's folder alone, 30 s, killed when it doesn't end")
+    let env = prog.environment ?? [:]
+    check(env["CLAUDE_CONFIG_DIR"] == f.path && env["ANTHROPIC_API_KEY"] == nil && env["CLAUDE_CODE_OAUTH_TOKEN"] == nil
+          && env["ANTHROPIC_BASE_URL"] == nil && env["CLAUDE_CODE_AGENTS_MD_ROWS_EVERY_PROCESS"] == "1" && env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1",
+          "its environment: the folder, traceless, no key, token or other provider")
 }
 
 // ============ the status record shown past the hour ============

@@ -49,6 +49,32 @@ enum UsageParser {
         return u
     }
 
+    /// Claude Code's own answer to a `get_usage` control request, read from its output (stream-json, one JSON object a line):
+    /// the `control_response` for request `id`, its `response.response.rate_limits` the usage endpoint's own body (the same
+    /// field names), so `fromAPI` reads it. Where it differs from the endpoint's body:
+    /// - an idle five-hour window (no `five_hour`, or one with no `resets_at`, on a plan that has the limit) is 0%, with no
+    ///   reset, not "no number";
+    /// - the model limits come from `model_scoped` ([{display_name, utilization, resets_at}]) when `limits` named none.
+    /// nil: no such answer, an error answer, `rate_limits` null or empty of numbers. Never reads, logs or keeps a token.
+    static func fromClaudeCode(_ output: Data, id: String, now: Date = Date(), source: String) -> Usage? {
+        for raw in output.split(separator: 0x0A) {
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(raw))) as? [String: Any], o["type"] as? String == "control_response",
+                  let r = o["response"] as? [String: Any], r["request_id"] as? String == id else { continue }
+            guard r["subtype"] as? String == "success", let limits = (r["response"] as? [String: Any])?["rate_limits"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: limits), var u = fromAPI(data, now: now, source: source)
+            else { return nil }
+            if u.fiveHourResets == nil, !u.noFiveHour { u.fiveHour = 0 }
+            if u.scoped.isEmpty, let rows = limits["model_scoped"] as? [[String: Any]] {
+                u.scoped = rows.compactMap { w in
+                    guard let name = w["display_name"] as? String, !name.isEmpty else { return nil }
+                    return ScopedLimit(name: name, percent: percent(w), resets: date(w["resets_at"]))
+                }
+            }
+            return u
+        }
+        return nil
+    }
+
     /// What extra_usage adds where spend (read first, by the kit's Credits.parse) gave nothing:
     /// - on or off: extra_usage's is_enabled when spend is there without its own `enabled` boolean (an empty spend);
     /// - each amount on its own, the amount spent (used_credits) only where spend gave none and the cap (monthly_limit) the

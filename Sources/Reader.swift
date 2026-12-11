@@ -40,6 +40,9 @@ final class UsageReader {
 
     /// How the usage endpoint's numbers name their source.
     static let endpointSource = "Anthropic"
+    /// How the numbers Claude Code gave (the second channel, when the direct read failed) name their source: what the
+    /// refresh button's tip shows ("numbers from Claude Code").
+    static let claudeSource = "Claude Code"
 
     var id: String { entry.id }
     private var expectedEmail: String? { account.expectedEmail() }
@@ -59,6 +62,7 @@ final class UsageReader {
     static func timing(_ e: AccountEntry) -> ReaderMachine.Timing {
         var t = ReaderMachine.Timing(poll: TimeInterval(max(e.pollMinutes, 1) * 60), endpointSource: endpointSource)
         t.signInRetry = signInRetry
+        t.claudeSource = claudeSource
         return t
     }
 
@@ -92,9 +96,7 @@ final class UsageReader {
             case .forgetSignIn: cachedLogin = nil; forgetSignInWords()
             case .lookUp(let req): lookUpEmail(req)
             case .fetchUsage(let req): fetchUsage(req)
-            case .askThroughClaude(let req):
-                // (the second channel isn't wired yet: answered as no numbers, so the direct failure applies as it always did)
-                send(.usageFailed(.network("Claude Code gave no numbers"), asked: req.asked, generation: req.generation, now: Date()))
+            case .askThroughClaude(let req): askThroughClaude(req)
             case .considerRenew: maybeRenew()
             case let .numbersTaken(u, before, now):
                 // a reading taken for its confirmed account: the one another profile on the same seat reuses (SharedReads)
@@ -308,6 +310,37 @@ final class UsageReader {
             }
         }.resume()
     }
+
+    /// The direct read failed: Claude Code, signed in to the same folder, is asked for the same numbers (ClaudeUsageAsk: one
+    /// run at a time across profiles, off the main thread). Its answer goes to the machine as the direct one does, under
+    /// the request's key and generation (dropped there when the folder or account read has moved on since); numbers it
+    /// couldn't give are a failure, which lets the direct failure's backoff apply. No token is involved.
+    private func askThroughClaude(_ req: ReaderMachine.Request) {
+        agentLog.log("reader \(self.id, privacy: .public): the usage read failed; asking Claude Code for the numbers")
+        Self.claudeUsageSeam(account.authFolder) { [weak self] usage in
+            guard let self else { return }
+            let now = Date()
+            if let usage {
+                self.send(.usageAnswer(usage, key: req.key, asked: req.asked, generation: req.generation, now: now))
+            } else {
+                agentLog.log("reader \(self.id, privacy: .public): Claude Code gave no numbers either")
+                self.send(.usageFailed(.network(Self.claudeFailure), asked: req.asked, generation: req.generation, now: now))
+            }
+        }
+    }
+
+    /// How a failed ask of Claude Code is worded to the machine (which only lets the direct failure stand).
+    static let claudeFailure = "Claude Code gave no numbers"
+
+    /// How Claude Code is asked (the folder; its numbers, or nil, on the main thread): a check build never runs `claude`
+    /// (CL_AUDIT_CHECKS: no numbers, at once), and a check gives its own.
+#if CL_AUDIT_CHECKS
+    nonisolated(unsafe) static var claudeUsageSeam: (_ folder: AuthFolder, _ done: @escaping (Usage?) -> Void) -> Void = { _, done in done(nil) }
+#else
+    nonisolated(unsafe) static var claudeUsageSeam: (_ folder: AuthFolder, _ done: @escaping (Usage?) -> Void) -> Void = { folder, done in
+        ClaudeUsageAsk.ask(folder: folder, source: claudeSource, done: done)
+    }
+#endif
 
     /// While a profile waits for a sign-in to show up, it looks again this often.
     static let signInRetry: TimeInterval = 60
