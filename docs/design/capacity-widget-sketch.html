@@ -107,6 +107,7 @@ table.facts td:first-child { width: 34%; }
 .capitem .gauge i { position: absolute; left: 0; top: 0; bottom: 0; background: #e7e7ea; }
 .capitem .gauge b { position: absolute; top: 0; bottom: 0; width: 1.5px; background: #38bdf8; }
 .opt > .cap { font-size: 12px; color: var(--faint); }
+.capitem .cdot { color: var(--faint); margin: 0 -1px; }
 .capitem.lit { color: var(--ink); background: rgba(56,189,248,.22); box-shadow: inset 0 0 0 1px rgba(56,189,248,.7); }
 /* a profile's menu bar menu */
 .mb { width: 300px; padding: 6px 6px 4px; }
@@ -413,33 +414,34 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
 </section>
 
 <section class="opt">
-  <h2>The menu bar <span class="tag">when the next N% comes back · N in Settings, 30% by default</span></h2>
-  <p>A capacity item of its own in the menu bar, after the profiles' icons: when the next 30% of an Ultra week comes back,
-  across all accounts. That's the earliest time the resets ahead, at your pace, add up to at least 30%; a reset of a full
-  account adds nothing and doesn't count. When every icon is red, this is the one thing to look at: it lights up.</p>
+  <h2>The menu bar <span class="tag">total now and the next weekly reset · lights up below 30% (set in Settings)</span></h2>
+  <p>A capacity item of its own in the menu bar, after the profiles' icons: the total you have now across all accounts, then
+  the next weekly reset that brings something back, with how much it brings at your pace. A full account's reset brings
+  nothing and is skipped. When less than 30% is left (every icon red), this is the one thing to look at: it lights up and
+  counts down to that reset.</p>
   <div class="mbar"><span class="mbi2">WORK<span class="bars"><span style="background:#22c55e;width:4px"></span><span style="background:var(--red)"></span></span></span>
     <span class="mbi2">MAIN<span class="bars"><span style="background:#22c55e;width:6px"></span><span style="background:#22c55e;width:12px"></span></span></span>
     <span class="mbi2">LAB<span class="bars"><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span></span></span>
     <span class="mbi2">SIDE<span class="bars"><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span></span></span>
     <span class="mbi2">TEST<span class="bars"><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span><span style="background:linear-gradient(90deg,#22c55e 4px,#5a5a5e 4px)"></span></span></span>
-    <span class="capitem"><span class="gauge"><i style="width:52%"></i><b style="left:39%"></b></span>+30% Sat 09:00</span></div>
-  <div class="cap" style="max-width:900px; margin:6px 0 14px">Some capacity left: the item stays quiet and says when the next 30% comes back. Its gauge, in the
+    <span class="capitem"><span class="gauge"><i style="width:52%"></i><b style="left:39%"></b></span>133%<span class="cdot">·</span>Sat 09:00 <span class="g">+95%</span></span></div>
+  <div class="cap" style="max-width:900px; margin:6px 0 14px">Some capacity left: the item stays quiet: 133% now, and Work's reset on Saturday brings back 95%. Its gauge, in the
   icons' bar style, is what's left of everything you'd have with all accounts full (133% of 255% here); the blue tick is one full Ultra week.</div>
   <div class="mbar"><span class="mbi2">WORK<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
     <span class="mbi2">MAIN<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
     <span class="mbi2">LAB<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
     <span class="mbi2">SIDE<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
     <span class="mbi2">TEST<span class="bars"><span style="background:var(--red)"></span><span style="background:var(--red)"></span></span></span>
-    <span class="capitem lit"><span class="gauge"><i style="width:7%; background:var(--red)"></i><b style="left:39%"></b></span>+30% in 1 d 6 h</span></div>
-  <div class="cap" style="max-width:900px; margin:6px 0 14px">All red: less than 30% is left across all accounts. The item lights up and counts down to the reset that brings 30% back.</div>
-  <p>A click on the item opens its menu: the same answer with which account brings it, then the compact timeline. Each
-  profile's own menu carries the same line under its limits.</p>
+    <span class="capitem lit"><span class="gauge"><i style="width:7%; background:var(--red)"></i><b style="left:39%"></b></span>7%<span class="cdot">·</span>in 1 d 6 h <span class="g">+95%</span></span></div>
+  <div class="cap" style="max-width:900px; margin:6px 0 14px">All red: 7% left across all accounts, less than 30%. The item lights up and counts down to the next reset.</div>
+  <p>A click on the item opens its menu: the same answer with which account brings it and the resets after it, then the
+  compact timeline. Each profile's own menu carries the next-reset line under its limits.</p>
   <div class="row">
     <div class="col">
       <div class="menu mb">
         <div class="mbh"><b>Capacity</b><span class="num">133% left · 3 of 5 full</span></div>
-        <div class="mbn"><span class="m">Next 30%</span><b class="num">Sat 09:00</b><span class="m num">in 1 d 6 h</span></div>
-        <div class="mbs">Work's reset brings back 95% of an Ultra week</div>
+        <div class="mbn"><span class="m">Next reset</span><b class="num">Sat 09:00</b><span class="m num">in 1 d 6 h</span></div>
+        <div class="mbs">Work brings back 95% · then Main +55% Mon 14:00</div>
         <div style="padding:2px 8px 4px"><svg class="chart" viewBox="0 0 332 104" aria-label="capacity timeline, compact"><use href="#capmini"/></svg></div>
         <div class="msep"></div>
         <div class="mbi">Open the Dashboard</div><div class="mbi">Capacity settings</div>
@@ -452,27 +454,25 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
         <div class="mbl"><span>5-hour</span><span class="bar"><i style="width:3%"></i></span><span class="num">3%</span></div>
         <div class="mbl"><span>Week</span><span class="bar"><i style="width:92%; background:var(--red)"></i></span><span class="num" style="color:var(--red)">92%</span></div>
         <div class="msep"></div>
-        <div class="mbn"><span class="m">Next 30%</span><b class="num">Sat 09:00</b><span class="m num">in 1 d 6 h</span></div>
-        <div class="mbs">Work's reset brings back 95% of an Ultra week</div>
+        <div class="mbn"><span class="m">All accounts</span><b class="num">133%</b><span class="m num">3 of 5 full</span></div>
+        <div class="mbs">Next reset Sat 09:00 · Work +95%</div>
         <div class="msep"></div>
         <div class="mbi">Open Claude</div><div class="mbi">Dashboard</div><div class="mbi">Settings</div>
       </div>
-      <div class="cap">A profile's own menu, with the same line under its limits. One reset is enough here: Work's on Saturday brings back 95%.</div>
+      <div class="cap">A profile's own menu, with one line for all accounts under its limits.</div>
     </div>
     <div class="col">
       <div class="menu mb">
-        <div class="mbh"><i style="background:#8b5cf6"></i><b>Claude Main</b><span>read 1 min ago</span></div>
-        <div class="mbl"><span>Week</span><span class="bar"><i style="width:30%"></i></span><span class="num">30%</span></div>
-        <div class="msep"></div>
-        <div class="mbn"><span class="m">Next 30%</span><b class="num">Mon 14:00</b><span class="m num">in 3 d 11 h</span></div>
-        <div class="mbs">Test 5% on Sun, then Main 55% on Mon</div>
+        <div class="mbh"><b>Capacity</b><span class="num" style="color:var(--red)">7% left · 0 of 5 full</span></div>
+        <div class="mbn"><span class="m">Next reset</span><b class="num">in 1 d 6 h</b><span class="m num">Sat 09:00</span></div>
+        <div class="mbs">Work brings back 95% · then Main +55% Mon 14:00</div>
       </div>
-      <div class="cap">It takes two resets: Test's small one on Sunday isn't enough alone, Main's on Monday tips it over 30%.</div>
+      <div class="cap">The item's menu when all is red: the countdown first.</div>
       <div class="menu mb" style="margin-top:10px">
-        <div class="mbn"><span class="m">Next 30%</span><b>not in 7 days</b></div>
-        <div class="mbs">Every account is full or nearly full; nothing much comes back</div>
+        <div class="mbh"><b>Capacity</b><span class="num">255% · all full</span></div>
+        <div class="mbs">Every account is full: no reset brings anything back</div>
       </div>
-      <div class="cap">Nothing adds up to 30% within the week ahead.</div>
+      <div class="cap">All full: there's no next reset to show; the item shows the total only.</div>
     </div>
   </div>
 </section>
@@ -531,7 +531,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
     <div class="st">Capacity <span class="i">i</span></div>
     <div class="srow"><span class="lb">Compare with<small>100% is one full week of this plan</small></span><span class="pop">Ultra</span></div>
     <div class="srow"><span class="lb">On the Dashboard<small>top, first card, above usage history, top panel or off</small></span><span class="pop">Top of the Dashboard</span></div>
-    <div class="srow"><span class="lb">Menu bar: next<small>when this much comes back; the item always, only when less is left, or off</small></span><span class="fld num">30%</span><span class="pop">Always</span></div>
+    <div class="srow"><span class="lb">Menu bar item<small>total and next reset: always, only when little is left, or off; lights up below</small></span><span class="pop">Always</span><span class="fld num">30%</span></div>
     <div class="srow"><span class="lb">In the launcher<small>on top, above the search field</small></span><span class="sw on" style="background:var(--green)"></span></div>
     <div class="srow"><span class="lb">Plan sizes<small>from each account's usage tier</small></span>
       <span class="mini">Ultra 20× = 100% · Max 5× = 25% · Pro = 5%</span></div>
