@@ -325,7 +325,14 @@ do {
     check(near(em.timeline.events.first { $0.label == "Work" && $0.kind == .end }!.change, -workLeft), "...taking what it has left by then")
     var past = sketchPrefs(); past.update(key(work)) { $0.cancelled = true; $0.renewal = H(-5) }
     let pm = Capacity.model(sketch(), prefs: past, now: now, calendar: utc)
-    check(pm.lines[0].excluded == .ended && near(pm.totals.left, 125) && pm.totals.counted == 4, "a plan whose end has passed is out of the totals, as ended")
+    check(pm.lines[0].excluded == nil && pm.lines[0].payment.kind == .ends && near(pm.totals.left, 133),
+          "cancelled, its day passed, and the record still shows the plan: not ended (the plan is still there), still counted")
+    check(!pm.timeline.events.contains { $0.label == "Work" && $0.kind == .end }, "...and its past end is no event")
+    var gone = sketch(); gone[0].plan = nil
+    let gm = Capacity.model(gone, prefs: past, now: now, calendar: utc)
+    check(gm.lines[0].excluded == .ended && gm.lines[0].payment.kind == .ended && near(gm.totals.left, 125) && gm.totals.counted == 4,
+          "cancelled, its day passed and the record no longer shows the plan: ended (derived), out of the totals")
+    check(!gm.spend.paying.contains(key(work)), "...and out of this month's spend")
     // the past: from history, ends at now
     check(m.timeline.past.last == Capacity.Point(at: now, value: 133) && !m.timeline.pastComplete, "the past ends at now with what's left; it isn't complete while some accounts have no readings")
     check(m.timeline.past.first.map { $0.at >= H(-48) && $0.at < H(-47) } == true && m.timeline.past.count > 90, "the past is the last two days, every half hour")
@@ -386,9 +393,27 @@ do {
     check(near(m.spend.plans, 520) && near(m.spend.credits, 12) && near(m.spend.total, 532), "December: Work 200 + Main 200 (paid on the 3rd) + Lab 100 + Test 20, no payment for Side, + $12 credits")
     check(m.spend.paying == [key(work), key(main), key(lab), key(test)] && m.spend.unpriced.isEmpty && m.spend.month.start == D(2026, 12, 1), "who pays this month, in December")
     // no price told: named, adds nothing
-    var np = sketchPrefs(); np.update(key(lab)) { $0.price = nil }
-    check(near(Capacity.model(sketch(), prefs: np, now: now, calendar: utc).spend.plans, 420) && Capacity.model(sketch(), prefs: np, now: now, calendar: utc).spend.unpriced == [key(lab)],
-          "a plan with no price told adds nothing and is named")
+    var np = sketchPrefs(); np.update(key(work)) { $0.price = nil }
+    let nm = Capacity.model(sketch(), prefs: np, now: now, calendar: utc)
+    check(near(nm.spend.plans, 320) && nm.spend.unpriced == [key(work)] && nm.lines[0].payment.price == nil,
+          "Ultra has no list price: untold, it adds nothing and is named")
+    // the plan's own price until one is typed: Pro 20, Max (5x) 100; a typed one wins
+    var dp = sketchPrefs()
+    for k in [key(lab), key(test)] { dp.update(k) { $0.price = nil } }
+    let dm = Capacity.model(sketch(), prefs: dp, now: now, calendar: utc)
+    check(dm.lines[2].payment.price == 100 && dm.lines[2].payment.priceIsDefault && dm.lines[4].payment.price == 20 && dm.lines[4].payment.priceIsDefault
+          && dm.lines[0].payment.price == 200 && !dm.lines[0].payment.priceIsDefault && near(dm.spend.plans, 520) && dm.spend.unpriced.isEmpty,
+          "Max 5x and Pro are priced from the plan (100, 20), flagged as the plan's own; a typed price is not")
+    dp.update(key(lab)) { $0.price = 90 }
+    check(Capacity.model(sketch(), prefs: dp, now: now, calendar: utc).lines[2].payment.price == 90, "a typed price overrides the plan's")
+    check(Capacity.defaultPrice(plan("Team", tier: max5, type: "claude_team")) == nil && Capacity.defaultPrice(nil) == nil
+          && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == nil && Capacity.defaultPrice(plan("Max", tier: nil)) == nil
+          && Capacity.payment(plan("Max", tier: max5, billing: "none"), prefs: .init(), now: now, calendar: utc).price == nil,
+          "no default for a team seat, an Ultra, an unknown plan, or an account billed none")
+    var st = CapacityPrefs.AccountPrefs()
+    check(st.state == .active, "billing state: Active by default")
+    st.state = .cancelled
+    check(st.cancelled && st.state == .cancelled && !st.isEmpty, "...Cancelled sets the flag")
     // team seat and no billing pay nothing; credits of a shared account count once
     let sharedCredits = [prof("p1", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(10, resets: H(30), read: read, credits: 12)),
                          prof("p2", "Work 2", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(10, resets: H(30), read: now.addingTimeInterval(-60), credits: 15)),

@@ -3,9 +3,11 @@
 // card and the agent read the same bytes:
 //
 // - the compared plan (100% is one full week of it: Ultra by default);
-// - per account, keyed by the account (`Capacity.key`: account id and organisation), never by profile: the price, whether it
-//   is cancelled, and a renewal date that overrides the estimate (for a cancelled account it is the date it ends). Nothing on
-//   the Mac carries a price or a cancellation;
+// - per account, keyed by the account (`Capacity.key`: account id and organisation, the deduped seat), never by profile: the
+//   price, whether it is cancelled, and a renewal date that overrides the estimate (for a cancelled account it is the date it
+//   ends). Nothing on the Mac carries a price or a cancellation. This is the single store: Settings' Billing list, the
+//   Dashboard's panel and the account's own page all edit these fields (a price left unset shows the plan's own where it has
+//   one: Capacity.defaultPrice);
 // - where the Dashboard shows the capacity card (`Capacity.Placement`; the Dashboard stage reads it);
 // - whether the launcher shows the capacity block.
 //
@@ -57,6 +59,15 @@ struct CapacityPrefs: Codable, Equatable {
             price = (try? c.decodeIfPresent(Double.self, forKey: .price)).flatMap { $0 }.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             cancelled = (try? c.decodeIfPresent(Bool.self, forKey: .cancelled)).flatMap { $0 } ?? false
             renewal = (try? c.decodeIfPresent(Date.self, forKey: .renewal)).flatMap { $0 }
+        }
+
+        /// The billing state as the three editors (Settings' Billing list, the Dashboard's panel, the account's page) say it:
+        /// Active (the default) or Cancelled, in which case `renewal` is the end date. "Ended" is derived, never stored
+        /// (Capacity.Payment.Kind.ended).
+        enum State: String, Equatable { case active, cancelled }
+        var state: State {
+            get { cancelled ? .cancelled : .active }
+            set { cancelled = newValue == .cancelled }
         }
 
         /// Says nothing (the defaults): such an entry isn't kept.

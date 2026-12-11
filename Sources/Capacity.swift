@@ -51,6 +51,9 @@ enum Capacity {
         /// A team seat: its organisation pays, so it has no renewal of its own.
         var isTeam: Bool { clean(organizationType)?.lowercased() == "claude_team" }
 
+        /// The record still shows a plan: it names one, or carries a usage tier.
+        var isShown: Bool { clean(name) != nil || tier != nil }
+
         /// The tier that sizes it: the seat's own when it has one, else the organisation's.
         var tier: String? { clean(userTier) ?? clean(organizationTier) }
 
@@ -137,7 +140,7 @@ enum Capacity {
         case otherAccountsNumbers
         /// No weekly reading now (none yet, signed out, or the week's reset has passed since the last one).
         case noReading
-        /// A cancelled plan whose end has passed.
+        /// A cancelled plan whose end has passed and that the record no longer shows (derived, never stored).
         case ended
 
         var words: String {
@@ -267,8 +270,8 @@ enum Capacity {
         line.history = accountHistory(group.map(\.history))
 
         if key.hasPrefix("profile/") { line.excluded = .noAccount }
+        else if payment.kind == .ended { line.excluded = .ended }
         else if size == nil { line.excluded = .unknownSize }
-        else if payment.kind == .ends, let end = payment.date, end <= now { line.excluded = .ended }
         else if primary == nil { line.excluded = readings.contains { $0.otherAccount } ? .otherAccountsNumbers : .noReading }
         return line
     }
