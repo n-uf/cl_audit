@@ -723,8 +723,8 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     another profile or another Mac." After an import, **Undo last import** is there too ("Last import 5 Nov 18:40: 210 sessions
     added from cl_audit Work 2026-10-30") until it is undone.
 - **Alerts:** **Refresh every** (2, 5, 10 or 15 min: how often the agent reads the usage), **Notify at** (a
-  notification from cl_audit when a limit reaches a set level, once per limit and reset; off turns every alert of the
-  profile off) and **Notify when back**. When a limit is full, a notification says when it's back
+  notification from cl_audit when a limit reaches a set level, once per limit and reset; Off: no notifications from
+  this profile) and **Notify when back**. When a limit is full, a notification says when it's back
   ("Claude Work: 5-hour limit full · Back at 15:28, in 1h 42m"), and, when the profile has another account on standby,
   offers it ("You can switch to its other account…"; with several, the one that had the most of its week left when it
   was last in use, with no figure, since standby accounts show no usage) with **Switch account…** and **Later** (see
