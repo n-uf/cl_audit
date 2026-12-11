@@ -133,7 +133,7 @@ only software you trust. cl_audit's code is open to check: `Login.read` in `Sour
 **One sign-in per profile.** cl_audit reads only the sign-in of the account in use in each profile's folder. A
 profile's standby accounts have no sign-in kept anywhere: switching to one is Claude Code's own sign-in again, in
 Terminal and the browser. The Claude Code folders 26.11.16 and earlier made for standby accounts' sign-ins are listed
-with **Move to Trash…** (see [Profile settings](#profile-settings)); their Keychain items are named so you can delete them
+with **Move to Trash** (see [Profile settings](#profile-settings)); their Keychain items are named so you can delete them
 in Keychain Access, and cl_audit never touches them.
 
 ## Words used here
@@ -141,8 +141,8 @@ in Keychain Access, and cl_audit never touches them.
 - **Profile:** one Claude setup in cl_audit: its Claude Code folder and sign-in, and, if you want them, a Dock
   icon and a Claude window. **Account** means only the claude.ai account a profile is signed in to: each
   profile is linked to one account seat (account and organisation). Since 26.11.88 a seat can be in several profiles
-  (each shows the same numbers, with an amber note naming the other); only the same seat twice in one profile is
-  blocked.
+  (each shows the same numbers, with a calm note naming the other); only the same seat twice in one profile is
+  blocked. Amber is kept for things that need you.
 - **In use / standby:** a profile's folder holds one signed-in account at a time, the one **in use**; the profile's
   other accounts are **standby**: remembered on it, signed out, never read. A **switch** signs Claude Code in again on
   the same folder as one of them.
@@ -316,7 +316,7 @@ full · 5-hour too"), how long until it's back, large ("in 1h 42m"), and when, u
   log is kept. That account is the profile's active one, and every screen, the Switch page included, shows the one
   answer the agent records for the profile: see [Which account is in use](#which-account-is-in-use). One account
   can be several profiles': an account another profile works on is taken too, and both profiles show its numbers (one
-  amber line says which other profiles have it). The agent reads such an account once per read interval, and its limit
+  calm line says which other profiles have it: in Settings ▸ Accounts it is the last line of the IN USE box, in blue). The agent reads such an account once per read interval, and its limit
   alerts come once for the account. An account on another profile's standby list moves to this one, said on both
   profiles' Accounts card.
 - **A switch waiting for you.** While Claude Code's sign-in waits in the browser, the Switch page is easy to lose behind
@@ -492,6 +492,8 @@ Fable's limit shows for the profiles whose settings show it (Profile ▸ Fable's
 General ▸ **Widget**, built like the Dashboard cards card, with the real widget as the preview:
 
 - **Limits as:** Glow, Rings, Numbers, Segments or Pace, like the dashboard cards, in every row too.
+- **Time gone:** right under Limits as, only with Segments or Pace: **Mark** (a white tick) or **Bar** (a thin bar above
+  each limit's bar; the default). See [Time gone](#time-gone-and-where-a-limit-is-heading).
 - **Look:** System (the Mac's own widget background, light or dark) or cl_audit's Std, Black and Silver faces
   (Numbers in a glowing display window on Std and Black).
 
@@ -567,7 +569,7 @@ the app, so a hidden address could only be cut text there. The accounts, numbers
 panel and in the menu bar icon's menu, which draw them.
 
 A Dock icon draws what the agent saved for its profile, and asks the agent for Refresh now. With the sign-in expired or
-signed out, its one key is Log in… (Claude Code's own sign-in in Terminal).
+signed out, its one key is **Sign in** (Claude Code's own sign-in in Terminal).
 
 Press and hold has no event of its own: the Dock asks the app for its menu on both right-click and
 press-and-hold, and the icon checks which mouse button is down at that moment.
@@ -580,20 +582,21 @@ the item reads **Get cl_quick…** and opens its site.
 
 Chats from cl_audit's earlier quick chat stay where they were until you move them, and stay out of a profile's
 Sessions card and backups meanwhile: Settings ▸ General ▸ Backups shows "N old quick chats from cl_audit are still
-here." with **Show in Finder** and **Move to Trash…** while any are left. Empty ones went to the Trash on their own.
+here." with **Show in Finder** and **Move to Trash** while any are left. Empty ones went to the Trash on their own.
 
 ## Settings
 
 Settings is a page of the same window as the dashboard (switch at the top, or ⌘,). The profiles run along
 the top, with **General** first and **New profile** last. Changes are saved as you make them and the
 icons follow at once; a profile's name or icon label is saved when you press Return or click elsewhere (Esc puts it back),
-because that renames its Dock icon app; the top strip says when it's done. **Show emails** (General settings) off leaves email addresses out of the launcher, the dashboard's
+because that renames its Dock icon app; the top strip says when it's done ("Saved · …" for a moment, then the version and
+build again). **Show emails** (General settings) off leaves email addresses out of the launcher, the dashboard's
 account lines and the panels, writes "hidden address" in their place in menus and sentences, and draws one fixed blurred
 stand-in in Settings (the address only while the pointer is on it), for screen sharing: nothing of a hidden address shows, not its
 first letter, its length or its domain. An unset setting means hidden.
 
-**Profile order:** drag a profile's tile left or right along the top (General stays first, ＋ last), or its card on
-the dashboard (by the card itself, not one of its keys); the others move aside and a lit socket shows where it lands. It's saved when you let go ("Saved · order"); VoiceOver has Move left and
+**Profile order:** drag a profile's tile left or right along the top (General stays first, ＋ last), its card on
+the dashboard (by the card itself, not one of its keys), or its key in the dashboard's top strip; the others move aside and a lit socket shows where it lands. It's saved when you let go ("Saved · order"); VoiceOver has Move left and
 Move right. The dashboard's cards and profile keys, the launcher and its ⌘1, ⌘2…, the menu bar icons, the widget,
 the usage history (bars, legend, CSV) and cl_audit's Dock menu all follow it. The menu bar icons line up in the new
 order (⌘-drag still moves them after, until the next new order). The Dock icons stay where you put them: move them in
@@ -623,9 +626,9 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
 
 - **Profile:** name, icon label (up to 6 letters, drawn on the icon), the profile's colour (launcher,
   dashboard, panels), **Fable's limit** ("shown and alerted" on its card, panels, menus and the widget; "left
-  out" everywhere) and **Remove profile…**.
+  out" everywhere) and **Remove profile**.
 
-  Turning a part off never deletes anything; that happens only in **Remove profile…**. No Dock icon and no Claude
+  Turning a part off never deletes anything; that happens only in **Remove profile**. No Dock icon and no Claude
   window is usage only. What the profile is doing now shows in the main display at the top: "Running · in the Dock",
   "Stopped · in the Dock", "Reading usage · every N min" (no Dock icon), "Missing · reinstall", or the agent's
   state in the dashboard's words ("Starting the agent…", "Not updating · agent won't start"); while a change goes
@@ -653,12 +656,16 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     [Which account is in use](#which-account-is-in-use)): its lamp is green while it is in use, also when only Claude
     Code's account can be shown (the Claude app signed out or unreadable: a muted line says so), and an account in use
     is never listed on standby at the same time. Its address is a pop-up: it ticks the account Claude Code in the
-    folder is signed in to (a clock when the sign-in ran out; a long address is cut at its end), then **Log in…** (Claude Code's sign-in in Terminal with its address
-    filled in, watched like a switch: "Logging in" until Claude Code's login ends well; the same key under the box when
-    the sign-in ran out or the folder is signed out) and **Renew sign-in by
+    folder is signed in to (a clock when the sign-in ran out; a long address is cut at its end), then **Sign in…** (Claude Code's sign-in in Terminal with its address
+    filled in, watched like a switch: "Signing in: finish it in Terminal and the browser." until Claude Code's sign-in
+    ends well, with **Cancel**; the same **Sign in** key under the box when the sign-in ran out or the folder is signed out) and **Renew sign-in by
     itself** (opt-in, see the (i)). Whatever account signs in to the folder, from cl_audit or Terminal, is the one in
-    use, by itself: the one before joins standby. If another profile has that account too, one amber line under
-    Accounts names it, and both profiles show the same numbers. An account that came from another profile's standby list (or left for another profile) says so in
+    use, by itself: the one before joins standby. After **Sign in…** again on the same account, the box says "Signed in."
+    in grey and the line goes after a few seconds; when Terminal signs in to the Claude app's account, which ends a
+    mismatch, it says "Signed in as ann@example.com." in grey, for a few seconds too. Only another account is still amber,
+    with its address, and stays. If another profile has that account too, the last line of the IN USE box says so in a
+    calm blue ("Also in use in “Studio”, so both show these numbers.", or "Also on standby in “Studio”."), and both
+    profiles show the same numbers. It is never a block. The Switch page and New profile say it in the same words, in grey. An account that came from another profile's standby list (or left for another profile) says so in
     one line with **OK**. When the profile's Claude window is signed in to another account than its Claude Code (read
     from the app's log and `config.json`), the box shows the app's account and says whose the numbers are ("Usage: Claude
     Code on b…@example.com"). A switch moves the window's Code-tab sessions and scheduled tasks inside the profile's
@@ -673,7 +680,7 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
   - **Folders from before.** Up to 26.11.16 cl_audit kept a standby account's sign-in, and the account in use's when it
     had standby accounts, in a small Claude Code folder of its own (`~/.claude-ultra-2`). Those folders aren't used any
     more. Each one that is still there (a plain `~/.claude-<name>` folder directly in your home folder that no profile
-    uses as its folder or Claude window folder) is listed under Accounts with **Move to Trash…** and **Keep it**. Move
+    uses as its folder or Claude window folder) is listed under Accounts with **Move to Trash** and **Keep it**. Move
     to Trash asks first, says what is in it ("its sign-in record, settings.json and 2 other items") and names the
     folder's Keychain item ("Its sign-in stays in your Keychain as “Claude Code-credentials-1a2b3c4d”: delete that in
     Keychain Access if you no longer need it"); cl_audit never touches that item, never signs the folder out, and never
@@ -705,14 +712,14 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     file that can't be read, isn't a JSON object, is a link to nowhere, has the key twice or deeper too, or whose
     value isn't a plain whole number ("set cleanupPeriodDays there by hand"). Then the row says "unknown".
   - **Backups:** one row each, "Before switch to ultra-2 · 5 Nov 18:40" over "84 sessions · 12 tasks · sidebar ·
-    transcripts · 5.5 GB, sharing space with the originals" (on another volume: "a full copy"). **Restore…** opens
+    transcripts · 5.5 GB, sharing space with the originals" (on another volume: "a full copy"). **Restore** opens
     the Restore page on that backup (see [Restoring a backup](#restoring-a-backup)). The **⋯** menu has **Show in Finder** and **Delete…**, which
     asks first and refuses a backup that an old switch which stopped half way names, or whose switch's receipt can't be read. **Back up now** makes one: with the profile's window open it says "close it first, or the Code-tab
     list and sidebar records are left out" and backs up only what is safe, Claude Code's transcripts and cl_audit's
     records. A line under the list says how many are kept (General ▸ Backups).
-  - **Export:** **Export…** opens the Export page (see [Exporting a profile's sessions](#exporting-a-profiles-sessions)); the
+  - **Export:** **Export** opens the Export page (see [Exporting a profile's sessions](#exporting-a-profiles-sessions)); the
     row says "Never exported. A file for another Mac or for keeping." and, after one, "Last exported 5 Nov · 5.5 GB".
-  - **Import:** **Import…** opens the Import page ([Importing an export](#importing-an-export)): "From an export of this profile,
+  - **Import:** **Import** opens the Import page ([Importing an export](#importing-an-export)): "From an export of this profile,
     another profile or another Mac." After an import, **Undo last import** is there too ("Last import 5 Nov 18:40: 210 sessions
     added from cl_audit Work 2026-10-30") until it is undone.
 - **Alerts:** **Refresh every** (2, 5, 10 or 15 min: how often the agent reads the usage), **Notify at** (a
@@ -836,20 +843,23 @@ About),
 under cl_audit; one column keeps the same order, top to bottom. Every row is one line.
 
 - **Usage in the background:** whether usage is being read ("Reading usage · 2 profiles · every 2–5 min", or red
-  "Not reading · stopped 12 min ago"), then whether **Alerts** reach you (Allowed, or "Not allowed" with **Allow…**,
+  "Not reading · stopped 12 min ago"), then whether **Alerts** reach you (Allowed, or "Not allowed" with **Allow**,
   which opens System Settings ▸ Notifications ▸ cl_audit), **Last read**, and only while reading has stopped
   **Start reading**, with a note under the rows (cl_audit also retries by itself every minute) and the reason it
   won't start. The dashboard's red display opens this card. The agent shows as **cl_audit Agent** in Activity
   Monitor; macOS restarts it if it's force-quit. To stop it, turn cl_audit off in System Settings ▸ General ▸ Login
   Items & Extensions.
-- **About:** the version and build, a link to what's new, when the agent last cleaned up ("Nothing to clean up ·
-  11:38", "Cleaned up 2 leftovers · Thu 09:00"; the (i) lists what went) and **Uninstall cl_audit…** (see
-  [Uninstalling](#uninstalling)).
-- **Privacy:** **Show emails** ("shown" / "hidden", see above), and **Usage history** ("tokens, cost, CSV", read from
+- **About:** the version and build (the same display sits at the top of Settings while nothing is being saved: "26.12.0
+  · build 1735", so a glance tells which build is open; select it to copy), a link to what's new, when the agent last
+  cleaned up ("Nothing to clean up · 11:38", "Cleaned up 2 leftovers · Thu 09:00"; the (i) lists what went) and
+  **Uninstall cl_audit** (see [Uninstalling](#uninstalling)).
+- **Privacy:** **Show emails** ("shown" / "hidden", see above), **Usage history** ("tokens, cost, CSV", read from
   this Mac's Claude Code session files; or "limits only": no session file is read and the dashboard shows the
-  limits only).
+  limits only), and **Show Claude's status problems** ("shown" / "hidden", on by default): the dot and the line when
+  Claude reports a problem (see [Old numbers, and when Claude has a problem](#old-numbers-and-when-claude-has-a-problem));
+  hidden, the status page isn't read.
 - **Backups:** where the profiles' session backups go and how many are kept. **Where** is "cl_audit's folder ▸
-  backups" (`~/Library/Application Support/usage-n-uf/backups`) or a folder you pick with **Change…** (a Finder
+  backups" (`~/Library/Application Support/usage-n-uf/backups`) or a folder you pick with **Change** (a Finder
   panel; **Use default** goes back), with **Show in Finder**. **Keep the last** (3) and **And any under** (30 days)
   say what stays: the last N of each profile plus any made under D days ago. Stored with cl_audit's other
   preferences. Backups already made stay where they were if the folder changes. When the folder is one you picked, a
@@ -861,7 +871,9 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
 - **Face:** the look of the cl_audit window, as on the home site: **Std** (a dark brushed panel, the
   default), **Black** (black anodised) or **Silver** (light brushed silver; the window takes the Mac's light
   appearance). Keys, display windows and LED switches throughout; the Dock icons keep their own designs.
-- **Dashboard cards:** one card style for every profile (Glow, Rings, Numbers, Segments or Pace).
+- **Dashboard cards:** one card style for every profile (Glow, Rings, Numbers, Segments or Pace), and, right under it with
+  Segments or Pace, **Time gone**: **Mark** or **Bar** (the default). See
+  [Time gone](#time-gone-and-where-a-limit-is-heading).
 - **App icon:** six designs in one row; Front panel's Plate, Display, Keys and Slot below it.
 - **Dock:** **Keep in order** (off by default; experimental and invasive: it rewrites the Dock's pin list and
   restarts the Dock, and macOS can misplace or drop pins). macOS ties running Claude windows to Claude pins in its
@@ -917,7 +929,7 @@ the bottom.
      the address is shown as a reminder only). Its Code sidebar starts empty: Code sessions stay in the data folder
      they were made in.
   3. **Add the Dock icon** (or **Start reading usage**, with Usage in the Dock off). **Create** at the foot adds the
-     profile; it can leave sign-in for later, and waits only on the folders the profile needs. An account another profile already has is taken too, with one amber line that names
+     profile; it can leave sign-in for later, and waits only on the folders the profile needs. An account another profile already has is taken too, with one grey line that names
      that profile.
 - New profiles start with an existing profile's click and panel settings. **Cancel** undoes only what
   the page created: an existing folder is never deleted or signed out.
@@ -999,7 +1011,7 @@ seconds.
 
 ### Removing a profile
 
-**Remove profile…** (profile settings, or right-click its tile) removes its Dock icon app and what macOS
+**Remove profile** (profile settings, or Remove … in its tile's right-click menu) removes its Dock icon app and what macOS
 keeps for it: preferences, caches, saved window state, its pin and recent-apps entry in the Dock (the Dock
 restarts only if one was there) and its Launch Services record, plus its saved usage, the agent's alert
 marks for it, Terminal scripts and place on the dashboard. **Delete its folders too** also signs its Claude Code
@@ -1012,7 +1024,7 @@ another profile shares items from are never deleted, and Claude must be closed f
 A backup is a quick copy of a profile's sessions on this Mac, in `<backups folder>/<profile id>/<backup id>/` with a
 `backup.json` that says what is in it. One is made by **Back up now** in Settings ▸ the profile ▸ Sessions (and by the
 default-profile move), and by every switch that moves the window's sessions, before anything moves ("Before switch to
-ultra-2"); those stay listed and restorable. **Restore…** on a backup puts back what is missing, merged, and is built not to overwrite anything (see
+ultra-2"); those stay listed and restorable. **Restore** on a backup puts back what is missing, merged, and is built not to overwrite anything (see
 [Restoring a backup](#restoring-a-backup)).
 
 - **In it:** the window's Code-tab list (every `claude-code-sessions/<account>/<org>` folder, scheduled tasks
@@ -1078,7 +1090,7 @@ ultra-2"); those stay listed and restorable. **Restore…** on a backup puts bac
 
 *Experimental: see [Experimental](#experimental-switching-import-export-restore-and-the-default-profile).*
 
-**Restore…** on a backup in Settings ▸ the profile ▸ Sessions opens the **Restore page**, a sibling of the Switch page
+**Restore** on a backup in Settings ▸ the profile ▸ Sessions opens the **Restore page**, a sibling of the Switch page
 with the same keys and the same line at the top. It starts as a **preview** ("Preview · nothing written yet ·
 built not to overwrite"); nothing is written until **Close and restore N** is pressed. The backup can be any in
 General ▸ Backups, or one an old switch's or a restore's receipt names in a folder General ▸ Backups no longer points at: the
@@ -1215,7 +1227,7 @@ never writes:
 
 *Experimental: see [Experimental](#experimental-switching-import-export-restore-and-the-default-profile).*
 
-**Export…** (Settings ▸ the profile ▸ Sessions) makes the profile's sessions one file, for another Mac or for keeping. It
+**Export** (Settings ▸ the profile ▸ Sessions) makes the profile's sessions one file, for another Mac or for keeping. It
 is a backup in a file: the same format, so Import restores it by the same rules. The **Export page** is a sibling of the
 Restore page and starts as a preview ("Preview · nothing written yet"):
 
@@ -1353,7 +1365,7 @@ Restore page and starts as a preview ("Preview · nothing written yet"):
 **Can I move everything to another Mac?** Yes, everything but the sign-ins. In short:
 
 **On the old Mac**
-1. Settings ▸ any profile ▸ Sessions ▸ **Export…**, then **Move to another Mac** at the top of the page. It sets All
+1. Settings ▸ any profile ▸ Sessions ▸ **Export**, then **Move to another Mac** at the top of the page. It sets All
    profiles, the encrypted disk image, Claude Code's setup, the window's MCP settings and scheduled tasks, and cl_audit's own
    profiles and settings.
    The page's **Code** row lists the projects your sessions ran in, read with read-only git (never a fetch, nothing written),
@@ -1384,7 +1396,7 @@ Restore page and starts as a preview ("Preview · nothing written yet"):
    copy (`git clone -- …`, `cd …`, `git checkout …`). cl_audit never runs git on the new Mac. At the same path as on the old
    Mac, a session needs nothing more; elsewhere, clone it into the folder you pick for its sessions (or pick the folder you
    cloned it to).
-3. Settings ▸ that profile ▸ Sessions ▸ **Import…**, choose the file, type its password. The page says it is a move. Its
+3. Settings ▸ that profile ▸ Sessions ▸ **Import**, choose the file, type its password. The page says it is a move. Its
    **cl_audit's profiles** card lists the profiles it makes (those not on this Mac yet), the ones already here (a profile counts
    as already here when it has one of the file's accounts, or, for a file with no accounts, the same name) and the settings that
    differ, with both values. **Make 2 profiles** makes them, each in folders of its own (`~/.claude-<name>` and its own
@@ -1462,7 +1474,7 @@ values (backups made by 26.11.8 still hold them).
 
 *Experimental: see [Experimental](#experimental-switching-import-export-restore-and-the-default-profile).*
 
-**Import…** (Settings ▸ the profile ▸ Sessions) opens the **Import page**: **Choose…** (an Open panel for a `.zip` or
+**Import** (Settings ▸ the profile ▸ Sessions) opens the **Import page**: **Choose…** (an Open panel for a `.zip` or
 `.dmg`; an image asks for its password), then **Into** (the profile; a file of several profiles also asks which one). It
 reads the file, and shows a preview ("Preview · nothing written yet · built not to overwrite") that says how it was made
 ("made on another Mac"). **The file is unpacked as a backup of the target first, then restored from: the same rules as Restore**
