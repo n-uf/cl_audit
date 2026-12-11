@@ -419,20 +419,24 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
     func day(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date { utc.date(from: DateComponents(year: y, month: m, day: d, hour: h))! }
     func acct(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
-    func plan(_ name: String, _ tier: String, type: String = "claude_max", start: Date?) -> Capacity.PlanFacts {
-        Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: "stripe_subscription", startedAt: start)
+    func plan(_ name: String, _ tier: String, type: String = "claude_max", billing: String = "stripe_subscription", start: Date?) -> Capacity.PlanFacts {
+        Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: billing, startedAt: start)
     }
-    func input(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?) -> Capacity.ProfileInput {
+    func input(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, credits: Double? = nil) -> Capacity.ProfileInput {
         var s = StatusRecord(state: "ok"); s.weekly = 20; s.weeklyResets = now.addingTimeInterval(86400 * 3); s.updatedAt = now.addingTimeInterval(-120)
+        if let credits { s.credits = Credits(enabled: true, used: credits, cap: nil, currency: "USD", out: false) }
         return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s)
     }
     let inputs = [input("p-work", "Work", 1, plan("Ultra", "default_claude_max_20x", start: day(2026, 11, 22))),
                   input("p-main", "Main", 2, plan("Ultra", "default_claude_max_20x", start: day(2026, 6, 3, 10))),
-                  input("p-lab", "Lab", 3, plan("Max", "default_claude_max_5x", start: day(2026, 8, 21, 9))),
+                  input("p-lab", "Lab", 3, plan("Max", "default_claude_max_5x", start: day(2026, 8, 21, 9)), credits: 12),
                   input("p-side", "Side", 4, plan("Max", "default_claude_max_5x", start: day(2026, 7, 18, 9))),
                   input("p-test", "Test", 5, plan("Pro", "default_claude_ai", start: day(2026, 9, 15, 8))),
                   input("p-org", "Org", 6, plan("Team", "default_claude_max_5x", type: "claude_team", start: day(2026, 5, 2))),
-                  input("p-old", "Old", 7, nil)]
+                  input("p-old", "Old", 7, nil),
+                  // plans not billed here (billingType none, plan shown): Spare with its end empty, Gift with an end typed
+                  input("p-spare", "Spare", 8, plan("Ultra", "default_claude_max_20x", billing: "none", start: day(2026, 11, 10, 9))),
+                  input("p-gift", "Gift", 9, plan("Ultra", "default_claude_max_20x", billing: "none", start: day(2026, 11, 10, 9)))]
     // a suite of this render's own (per process): never the app's domain
     let suite = "cl-audit-capacity-test-\(getpid())"
     CapacityPrefsStore.domain = suite
@@ -444,6 +448,7 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     prefs.update(k(2)) { $0.price = 200; $0.renewal = day(2027, 1, 3, 10) }
     prefs.update(k(4)) { $0.cancelled = true; $0.renewal = day(2026, 12, 18, 9) }
     prefs.update(k(7)) { $0.cancelled = true; $0.renewal = day(2026, 12, 2) }
+    prefs.update(k(9)) { $0.renewal = day(2026, 12, 31) }   // Gift: its end typed (Spare's stays empty)
     CapacityPrefsStore.save(prefs, to: store)
     let bill = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { inputs })
     bill.refresh(force: true)
@@ -457,7 +462,7 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
         }
         for w in [CGFloat(420), 340] {
             snapshot(framed(CapacitySettingsCard(feed: bill.choices, options: CapacityBilling.options, change: bill.setChoices), w), "capacity-card-\(f.rawValue)-w\(Int(w))", w + 32, 380)
-            snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 560)
+            snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 700)
             snapshot(framed(AccountBilling(profile: "p-work", source: bill.source), w), "capacity-account-\(f.rawValue)-w\(Int(w))", w + 32, 120)
             snapshot(framed(AccountBilling(profile: "p-side", source: bill.source), w), "capacity-account-ends-\(f.rawValue)-w\(Int(w))", w + 32, 120)
         }
