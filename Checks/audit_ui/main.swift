@@ -160,6 +160,10 @@ check(BillingText.plainLine(BillingAccount(key: "o", name: "Org", plan: "Team", 
 let tot = BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 540, credits: 12), calendar: utc, locale: gb)
 check(tot.0 == "December" && tot.1 == "$540 plans + $12 extra credits", "the total line: month, plans and extra credits (\(tot))")
 check(BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 0, credits: 0), calendar: utc, locale: gb).1 == "$0 plans + $0 extra credits", "an empty month says $0")
+check(BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 540, credits: 0, creditsUnknown: ["Work"]), calendar: utc, locale: gb).1 == "$540 plans + credits unknown"
+      && BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 540, credits: 12, creditsUnknown: ["Work"]), calendar: utc, locale: gb).1 == "$540 plans + $12 extra credits",
+      "credits nobody knows are said so, never $0; the known ones are summed and the unknown named below")
+check(BillingText.creditsUnknown([]) == nil && BillingText.creditsUnknown(["Work"]) == "Credits unknown this month: Work.", "the note under the total")
 check(BillingText.unpriced([]) == nil && BillingText.unpriced(["Work", "Main"]) == "Not in the total, no price yet: Work, Main.", "a plan with no price is named under the total")
 
 // a plan not billed here: its own line, its end field only, no price and no choice

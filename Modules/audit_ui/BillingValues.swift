@@ -74,9 +74,11 @@ public struct BillingTotal: Equatable {
     public var credits: Double
     /// Paying accounts with no price told: left out of `plans`, named under the total.
     public var unpriced: [String]
+    /// Accounts whose extra credits aren't known this month (their last reading with credits is older): never counted as $0.
+    public var creditsUnknown: [String]
 
-    public init(month: Date, plans: Double, credits: Double, unpriced: [String] = []) {
-        self.month = month; self.plans = plans; self.credits = credits; self.unpriced = unpriced
+    public init(month: Date, plans: Double, credits: Double, unpriced: [String] = [], creditsUnknown: [String] = []) {
+        self.month = month; self.plans = plans; self.credits = credits; self.unpriced = unpriced; self.creditsUnknown = creditsUnknown
     }
 }
 
@@ -263,7 +265,13 @@ enum BillingText {
     /// The month and what it costs: ("December", "$540 plans + $12 extra credits").
     static func total(_ t: BillingTotal, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> (String, String) {
         (OverviewFormat.formatter("LLLL", calendar: calendar, locale: locale).string(from: t.month),
-         "\(money(t.plans)) plans + \(money(t.credits)) extra credits")
+         // nothing known of the credits: "credits unknown", not $0 (some known: their sum, and the note names the rest)
+         "\(money(t.plans)) plans + " + (t.creditsUnknown.isEmpty || t.credits > 0 ? "\(money(t.credits)) extra credits" : "credits unknown"))
+    }
+
+    /// Under the total, when some account's credits aren't known this month: "Credits unknown this month: Work."
+    static func creditsUnknown(_ names: [String]) -> String? {
+        names.isEmpty ? nil : "Credits unknown this month: " + names.joined(separator: ", ") + "."
     }
 
     /// Under the total, when a paying plan has no price told: "Not in the total, no price yet: Work, Main."

@@ -207,6 +207,7 @@ public struct BillingCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let note = BillingText.unpriced(t.unpriced) { SRowLine(text: note) }
+                if let note = BillingText.creditsUnknown(t.creditsUnknown) { SRowLine(text: note) }
             }
         }
         .environment(\.billingSource, source)
