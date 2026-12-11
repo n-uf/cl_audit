@@ -962,15 +962,17 @@ do {
     Store.announceStatus = { _ in }                     // (the record's save would post the real notice)
     let mine = Seat(account: uuid(81), organization: uuid(91), email: "fb@example.com")
     let theirs = Seat(account: uuid(82), organization: uuid(91), email: "someone-else-entirely@example.com")
-    func writeSeat(_ dir: String, _ s: Seat) {
+    func writeSeat(_ dir: String, _ s: Seat, startups: Int = Int.random(in: 1...999)) {
         mkdir(dir)
-        let j: [String: Any] = ["numStartups": Int.random(in: 1...999),
+        let j: [String: Any] = ["numStartups": startups,
                                 "oauthAccount": ["accountUuid": s.account, "organizationUuid": s.organization ?? "", "emailAddress": s.email ?? ""]]
         try? JSONSerialization.data(withJSONObject: j).write(to: URL(fileURLWithPath: dir + "/.claude.json"))
     }
     let busy429 = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 429, httpVersion: nil, headerFields: nil)
     var made = 0
-    /// A reader on its own folder, signed in to `mine`, whose key "k1" has its account looked up.
+    let fbToken = "fb-made-up-token", fbKey = Account.sha8(fbToken)
+    /// A reader on its own folder, signed in to `mine`: the kept sign-in (the token above, as readSignIn keeps it, with the
+    /// record's count of who it named then) whose key has its account looked up.
     func fbReader() -> (reader: UsageReader, dir: String) {
         made += 1
         let dir = home + "/.claude-fb-\(made)"
@@ -978,14 +980,24 @@ do {
         var e = AccountEntry(id: "fb-test-\(made)", name: "Fb", label: "FB", configDir: dir)
         e.seat = mine
         let r = UsageReader(e, defaults: UserDefaults(suiteName: "cl-audit-fb-test-\(getpid())-\(made)")!, startIn: 3600)
-        r.profileFound("fb@example.com", key: "k1")
+        r.keepForChecks(token: fbToken)
+        r.profileFound("fb@example.com", key: fbKey)
         return (r, dir)
     }
     var asked: [(path: String, wanted: Bool)] = []
-    func claudeGives(_ answer: @escaping (String) -> Usage?, beforeAnswer: @escaping () -> Void = {}) {
+    var claudeRuns = 0
+    /// The seam as ClaudeUsageAsk would be: `wanted` asked first (`honorWanted`: a no starts nothing, and `done` gets nil),
+    /// else the run's answer; `whileQueued` is what happens while the ask waits for its turn, `beforeAnswer` what happens on
+    /// the Mac while claude runs.
+    func claudeGives(_ answer: @escaping (String) -> Usage?, whileQueued: @escaping () -> Void = {}, beforeAnswer: @escaping () -> Void = {},
+                     honorWanted: Bool = false) {
         UsageReader.claudeUsageSeam = { folder, wanted, done in
+            whileQueued()
+            let w = wanted()
+            asked.append((folder.path, w))
+            if honorWanted, !w { done(nil); return }
+            claudeRuns += 1
             beforeAnswer()
-            asked.append((folder.path, wanted()))
             done(answer(folder.path))
         }
     }
@@ -997,7 +1009,7 @@ do {
     // numbers from Claude Code: the reading, named as its source, ok, no backoff
     let a = fbReader()
     claudeGives { _ in claudeNumbers(33) }
-    a.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: a.reader.generation, key: "k1")
+    a.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: a.reader.generation, key: fbKey)
     check(asked.count == 1 && asked[0].path == a.dir && asked[0].wanted, "a 429: Claude Code is asked once, on the profile's folder, still wanted")
     check(a.reader.state == .ok && a.reader.usage?.weekly == 33 && a.reader.usage?.source == "Claude Code" && !a.reader.failing
           && a.reader.machine.backoff == 0, "its numbers: the reading, from \"Claude Code\", ok, no backoff")
@@ -1008,7 +1020,7 @@ do {
     let b = fbReader()
     asked = []
     claudeGives { _ in nil }
-    b.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: b.reader.generation, key: "k1")
+    b.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: b.reader.generation, key: fbKey)
     check(asked.count == 1 && b.reader.state == .rateLimited && b.reader.failing && b.reader.machine.backoff == 120 && b.reader.usage == nil
           && !b.reader.machine.inFlight, "no numbers from Claude Code: busy, the 2-minute backoff, asked no second time")
     b.reader.stop()
@@ -1017,16 +1029,47 @@ do {
     let c = fbReader()
     asked = []
     claudeGives({ _ in claudeNumbers(91) }, beforeAnswer: { writeSeat(c.dir, theirs) })
-    c.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: c.reader.generation, key: "k1")
+    c.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: c.reader.generation, key: fbKey)
     check(asked.count == 1 && c.reader.usage == nil && c.reader.state == .rateLimited && c.reader.machine.backoff == 120
           && Store.status("fb-test-3")?.weekly == nil, "the folder's sign-in changed meanwhile: the numbers aren't taken, the 429 stands")
 
     // the reader removed while it waits: not wanted any more (the run would not start)
     let d = fbReader()
     asked = []
-    claudeGives({ _ in nil }, beforeAnswer: { d.reader.stop() })
-    d.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: d.reader.generation, key: "k1")
-    check(asked.count == 1 && !asked[0].wanted, "a reader that was stopped: the ask is not wanted")
+    claudeRuns = 0
+    claudeGives({ _ in claudeNumbers(1) }, whileQueued: { d.reader.stop() }, honorWanted: true)
+    d.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: d.reader.generation, key: fbKey)
+    check(asked.count == 1 && !asked[0].wanted && claudeRuns == 0 && d.reader.usage == nil,
+          "a reader that was stopped while the ask waited: not wanted, no run starts")
+
+    // Claude Code's ordinary rewrite of .claude.json while it runs (the same seat, its counters moving): the numbers are taken
+    let e1 = fbReader()
+    asked = []; claudeRuns = 0
+    claudeGives({ _ in claudeNumbers(52) }, beforeAnswer: { writeSeat(e1.dir, mine, startups: 424_242) })
+    e1.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: e1.reader.generation, key: fbKey)
+    check(asked.count == 1 && asked[0].wanted && claudeRuns == 1 && e1.reader.state == .ok && e1.reader.usage?.weekly == 52
+          && e1.reader.usage?.source == "Claude Code", "the record rewritten by Claude Code, the same seat: the numbers are taken")
+    e1.reader.stop()
+
+    // the folder switched to another account after the sign-in was kept and before the direct read failed: Claude Code would
+    // answer for the new account, so it is not asked (a run that was asked anyway has its answer refused)
+    let f1 = fbReader()
+    asked = []; claudeRuns = 0
+    writeSeat(f1.dir, theirs)
+    claudeGives({ _ in claudeNumbers(93) }, honorWanted: true)
+    f1.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: f1.reader.generation, key: fbKey)
+    check(asked.count == 1 && !asked[0].wanted && claudeRuns == 0 && f1.reader.usage == nil && f1.reader.state == .rateLimited
+          && f1.reader.machine.backoff == 120 && Store.status("fb-test-6")?.weekly == nil,
+          "switched before the direct read failed: Claude Code is not run, nothing is filed under the old key, the 429 stands")
+    let f2 = fbReader()
+    asked = []; claudeRuns = 0
+    writeSeat(f2.dir, theirs)
+    claudeGives({ _ in claudeNumbers(93) })                      // (a run that starts anyway)
+    f2.reader.finish(data: nil, response: busy429, error: nil, asked: Date(), gen: f2.reader.generation, key: fbKey)
+    check(asked.count == 1 && !asked[0].wanted && claudeRuns == 1 && f2.reader.usage == nil && f2.reader.state == .rateLimited
+          && f2.reader.machine.backoff == 120 && Store.status("fb-test-7")?.weekly == nil,
+          "…and when it runs anyway, its answer is refused")
+    f1.reader.stop(); f2.reader.stop()
 
     UsageReader.claudeUsageSeam = ownSeam
     UsageReader.testPoster = nil

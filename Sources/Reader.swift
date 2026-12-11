@@ -315,28 +315,32 @@ final class UsageReader {
     /// the request's key and generation (dropped there when the folder or account read has moved on since); numbers it
     /// couldn't give are a failure, which lets the direct failure's backoff apply. No token is involved.
     ///
-    /// Whose numbers: Claude Code answers for whatever the folder is signed in to when it runs. The folder's sign-in (the
-    /// seat its record names, and the record's count of who it named) is noted before the ask and looked at again after it,
-    /// and the kept sign-in must still be the one asked for: when any of it moved, the numbers are never filed (they may be
-    /// another account's) and the ask ends as a failure that asks nobody else. A folder or account moved on in the machine
-    /// is dropped there by the request's generation.
+    /// Whose numbers: Claude Code answers for whatever the folder is signed in to when it runs, so the kept sign-in the
+    /// request stands for must still be the folder's: `keptSignInHolds` compares the record's count of who it named now
+    /// with the count taken when that sign-in was read (readSignIn), never with one taken when the ask was sent (a switch
+    /// between the read and a failed direct read would pass). It is asked before the run starts (not holding: nothing is
+    /// started) and again when it ends (not holding: the numbers are never filed, they may be another account's). Either
+    /// way the ask ends as a failure that asks nobody else, and the direct failure stands. The record being rewritten by
+    /// Claude Code during the run (the same account named) moves nothing. A folder or account moved on in the machine is
+    /// dropped there by the request's generation.
     private func askThroughClaude(_ req: ReaderMachine.Request) {
         agentLog.log("reader \(self.id, privacy: .public): the usage read failed; asking Claude Code for the numbers")
-        let dir = account.configDir
-        let before = Self.signInLook(dir)
         let wanted: () -> Bool = { [weak self] in
             guard let self else { return false }
-            return !self.machine.stopped && self.machine.generation == req.generation
+            return !self.machine.stopped && self.machine.generation == req.generation && self.keptSignInHolds(req.key)
         }
         Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage in
             guard let self else { return }
             let now = Date()
             if let usage {
-                if self.account.configDir == dir, Self.signInLook(dir) == before, self.keptKeyIs(req.key) {
+                if self.keptSignInHolds(req.key) {
                     self.send(.usageAnswer(usage, key: req.key, asked: req.asked, generation: req.generation, now: now))
                     return
                 }
-                agentLog.log("reader \(self.id, privacy: .public): the folder's sign-in changed while Claude Code was asked; its numbers are not taken")
+                agentLog.log("reader \(self.id, privacy: .public): the folder's sign-in changed since it was read; Claude Code's numbers are not taken")
+                self.send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: now, key: req.key))
+            } else if !self.keptSignInHolds(req.key) {
+                agentLog.log("reader \(self.id, privacy: .public): the folder's sign-in changed since it was read; Claude Code was not asked")
                 self.send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: now, key: req.key))
             } else {
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code gave no numbers either")
@@ -348,20 +352,11 @@ final class UsageReader {
     /// How a failed ask of Claude Code is worded to the machine (which only lets the direct failure stand).
     static let claudeFailure = "Claude Code gave no numbers"
 
-    /// What a folder is signed in to, as its record says it now: the seat it names and its count of who it named.
-    private static func signInLook(_ configDir: String) -> SignInLook {
-        SignInLook(seat: Account.signedInSeat(configDir: configDir), recordGeneration: Account.codeRecord(configDir: configDir).generation)
-    }
-
-    private struct SignInLook: Equatable {
-        var seat: Seat?
-        var recordGeneration: Int
-    }
-
-    /// The kept sign-in is still the one with this key (none kept at all: the machine's generation says whether that matters).
-    private func keptKeyIs(_ key: String) -> Bool {
-        guard case let .token(token, _, _)? = cachedLogin else { return true }
-        return Account.sha8(token) == key
+    /// The kept sign-in is the one with this key, read from this folder, and the folder's record has named nobody else since
+    /// the Keychain read started (the generation stored with it, as `readingVerified` uses it).
+    private func keptSignInHolds(_ key: String) -> Bool {
+        guard let kept = keptSignIn, kept.key == key, kept.folder == account.configDir else { return false }
+        return Account.codeRecord(configDir: account.configDir).generation == kept.generation
     }
 
     /// How Claude Code is asked (the folder, whether the ask is still wanted; its numbers, or nil, on the main thread): a check
