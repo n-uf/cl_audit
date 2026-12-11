@@ -170,6 +170,7 @@ final class CapacityBilling {
     static func total(_ m: Capacity.Model, rows: [BillingAccount]) -> BillingTotal? {
         guard !rows.isEmpty else { return nil }
         let names = m.spend.unpriced.compactMap { k in m.lines.first { $0.key == k }?.label }
-        return BillingTotal(month: m.spend.month.start, plans: m.spend.plans, credits: m.spend.credits, unpriced: names)
+        // the middle of the month: any moment of it names it, whatever zone the words are said in
+        return BillingTotal(month: m.spend.month.start.addingTimeInterval(m.spend.month.duration / 2), plans: m.spend.plans, credits: m.spend.credits, unpriced: names)
     }
 }

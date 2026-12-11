@@ -31,9 +31,17 @@ struct WrapLayout: Layout {
         return out
     }
 
+    /// Each item's size: its own, or, when it is wider than the width, what it takes at that width (an item that wraps itself).
+    func fit(_ subviews: Subviews, width: CGFloat) -> [CGSize] {
+        subviews.map { v in
+            let ideal = v.sizeThatFits(.unspecified)
+            return ideal.width > width ? v.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
+        }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let w = proposal.width.map { $0.isFinite ? $0 : CGFloat.infinity } ?? .infinity
+        let sizes = fit(subviews, width: w)
         let ls = lines(sizes, width: w)
         let content = ls.map(\.width).max() ?? 0
         let height = ls.map(\.height).reduce(0, +) + CGFloat(max(ls.count - 1, 0)) * lineSpacing
@@ -41,7 +49,7 @@ struct WrapLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let sizes = fit(subviews, width: bounds.width)
         var y = bounds.minY
         for line in lines(sizes, width: bounds.width) {
             var x = bounds.minX
@@ -102,11 +110,11 @@ private struct BillingFieldsBody: View {
                        }
                    })
             .id(a.date)                 // the saved date changed (here or in another place): the field starts from it
-            if a.estimated {
-                Text("est.").font(.system(size: 10.5)).foregroundStyle(face.muted)
-                    .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-                    .help("Estimated: the same day each month as the subscription's start. Type a date to set it yourself.")
-            }
+            // always there (hidden when the date is the person's), so the fields of the rows line up
+            Text("est.").font(.system(size: 10.5)).foregroundStyle(face.muted)
+                .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
+                .opacity(a.estimated ? 1 : 0)
+                .help(a.estimated ? "Estimated: the same day each month as the subscription's start. Type a date to set it yourself." : "")
         }
     }
 

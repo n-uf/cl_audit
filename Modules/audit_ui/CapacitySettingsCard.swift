@@ -118,7 +118,8 @@ public struct CapacitySettingsCard: View {
             SRow(label: "In the launcher", info: "The capacity block on top of the launcher, above the search field.", stacked: stacked) {
                 SSwitch(isOn: Binding(get: { c.launcher }, set: { v in set { $0.launcher = v } }), on: "shown", off: "hidden")
             }
-            SRow(label: "Plan sizes", info: "From each account's usage tier in Claude Code's record, against the plan you compare with.", stacked: stacked) {
+            // the line is long: it takes the card's width under its label
+            SRow(label: "Plan sizes", info: "From each account's usage tier in Claude Code's record, against the plan you compare with.", stacked: true) {
                 Text(c.planSizes).font(.system(size: 11.5)).foregroundStyle(face.soft).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
