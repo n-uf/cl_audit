@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cl_audit · Capacity across accounts (sketch 1)</title>
+<title>cl_audit · Capacity across accounts (sketch 2)</title>
 <style>
 :root {
   --page: #2a2a2d; --ink: #f2f2f4; --muted: rgba(242,242,244,.55); --faint: rgba(242,242,244,.32);
@@ -106,7 +106,7 @@ table.facts td:first-child { width: 34%; }
 }
 </style></head><body><main>
 
-<h1>Capacity across accounts · sketch 1</h1>
+<h1>Capacity across accounts · sketch 2</h1>
 <p class="lede">One view over every account: how much is left now, what comes back at each weekly reset and when, whether that covers
 what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and Side (Max), Test (Pro). Side is cancelled and ends on
 18 Dec. Today in the sketch is Fri 11 Dec, 03:00.</p>
@@ -114,14 +114,15 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
 <section class="opt">
   <h2>The unit: a percentage of an Ultra week</h2>
   <p>Each account's week counts by the size of its plan, compared with the plan picked in Settings (Ultra unless you change it).
-  100% is one full Ultra week. An empty Ultra account adds 0%, a full Max account adds its plan size. The plan sizes in this
-  sketch are made up; you set them in Settings.</p>
+  100% is one full Ultra week. An empty Ultra account adds 0%, a full Max account adds its plan size. Plan sizes come from
+  each account's usage tier in Claude Code's record (20×, 5×, 1×): a full 5× account is 25% of a 20× Ultra week.</p>
   <table class="facts">
     <tr><th>What it shows</th><th>Where it comes from</th></tr>
-    <tr><td>Plan of each account</td><td>Claude's own name for it, as Claude Code records it for the folder ("Ultra", "Max").</td></tr>
+    <tr><td>Plan of each account</td><td>Claude's own name for it, as Claude Code records it for the folder ("Ultra", "Max"), and whether it's a team seat.</td></tr>
     <tr><td>Week left, weekly reset day and time</td><td>The usage service, as cl_audit reads it today.</td></tr>
-    <tr><td>Plan size against Ultra</td><td>You, once, in Settings. Anthropic doesn't publish the sizes.</td></tr>
-    <tr><td>Renewal date, price, cancelled</td><td>You, once per account in Settings, unless Anthropic's sign-in record turns out to carry them (to check before building).</td></tr>
+    <tr><td>Plan size against Ultra</td><td>By itself: the account's usage tier in the same record (20×, 5×, 1×).</td></tr>
+    <tr><td>Renewal date</td><td>Estimated: the same day each month as the subscription's start, which the record carries. The renewal date itself isn't there, so you can correct it.</td></tr>
+    <tr><td>Price, cancelled</td><td>You, in Settings. Nothing on the Mac says what you pay or that a plan was cancelled. A team seat is paid by its organisation and has no renewal of yours; an account with no billing shows none.</td></tr>
     <tr><td>Extra credits spent this month</td><td>The usage service (what the Credits line shows today).</td></tr>
     <tr><td>How much you need</td><td>Your pace: what all accounts used over the last 7 days, from cl_audit's limit history.</td></tr>
     <tr><td>Each account once</td><td>Profiles that share an account count once.</td></tr>
@@ -130,9 +131,10 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
 
 <section class="opt">
   <h2>The widget <span class="tag">large · medium · small</span></h2>
-  <p>Large: what's left, how many accounts are full, the week ahead as a line, what comes back next, and the spend. The line is
-  what's left at your pace: it falls as you use it, jumps at each reset by what that account gets back, and steps down when a
-  cancelled account ends. The dashed line is everything you have when all accounts are full.</p>
+  <p>Large: what's left, how many accounts are full, and one timeline: the last two days as they were (solid), "now", and the
+  next seven days at your pace (dashed). Every reset whose time is known sits on it at that time, with the account and what
+  comes back; resets of full accounts show too, greyed, as nothing comes back. A cancelled account's end and the renewals
+  (payments) are on the same timeline. The top dashed line is everything you have when all accounts are full.</p>
   <div class="row">
     <div class="col">
       <div class="wg l">
@@ -143,26 +145,48 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
             <span class="w"><i style="width:8%"></i></span><span class="w"><i style="width:70%"></i></span>
             <span><i style="width:100%"></i></span><span><i style="width:100%"></i></span><span><i style="width:100%"></i></span>
           </span></div>
-        <svg class="chart" viewBox="0 0 332 104" aria-label="what is left over the next 8 days at your pace">
-          <line x1="0" y1="90" x2="332" y2="90" stroke="rgba(255,255,255,.12)"/>
-          <path d="M0,1.8 L285.3,1.8 L285.3,10.4 L332,10.4" fill="none" stroke="rgba(242,242,244,.35)" stroke-dasharray="3 3"/>
-          <path d="M0,44 L51.9,54.7 L51.9,21.8 L143.5,40.9 L143.5,21.8 L285.3,51.2 L285.3,59.9 L332,69.6 L332,90 L0,90 Z" fill="rgba(242,242,244,.07)"/>
-          <path d="M0,44 L51.9,54.7 L51.9,21.8 L143.5,40.9 L143.5,21.8 L285.3,51.2 L285.3,59.9 L332,69.6" fill="none" stroke="#f2f2f4" stroke-width="1.6" stroke-linejoin="round"/>
-          <circle cx="51.9" cy="21.8" r="2.6" fill="#22c55e"/><circle cx="143.5" cy="21.8" r="2.6" fill="#22c55e"/>
-          <circle cx="285.3" cy="59.9" r="2.6" fill="#f59e0b"/>
-          <text x="0" y="101">Fri</text><text x="41" y="101">Sat</text><text x="124" y="101">Mon</text><text x="206" y="101">Wed</text><text x="276" y="101">Fri</text>
+        <svg class="chart" viewBox="0 0 332 158" aria-label="what was left over the last two days, and what is left over the next seven at your pace, with every known reset">
+          <!-- known resets: a tick at the reset's time, the account and what comes back above -->
+          <g stroke-width="1">
+            <line x1="119.9" y1="25" x2="119.9" y2="128" stroke="rgba(34,197,94,.55)"/>
+            <line x1="201.4" y1="25" x2="201.4" y2="128" stroke="rgba(34,197,94,.55)"/>
+            <line x1="96.9" y1="25" x2="96.9" y2="128" stroke="rgba(242,242,244,.22)" stroke-dasharray="2 3"/>
+            <line x1="159.9" y1="25" x2="159.9" y2="128" stroke="rgba(242,242,244,.22)" stroke-dasharray="2 3"/>
+            <line x1="327.5" y1="25" x2="327.5" y2="128" stroke="rgba(245,158,11,.6)"/>
+          </g>
+          <text x="119.9" y="10" text-anchor="middle" style="fill:#22c55e;font-weight:600">Work +95%</text>
+          <text x="201.4" y="10" text-anchor="middle" style="fill:#22c55e;font-weight:600">Main +55%</text>
+          <text x="330" y="10" text-anchor="end" style="fill:#f59e0b;font-weight:600">Side ends −25%</text>
+          <text x="96.9" y="21" text-anchor="middle">Lab full</text>
+          <text x="159.9" y="21" text-anchor="middle">Test full</text>
+          <!-- everything when all are full -->
+          <path d="M0,31.1 L327.5,31.1 L327.5,40.6 L332,40.6" fill="none" stroke="rgba(242,242,244,.3)" stroke-dasharray="3 3"/>
+          <!-- what was (solid) and what's expected at your pace (dashed) -->
+          <path d="M0,59.6 L73.8,77.5 L73.8,128 L0,128 Z" fill="rgba(242,242,244,.10)"/>
+          <path d="M73.8,77.5 L119.9,89.2 L119.9,53.1 L201.4,74 L201.4,53.1 L327.5,85.4 L327.5,94.9 L332,96.1 L332,128 L73.8,128 Z" fill="rgba(242,242,244,.05)"/>
+          <path d="M0,59.6 L73.8,77.5" fill="none" stroke="#f2f2f4" stroke-width="1.8"/>
+          <path d="M73.8,77.5 L119.9,89.2 L119.9,53.1 L201.4,74 L201.4,53.1 L327.5,85.4 L327.5,94.9 L332,96.1" fill="none" stroke="#f2f2f4" stroke-width="1.5" stroke-dasharray="4 3" stroke-linejoin="round"/>
+          <line x1="73.8" y1="25" x2="73.8" y2="128" stroke="#f2f2f4" stroke-width="1"/>
+          <circle cx="73.8" cy="77.5" r="3" fill="#f2f2f4"/>
+          <circle cx="119.9" cy="53.1" r="2.6" fill="#22c55e"/><circle cx="201.4" cy="53.1" r="2.6" fill="#22c55e"/>
+          <circle cx="327.5" cy="94.9" r="2.6" fill="#f59e0b"/>
+          <line x1="0" y1="128" x2="332" y2="128" stroke="rgba(255,255,255,.14)"/>
+          <!-- days (midnights), now, payments -->
+          <g text-anchor="middle">
+            <text x="32.3" y="140">Thu</text><text x="73.8" y="140" style="fill:#f2f2f4;font-weight:700">now</text><text x="106.1" y="140">Sat</text>
+            <text x="143" y="140">Sun</text><text x="179.9" y="140">Mon</text><text x="216.8" y="140">Tue</text><text x="253.7" y="140">Wed</text>
+            <text x="290.6" y="140">Thu</text>
+            <text x="221.4" y="154">$20 Test</text>
+          </g>
+          <text x="0" y="154">Renews</text>
+          <line x1="221.4" y1="128" x2="221.4" y2="132" stroke="rgba(242,242,244,.5)"/>
         </svg>
-        <div class="list">
-          <div class="h">COMES BACK</div>
-          <div><span class="w">Sat 09:00</span><span>Work</span><span class="r g num">+95%</span></div>
-          <div><span class="w">Mon 14:00</span><span>Main</span><span class="r g num">+55%</span></div>
-          <div><span class="w">Fri 18 Dec</span><span>Side ends <span class="tagc">cancelled</span></span><span class="r a num">−25%</span></div>
-        </div>
         <div class="needline">You use <b class="num">175%</b> a week · <b class="g">covered to every reset</b></div>
-        <div class="foot"><span>Dec: $540 + $12 credits</span><span>Next pay Tue 15 · Test $20</span></div>
+        <div class="foot"><span>Dec: $540 + $12 credits</span><span>Then renews: Lab 21 · Work 22</span></div>
       </div>
-      <div class="cap">Large. "+95%" is what Work gets back at its reset at your pace: used so far plus what you'll use before Sat 09:00.
-      Lab, Side and Test also reset this week, but they're full, so nothing comes back and they aren't listed.</div>
+      <div class="cap">Large. Green ticks: a reset that brings capacity back ("+95%" is what Work gets back at your pace: used so far
+      plus what you'll use before Sat 09:00). Grey dotted ticks: a full account's reset. Amber: Side ends. Under the days: the
+      renewals, and the next ones past the edge.</div>
     </div>
 
     <div class="col">
@@ -240,9 +264,9 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
   <div class="scard">
     <div class="st">Capacity <span class="i">i</span></div>
     <div class="srow"><span class="lb">Compare with<small>100% is one full week of this plan</small></span><span class="pop">Ultra</span></div>
-    <div class="srow"><span class="lb">Plan sizes<small>against Ultra; sample values</small></span>
-      <span class="mini">Max</span><span class="fld num">25%</span><span class="mini">Pro</span><span class="fld num">5%</span></div>
-    <div class="srow"><span class="lb">Work <span class="mini">Ultra</span></span><span class="mini">Renews</span><span class="fld">22 Dec</span><span class="fld num">$200</span><span class="mini">Cancelled</span><span class="sw"></span></div>
+    <div class="srow"><span class="lb">Plan sizes<small>from each account's usage tier</small></span>
+      <span class="mini">Ultra 20× = 100% · Max 5× = 25% · Pro = 5%</span></div>
+    <div class="srow"><span class="lb">Work <span class="mini">Ultra</span><small>renews monthly from its start on 22 Nov · estimated</small></span><span class="mini">Renews</span><span class="fld">22 Dec</span><span class="fld num">$200</span><span class="mini">Cancelled</span><span class="sw"></span></div>
     <div class="srow"><span class="lb">Side <span class="mini">Max</span></span><span class="mini">Ends</span><span class="fld">18 Dec</span><span class="fld num">$100</span><span class="mini">Cancelled</span><span class="sw on"></span></div>
     <div class="srow"><span class="lb">Test <span class="mini">Pro</span></span><span class="mini">Renews</span><span class="fld">15 Dec</span><span class="fld num">$20</span><span class="mini">Cancelled</span><span class="sw"></span></div>
   </div>
@@ -251,10 +275,10 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
 
 <div class="pick"><b>To calibrate after you look</b>
   <ol>
-    <li>Plan sizes: the made-up 25% and 5% are only placeholders; what should Max and Pro count as?</li>
+    <li>Renewal dates are estimated from each subscription's start; an upgrade may move the day. Correct them where they're off.</li>
     <li>The 5-hour window is left out on purpose (it doesn't build up over the week). Say if you want "usable right now" too.</li>
     <li>"You use 175% a week" is the last 7 days across all accounts. A different window, or a need you set yourself, is possible.</li>
-    <li>Renewal and cancellation: typed in Settings for now; if Anthropic's records turn out to carry them, they fill in by themselves.</li>
+    <li>Cancelled and price are typed in Settings: nothing on the Mac carries them.</li>
   </ol>
 </div>
 
