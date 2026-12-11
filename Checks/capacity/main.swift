@@ -7,8 +7,10 @@
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/capacity/home (Checks/run.sh sets and guards it). Fake data only:
 // sample names (Work, Main, Lab, Side, Test), example.com addresses and made-up ids. Nothing here reads the Mac's own records.
 import AppKit
+import Combine
 import Foundation
 import ProfileCore
+import audit_ui
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }
@@ -767,6 +769,82 @@ do {
     check(model.lines[0].plan?.multiple == 20, "...and the plan of the one whose record has it")
     LimitHistory.forget("zz-cap1")
     try? fm.removeItem(at: Store.statusFolder.appendingPathComponent("zz-cap1.json"))
+}
+
+// MARK: 10. Billing and the Capacity card: the rows, and one store behind every place that edits it (Sources/CapacityBilling.swift)
+
+do {
+    let key0 = "capacityPrefs"
+    UserDefaults.standard.removeObject(forKey: key0)
+    var ins = sketch()
+    let orgID = id(7), freeID = id(8), bareID = id(9)
+    ins.append(prof("p-org", "Org", account: orgID, plan: plan("Team", tier: max5, type: "claude_team", start: D(2026, 5, 2, 9)), status: status(10, resets: H(40), read: read)))
+    ins.append(prof("p-free", "Free", account: freeID, plan: plan("Pro", tier: "default_claude_ai", billing: "none", start: D(2026, 5, 2, 9)), status: status(10, resets: H(40), read: read)))
+    ins.append(prof("p-bare", "Bare", account: bareID, plan: plan("Pro", tier: "default_claude_ai", start: nil), status: status(10, resets: H(40), read: read)))
+    ins.append(prof("p-none", "None", account: nil, plan: nil, status: nil))
+    let bill = CapacityBilling(defaults: .standard, calendar: utc, clock: { now }, gather: { ins })
+    check(bill.source.accounts.isEmpty && bill.source.total == nil, "before the first reading there are no rows")
+    bill.refresh(force: true)
+    let rows = bill.source.accounts
+    check(rows.map(\.name) == ["Work", "Main", "Lab", "Side", "Test", "Org", "Bare"], "one row per paid account in profile order; billing none and no plan aren't listed (\(rows.map(\.name)))")
+    let work1 = bill.source.account(key(work))
+    check(work1?.kind == .renews && work1?.estimated == true && work1?.date == D(2026, 12, 22, 12) && work1?.price == nil && work1?.plan == "Ultra" && work1?.cancelled == false,
+          "Work: renews 22 Dec, estimated, Ultra's price empty until typed")
+    check(bill.source.account(key(lab))?.price == 100 && bill.source.account(key(lab))?.priceIsDefault == true && bill.source.account(key(test))?.price == 20,
+          "Max and Pro prices are filled in from the plan")
+    check(bill.source.account(key(orgID))?.kind == .organisation && bill.source.account(key(orgID))?.plan == "Team", "a team seat: paid by the organisation, no fields")
+    check(bill.source.account(key(bareID))?.kind == .unknown && bill.source.account(key(bareID))?.date == nil, "a paid plan with no start date: a row whose date waits to be typed")
+    check(bill.source.account(profile: "p-work")?.key == key(work), "a profile finds its account")
+    check(bill.source.total.map { $0.credits == 12 && $0.unpriced == ["Work", "Main"] && utc.component(.month, from: $0.month) == 12 } == true, "the total: December's credits, Work and Main have no price yet")
+
+    // one store, three places: two views of the same source see the same edit at once
+    var seenBySecond: [BillingAccount?] = []
+    let second = bill.source.objectWillChange.sink { _ in seenBySecond.append(nil) }
+    bill.source.edit(key(work), .price(200))
+    check(CapacityPrefsStore.load(.standard).account(key(work)).price == 200, "an edit is written to the prefs at once")
+    check(bill.source.account(key(work))?.price == 200 && bill.source.account(key(work))?.priceIsDefault == false && !seenBySecond.isEmpty, "...and shows in every place at once")
+    check(bill.source.total.map { $0.unpriced == ["Main"] && near($0.plans, 420) } == true, "...and in the total (Work 200, Lab 100, Side 100, Test 20; Main has no price)")
+    bill.source.edit(key(work), .cancelled(true))
+    check(bill.source.account(key(work))?.kind == .ends && bill.source.account(key(work))?.cancelled == true && bill.source.account(key(work))?.date == D(2026, 12, 22, 12),
+          "Cancelled: the row reads Ends, on the estimated day")
+    bill.source.edit(key(work), .date(D(2026, 12, 30, 12)))
+    check(bill.source.account(key(work))?.date == D(2026, 12, 30, 12) && bill.source.account(key(work))?.estimated == false, "a typed date is the person's, no longer estimated")
+    bill.source.edit(key(work), .cancelled(false))
+    check(bill.source.account(key(work))?.kind == .renews && bill.source.account(key(work))?.date == D(2026, 12, 30, 12), "Active again: renews on the typed day")
+    bill.source.edit(key(work), .date(nil)); bill.source.edit(key(work), .price(nil))
+    check(bill.source.account(key(work))?.estimated == true && bill.source.account(key(work))?.price == nil && CapacityPrefsStore.load(.standard).accounts[key(work)] == nil,
+          "an emptied date and price take the estimate back, and nothing stays in the prefs")
+    // a change made elsewhere (the prefs written by another place) is taken in
+    var other = CapacityPrefsStore.load(.standard)
+    other.update(key(main)) { $0.price = 150 }
+    CapacityPrefsStore.save(other, to: .standard)
+    bill.reloadPrefs()
+    check(bill.source.account(key(main))?.price == 150, "a change in the stored prefs shows in the rows")
+    var pubs = 0
+    let third = bill.source.objectWillChange.sink { _ in pubs += 1 }
+    bill.reloadPrefs()
+    check(pubs == 0, "reading the same prefs again publishes nothing")
+    third.cancel(); second.cancel()
+
+    // the Capacity card's choices
+    check(bill.choices.value == CapacityChoices(compared: "ultra", placement: "top", menuBar: "always", menuBarBelow: 30, launcher: true,
+                                                planSizes: "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%"), "the card starts on the defaults")
+    var c = bill.choices.value
+    c.compared = "max"; c.placement = "topStrip"; c.menuBar = "whenLow"; c.menuBarBelow = 45; c.launcher = false
+    bill.setChoices(c)
+    let stored = CapacityPrefsStore.load(.standard)
+    check(stored.compared == .max && stored.placement == .topStrip && stored.menuBar == .whenLow && stored.menuBarBelow == 45 && !stored.launcherBlock,
+          "each choice is stored")
+    check(bill.choices.value.planSizes == "Ultra 20× = 400% · Max 5× = 100% · Pro = 20%" && bill.choices.value.compared == "max", "the card follows: the plan sizes line too")
+    check(bill.source.account(key(lab))?.price == 100, "Comparing with another plan changes no price")
+    c.compared = "huge"; c.placement = "nowhere"; c.menuBar = "sometimes"; c.menuBarBelow = 0
+    bill.setChoices(c)
+    let kept = CapacityPrefsStore.load(.standard)
+    check(kept.compared == .max && kept.placement == .topStrip && kept.menuBar == .whenLow && kept.menuBarBelow == 45, "a choice the app has no name for, or a level out of range, changes nothing")
+    let opts = CapacityBilling.options
+    check(opts.compare.map(\.title) == ["Ultra", "Max", "Pro"] && opts.placement.map(\.title) == ["Top of the Dashboard", "First card", "Above usage history", "Top panel", "Off"]
+          && opts.menuBar.map(\.title) == ["Always", "Only when little is left", "Off"] && opts.menuBarOff == "off", "the card's pop-ups list the words of the sketch")
+    UserDefaults.standard.removeObject(forKey: key0)
 }
 
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")

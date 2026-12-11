@@ -7,6 +7,7 @@ import AppKit
 import ClaudeAuth
 import Combine
 import ProfileCore
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -1465,6 +1466,8 @@ struct AccountSettings: View {
                     // Claude Code's account while the Claude app is still on another (right after a switch): its own row
                     if let code = view.codeRow { codeBox(code) }
                 }
+                // the account's billing (renewal or end, price, Active | Cancelled): the same fields as Settings ▸ General ▸ Billing
+                AccountBilling(profile: entry.id, source: CapacityBilling.shared.source, appear: { CapacityBilling.shared.refresh() })
                 // the others, the one a full limit offers first on top (held still while one is selected); click one to
                 // select it, again to deselect
                 ForEach(standbyOrder) { s in standbyBox(s) }

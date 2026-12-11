@@ -3,6 +3,7 @@
 // charts to show, and the Dock (Dock.swift). Edited on Settings ▸ Dashboard.
 
 import AddressPrivacy
+import audit_ui
 import cl_ui
 import SwiftUI
 import UserNotifications
@@ -56,6 +57,16 @@ struct DashboardSettings: View {
         return [AnyView(DefaultProfileCard(model: m))]
     }
 
+    /// Capacity's display choices and the Billing list: the module's cards (Modules/audit_ui), fed by CapacityBilling.
+    private var capacityCard: AnyView {
+        let c = CapacityBilling.shared
+        return AnyView(CapacitySettingsCard(feed: c.choices, options: CapacityBilling.options, change: c.setChoices, appear: { c.refresh() }))
+    }
+    private var billingCard: AnyView {
+        let c = CapacityBilling.shared
+        return AnyView(BillingCard(source: c.source, appear: { c.refresh() }))
+    }
+
     /// One subject per column, printed at its top: cl_audit itself (Usage in the background, Privacy, Backups, About), how
     /// usage
     /// looks (Face, Dashboard cards, Widget), and the Dock (App icon, Dock). Menu bar icons are each profile's own (its
@@ -63,13 +74,13 @@ struct DashboardSettings: View {
     var body: some View {
         SettingsColumns(width: width,
                         groups: [[AnyView(ColumnHead(text: "cl_audit"))] + defaultCard + [AnyView(usageCard), AnyView(emailsCard), AnyView(backupsCard),
-                                  AnyView(aboutCard)],
-                                 [AnyView(ColumnHead(text: "How usage looks")), AnyView(faceCard), AnyView(cardsCard), AnyView(WidgetCard())],
+                                  billingCard, AnyView(aboutCard)],
+                                 [AnyView(ColumnHead(text: "How usage looks")), AnyView(faceCard), AnyView(cardsCard), AnyView(WidgetCard()), capacityCard],
                                  [AnyView(ColumnHead(text: "The Dock")), AnyView(appIconCard), AnyView(DockCard())]],
                         two: [[AnyView(ColumnHead(text: "cl_audit · the Dock"))] + defaultCard + [AnyView(usageCard), AnyView(emailsCard),
-                               AnyView(backupsCard), AnyView(aboutCard), AnyView(appIconCard), AnyView(DockCard())],
+                               AnyView(backupsCard), billingCard, AnyView(aboutCard), AnyView(appIconCard), AnyView(DockCard())],
                               [AnyView(ColumnHead(text: "How usage looks")), AnyView(faceCard), AnyView(cardsCard),
-                               AnyView(WidgetCard())]])
+                               AnyView(WidgetCard()), capacityCard]])
     }
 
     @Environment(\.face) private var face
