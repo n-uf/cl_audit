@@ -88,7 +88,9 @@ extension Capacity {
     static func timeline(_ lines: [Line], pace: Pace?, now: Date, days: Int = 7, calendar: Calendar = .current) -> Timeline {
         let to = now.addingTimeInterval(Double(max(days, 1)) * 86400)
         let perDay = pace?.perDay ?? 0
-        let eps = 1e-9
+        // what counts as nothing left: a billionth of a day's draw (never less than 1e-9), so a balance the draw eats in
+        // under a tenth of a millisecond is already 0 and the projection cannot stall on it
+        let eps = 1e-9 * max(1, perDay)
         var accts: [Acct] = lines.filter { $0.counted && $0.size != nil && $0.weekUsed != nil }.map { l in
             Acct(line: l, cap: l.capacity ?? 0, left: l.left ?? 0, rate: max(0, pace?.byAccount[l.key] ?? 0), nextReset: l.weekResets,
                  end: l.payment.kind == .ends || l.payment.kind == .notBilled ? l.payment.date : nil)
@@ -134,7 +136,10 @@ extension Capacity {
             next = max(next, t)
             let dt = next.timeIntervalSince(t) / 86400
             for i in accts.indices where !accts[i].gone {
-                accts[i].left = max(0, accts[i].left - take[i] * dt)
+                // an account that runs out by `next` is at 0 exactly (the subtraction would leave a residue, and when the draw
+                // empties it within the time's resolution `next` is no later than now and nothing would move on)
+                if take[i] > 0, t.addingTimeInterval(accts[i].left / take[i] * 86400) <= next { accts[i].left = 0 }
+                else { accts[i].left = max(0, accts[i].left - take[i] * dt) }
                 if accts[i].left < eps { accts[i].left = 0 }
             }
             t = next
