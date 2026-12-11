@@ -8,6 +8,16 @@ the notes before updating.
 
 ## Unreleased
 
+- **A busy usage service no longer leaves a profile without numbers: Claude Code is asked next**: when Anthropic's usage
+  service turns a read away (busy, a server error, an answer cl_audit can't read, a dropped connection), cl_audit now asks
+  Claude Code, signed in to the same profile, for the same numbers right away, instead of waiting for the next try. Only if
+  that has nothing either does the wait before the next try apply, as before (from 2 minutes, at most 10 in all).
+  - The numbers show as usual; the refresh button's tip says "numbers from Claude Code" when they came this way.
+  - Not asked when your Mac has no internet, or when the profile's sign-in was refused (that still goes the way it did:
+    expired, renewed by Claude Code when it can).
+  - One such ask at a time across all profiles. It sends nothing to a model, keeps no conversation and runs none of the
+    profile's hooks or tools.
+
 - **The usage service busy: the next try at most 10 minutes away**: when Anthropic's usage service turns a read away
   (429), the wait before the next try still grows from 2 minutes, but stops at 10 minutes in all (it was the read interval
   plus up to 30). A profile whose own read interval is longer keeps it.
