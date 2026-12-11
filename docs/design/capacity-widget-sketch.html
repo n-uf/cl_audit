@@ -144,9 +144,11 @@ table.facts td:first-child { width: 34%; }
 .tstrip { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; border-radius: 6px; background: #141416; padding: 4px; height: 34px; }
 .chip { font-size: 9px; font-weight: 700; letter-spacing: .06em; padding: 3px 6px; border-radius: 4px; background: rgba(255,255,255,.08); white-space: nowrap; }
 .sdiv { width: 1px; align-self: stretch; background: var(--rule); }
-.tcap { display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 5px; background: rgba(255,255,255,.05); height: 26px; white-space: nowrap; }
-.tcap b { font-size: 9px; letter-spacing: .12em; color: var(--muted); } .tcap .tn { font-size: 14px; font-weight: 800; }
-.tcap svg { width: 120px; height: 22px; }
+.tcap { flex: 1; min-width: 0; max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 8px;
+        background: rgba(255,255,255,.05); height: 40px; white-space: nowrap; overflow: hidden; }
+.tcap b { font-size: 9px; letter-spacing: .12em; color: var(--muted); } .tcap .tn { font-size: 18px; font-weight: 800; }
+.tcap svg { flex: 1 1 120px; min-width: 60px; height: 26px; }
+.tnext { display: flex; flex-direction: column; font-size: 10.5px; line-height: 1.3; }
 .tdisp { flex: 1; min-width: 0; height: 26px; border-radius: 5px; background: #0c0c0e; font: 600 10px/26px ui-monospace, Menlo, monospace; letter-spacing: .1em; color: #9be7a8; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pkey { background: var(--key); border-radius: 6px; padding: 7px 14px; font-size: 11px; font-weight: 700; letter-spacing: .14em; white-space: nowrap; }
 @media (max-width: 860px) { .places { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -154,6 +156,7 @@ table.facts td:first-child { width: 34%; }
   .tstrip { flex-wrap: wrap; height: auto; } .tstrip .sdiv { display: none; } .tdisp { flex-basis: 100%; }
   .toprow .pkey { padding: 6px 8px; font-size: 9.5px; letter-spacing: .1em; }
   .mbar { flex-wrap: wrap; height: auto; padding: 8px 12px; gap: 10px 14px; } .capitem { margin-left: 0; }
+  .toprow { flex-wrap: wrap; } .toprow .brand { flex: 1; } .tcap { order: 3; flex-basis: 100%; max-width: none; }
 }
 /* the launcher (Dock icon click) */
 .launch { width: 468px; max-width: 100%; border-radius: 16px; background: #1b1b1e; padding: 10px; display: flex; flex-direction: column; gap: 8px;
@@ -477,7 +480,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
 <section class="opt">
   <h2>Where it shows on the Dashboard <span class="tag">a setting · approved 2026-12-11</span></h2>
   <p>One setting picks the place: the top of the Dashboard (the default), the first card among the accounts, above the usage
-  history, the top strip, or off. The card is the same in the first three; the top strip takes a compact form.</p>
+  history, the top panel, or off. The card is the same in the first three; the top panel takes a compact form.</p>
   <div class="places">
     <div class="place"><div class="dw"><div class="hd"><b>cl_audit</b><span class="pk"><span></span><span></span></span></div>
       <div class="st"><i></i><i></i><i></i><span class="grow"></span><i></i></div>
@@ -493,31 +496,32 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
       <div class="cards"><span></span><span></span><span></span></div>
       <div class="cp wide">CAPACITY</div><div class="hist">Usage history</div></div>
       <div class="cap"><b style="color:var(--ink)">Above usage history</b>: after the account cards.</div></div>
-    <div class="place"><div class="dw"><div class="hd"><b>cl_audit</b><span class="pk"><span></span><span></span></span></div>
-      <div class="st"><i></i><i></i><i></i><div class="cp">CAPACITY</div><span class="grow"></span><i></i></div>
+    <div class="place"><div class="dw"><div class="hd"><b>cl_audit</b><div class="cp" style="flex:1; height:12px; margin:0 6px; font-size:6px">CAPACITY</div><span class="pk" style="margin-left:0"><span></span><span></span></span></div>
+      <div class="st"><i></i><i></i><i></i><span class="grow"></span><i></i></div>
       <div class="cards"><span></span><span></span><span></span></div><div class="hist">Usage history</div></div>
-      <div class="cap"><b style="color:var(--ink)">Top strip</b>: compact, between the profile keys and the display; a click opens the full card.</div></div>
+      <div class="cap"><b style="color:var(--ink)">Top panel</b>: compact, in the header's empty space between the title and the Dashboard and Settings keys; a click opens the full card.</div></div>
   </div>
-  <p style="margin-top:16px">The top strip, real size:</p>
+  <p style="margin-top:16px">The top panel, real size:</p>
   <div class="topwin">
     <div class="toprow">
       <div class="brand"><b>cl_audit</b><small>Usage audit for Claude profiles</small></div>
-      <span style="flex:1"></span><span class="pkey" style="box-shadow: inset 0 2px 0 #f47c3c">DASHBOARD</span><span class="pkey">SETTINGS</span>
+      <span class="tcap"><b>CAPACITY</b><span class="tn num">133%</span>
+        <svg viewBox="0 0 220 26" preserveAspectRatio="none" aria-label="the week ahead, compact"><line x1="0" y1="17" x2="220" y2="17" stroke="rgba(56,189,248,.55)"/>
+          <path d="M0,10 L36,13 L36,5 L84,10 L84,5 L208,14 L208,17 L220,18" fill="none" stroke="#f2f2f4" stroke-width="1.3" stroke-dasharray="3 2"/>
+          <line x1="20" y1="1" x2="20" y2="25" stroke="#f2f2f4"/>
+          <line x1="36" y1="1" x2="36" y2="25" stroke="rgba(34,197,94,.6)"/><line x1="84" y1="1" x2="84" y2="25" stroke="rgba(34,197,94,.6)"/>
+          <line x1="208" y1="1" x2="208" y2="25" stroke="rgba(245,158,11,.6)"/></svg>
+        <span class="tnext"><span class="g num">+95% Sat 09:00</span><span class="m">3 of 5 full</span></span></span>
+      <span class="pkey" style="box-shadow: inset 0 2px 0 #f47c3c">DASHBOARD</span><span class="pkey">SETTINGS</span>
     </div>
     <div class="tstrip">
       <span class="chip">WORK</span><span class="chip">MAIN</span><span class="chip">LAB</span><span class="chip">SIDE</span><span class="chip">TEST</span>
-      <span class="sdiv"></span>
-      <span class="tcap"><b>CAPACITY</b><span class="tn num">133%</span>
-        <svg viewBox="0 0 120 22" aria-label="the week ahead, compact"><line x1="0" y1="14" x2="120" y2="14" stroke="rgba(56,189,248,.5)"/>
-          <path d="M0,10 L26,12 L26,5 L56,9 L56,5 L114,12 L114,15 L120,15.5" fill="none" stroke="#f2f2f4" stroke-width="1.3" stroke-dasharray="3 2"/>
-          <line x1="26" y1="1" x2="26" y2="21" stroke="rgba(34,197,94,.6)"/><line x1="56" y1="1" x2="56" y2="21" stroke="rgba(34,197,94,.6)"/></svg>
-        <span class="g num" style="font-size:11px">Sat +95%</span></span>
       <span class="sdiv"></span>
       <span class="tdisp">READING USAGE · EVERY 2 MIN</span>
       <span class="chip">↻</span>
     </div>
   </div>
-  <div class="cap" style="max-width:900px; margin-top:6px">The compact form: the total, the week ahead with the 100% line, and the next reset that brings capacity back. When the strip is narrow, the line goes first, then the next reset; the total always stays.</div>
+  <div class="cap" style="max-width:900px; margin-top:6px">The compact form fills the header's empty space: the total, the week ahead with "now", the 100% line and the known resets, then the next reset that brings capacity back and how many accounts are full. The strip below keeps its room. When the window is narrow, the line gets shorter first, then the two lines on the right go; the total always stays.</div>
 </section>
 
 <section class="opt">
@@ -526,7 +530,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
   <div class="scard">
     <div class="st">Capacity <span class="i">i</span></div>
     <div class="srow"><span class="lb">Compare with<small>100% is one full week of this plan</small></span><span class="pop">Ultra</span></div>
-    <div class="srow"><span class="lb">On the Dashboard<small>top, first card, above usage history, top strip or off</small></span><span class="pop">Top of the Dashboard</span></div>
+    <div class="srow"><span class="lb">On the Dashboard<small>top, first card, above usage history, top panel or off</small></span><span class="pop">Top of the Dashboard</span></div>
     <div class="srow"><span class="lb">Menu bar: next<small>when this much comes back; the item always, only when less is left, or off</small></span><span class="fld num">30%</span><span class="pop">Always</span></div>
     <div class="srow"><span class="lb">In the launcher<small>on top, above the search field</small></span><span class="sw on" style="background:var(--green)"></span></div>
     <div class="srow"><span class="lb">Plan sizes<small>from each account's usage tier</small></span>
