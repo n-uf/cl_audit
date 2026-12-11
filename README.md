@@ -119,13 +119,14 @@ General ▸ Privacy ▸ **Usage history** turns that off.
 
 **Where it goes: only to Anthropic.** cl_audit uses the token for two requests to Anthropic's own server:
 `api.anthropic.com/api/oauth/usage` (your 5-hour and weekly figures) and `api.anthropic.com/api/oauth/profile`
-(which account a profile is signed in to). When that read fails, cl_audit may also run Claude Code itself to ask for the
-same numbers (see [How it works](#how-it-works)): Claude Code then uses the profile's own sign-in, no token of cl_audit's is
-involved, and nothing is sent to a model. The one other request is for Claude's own public status page,
-`status.claude.com/api/v2/summary.json`: with no cookies, no login and nothing about you or your accounts, at most every
-5 minutes, and never when Settings ▸ General ▸ Privacy ▸ **Show Claude's status problems** is off. There is no cl_audit
-server, no analytics and no sign-up, and nothing else goes over the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt
-when the saved access key has run out, so Claude Code fetches a fresh one itself; cl_audit never writes it.
+(which account a profile is signed in to). When that read fails, cl_audit may also run Claude Code itself to ask for
+the same numbers (see [How it works](#how-it-works)): Claude Code then uses the profile's own Terminal sign-in, no
+token of cl_audit's is involved, and nothing is sent to a model. The one other request is for Claude's own public
+status page, `status.claude.com/api/v2/summary.json`: with no cookies, no login and nothing about you or your accounts,
+at most every 5 minutes (and once after a failed usage read), and never when Settings ▸ General ▸ Privacy ▸ **Show
+Claude's status problems** is off. There is no cl_audit server, no analytics and no sign-up, and nothing else goes over
+the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt when the saved access key has
+run out, so Claude Code fetches a fresh one itself; cl_audit never writes it.
 
 **What it doesn't change.** Any app running under your macOS user can read Claude Code's saved login the
 same way; that is how Claude Code stores it. cl_audit makes it neither safer nor more exposed, so install
@@ -202,7 +203,7 @@ works: it refreshes, starts the agent first, or (paused) starts it now.
   **Show**; a window that doesn't open within 30 s offers **Retry**.
 - What the agent does by those settings shows on the switches: "quits in 8 s", "starting…", "opening…",
   or "starts with its window" for a Dock icon that runs with its window.
-- Under the limits: **Sign in…** when needed, otherwise **Open/Show window** (with a Claude window), then
+- Under the limits: **Sign in** when needed, otherwise **Open/Show window** (with a Claude window), then
   **Terminal**, and "⋯" (Refresh now, Profile settings…); a usage only profile has just "⋯".
 
 ### Which account is in use
@@ -318,7 +319,8 @@ full · 5-hour too"), how long until it's back, large ("in 1h 42m"), and when, u
   log is kept. That account is the profile's active one, and every screen, the Switch page included, shows the one
   answer the agent records for the profile: see [Which account is in use](#which-account-is-in-use). One account
   can be several profiles': an account another profile works on is taken too, and both profiles show its numbers (one
-  calm line says which other profiles have it: in Settings ▸ Accounts it is the last line of the IN USE box, in blue). The agent reads such an account once per read interval, and its limit
+  calm line says which other profiles have it: in Settings ▸ the profile ▸ Accounts it is the last line of the IN USE
+  box, in blue). The agent reads such an account once per read interval, and its limit
   alerts come once for the account. An account on another profile's standby list moves to this one, said on both
   profiles' Accounts card.
 - **A switch waiting for you.** While Claude Code's sign-in waits in the browser, the Switch page is easy to lose behind
@@ -348,13 +350,14 @@ thin bar is the same grey-white at every level, has no glow and follows the face
   VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace".
 - Old numbers (see below) show no time bar, no tick, no chip and no "of the window gone" words: their line stays
   "resets in 4 days".
-- Not changed: the Glow look's projection tick, Rings, Numbers, the menu bar icon, the menus' rows and the panels by the
-  Dock icon (their Pace look keeps the tick).
+- Glow, Rings and Numbers draw no time gone; the menu bar icon, the menus' rows and the Dock icon's panel keep the tick
+  in their Pace look.
 
 **Where each limit is heading.** On a dashboard card a limit's bar gets a small tick where it will stand at the reset if
 the present rate holds, and the line under it says so ("resets in 2 h 9 min · ≈61% at reset"). The week's rate is the
-last 24 hours', the 5-hour limit's its window so far; in the first hours after a reset there is too little to tell, so
-there is no tick. Past the end the tick sits at the end in red, and the line says when the bar fills ("100% by 22:29").
+last 24 hours', the 5-hour limit's its window so far; it needs at least 3 hours of readings for the week and 15
+minutes for the 5-hour limit, so after a reset there is no tick for a while. Past the end the tick sits at the end in
+red, and the line says when the bar fills ("100% by 22:29"), or "100% at reset" when it gets there only at the reset.
 The tick is drawn on the Glow bars; the other looks show the words only.
 
 **What moved the week.** While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15
@@ -370,7 +373,8 @@ points or more within an hour also sends an alert (see Alerts under [Profile set
 
 - **Old numbers are said plainly.** Once a profile's numbers are older than three of its reads (and at least 30
   minutes), their bars are hatched and the percents dimmed on the dashboard card, the Dock icon's panel, the menu bar
-  menu and the menu bar and Dock icons. The card's badge and the menu say how old in amber ("43 min old"), and an amber
+  menu and the Dock icon (the menu bar icon shows the warning sign below instead). The card's badge and the menu say
+  how old in amber ("43 min old"), and an amber
   line under the bars says when they're from and why: "Numbers from 14:02 · the usage service is busy, next try in 2
   min".
 - Fresh numbers always say when they were read: "Updated 14:02" on the card's badge, "Updated 14:02 · 12 min ago" in
@@ -379,15 +383,17 @@ points or more within an hour also sends an alert (see Alerts under [Profile set
 - **A warning sign in the menu bar.** While a profile's numbers are old, its menu bar icon draws no hatched bars (they
   read like a level). An amber warning triangle and the age take their place: "WORK ⚠ 48m", then "3h", "2d", in every
   icon style (bars, ring, numbers) and in the system's colours, the menu bar's ink. A full limit's countdown still shows
-  after the triangle. The menu, the card and the Dock icon stay as they were.
-- **When the usage service is busy** (Anthropic turns a read away, answers with a server error or something cl_audit
-  can't read, or the connection fails or times out), cl_audit asks Claude Code, signed in to the same profile, for the
-  same numbers right away instead of waiting for the next try. They show as usual, and the Refresh key's tip in the Dock
-  icon's panel says "numbers from Claude Code" when they came this way. Only if Claude Code has nothing either does the
-  wait apply: it starts at 2 minutes and doubles, but stops at 10 minutes in all. A profile whose own Refresh every is
-  longer keeps it. Claude Code isn't asked when your Mac has no internet, or when the profile's sign-in was refused (that
-  still goes the way it did: expired, renewed by Claude Code when it can), and its numbers are taken only while the
-  profile's sign-in is still the same one they were asked for, so they are never another account's.
+  after the triangle. The menu, the card and the Dock icon keep their hatched bars and dimmed percents.
+- **When a read fails** (Anthropic's usage service turns it away because it is busy, answers with a server error or
+  something cl_audit can't read, or the connection fails or times out), cl_audit asks Claude Code, signed in to the same
+  profile, for the same numbers right away instead of waiting for the next read. They show as usual, and the Refresh
+  key's tip in the Dock icon's panel says "numbers from Claude Code" when they came this way. Only if Claude Code has
+  nothing either does the failure stand. After a busy answer (429) the next try waits the profile's Refresh every plus
+  2 minutes, doubling each time, at most 10 minutes in all (a profile whose Refresh every is longer than 10 minutes
+  keeps its own); after any other failure the next try comes at the next read. Claude Code isn't asked when your Mac has
+  no internet, or when the profile's Terminal sign-in was refused (that still goes the way it did: expired, renewed by
+  Claude Code when it can). Its numbers are taken only while the profile's Terminal sign-in is still the same one they
+  were asked for, so they are never another account's.
 - **When Claude itself has a problem.** While Claude Code, claude.ai or the Claude API has an open incident on
   status.claude.com, a small amber dot (red for an outage) sits on each profile's menu bar icon and after its name on the
   dashboard card, with one line saying what it is: "Claude reports a problem: Elevated errors on Claude Code · since
@@ -411,9 +417,15 @@ While usage credits are on for an account, **Credits** is a row like the limits,
 segments, a third ring or a third number), across the whole card, also under a FULL panel: on the dashboard card, in the
 Dock icon's panel and as a third row in the menu bar menu.
 
-- It reads "of $164" and then what's spent this month, where a limit's percent sits. The amount's colour follows how much
-  of the cap is used: grey at $0, amber under 80%, red from 80%. Without a cap there is no bar, just "$6.40 this month";
-  with a cap but no amount spent in the reply, "Cap $10"; with no amounts or no currency, "On". No amount is ever made up.
+- **On the card and in the Dock icon's panel** it reads "of $164" and then what's spent this month, where a limit's
+  percent sits. The amount's colour follows how much of the cap is used: grey at $0, amber under 80%, red from 80%.
+  With a cap but no amount spent in the reply it reads "of $10" and "–", with no bar; with no cap, just the amount and
+  no bar, and the words after "Credits" are "not in use now" or "not used this month" (below); with no amounts or no
+  currency, "On". No amount is ever made up.
+- **In the menu bar menu** the third row is a bar of its own: "$6.40 of $10" and the bar filled to the share spent, green,
+  amber from 80% of the cap and crimson once the cap is reached or the credits run out, with "this month" after it
+  (left out when it doesn't fit). With a cap but no amount spent, "Cap $10"; with no cap, "$6.40 this month", and no bar
+  in both cases; with no amounts or no currency, "On".
 - Credits are spent only once a plan limit is used up. While the plan pays, the words after "Credits" say so in grey: "not
   in use now", or "not used this month" at $0. What was spent shows on the bar in a calm slate grey, filled to the exact
   amount ($20.60 of $164 fills one and a half segments, never rounded up). The help always says the month ("Spent $20.60
@@ -425,8 +437,8 @@ Dock icon's panel and as a third row in the menu bar menu.
   Nothing moves.
 - Only Credits ever moves, never the 5-hour or the week, and not with Reduce motion or while cl_audit isn't the active
   app. Credits read a while ago (three missed reads) are drawn grey, as old numbers are.
-- The amber "Using usage credits" line is gone from the card and the panel; the menu bar menu keeps its line ("Using
-  usage credits · $4.20 spent").
+- The card and the panel have no "Using usage credits" line; the menu bar menu does ("Using usage credits · $4.20
+  spent").
 - The credits alerts (at 50%, 80% and the cap, and when credits are spent while the plan has room) are under Alerts in
   [Profile settings](#profile-settings).
 
@@ -448,7 +460,8 @@ off until you turn it on in Settings ▸ the profile ▸ **Waiting on you**.
 - A turn that ended shows as Finished, Paused (its background tasks still running) or Stopped (it ended on an error).
   These don't count as needing you.
 - It needs Claude Code 2.1.326 or later. Turning it on checks the version first and says so if it's older. Only sessions
-  on this Mac are listed, and only once they have waited about 6 s (Claude Code tells cl_audit no sooner). Cloud and SSH sessions aren't.
+  on this Mac are listed, and only once they have waited about 6 s (Claude Code tells cl_audit no sooner). Cloud and
+  SSH sessions aren't.
 - **Settings ▸ the profile ▸ Waiting on you** is its own card, right after Claude window, open like the other cards and
   shown with the Claude window off too, since it watches every Claude Code session on the profile, the ones in Terminal
   included. One row per setting, each with its (i): the switch, then while it's on **Notify when** (Off, Needs you,
@@ -481,11 +494,11 @@ using one. cl_audit doesn't count or use resets itself.
 - The menu bar menu has **Use a week reset…** after the week line, from 95% of the week and while it's full.
 - While the week is full, the card has a green **USE RESET** key above Switch account, and the Dock icon's panel has one in
   its keys row.
-- It shows only when Claude Code offers week resets on that folder, and the folder has a Claude Code sign-in that reads.
+- It shows only when Claude Code offers week resets on that folder, and the folder has a Terminal sign-in that reads.
   Usage-only profiles get it too. Claude Code offers them only once Claude turns the feature on for the account, so for
   most accounts it doesn't show yet.
 - When Claude Code ends there, cl_audit reads that profile's usage again at once. Nothing changes on the menu bar icon,
-  the Dock icon or the alerts. A key or another provider set in your login shell is left out of that run, as with Sign in.
+  the Dock icon or the alerts. An API key or another provider set in your login shell is left out of that run, as with Sign in.
 
 ### Widget
 
@@ -524,7 +537,8 @@ limits: see [Usage credits](#usage-credits). The menu bar menu also says "Using 
 profile is spending them.
 
 Below the cards, **Usage history** (24 h / 7 d / 30 d) is read from the session files Claude Code writes
-on this Mac (only time, model, token counts, project folder and surface of each reply): an Overview of your use, when you
+on this Mac (only time, model, token counts, project folder, surface and session id of each reply): an Overview of
+your use, when you
 use Claude, tokens per day per profile, and where they go (by project, model and surface). The period and the chart keys
 next to the title (Overview, Limit, When you use Claude, Tokens per day, Where it goes) filter the charts, the profile
 keys at the top of the dashboard choose whose use they count, and all are kept between launches. Usage from claude.ai
@@ -605,7 +619,8 @@ stand-in in Settings (the address only while the pointer is on it), for screen s
 first letter, its length or its domain. An unset setting means hidden.
 
 **Profile order:** drag a profile's tile left or right along the top (General stays first, ＋ last), its card on
-the dashboard (by the card itself, not one of its keys), or its key in the dashboard's top strip; the others move aside and a lit socket shows where it lands. It's saved when you let go ("Saved · order"); VoiceOver has Move left and
+the dashboard (by the card itself, not one of its keys), or its key in the dashboard's top strip; the others move
+aside and a lit socket shows where it lands. It's saved when you let go ("Saved · order"); VoiceOver has Move left and
 Move right. The dashboard's cards and profile keys, the launcher and its ⌘1, ⌘2…, the menu bar icons, the widget,
 the usage history (bars, legend, CSV) and cl_audit's Dock menu all follow it. The menu bar icons line up in the new
 order (⌘-drag still moves them after, until the next new order). The Dock icons stay where you put them: move them in
@@ -665,16 +680,18 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     [Which account is in use](#which-account-is-in-use)): its lamp is green while it is in use, also when only Claude
     Code's account can be shown (the Claude app signed out or unreadable: a muted line says so), and an account in use
     is never listed on standby at the same time. Its address is a pop-up: it ticks the account Claude Code in the
-    folder is signed in to (a clock when the sign-in ran out; a long address is cut at its end), then **Sign in…** (Claude Code's sign-in in Terminal with its address
-    filled in, watched like a switch: "Signing in: finish it in Terminal and the browser." until Claude Code's sign-in
-    ends well, with **Cancel**; the same **Sign in** key under the box when the sign-in ran out or the folder is signed out) and **Renew sign-in by
+    folder is signed in to (a clock when the sign-in ran out; a long address is cut at its end), then **Sign in…**
+    (Claude Code's sign-in in Terminal with its address filled in, watched like a switch: "Signing in: finish it in
+    Terminal and the browser." until Claude Code's sign-in ends well, with **Cancel**; the same **Sign in** key under
+    the box when the sign-in ran out or the folder is signed out) and **Renew sign-in by
     itself** (opt-in, see the (i)). Whatever account signs in to the folder, from cl_audit or Terminal, is the one in
     use, by itself: the one before joins standby. After **Sign in…** again on the same account, the box says "Signed in."
     in grey and the line goes after a few seconds; when Terminal signs in to the Claude app's account, which ends a
     mismatch, it says "Signed in as ann@example.com." in grey, for a few seconds too. Only another account is still amber,
     with its address, and stays. If another profile has that account too, the last line of the IN USE box says so in a
     calm blue ("Also in use in “Studio”, so both show these numbers.", or "Also on standby in “Studio”."), and both
-    profiles show the same numbers. It is never a block. The Switch page and New profile say it in the same words, in grey. An account that came from another profile's standby list (or left for another profile) says so in
+    profiles show the same numbers. It is never a block. The Switch page and New profile say it in the same words, in
+    grey. An account that came from another profile's standby list (or left for another profile) says so in
     one line with **OK**. When the profile's Claude window is signed in to another account than its Claude Code (read
     from the app's log and `config.json`), the box shows the app's account and says whose the numbers are ("Usage: Claude
     Code on b…@example.com"). A switch moves the window's Code-tab sessions and scheduled tasks inside the profile's
@@ -732,15 +749,17 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     another profile or another Mac." After an import, **Undo last import** is there too ("Last import 5 Nov 18:40: 210 sessions
     added from cl_audit Work 2026-10-30") until it is undone.
 - **Alerts:** **Refresh every** (2, 5, 10 or 15 min: how often the agent reads the usage), **Notify at** (a
-  notification from cl_audit when a limit reaches a set level, once per limit and reset; Off: none of the alerts below but Notify when back and Waiting on you)
-  and **Notify when back** (a switch of its own: it still works with Notify at off). When a limit is full, a notification says when it's back
+  notification from cl_audit when a limit reaches a set level, once per limit and reset; Off: no alerts except Notify
+  when back and Waiting on you) and **Notify when back** (a switch of its own: it still works with Notify at off). When
+  a limit is full, a notification says when it's back
   ("Claude Work: 5-hour limit full · Back at 15:28, in 1h 42m"), and, when the profile has another account on standby,
   offers it ("You can switch to its other account…"; with several, the one that had the most of its week left when it
   was last in use, with no figure, since standby accounts show no usage) with **Switch account…** and **Later** (see
   [When a limit is full](#when-a-limit-is-full)). **Notify when back** (on by default) sends one
   more when a full limit resets ("Claude Work is back · The 5-hour limit reset at 15:28"); while the other limit
   is still full, it waits for that one. Fable's weekly limit alerts the same way ("Claude Main: Fable weekly limit
-  full · Back Thu 09:00", "Claude Main: Fable is back"). The alerts below, like the level and full-limit ones, come under the Notify at switch.
+  full · Back Thu 09:00", "Claude Main: Fable is back"). The alerts below, like the level and full-limit ones, come
+  under the Notify at switch.
   - **Usage credits.** One more when a profile starts spending usage credits with a limit full ("Claude Work is using
     usage credits · The 5-hour limit is full · $0.40 spent so far") and one when they run out. With a spending cap, one
     as the spend crosses half the cap ("Claude Work has spent $82.00 of $164.00 in usage credits (50%)"), 80%, and the cap
@@ -775,7 +794,8 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     turning it back on needs no new sign-in. One plain line under the switch says which window it is ("Opens as the
     usual Claude app, the one you get from the Dock or Applications." or "Opens as its own window, from this profile's
     Dock icon or menu. Opening Claude directly shows a different window, with other sessions."), the (i) names the data
-    folder, and a profile on its own window that the offer below applies to has **Make the default profile…** here.
+    folder, and a profile on its own window that the offer below applies to has a **Default profile** key here (its
+    tip says "Make the default profile").
     A profile on its own window also has a small "own window" mark on its dashboard card and its tile. The card has
     only this switch: whether a Dock click opens the window is the Dock icon card's **Open Claude**.
 - **Waiting on you:** its own card, right after Claude window, open like the others and shown with the Claude window off
@@ -837,13 +857,15 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
   A click opens the profile's menu: its name with the account in use under it, Claude's problem in one line when there
   is one, its limits (Fable's when the plan has one, when each resets, a Credits row while usage
   credits are on), **Use a week reset…** after the week line when the week is low or full (see
-  [Use a week reset](#use-a-week-reset)), the sessions waiting on you under the Week line, when the numbers were read; then the accounts (the one in use
+  [Use a week reset](#use-a-week-reset)), the sessions waiting on you under the Week line, when the numbers were read;
+  then the accounts (the one in use
   ticked, each standby account by its address, **Sign in to another account…**; see the dashboard's Another account
   above); then **Claude window ▸**, **Quick chat**, **Refresh now**, **Dashboard**, **Profile settings…** and **Hide
   from the menu bar**.
 
 The cards sit in three columns: Profile, Claude Code, Claude window, Waiting on you, Alerts and Sessions on the left (in
-that order, whatever the order of the list above), the Dock icon in the middle, the menu bar on the right. In two columns the menu bar goes under the left cards and the Dock icon stays
+that order, whatever the order of the list above), the Dock icon in the middle, the menu bar on the right. In two
+columns the menu bar goes under the left cards and the Dock icon stays
 beside them; in one column everything follows in that order.
 
 ### General settings
@@ -940,7 +962,8 @@ the bottom.
      the address is shown as a reminder only). Its Code sidebar starts empty: Code sessions stay in the data folder
      they were made in.
   3. **Add the Dock icon** (or **Start reading usage**, with Usage in the Dock off). **Create** at the foot adds the
-     profile; it can leave sign-in for later, and waits only on the folders the profile needs. An account another profile already has is taken too, with one grey line that names
+     profile; it can leave sign-in for later, and waits only on the folders the profile needs. An account another
+     profile already has is taken too, with one grey line that names
      that profile.
 - New profiles start with an existing profile's click and panel settings. **Cancel** undoes only what
   the page created: an existing folder is never deleted or signed out.
@@ -967,7 +990,7 @@ the folder to `~/.claude` later and keep the window kind) shows other sessions w
 
 For that, cl_audit offers once, in a card, never automatically: **Make the default profile the one Claude opens
 directly** (Settings ▸ General, the first card). **Not now** folds that card to one line in Settings ▸ General; the
-**Make the default profile…** key also stays on the profile's Claude window card. Until **Not now**, the Accounts card
+**Default profile** key also stays on the profile's Claude window card. Until **Not now**, the Accounts card
 carries a note when the account in use is also the one the usual app uses; **Not now** takes that note away too. It shows for the sole or first profile when that profile has its own window, whatever its folder
 (including `~/.claude`), and for a `~/.claude` profile without a sign-in next to a profile on its own window. It does
 not show when the usual app already belongs to a signed-in profile. The page lists what each step does and what each
@@ -1022,7 +1045,8 @@ seconds.
 
 ### Removing a profile
 
-**Remove profile** (profile settings, or Remove … in its tile's right-click menu) removes its Dock icon app and what macOS
+**Remove profile** (profile settings, or **Remove Work…**, with the profile's own name, in its tile's right-click
+menu) removes its Dock icon app and what macOS
 keeps for it: preferences, caches, saved window state, its pin and recent-apps entry in the Dock (the Dock
 restarts only if one was there) and its Launch Services record, plus its saved usage, the agent's alert
 marks for it, Terminal scripts and place on the dashboard. **Delete its folders too** also signs its Claude Code
@@ -1035,7 +1059,8 @@ another profile shares items from are never deleted, and Claude must be closed f
 A backup is a quick copy of a profile's sessions on this Mac, in `<backups folder>/<profile id>/<backup id>/` with a
 `backup.json` that says what is in it. One is made by **Back up now** in Settings ▸ the profile ▸ Sessions (and by the
 default-profile move), and by every switch that moves the window's sessions, before anything moves ("Before switch to
-ultra-2"); those stay listed and restorable. **Restore** on a backup puts back what is missing, merged, and is built not to overwrite anything (see
+ultra-2"); those stay listed and restorable. **Restore** on a backup puts back what is missing, merged, and is built not to
+overwrite anything (see
 [Restoring a backup](#restoring-a-backup)).
 
 - **In it:** the window's Code-tab list (every `claude-code-sessions/<account>/<org>` folder, scheduled tasks
@@ -1485,7 +1510,7 @@ values (backups made by 26.11.8 still hold them).
 
 *Experimental: see [Experimental](#experimental-switching-import-export-restore-and-the-default-profile).*
 
-**Import** (Settings ▸ the profile ▸ Sessions) opens the **Import page**: **Choose…** (an Open panel for a `.zip` or
+**Import** (Settings ▸ the profile ▸ Sessions) opens the **Import page**: **Choose** (an Open panel for a `.zip` or
 `.dmg`; an image asks for its password), then **Into** (the profile; a file of several profiles also asks which one). It
 reads the file, and shows a preview ("Preview · nothing written yet · built not to overwrite") that says how it was made
 ("made on another Mac"). **The file is unpacked as a backup of the target first, then restored from: the same rules as Restore**
@@ -1676,7 +1701,8 @@ signed out; to watch its limits at the same time, give it a profile of its own (
 
 ### Uninstalling
 
-**Uninstall cl_audit…** (Settings ▸ General, or the cl_audit menu) always removes every Dock icon app and its pin
+Uninstall cl_audit (Settings ▸ General ▸ About ▸ the **Uninstall cl_audit** key, or the cl_audit menu's **Uninstall
+cl_audit…**) always removes every Dock icon app and its pin
 (your other pins stay), the agent and its background item, saved usage, settings, caches and preferences, the
 Terminal scripts cl_audit wrote, and then moves cl_audit itself to the Trash. Per profile, off by default, it can
 also delete its Claude Code folder (signed out first) and its own Claude window's data; `~/.claude` and the standard
@@ -1713,15 +1739,16 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
   and, as soon as Claude's installed version changes, opens them again in the background, with one alert ("Claude
   updated to 1.2.0 · Reopened Work's window"). A window you closed yourself, or opened again first, is left alone;
   so is a profile without its Claude window switch. Claude Code tasks that the quit stopped aren't restarted.
-- **Numbers:** the agent asks Anthropic's usage endpoint for every profile on its own interval (and backs
-  off when Anthropic is busy: the wait before the next try starts at 2 minutes and doubles, but is never more than 10
-  minutes in all, unless the profile's own interval is longer). When a direct read fails (busy, a server error, an
-  answer it can't read, a connection that failed or timed out, but not a Mac that is offline and not a refused sign-in),
-  the agent asks Claude Code itself for the same numbers at once, one ask at a time across all profiles, run on that
-  profile's folder, so the numbers come from the same sign-in. It sends nothing to a model, keeps no conversation and
-  runs none of the profile's hooks or tools; the numbers are taken only if the profile's sign-in is still the one they
-  were asked for, and the source then reads "Claude Code" instead of "Anthropic". Only if that has nothing either does
-  the busy wait apply. The direct reads use the profile's Claude Code login (see
+- **Numbers:** the agent asks Anthropic's usage endpoint for every profile on its own interval. When a direct read
+  fails (busy, a server error, an answer it can't read, a connection that failed or timed out, but not a Mac that is
+  offline and not a refused sign-in), the agent asks Claude Code itself for the same numbers at once, one ask at a time
+  across all profiles, run on that profile's folder, so the numbers come from the same sign-in. It sends nothing to a
+  model, keeps no conversation and runs none of the profile's hooks or tools; the numbers are taken only if the
+  profile's Terminal sign-in is still the one they were asked for, and the source then reads "Claude Code" instead of
+  "Anthropic". Only if that has nothing either does the failure stand. After a busy answer (429) the agent backs off:
+  the next try waits the read interval plus 2 minutes, doubling each time, at most 10 minutes in all (a profile whose
+  interval is longer than 10 minutes keeps its own); after any other failure the next try comes at the next read. The
+  direct reads use the profile's Claude Code login (see
   [Security](#security-how-cl_audit-handles-the-claude-login)). The login is kept in memory and read again
   only when it has expired or was refused, or when Claude Code was signed in to another account in the profile's
   folder: the agent sees its `.claude.json` name another account (it looks at the file's date on every round and
