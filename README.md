@@ -448,7 +448,7 @@ off until you turn it on in Settings ▸ the profile ▸ **Waiting on you**.
 - A turn that ended shows as Finished, Paused (its background tasks still running) or Stopped (it ended on an error).
   These don't count as needing you.
 - It needs Claude Code 2.1.326 or later. Turning it on checks the version first and says so if it's older. Only sessions
-  on this Mac that have waited 6 s or more are listed. Cloud and SSH sessions aren't.
+  on this Mac are listed, and only once they have waited about 6 s (Claude Code tells cl_audit no sooner). Cloud and SSH sessions aren't.
 - **Settings ▸ the profile ▸ Waiting on you** is its own card, right after Claude window, open like the other cards and
   shown with the Claude window off too, since it watches every Claude Code session on the profile, the ones in Terminal
   included. One row per setting, each with its (i): the switch, then while it's on **Notify when** (Off, Needs you,
@@ -507,7 +507,8 @@ General ▸ **Widget**, built like the Dashboard cards card, with the real widge
 
 It only reads what cl_audit saves (the profiles, their usage and `widget.json` with its look), through a read-only
 sandbox exception for cl_audit's own folder; no Keychain, no network. macOS refreshes it every few minutes, and at
-once when the look changes.
+once when the look changes. It shows the limits only: no Credits row, no Waiting on you, and no marks for old numbers (a
+full limit that is old is just not shown as full).
 
 ### Fable's weekly limit and usage credits
 
@@ -731,15 +732,15 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     another profile or another Mac." After an import, **Undo last import** is there too ("Last import 5 Nov 18:40: 210 sessions
     added from cl_audit Work 2026-10-30") until it is undone.
 - **Alerts:** **Refresh every** (2, 5, 10 or 15 min: how often the agent reads the usage), **Notify at** (a
-  notification from cl_audit when a limit reaches a set level, once per limit and reset; Off: no notifications from
-  this profile) and **Notify when back**. When a limit is full, a notification says when it's back
+  notification from cl_audit when a limit reaches a set level, once per limit and reset; Off: none of the alerts below but Notify when back and Waiting on you)
+  and **Notify when back** (a switch of its own: it still works with Notify at off). When a limit is full, a notification says when it's back
   ("Claude Work: 5-hour limit full · Back at 15:28, in 1h 42m"), and, when the profile has another account on standby,
   offers it ("You can switch to its other account…"; with several, the one that had the most of its week left when it
   was last in use, with no figure, since standby accounts show no usage) with **Switch account…** and **Later** (see
   [When a limit is full](#when-a-limit-is-full)). **Notify when back** (on by default) sends one
   more when a full limit resets ("Claude Work is back · The 5-hour limit reset at 15:28"); while the other limit
   is still full, it waits for that one. Fable's weekly limit alerts the same way ("Claude Main: Fable weekly limit
-  full · Back Thu 09:00", "Claude Main: Fable is back"). All of the alerts below come under the same Notify at switch.
+  full · Back Thu 09:00", "Claude Main: Fable is back"). The alerts below, like the level and full-limit ones, come under the Notify at switch.
   - **Usage credits.** One more when a profile starts spending usage credits with a limit full ("Claude Work is using
     usage credits · The 5-hour limit is full · $0.40 spent so far") and one when they run out. With a spending cap, one
     as the spend crosses half the cap ("Claude Work has spent $82.00 of $164.00 in usage credits (50%)"), 80%, and the cap
