@@ -87,14 +87,12 @@ private struct BillingFieldsBody: View {
     @Environment(\.face) private var face
 
     var body: some View {
-        if let a = source.account(key), a.kind.hasFields {
+        if let a = source.account(key), a.hasFields {
             WrapLayout(spacing: 8, lineSpacing: 6) {
                 dateField(a)
-                // a plan not billed here has no price and nothing to cancel: only its end
-                if a.kind != .notBilled {
-                    priceField(a)
-                    choice(a)
-                }
+                // a plan not billed here has nothing to cancel; a price only while it pays this month (an ended one likewise)
+                if a.showsPrice { priceField(a) }
+                if a.showsChoice { choice(a) }
             }
         }
     }
@@ -102,7 +100,7 @@ private struct BillingFieldsBody: View {
     private func dateField(_ a: BillingAccount) -> some View {
         let now = Date()
         return HStack(alignment: .rowLine, spacing: 6) {
-            Text(BillingText.verb(a.kind)).font(.system(size: 11.5)).foregroundStyle(a.kind == .ends ? face.caution : face.muted)
+            Text(BillingText.verb(a)).font(.system(size: 11.5)).foregroundStyle(a.kind == .ends ? face.caution : face.muted)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             SField(placeholder: a.kind == .notBilled ? "end date" : "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: 72,
                    commit: { text in
@@ -183,9 +181,12 @@ struct BillingRow: View {
 public struct BillingCard: View {
     @ObservedObject var source: BillingSource
     let appear: () -> Void
+    let disappear: () -> Void
     @Environment(\.face) private var face
 
-    public init(source: BillingSource, appear: @escaping () -> Void = {}) { self.source = source; self.appear = appear }
+    public init(source: BillingSource, appear: @escaping () -> Void = {}, disappear: @escaping () -> Void = {}) {
+        self.source = source; self.appear = appear; self.disappear = disappear
+    }
 
     public var body: some View {
         SCard(title: "Billing", info: "Every paid account on one list, so a renewal date, a price or a cancellation is quick to fix. A renewal date marked est. is worked out from the subscription's start, the same day each month; type a date to correct it. Max and Pro prices are filled in from the plan; Ultra's starts empty until you type it. Nothing cl_audit can read says a plan was cancelled, so that is your switch: Active until you change it. A team seat is paid by its organisation, so it has nothing to set.") {
@@ -207,11 +208,13 @@ public struct BillingCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let note = BillingText.unpriced(t.unpriced) { SRowLine(text: note) }
+                if let note = BillingText.noRenewalDay(t.noRenewalDay) { SRowLine(text: note) }
                 if let note = BillingText.creditsUnknown(t.creditsUnknown) { SRowLine(text: note) }
             }
         }
         .environment(\.billingSource, source)
         .onAppear(perform: appear)
+        .onDisappear(perform: disappear)
     }
 }
 
@@ -221,15 +224,19 @@ public struct AccountBilling: View {
     let profile: String
     @ObservedObject var source: BillingSource
     let appear: () -> Void
+    let disappear: () -> Void
     @Environment(\.face) private var face
 
     /// `profile`: the profile whose page it is; its account is found by it (the rows arrive once the app has read them).
-    public init(profile: String, source: BillingSource, appear: @escaping () -> Void = {}) {
-        self.profile = profile; self.source = source; self.appear = appear
+    /// `appear` / `disappear`: the app counts the places showing billing (it reads the accounts again only while one is shown).
+    public init(profile: String, source: BillingSource, appear: @escaping () -> Void = {}, disappear: @escaping () -> Void = {}) {
+        self.profile = profile; self.source = source; self.appear = appear; self.disappear = disappear
     }
 
     public var body: some View {
-        Group {
+        // (a container that is always there, with a zero-size marker in it: with no account yet the `if` draws nothing, and a view
+        // that draws nothing never appears, so on a fresh launch the rows would never be asked for)
+        VStack(spacing: 0) {
             if let a = source.account(profile: profile) {
                 let key = a.key
                 WrapLayout(spacing: 10, lineSpacing: 4) {
@@ -243,8 +250,8 @@ public struct AccountBilling: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Color.clear.frame(width: 0, height: 0).onAppear(perform: appear).onDisappear(perform: disappear)
         }
         .environment(\.billingSource, source)
-        .onAppear(perform: appear)
     }
 }

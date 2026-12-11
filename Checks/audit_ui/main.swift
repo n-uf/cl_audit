@@ -136,8 +136,12 @@ check(BillingText.parseMoney("abc") == .invalid && BillingText.parseMoney("-5") 
 func day(_ s: String, _ l: Locale = gb) -> BillingTyped<Date> { BillingText.parseDay(s, now: bNow, calendar: utc, locale: l) }
 check(day("22 Dec") == .set(utcDate(2026, 12, 22)) && day("22 dec") == .set(utcDate(2026, 12, 22)) && day("Dec 22") == .set(utcDate(2026, 12, 22))
       && day("22 December") == .set(utcDate(2026, 12, 22)), "a day typed as the sketch writes it, in either order")
-check(day("3 Jan") == .set(utcDate(2027, 1, 3)) && day("2 Dec") == .set(utcDate(2026, 12, 2)) && day("30 Sep") == .set(utcDate(2026, 9, 30)),
-      "no year: the nearest one (3 Jan is next year, 2 Dec stays this one)")
+check(day("3 Jan") == .set(utcDate(2027, 1, 3)) && day("2 Dec") == .set(utcDate(2026, 12, 2)) && day("22 Dec") == .set(utcDate(2026, 12, 22)),
+      "no year: the first such day on or after a month ago (3 Jan is next year, 2 Dec stays this one)")
+check(day("30 Jun") == .set(utcDate(2027, 6, 30)) && day("30 Sep") == .set(utcDate(2027, 9, 30)),
+      "a day typed in December that has gone by this year is next year's: 30 Jun is next June, not the one just gone")
+check(day("10 Nov") == .set(utcDate(2026, 11, 10)) && day("20 Nov") == .set(utcDate(2026, 11, 20)) && day("9 Nov") == .set(utcDate(2027, 11, 9)),
+      "a day up to a month back is still this year's (an end a little while ago); beyond that, next year's")
 check(day("2026-12-22") == .set(utcDate(2026, 12, 22)) && day("22/12/2026") == .set(utcDate(2026, 12, 22)) && day("22.12") == .set(utcDate(2026, 12, 22))
       && day("22 Dec 27") == .set(utcDate(2027, 12, 22)) && day("22 Dec 2027") == .set(utcDate(2027, 12, 22)), "numeric days and years")
 check(day("5/1") == .set(utcDate(2027, 1, 5)) && day("5/1", us) == .set(utcDate(2027, 5, 1)) && day("12/25", us) == .set(utcDate(2026, 12, 25)),
@@ -150,9 +154,22 @@ check(BillingText.day(utcDate(2026, 12, 22), now: bNow, calendar: utc, locale: g
       "a near day has no year, even across New Year")
 check(BillingText.day(utcDate(2027, 12, 22), now: bNow, calendar: utc, locale: gb).contains("2027"), "a far day in another year has its year")
 let bAcc = BillingAccount(key: "k1", name: "Work", plan: "Ultra", kind: .renews, date: utcDate(2026, 12, 22), estimated: true, price: 200, profiles: ["p1"])
-check(BillingText.verb(.renews) == "Renews" && BillingText.verb(.ends) == "Ends" && BillingText.verb(.unknown) == "Renews", "Renews, or Ends once cancelled")
-check(BillingKind.renews.hasFields && BillingKind.ends.hasFields && BillingKind.unknown.hasFields && !BillingKind.ended.hasFields && !BillingKind.organisation.hasFields,
-      "a team seat and an ended plan have no fields")
+func acct(_ kind: BillingKind, cancelled: Bool = false, typed: Bool = false, pays: Bool = false) -> BillingAccount {
+    BillingAccount(key: "x", name: "Work", plan: "Ultra", kind: kind, date: utcDate(2026, 12, 2), cancelled: cancelled, typed: typed, paysThisMonth: pays)
+}
+check(BillingText.verb(acct(.renews)) == "Renews" && BillingText.verb(acct(.ends, cancelled: true)) == "Ends" && BillingText.verb(acct(.unknown)) == "Renews", "Renews, or Ends once cancelled")
+check(BillingText.verb(acct(.renews, cancelled: true)) == "Ends" && BillingText.verb(acct(.unknown, cancelled: true)) == "Ends" && BillingText.verb(acct(.ended)) == "Ended",
+      "a cancelled row says Ends, never Renews, whatever the kind says; an ended one says Ended")
+check(acct(.renews).hasFields && acct(.ends).hasFields && acct(.unknown).hasFields && !acct(.organisation).hasFields, "a team seat has no fields")
+check(!acct(.ended).hasFields && acct(.ended, typed: true).hasFields,
+      "an ended plan whose end was worked out or read from the record is one line; one whose end was typed keeps its fields, so it can be undone")
+check(BillingText.plainLine(acct(.ended, typed: true), now: bNow, calendar: utc, locale: gb) == nil && BillingText.plainLine(acct(.ended), now: bNow, calendar: utc, locale: gb) == "Ended 2 Dec",
+      "a typed end has no plain line, an estimated one does")
+check(acct(.renews).showsPrice && acct(.ends).showsPrice && acct(.unknown).showsPrice && !acct(.organisation).showsPrice
+      && !acct(.ended).showsPrice && acct(.ended, pays: true).showsPrice && !acct(.notBilled).showsPrice && acct(.notBilled, pays: true).showsPrice,
+      "an ended or not-billed plan has a price field only while it pays this month (then it is in the total)")
+check(acct(.renews).showsChoice && acct(.ends).showsChoice && acct(.unknown).showsChoice && acct(.ended, cancelled: true).showsChoice && !acct(.ended).showsChoice
+      && !acct(.notBilled).showsChoice && !acct(.organisation).showsChoice, "Active | Cancelled: on a plan that renews or ends, and an ended one that was cancelled; never on one not billed")
 check(BillingText.plainLine(BillingAccount(key: "o", name: "Org", plan: "Team", kind: .organisation), now: bNow, calendar: utc, locale: gb) == "paid by the organisation"
       && BillingText.plainLine(BillingAccount(key: "e", name: "Old", plan: "Pro", kind: .ended, date: utcDate(2026, 12, 2)), now: bNow, calendar: utc, locale: gb) == "Ended 2 Dec"
       && BillingText.plainLine(BillingAccount(key: "e", name: "Old", plan: "", kind: .ended), now: bNow, calendar: utc, locale: gb) == "Ended"
@@ -168,7 +185,8 @@ check(BillingText.unpriced([]) == nil && BillingText.unpriced(["Work", "Main"]) 
 
 // a plan not billed here: its own line, its end field only, no price and no choice
 let bGift = BillingAccount(key: "g", name: "Spare", plan: "Ultra", kind: .notBilled, date: nil, price: nil, since: utcDate(2026, 11, 10))
-check(BillingKind.notBilled.hasFields && BillingText.verb(.notBilled) == "Ends", "a plan not billed has one field, its end")
+check(bGift.hasFields && !bGift.showsPrice && !bGift.showsChoice && BillingText.verb(bGift) == "Ends", "a plan not billed has one field, its end")
+check(BillingText.noRenewalDay([]) == nil && BillingText.noRenewalDay(["Bare"]) == "Not in the total, no renewal day yet: Bare.", "a priced plan with no renewal day is named under the total")
 check(BillingText.lead(bGift, now: bNow, calendar: utc, locale: gb) == "Not billed here · since 10 Nov", "its lead says Not billed here and since when")
 check(BillingText.lead(BillingAccount(key: "g", name: "Spare", plan: "Ultra", kind: .notBilled), now: bNow, calendar: utc, locale: gb) == "Not billed here"
       && BillingText.lead(bAcc, now: bNow, calendar: utc, locale: gb) == nil, "no start: just Not billed here; a billed plan has no lead")

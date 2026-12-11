@@ -14,17 +14,16 @@ public enum BillingKind: Equatable {
     case renews
     /// Cancelled: the plan ends on `date`.
     case ends
-    /// Cancelled and over: dimmed, no choice.
+    /// Over: dimmed. An end the person typed keeps its fields (so it can be undone); one worked out or read from the record is
+    /// one line, no fields (`BillingAccount.typed`).
     case ended
     /// A team seat: its organisation pays; nothing of yours to set.
     case organisation
     /// A paid plan whose renewal day isn't known yet (no start date, none typed): the date is waiting to be typed.
     case unknown
-    /// Not billed on its account (a gift, a promotion): no renewal, no price, no choice; only an end you can type.
+    /// Not billed on its account (a gift, a promotion): no renewal, no choice; only an end you can type (and a price, once the plan
+    /// pays this month).
     case notBilled
-
-    /// The kind has fields to edit (a date, a price and the choice; for a plan not billed, only its end).
-    public var hasFields: Bool { self == .renews || self == .ends || self == .unknown || self == .notBilled }
 }
 
 /// One change the person makes to an account's billing.
@@ -57,12 +56,46 @@ public struct BillingAccount: Equatable, Identifiable {
     public var cancelled: Bool
     /// Every profile on the account (opaque ids): a profile's own page finds its account by them.
     public var profiles: [String]
+    /// The date is one the person typed (not worked out, not from the record).
+    public var typed: Bool
+    /// The plan pays this month: it is in the month's total, so it has a price to tell.
+    public var paysThisMonth: Bool
     public var id: String { key }
 
     public init(key: String, name: String, plan: String, kind: BillingKind, date: Date? = nil, estimated: Bool = false, price: Double? = nil,
-                priceIsDefault: Bool = false, cancelled: Bool = false, profiles: [String] = [], since: Date? = nil) {
+                priceIsDefault: Bool = false, cancelled: Bool = false, profiles: [String] = [], since: Date? = nil, typed: Bool = false,
+                paysThisMonth: Bool = false) {
         self.key = key; self.name = name; self.plan = plan; self.kind = kind; self.date = date; self.since = since; self.estimated = estimated
         self.price = price; self.priceIsDefault = priceIsDefault; self.cancelled = cancelled; self.profiles = profiles
+        self.typed = typed; self.paysThisMonth = paysThisMonth
+    }
+
+    /// The row has fields to edit: the date, the price and the choice, or part of them. A team seat has none; an ended plan only when
+    /// its end was typed (so it can be undone).
+    public var hasFields: Bool {
+        switch kind {
+        case .renews, .ends, .unknown, .notBilled: return true
+        case .ended: return typed
+        case .organisation: return false
+        }
+    }
+    /// A price field: on a plan that renews or ends; on an ended or not-billed one only while it pays this month (then it is in the
+    /// total, and its price must be tellable).
+    public var showsPrice: Bool {
+        switch kind {
+        case .renews, .ends, .unknown: return true
+        case .ended, .notBilled: return paysThisMonth
+        case .organisation: return false
+        }
+    }
+    /// Active | Cancelled: on a plan that renews or ends, and on an ended one that was cancelled (to undo it). Never on a plan that
+    /// isn't billed (there is nothing to cancel).
+    public var showsChoice: Bool {
+        switch kind {
+        case .renews, .ends, .unknown: return true
+        case .ended: return cancelled
+        case .notBilled, .organisation: return false
+        }
     }
 }
 
@@ -76,9 +109,12 @@ public struct BillingTotal: Equatable {
     public var unpriced: [String]
     /// Accounts whose extra credits aren't known this month (their last reading with credits is older): never counted as $0.
     public var creditsUnknown: [String]
+    /// Accounts with a price whose renewal day isn't known yet (no start date, none typed): not in the total until it is.
+    public var noRenewalDay: [String]
 
-    public init(month: Date, plans: Double, credits: Double, unpriced: [String] = [], creditsUnknown: [String] = []) {
+    public init(month: Date, plans: Double, credits: Double, unpriced: [String] = [], creditsUnknown: [String] = [], noRenewalDay: [String] = []) {
         self.month = month; self.plans = plans; self.credits = credits; self.unpriced = unpriced; self.creditsUnknown = creditsUnknown
+        self.noRenewalDay = noRenewalDay
     }
 }
 
@@ -162,8 +198,8 @@ enum BillingText {
         return OverviewFormat.formatter(far ? "dMMMy" : "dMMM", calendar: calendar, locale: locale).string(from: d)
     }
 
-    /// A day typed: "22 Dec", "Dec 22", "22 December 2026", "2026-12-22", "22.12", "22/12/2026". With no year it is the one
-    /// of last, this or next year nearest to `now`. The day is taken at noon. Empty clears. A day that isn't one ("30 Feb") is invalid.
+    /// A day typed: "22 Dec", "Dec 22", "22 December 2026", "2026-12-22", "22.12", "22/12/2026". With no year it is the first such
+    /// day on or after 31 days before `now`. The day is taken at noon. Empty clears. A day that isn't one ("30 Feb") is invalid.
     static func parseDay(_ s: String, now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> BillingTyped<Date> {
         let text = s.trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return .clear }
@@ -214,10 +250,12 @@ enum BillingText {
             guard (2000...2100).contains(year), let d = make(year) else { return .invalid }
             return .set(d)
         }
+        // no year: the first such day on or after a month ago (a renewal or an end a little while back is still typed as that day;
+        // "30 Jun" typed in December is next June, not the one just gone)
         let y0 = calendar.component(.year, from: now)
-        let options = [y0 - 1, y0, y0 + 1].compactMap(make)
-        guard let best = options.min(by: { abs($0.timeIntervalSince(now)) < abs($1.timeIntervalSince(now)) }) else { return .invalid }
-        return .set(best)
+        let from = now.addingTimeInterval(-31 * 86400)
+        guard let first = [y0 - 1, y0, y0 + 1].compactMap(make).first(where: { $0 >= from }) else { return .invalid }
+        return .set(first)
     }
 
     /// The month a word names ("dec", "Dec", "december"; in English or the Mac's own language), at least three letters.
@@ -244,8 +282,14 @@ enum BillingText {
 
     // MARK: the rows
 
-    /// "Renews" / "Ends" before the date field.
-    static func verb(_ k: BillingKind) -> String { k == .ends || k == .notBilled ? "Ends" : "Renews" }
+    /// "Renews" / "Ends" / "Ended" before the date field. A cancelled plan never renews: it ends.
+    static func verb(_ a: BillingAccount) -> String {
+        switch a.kind {
+        case .ended: return "Ended"
+        case .ends, .notBilled: return "Ends"
+        case .renews, .unknown, .organisation: return a.cancelled ? "Ends" : "Renews"
+        }
+    }
 
     /// What comes before a row's fields when the kind says something of its own: "Not billed here · since 10 Nov".
     static func lead(_ a: BillingAccount, now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
@@ -257,7 +301,9 @@ enum BillingText {
     static func plainLine(_ a: BillingAccount, now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
         switch a.kind {
         case .organisation: return "paid by the organisation"
-        case .ended: return a.date.map { "Ended " + day($0, now: now, calendar: calendar, locale: locale) } ?? "Ended"
+        case .ended:
+            guard !a.typed else { return nil }          // a typed end has its fields
+            return a.date.map { "Ended " + day($0, now: now, calendar: calendar, locale: locale) } ?? "Ended"
         default: return nil
         }
     }
@@ -272,6 +318,11 @@ enum BillingText {
     /// Under the total, when some account's credits aren't known this month: "Credits unknown this month: Work."
     static func creditsUnknown(_ names: [String]) -> String? {
         names.isEmpty ? nil : "Credits unknown this month: " + names.joined(separator: ", ") + "."
+    }
+
+    /// Under the total, when a priced plan has no renewal day yet: "Not in the total, no renewal day yet: Bare."
+    static func noRenewalDay(_ names: [String]) -> String? {
+        names.isEmpty ? nil : "Not in the total, no renewal day yet: " + names.joined(separator: ", ") + "."
     }
 
     /// Under the total, when a paying plan has no price told: "Not in the total, no price yet: Work, Main."
