@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|statsfacts|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -42,6 +42,11 @@
 #             quiet-stretch record, owner-only files with no address or token), the join of a window's percent change with the
 #             replies in it (likely drivers by token share), the pace line, and the spike alert through the reader (once per
 #             spike; none at the first read, for stale numbers or with alerts off)
+#   capacity  "Capacity across accounts" (Sources/Capacity*.swift) on made-up profiles, records and histories: the plan's usage tier
+#             (20x, 5x, a team seat's own, unknown), a shared account counted once, the totals and the full count, the pace
+#             (none from too little history), the timeline (a full account's reset brings back 0, a cancelled end, several weekly
+#             resets, short or covered), the renewal estimate (the 31st into a short month, a typed date, no billing, a team
+#             seat), this month's spend, the prefs' bytes, and the record's new fields; no file of the Mac is read
 #   statsfacts the stats card's numbers (Sources/StatsFacts.swift) on fixture replies: streaks across a gap and today still empty,
 #             daylight-saving days (23 and 25 hours, a zone with no midnight), the peak hour in local time and its ties, the favourite
 #             model and its ties, sessions and messages, the 7 d / 30 d / all periods, the 26-week heatmap's shape, an empty history,
@@ -55,7 +60,7 @@
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, statsfacts, render, scan, uiguard, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, render, scan, uiguard, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -81,8 +86,8 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|statsfacts|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory statsfacts render scan uiguard audit_ui) ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
@@ -370,6 +375,13 @@ run_limithistory() {
   local dir="$WORK/limithistory"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-limithistory" "$HERE/limithistory/main.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-limithistory"
+}
+
+# the capacity model (Checks/capacity/main.swift): made-up profiles, records and histories, a throwaway home
+run_capacity() {
+  local dir="$WORK/capacity"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-capacity" "$HERE/capacity/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-capacity"
 }
 
 # the stats card's numbers: the app's sources and the suite's fixture replies; no session file is read
