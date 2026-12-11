@@ -702,14 +702,59 @@ do {
         var stopped = claudeAsk()
         _ = stopped.handle(.stop)
         check(stopped.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1)) == [] && !stopped.inFlight, "stopped: nothing asked")
-        // the second channel's source keeps no old credits (it names them, or none), as the endpoint's
+        // credits: Claude Code's answer names them when its extra_usage has them (they replace the old); when it has none, the
+        // last ones carry on, as with the status line's numbers: never dropped to nothing
         var cr = claudeAsk()
         var withCredits = use(week: 10, at: t0)
         withCredits.credits = Credits(enabled: true, used: 3, cap: 50, currency: "USD", out: false)
         _ = cr.handle(.usageAnswer(withCredits, key: "k1", asked: t0, generation: 0, now: t0))
         _ = cr.handle(.usageFailed(.rateLimited, asked: t1, generation: 0, now: t1))
         _ = cr.handle(.usageAnswer(use(week: 11, at: t1, source: "Claude Code"), key: "k1", asked: t1, generation: 0, now: t1))
-        check(cr.usage?.credits == nil && cr.usage?.weekly == 11, "Claude Code's answer with no credits: none kept, as the endpoint's")
+        check(cr.usage?.credits == Credits(enabled: true, used: 3, cap: 50, currency: "USD", out: false) && cr.usage?.weekly == 11
+              && cr.creditsAt == t0, "Claude Code's answer with no credits: the last ones carry on, still dated from when they were read")
+        var newer = use(week: 12, at: t1.addingTimeInterval(60), source: "Claude Code")
+        newer.credits = Credits(enabled: true, used: 4, cap: 50, currency: "USD", out: false)
+        _ = cr.handle(.usageFailed(.rateLimited, asked: t1, generation: 0, now: t1))
+        _ = cr.handle(.usageAnswer(newer, key: "k1", asked: t1, generation: 0, now: t1.addingTimeInterval(60)))
+        check(cr.usage?.credits?.used == 4 && cr.creditsAt == t1.addingTimeInterval(60), "…and its own credits replace them")
+
+        // the machine between the ask and its answer: stopped, refreshed by hand, the profile's folder moved
+        var st = claudeAsk()
+        _ = st.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        check(st.handle(.stop) == [.planResetRead(nil)] && st.stopped, "(stopped while Claude Code is asked)")
+        check(st.handle(.usageAnswer(use(week: 77, at: t1, source: "Claude Code"), key: "k1", asked: t0, generation: 0, now: t1)) == []
+              && st.usage == nil && !st.inFlight && st.fallingBackFrom == nil && st.state == .idle,
+              "stopped between the ask and its answer: the answer changes and saves nothing")
+        var rf2 = claudeAsk()
+        _ = rf2.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        _ = rf2.handle(.refreshRequested)
+        let during = tick(&rf2, t1.addingTimeInterval(1))
+        check(!during.contains { if case .fetchUsage = $0 { return true }; return false } && !during.contains(.readSignIn(generation: 0))
+              && !asksClaude(during) && rf2.inFlight && rf2.fallingBackFrom == .rateLimited,
+              "Refresh now while Claude Code is asked: no second read starts meanwhile")
+        _ = rf2.handle(.usageAnswer(use(week: 41, at: t1, source: "Claude Code"), key: "k1", asked: t0, generation: 0, now: t1.addingTimeInterval(2)))
+        check(rf2.state == .ok && rf2.usage?.weekly == 41 && !rf2.inFlight && rf2.fallingBackFrom == nil
+              && tick(&rf2, t1.addingTimeInterval(3)).contains(.readSignIn(generation: 0)),
+              "…its answer is taken, and the refresh asked for then reads the sign-in again at once")
+        var mv = claudeAsk()
+        _ = mv.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1))
+        let moved = mv.handle(.relinked(folderMoved: true, now: t1))
+        check(moved.contains(.tick) && mv.generation > 0 && mv.usage == nil, "(the profile's folder moved while Claude Code is asked)")
+        check(mv.handle(.usageAnswer(use(week: 88, at: t1, source: "Claude Code"), key: "k1", asked: t0, generation: 0, now: t1)) == [.tick]
+              && mv.usage == nil && !mv.inFlight && mv.fallingBackFrom == nil && mv.backoff == 0,
+              "the folder moved between the ask and its answer: the old folder's answer is dropped, read again now")
+        check(mv.handle(.usageFailed(.network("x"), asked: t0, generation: 0, now: t1)) == [.tick] && mv.state == .idle,
+              "…and a failure of that ask afterwards changes nothing")
+
+        // no sign-in to ask with, or one that changed while Claude Code was asked: the read fails, nobody is asked
+        var gone2 = claudeAsk()
+        let goneOut = gone2.handle(.usageFailed(.signInGone, asked: t0, generation: 0, now: t1, key: "k1"))
+        check(goneOut == [.save] && !asksClaude(goneOut) && gone2.state == .failed("the sign-in to ask with is gone") && !gone2.inFlight
+              && gone2.fallingBackFrom == nil && gone2.backoff == 0, "the sign-in to ask with is gone: failed, Claude Code is not asked")
+        // the key a read was asked with comes with its failure when the app says it
+        var keyed = claudeAsk()
+        check(keyed.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t1, key: "k7")) == [.askThroughClaude(req("k7", 0, t0))],
+              "a failure that names its key: Claude Code's ask is filed under it")
     }
 
     // an account lookup outage: 1, 2, 4… minutes, at most 30; a second reading without an account: "account not confirmed"
@@ -891,7 +936,7 @@ do {
     var lost = machine()
     _ = tick(&lost, t0); _ = lost.handle(.signInRead(token, generation: 0, now: t0))
     check(lost.inFlight, "(a read under way)")
-    failBoth(&lost, .network("the sign-in to ask with is gone"))
+    check(lost.handle(.usageFailed(.signInGone, asked: t0, generation: 0, now: t0)) == [.save], "(the usage request not sent: nobody else is asked)")
     check(!lost.inFlight && lost.failing && tick(&lost, t0.addingTimeInterval(300)).contains { if case .fetchUsage = $0 { return true }; return false },
           "the usage request not sent: the read ends as failed, the next one comes on time")
     _ = lost.handle(.lookupAnswer(email: nil, key: "k1", asked: t0, generation: 0, expected: nil, now: t0))

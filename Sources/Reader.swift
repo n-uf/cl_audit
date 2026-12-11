@@ -62,7 +62,6 @@ final class UsageReader {
     static func timing(_ e: AccountEntry) -> ReaderMachine.Timing {
         var t = ReaderMachine.Timing(poll: TimeInterval(max(e.pollMinutes, 1) * 60), endpointSource: endpointSource)
         t.signInRetry = signInRetry
-        t.claudeSource = claudeSource
         return t
     }
 
@@ -291,7 +290,7 @@ final class UsageReader {
     private func fetchUsage(_ req: ReaderMachine.Request) {
         // (no kept sign-in for its key: never asked, but answered as a failure, so the read under way ends)
         guard let token = token(for: req) else {
-            send(.usageFailed(.network("the sign-in to ask with is gone"), asked: req.asked, generation: req.generation, now: Date()))
+            send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: Date(), key: req.key))
             return
         }
         let now = Date(), fresh = forceFresh
@@ -494,7 +493,7 @@ final class UsageReader {
             case let code: failure = .http(code)
             }
         }
-        send(.usageFailed(failure, asked: asked, generation: gen, now: now))
+        send(.usageFailed(failure, asked: asked, generation: gen, now: now, key: key))
     }
 
     /// A good reading: keep it, send what alerts it calls for, and plan the read at the next reset (saving is the

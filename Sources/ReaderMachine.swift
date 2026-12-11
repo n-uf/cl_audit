@@ -58,9 +58,6 @@ struct ReaderMachine: Equatable {
         var renewSpacing: TimeInterval = 30 * 60
         /// How the app names the usage endpoint as a source (its numbers carry no credits of their own when it gave none).
         var endpointSource: String
-        /// How the app names Claude Code's own answer as a source (the second channel): its numbers carry no credits of their
-        /// own when it gave none either, as the endpoint's.
-        var claudeSource = "Claude Code"
 
         init(poll: TimeInterval, endpointSource: String) { self.poll = poll; self.endpointSource = endpointSource }
     }
@@ -77,6 +74,9 @@ struct ReaderMachine: Equatable {
         case signInRejected
         /// 429: busy.
         case rateLimited
+        /// No sign-in to ask with (the kept one is gone), or the folder's sign-in changed while Claude Code was asked: the
+        /// read ends as failed, and Claude Code isn't asked.
+        case signInGone
         case http(Int)
         /// No answer (the network's own words).
         case network(String)
@@ -119,7 +119,9 @@ struct ReaderMachine: Equatable {
         /// The usage endpoint's answer: its numbers in percent (0–100), which replace the last ones; nil: it gave none, and
         /// nothing changes (`key`: the kept sign-in's it was read with; nil when not known).
         case usageAnswer(Usage?, key: String?, asked: Date, generation: Int, now: Date)
-        case usageFailed(Failure, asked: Date, generation: Int, now: Date)
+        /// (`key`: the kept sign-in's the read was asked with, when the app says it; the one the read under way was asked with
+        /// otherwise: what Claude Code's ask is filed under.)
+        case usageFailed(Failure, asked: Date, generation: Int, now: Date, key: String? = nil)
         /// The account lookup's answer for `key` (`email` nil: it failed); `expected` is the address the folder's record names;
         /// `account`: the account's id, when the reply gave one; `organization`: its organisation's id (organization.uuid),
         /// when the reply gave one.
@@ -387,8 +389,8 @@ struct ReaderMachine: Equatable {
             return [.recordChanged, .tick]
         case let .usageAnswer(answer, key, asked, gen, now):
             return answered(.answer(answer), key: key, asked: asked, generation: gen, now: now)
-        case let .usageFailed(failure, asked, gen, now):
-            return answered(.failed(failure), key: nil, asked: asked, generation: gen, now: now)
+        case let .usageFailed(failure, asked, gen, now, key):
+            return answered(.failed(failure), key: key, asked: asked, generation: gen, now: now)
         case let .lookupAnswer(email, key, asked, gen, expected, now, account, organization):
             guard gen == generation else { return [] }
             if let at = signInChangedAt, asked < at { return [] }
@@ -507,7 +509,7 @@ struct ReaderMachine: Equatable {
     /// renewal path is its own).
     static func triesClaudeCode(after failure: Failure) -> Bool {
         switch failure {
-        case .signInRejected: return false
+        case .signInRejected, .signInGone: return false
         case .network(let why): return why != OldNumbers.offline
         case .rateLimited, .http, .unexpectedReply: return true
         }
@@ -523,9 +525,9 @@ struct ReaderMachine: Equatable {
         if let at = signInChangedAt, asked < at { nextFetch = .distantPast; return [] }
         // the direct read failed: Claude Code is asked for the numbers at once, the read still under way (only a direct
         // failure asks; the failure of that ask ends here, with the direct one's backoff)
-        if direct == nil, case .failed(let failure) = result, Self.triesClaudeCode(after: failure), let askedKey {
+        if direct == nil, case .failed(let failure) = result, Self.triesClaudeCode(after: failure), let askKey = key ?? askedKey {
             fallingBackFrom = failure; inFlight = true
-            return [.askThroughClaude(Request(key: askedKey, generation: gen, asked: asked))]
+            return [.askThroughClaude(Request(key: askKey, generation: gen, asked: asked))]
         }
         rewriteDue = true                        // a read's answer: written, changed or not
         var result = result
@@ -543,6 +545,7 @@ struct ReaderMachine: Equatable {
             switch failure {
             case .network(let why): state = .failed(why)
             case .unexpectedReply: state = .failed("unexpected reply")
+            case .signInGone: state = .failed("the sign-in to ask with is gone")
             case .signInRejected:
                 state = .expired
                 loginRejected = true
@@ -589,8 +592,8 @@ struct ReaderMachine: Equatable {
         var u = u
         let before = usage?.credits, readNow = u.credits != nil
         // a status line file has no credits: keep the last ones the endpoint gave
-        u.credits = Credits.carry(u.credits, from: before, now: now)
-            ?? (u.source == timing.endpointSource || u.source == timing.claudeSource ? nil : before)
+        // (Claude Code's answer, like the status line's, names no credits when it has none: the last ones carry on)
+        u.credits = Credits.carry(u.credits, from: before, now: now) ?? (u.source == timing.endpointSource ? nil : before)
         // (when they were read: this reading's time when it gave them, else the carried ones' own)
         creditsAt = u.credits == nil ? nil : readNow ? u.fetchedAt : creditsAt
         usage = u; state = .ok; backoff = 0
