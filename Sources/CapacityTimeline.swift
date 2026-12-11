@@ -1,19 +1,21 @@
 // Capacity, the timeline: what changes in what's left over the next days (7 by default), at your pace.
 //
-// Events, each with its time and its effect on what's left (the unit is percent of the compared plan's week):
-// - every known weekly reset of a counted account (and its following weekly ones inside the window), with what comes back:
-//   what the account has used by then, which is what it has used so far plus what is expected to be used before it. The
-//   expected use is the pace (CapacityPace) spread over the accounts that are being used, in proportion to each one's own
-//   recent use; an account that is full (nothing used this week) is not being used, so its reset brings back 0 and is listed
-//   as such. A reset never brings back more than a full week of the account;
+// Every counted account is projected on its own, and the line is the sum of the accounts:
+// - the pace (CapacityPace, in the unit: percent of the compared plan's week a day) is what you use. Each account takes the
+//   part of it that its own recent use says; an account with no recent use takes none. When an account runs out, what it was
+//   taking goes to the accounts that still have capacity, in proportion to their own recent use (and, when none of them has
+//   any, to their size left), so the whole pace is used as long as any account has something left. An account that comes back
+//   at a reset takes its part again;
+// - a known weekly reset (and the following weekly ones inside the window) brings back what the account has used by then:
+//   its use so far plus the use projected until the reset, never more than a full week of it. A full account, one that has
+//   used nothing, brings back what it takes on from the spill, which is 0 when nothing reaches it, and is listed either way;
 // - a cancelled plan's end: the account leaves the totals, taking what it has left then;
 // - renewals (payments), with their price: no effect on what's left.
 //
-// The line (`future`) is what's left over time: it falls with the pace (use is spread over every account, so it counts
-// against what's left, whoever's it is), jumps up at the resets that bring capacity back, steps down at an end, never below 0
-// or above what's there when every account is full (`ceiling`, which steps down at an end too). Its points are the corners:
-// a jump or a step is two points at one time, so a polyline through them is the picture. `past` is the last 2 days as they
-// were, from the accounts' readings. With no pace the line is flat between events and `cover` says unknown.
+// The line (`future`) falls with the pace, jumps up at the resets, steps down at an end, and stays between 0 and what there
+// is when every account is full (`ceiling`, which steps down at an end too). Its points are the corners: a jump or a step is
+// two points at one time, so a polyline through them is the picture. `past` is the last 2 days as they were, from the
+// accounts' readings. With no pace the line is flat between events and `cover` says unknown.
 
 import Foundation
 
@@ -30,18 +32,18 @@ extension Capacity {
         /// The account (`Line.key`) and its label.
         var account: String
         var label: String
-        /// The effect on what's left: a reset's coming back (0 for a full account), an end's leaving (negative), a renewal's 0.
+        /// The effect on what's left: a reset's coming back, an end's leaving (negative), a renewal's 0.
         var change: Double
-        /// A reset of an account that is full: nothing comes back.
+        /// A reset of an account that was full now (nothing used this week).
         var isFull: Bool
         /// A renewal's price, where told.
         var price: Double?
     }
 
-    /// Whether what's left covers your pace until capacity comes back.
+    /// Whether what's left covers your pace.
     enum Cover: Equatable {
         case covered
-        /// What's left reaches 0 from this time, before the next reset that brings capacity back (or with none in the window).
+        /// What's left reaches 0 at your pace, from this time (the first time it does in the window).
         case short(from: Date)
         /// No pace: can't say.
         case unknown
@@ -54,7 +56,8 @@ extension Capacity {
         var events: [Event]
         /// The last 2 days as they were, ending at now with what's left now; empty when the history is too short.
         var past: [Point]
-        /// Whether every counted account had readings for `past` (a missing one is held at its value now).
+        /// Whether every counted account had readings for the whole of `past` (a missing one is held at its value now, a
+        /// late starter at its first reading).
         var pastComplete: Bool
         /// What's left at your pace, from now to `to`.
         var future: [Point]
@@ -71,126 +74,136 @@ extension Capacity {
     static let pastSpan: TimeInterval = 2 * 86400
     static let pastStep: TimeInterval = 30 * 60
 
-    /// One counted account as the line is worked out: what it has, its reset and its end, and the share of what's expected
-    /// to be used that falls on it.
-    private struct Sim {
-        var key: String
+    /// One counted account while the line is worked out.
+    private struct Acct {
+        var line: Line
         var cap: Double
-        var left0: Double
-        var full: Bool
-        var reset: Date?
-        var share: Double                   // units a day
-
-        /// What it has left just before `t`: its resets before `t` have come, and the use since the last one.
-        func leftBefore(_ t: Date, now: Date) -> Double {
-            if let r1 = reset, t > r1 {
-                let last = r1.addingTimeInterval((t.timeIntervalSince(r1) / weekLength).rounded(.up) * weekLength - weekLength)
-                return min(cap, max(0, cap - share * t.timeIntervalSince(last) / 86400))
-            }
-            return min(cap, max(0, left0 - share * max(0, t.timeIntervalSince(now)) / 86400))
-        }
+        var left: Double
+        var rate: Double                    // its own recent use, units a day
+        var nextReset: Date?
+        var end: Date?
+        var gone = false
     }
 
     static func timeline(_ lines: [Line], pace: Pace?, now: Date, days: Int = 7, calendar: Calendar = .current) -> Timeline {
         let to = now.addingTimeInterval(Double(max(days, 1)) * 86400)
-        let counted = lines.filter { $0.counted && $0.size != nil && $0.weekUsed != nil }
         let perDay = pace?.perDay ?? 0
-
-        // who is being used: the counted accounts that aren't full and have recent use, in proportion to it
-        let weights = counted.map { l -> Double in l.isFull ? 0 : max(0, pace?.byAccount[l.key] ?? 0) }
-        let weightSum = weights.reduce(0, +)
-        var sims: [String: Sim] = [:]
-        for (l, w) in zip(counted, weights) {
-            sims[l.key] = Sim(key: l.key, cap: l.capacity ?? 0, left0: l.left ?? 0, full: l.isFull, reset: l.weekResets,
-                              share: weightSum > 0 ? perDay * w / weightSum : 0)
+        let eps = 1e-9
+        var accts: [Acct] = lines.filter { $0.counted && $0.size != nil && $0.weekUsed != nil }.map { l in
+            Acct(line: l, cap: l.capacity ?? 0, left: l.left ?? 0, rate: max(0, pace?.byAccount[l.key] ?? 0), nextReset: l.weekResets,
+                 end: l.payment.kind == .ends ? l.payment.date : nil)
         }
 
-        // the events
+        // renewals of every account, and the end of one that isn't counted (no effect on what's left)
         var events: [Event] = []
-        for l in counted {
-            guard let s = sims[l.key] else { continue }
-            let end = l.payment.kind == .ends ? l.payment.date : nil
-            if let r1 = s.reset {
-                var r = r1
-                while r <= to {
-                    if let end, r >= end { break }
-                    if r > now {
-                        let back = s.full ? 0 : max(0, s.cap - s.leftBefore(r, now: now))
-                        events.append(Event(at: r, kind: .reset, account: l.key, label: l.label, change: back, isFull: s.full, price: nil))
-                    }
-                    r = r.addingTimeInterval(weekLength)
-                }
-            }
-        }
         for l in lines {
-            if l.payment.kind == .ends, let e = l.payment.date, e > now, e <= to {
-                let leaves = sims[l.key].map { -$0.leftBefore(e, now: now) } ?? 0
-                events.append(Event(at: e, kind: .end, account: l.key, label: l.label, change: leaves, isFull: l.isFull, price: l.payment.price))
+            if !l.counted, l.payment.kind == .ends, let e = l.payment.date, e > now, e <= to {
+                events.append(Event(at: e, kind: .end, account: l.key, label: l.label, change: 0, isFull: l.isFull, price: l.payment.price))
             }
             if l.payment.kind == .renews, let anchor = l.payment.anchor {
-                for d in occurrences(of: anchor, in: now...to, calendar: calendar, includeAnchor: !l.payment.estimated) {
+                for d in occurrences(of: anchor, in: now...to, calendar: l.payment.calendar(local: calendar), includeAnchor: !l.payment.estimated) {
                     events.append(Event(at: d, kind: .renewal, account: l.key, label: l.label, change: 0, isFull: false, price: l.payment.price))
                 }
             }
         }
-        func rank(_ k: Event.Kind) -> Int { k == .reset ? 0 : k == .end ? 1 : 2 }
-        events.sort { $0.at != $1.at ? $0.at < $1.at : rank($0.kind) != rank($1.kind) ? rank($0.kind) < rank($1.kind) : $0.label < $1.label }
 
-        // the line: what's left, falling with the pace, jumping at resets, stepping down at ends
-        let tot = totals(lines)
-        var left = tot.left, ceiling = tot.ceiling, t = now
-        var future = [Point(at: now, value: left)], ceilingPts = [Point(at: now, value: ceiling)]
-        var runsOut: Date? = (left <= 0 && perDay > 0 && !counted.isEmpty) ? now : nil
-        func put(_ at: Date) {
-            if let last = future.last, last.at == at, last.value == left { return }
-            future.append(Point(at: at, value: left))
-        }
-        func advance(to τ: Date) {
-            let dt = τ.timeIntervalSince(t) / 86400
-            if perDay > 0, left > 0, left - perDay * dt <= 0 {
-                let hit = t.addingTimeInterval(left / perDay * 86400)
-                if runsOut == nil { runsOut = hit }
-                left = 0
-                put(hit)
-            } else {
-                left = max(0, left - perDay * dt)
+        // the accounts, side by side over time
+        var t = now
+        var ceiling = accts.reduce(0) { $0 + $1.cap }
+        func total() -> Double { accts.filter { !$0.gone }.reduce(0) { $0 + $1.left } }
+        var future = [Point(at: now, value: total())], ceilingPts = [Point(at: now, value: ceiling)]
+        var runsOut: Date? = (total() <= eps && perDay > 0 && !accts.isEmpty) ? now : nil
+        var steps = 0
+        while t < to, steps < 20_000 {
+            steps += 1
+            // what each active account takes of the pace now
+            var take = [Double](repeating: 0, count: accts.count)
+            let active = accts.indices.filter { !accts[$0].gone && accts[$0].left > eps }
+            if perDay > 0, !active.isEmpty {
+                let rates = active.reduce(0) { $0 + accts[$1].rate }
+                let sizes = active.reduce(0) { $0 + accts[$1].left }
+                for i in active { take[i] = perDay * (rates > 0 ? accts[i].rate / rates : accts[i].left / sizes) }
             }
-            put(τ)
-            t = τ
-        }
-        for e in events where e.kind == .reset ? e.change != 0 : (e.kind == .end && sims[e.account] != nil) {
-            advance(to: e.at)
-            if e.kind == .reset {
-                left = min(left + e.change, ceiling)
-            } else {
-                let cap = sims[e.account]?.cap ?? 0
-                ceilingPts.append(Point(at: e.at, value: ceiling))
-                ceiling = max(0, ceiling - cap)
-                ceilingPts.append(Point(at: e.at, value: ceiling))
-                left = min(max(0, left + e.change), ceiling)
+            // the next moment something changes: a reset, an end, an account running out, the end of the window
+            var next = to
+            for i in accts.indices where !accts[i].gone {
+                if let r = accts[i].nextReset { next = min(next, r) }
+                if let e = accts[i].end { next = min(next, e) }
+                if take[i] > 0 { next = min(next, t.addingTimeInterval(accts[i].left / take[i] * 86400)) }
             }
-            put(e.at)
+            next = max(next, t)
+            let dt = next.timeIntervalSince(t) / 86400
+            for i in accts.indices where !accts[i].gone {
+                accts[i].left = max(0, accts[i].left - take[i] * dt)
+                if accts[i].left < eps { accts[i].left = 0 }
+            }
+            t = next
+            let before = total()
+            if runsOut == nil, perDay > 0, before <= eps, !accts.allSatisfy(\.gone) { runsOut = t }
+            future.append(Point(at: t, value: before))
+            // what happens now: ends first (the account is gone), then resets
+            var changed = false
+            for i in accts.indices where !accts[i].gone {
+                if let e = accts[i].end, e <= t {
+                    let l = accts[i].line
+                    events.append(Event(at: e, kind: .end, account: l.key, label: l.label, change: -accts[i].left, isFull: l.isFull, price: l.payment.price))
+                    ceilingPts.append(Point(at: e, value: ceiling))
+                    ceiling = max(0, ceiling - accts[i].cap)
+                    ceilingPts.append(Point(at: e, value: ceiling))
+                    accts[i].gone = true; changed = true
+                } else if let r = accts[i].nextReset, r <= t {
+                    let l = accts[i].line
+                    events.append(Event(at: r, kind: .reset, account: l.key, label: l.label, change: max(0, accts[i].cap - accts[i].left), isFull: l.isFull, price: nil))
+                    accts[i].left = accts[i].cap
+                    let following = r.addingTimeInterval(weekLength)
+                    accts[i].nextReset = accts[i].end.map { following < $0 } ?? true ? following : nil
+                    changed = true
+                }
+            }
+            if changed { future.append(Point(at: t, value: total())) }
         }
-        advance(to: to)
         ceilingPts.append(Point(at: to, value: ceiling))
+        future = simplified(future)
 
+        func rank(_ k: Event.Kind) -> Int { k == .reset ? 0 : k == .end ? 1 : 2 }
+        events.sort {
+            $0.at != $1.at ? $0.at < $1.at : rank($0.kind) != rank($1.kind) ? rank($0.kind) < rank($1.kind)
+                : $0.label != $1.label ? $0.label < $1.label : $0.account < $1.account
+        }
         let back = events.first { $0.kind == .reset && $0.change > 0 }
-        let cover: Cover
-        if perDay <= 0 { cover = .unknown }
-        else if let z = runsOut, back.map({ z < $0.at }) ?? true { cover = .short(from: z) }
-        else { cover = .covered }
+        let cover: Cover = perDay <= 0 ? .unknown : runsOut.map { .short(from: $0) } ?? .covered
 
-        let (past, complete) = pastSeries(lines, now: now, leftNow: tot.left)
+        let (past, complete) = pastSeries(lines, now: now, leftNow: future.first?.value ?? 0)
         return Timeline(from: now, to: to, events: events, past: past, pastComplete: complete, future: future, ceiling: ceilingPts,
                         cover: cover, runsOutAt: runsOut, nextBack: back)
     }
 
+    /// The points with the ones that lie on the straight line between their neighbours (and repeats) taken out: the corners
+    /// of the polyline, a jump staying two points at one time.
+    private static func simplified(_ pts: [Point]) -> [Point] {
+        var out: [Point] = []
+        for p in pts {
+            if let l = out.last, l == p { continue }
+            out.append(p)
+            while out.count >= 3 {
+                let a = out[out.count - 3], b = out[out.count - 2], c = out[out.count - 1]
+                let t1 = b.at.timeIntervalSince(a.at), t2 = c.at.timeIntervalSince(b.at)
+                guard t1 > 0, t2 > 0 else { break }
+                let s1 = (b.value - a.value) / t1, s2 = (c.value - b.value) / t2
+                guard abs(s1 - s2) <= 1e-9 * max(1, abs(s1), abs(s2)) else { break }
+                out.remove(at: out.count - 2)
+            }
+        }
+        return out
+    }
+
     /// The last 2 days as they were, every `pastStep`, from the counted accounts' weekly readings: an account's value at a time
-    /// is its newest reading by then. It starts when every account that has readings has one; an account with none is held at
-    /// what it has now (and `complete` says so). Ends at now with `leftNow`. Empty: no account has readings, or they start
-    /// less than an hour ago.
+    /// is its newest reading by then, and before its first reading it is held at that reading (an account that has readings
+    /// only from later: one that was only just added, say). An account with no readings at all is held at what it has now.
+    /// `complete` says nothing was held. Starts when the oldest account's readings do, at the latest 2 days back; ends at now
+    /// with `leftNow`. Empty: no account has readings, or they start less than an hour ago.
     static func pastSeries(_ lines: [Line], now: Date, leftNow: Double) -> (points: [Point], complete: Bool) {
-        struct Series { var size: Double; var readings: [(at: Date, week: Double)]; var now: Double }
+        struct Series { var size: Double; var readings: [(at: Date, week: Double)] }
         let counted = lines.filter { $0.counted && $0.size != nil && $0.weekUsed != nil }
         let until = now.addingTimeInterval(LimitHistory.futureSkew)
         var series: [Series] = []
@@ -201,20 +214,21 @@ extension Capacity {
                 guard s.at <= until, let w = s.week, w.isFinite else { return nil }
                 return (s.at, min(max(w, 0), 100))
             }.sorted { $0.at < $1.at }
-            if r.isEmpty { missing += l.left ?? 0; missingCount += 1 } else { series.append(Series(size: size, readings: r, now: l.left ?? 0)) }
+            if r.isEmpty { missing += l.left ?? 0; missingCount += 1 } else { series.append(Series(size: size, readings: r)) }
         }
         guard !series.isEmpty else { return ([], false) }
-        let start = max(now.addingTimeInterval(-pastSpan), series.map { $0.readings[0].at }.max() ?? now)
+        let start = max(now.addingTimeInterval(-pastSpan), series.map { $0.readings[0].at }.min() ?? now)
         guard now.timeIntervalSince(start) >= 3600 else { return ([], false) }
+        let late = series.contains { $0.readings[0].at > start }
         var out: [Point] = []
         var at = start
         while at < now {
             var v = missing
-            for s in series { if let r = s.readings.last(where: { $0.at <= at }) { v += s.size * (100 - r.week) } }
+            for s in series { v += s.size * (100 - (s.readings.last(where: { $0.at <= at }) ?? s.readings[0]).week) }
             out.append(Point(at: at, value: v))
             at = at.addingTimeInterval(pastStep)
         }
         out.append(Point(at: now, value: leftNow))
-        return (out, missingCount == 0)
+        return (out, missingCount == 0 && !late)
     }
 }
