@@ -90,8 +90,11 @@ private struct BillingFieldsBody: View {
         if let a = source.account(key), a.kind.hasFields {
             WrapLayout(spacing: 8, lineSpacing: 6) {
                 dateField(a)
-                priceField(a)
-                choice(a)
+                // a plan not billed here has no price and nothing to cancel: only its end
+                if a.kind != .notBilled {
+                    priceField(a)
+                    choice(a)
+                }
             }
         }
     }
@@ -101,7 +104,7 @@ private struct BillingFieldsBody: View {
         return HStack(alignment: .rowLine, spacing: 6) {
             Text(BillingText.verb(a.kind)).font(.system(size: 11.5)).foregroundStyle(a.kind == .ends ? face.caution : face.muted)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-            SField(placeholder: "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: 72,
+            SField(placeholder: a.kind == .notBilled ? "end date" : "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: 72,
                    commit: { text in
                        switch BillingText.parseDay(text, now: now) {
                        case .invalid: return "Try 22 Dec or 2026-12-22"
@@ -157,6 +160,7 @@ struct BillingRow: View {
                 if let line = BillingText.plainLine(account, now: Date()) {
                     Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
                 } else {
+                    if let lead = BillingText.lead(account, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
                     BillingFields(key: account.key)
                 }
             }
@@ -232,6 +236,7 @@ public struct AccountBilling: View {
                     if let line = BillingText.plainLine(a, now: Date()) {
                         Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
                     } else {
+                        if let lead = BillingText.lead(a, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
                         BillingFields(key: key)
                     }
                 }

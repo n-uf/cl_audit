@@ -20,9 +20,11 @@ public enum BillingKind: Equatable {
     case organisation
     /// A paid plan whose renewal day isn't known yet (no start date, none typed): the date is waiting to be typed.
     case unknown
+    /// Not billed on its account (a gift, a promotion): no renewal, no price, no choice; only an end you can type.
+    case notBilled
 
-    /// The kind has fields to edit (a date, a price and the choice).
-    public var hasFields: Bool { self == .renews || self == .ends || self == .unknown }
+    /// The kind has fields to edit (a date, a price and the choice; for a plan not billed, only its end).
+    public var hasFields: Bool { self == .renews || self == .ends || self == .unknown || self == .notBilled }
 }
 
 /// One change the person makes to an account's billing.
@@ -45,6 +47,8 @@ public struct BillingAccount: Equatable, Identifiable {
     public var kind: BillingKind
     /// The next renewal, or the end.
     public var date: Date?
+    /// When the plan started (a plan not billed says it: "since 10 Nov").
+    public var since: Date?
     /// The date comes from the subscription's start, not from the person.
     public var estimated: Bool
     public var price: Double?
@@ -56,8 +60,8 @@ public struct BillingAccount: Equatable, Identifiable {
     public var id: String { key }
 
     public init(key: String, name: String, plan: String, kind: BillingKind, date: Date? = nil, estimated: Bool = false, price: Double? = nil,
-                priceIsDefault: Bool = false, cancelled: Bool = false, profiles: [String] = []) {
-        self.key = key; self.name = name; self.plan = plan; self.kind = kind; self.date = date; self.estimated = estimated
+                priceIsDefault: Bool = false, cancelled: Bool = false, profiles: [String] = [], since: Date? = nil) {
+        self.key = key; self.name = name; self.plan = plan; self.kind = kind; self.date = date; self.since = since; self.estimated = estimated
         self.price = price; self.priceIsDefault = priceIsDefault; self.cancelled = cancelled; self.profiles = profiles
     }
 }
@@ -239,7 +243,13 @@ enum BillingText {
     // MARK: the rows
 
     /// "Renews" / "Ends" before the date field.
-    static func verb(_ k: BillingKind) -> String { k == .ends ? "Ends" : "Renews" }
+    static func verb(_ k: BillingKind) -> String { k == .ends || k == .notBilled ? "Ends" : "Renews" }
+
+    /// What comes before a row's fields when the kind says something of its own: "Not billed here · since 10 Nov".
+    static func lead(_ a: BillingAccount, now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
+        guard a.kind == .notBilled else { return nil }
+        return "Not billed here" + (a.since.map { " · since " + day($0, now: now, calendar: calendar, locale: locale) } ?? "")
+    }
 
     /// A row's one line when it has no fields.
     static func plainLine(_ a: BillingAccount, now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {

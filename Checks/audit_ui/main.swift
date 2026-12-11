@@ -162,6 +162,14 @@ check(tot.0 == "December" && tot.1 == "$540 plans + $12 extra credits", "the tot
 check(BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 0, credits: 0), calendar: utc, locale: gb).1 == "$0 plans + $0 extra credits", "an empty month says $0")
 check(BillingText.unpriced([]) == nil && BillingText.unpriced(["Work", "Main"]) == "Not in the total, no price yet: Work, Main.", "a plan with no price is named under the total")
 
+// a plan not billed here: its own line, its end field only, no price and no choice
+let bGift = BillingAccount(key: "g", name: "Spare", plan: "Ultra", kind: .notBilled, date: nil, price: nil, since: utcDate(2026, 11, 10))
+check(BillingKind.notBilled.hasFields && BillingText.verb(.notBilled) == "Ends", "a plan not billed has one field, its end")
+check(BillingText.lead(bGift, now: bNow, calendar: utc, locale: gb) == "Not billed here · since 10 Nov", "its lead says Not billed here and since when")
+check(BillingText.lead(BillingAccount(key: "g", name: "Spare", plan: "Ultra", kind: .notBilled), now: bNow, calendar: utc, locale: gb) == "Not billed here"
+      && BillingText.lead(bAcc, now: bNow, calendar: utc, locale: gb) == nil, "no start: just Not billed here; a billed plan has no lead")
+check(BillingText.plainLine(bGift, now: bNow, calendar: utc, locale: gb) == nil, "a plan not billed has a field, so no plain line")
+
 // the one source: rows set equal publish nothing, an edit goes to the app, a profile finds its account
 var bEdits: [String] = []
 let bSrc = BillingSource(edit: { k, e in bEdits.append("\(k) \(e)") })
