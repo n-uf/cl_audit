@@ -167,10 +167,22 @@ Opening **cl_audit** shows a card per profile: its icon, its plan, both limits a
 the Dock · no window". The plan is Claude's own name for it, as Claude Code recorded it in the profile's
 `.claude.json` ("Ultra"; the sign-in itself says "max" for an Ultra account), else the sign-in's. A plan without a
 5-hour limit (Ultra) shows the week alone: no empty 5-hour row on the cards, panels, menus, the menu bar icon and
-the widget (the Dock icon still shows "5h –"). Drag a card (not by one of its keys) to put the profiles in another
-order, the same order as Settings' tile bar (see Profile order under Settings); the display says "Saved · order".
+the widget (the Dock icon still shows "5h –"). Drag a card (not by one of its keys), or a profile's key in the top
+strip, to put the profiles in another order, the same order as Settings' tile bar (see Profile order under Settings);
+the display says "Saved · order".
 
-The top strip is the profile keys, one display and the refresh key. The display shows one thing at a time, most
+The limits are drawn in the card style chosen in General settings ▸ Dashboard cards, and every card in a row shares the
+same slots, so the bars line up across it: the strip with the switches first (one height for all cards), then one slot per
+limit, usage credits counting as one. A card with fewer limits than its neighbours leaves the rest blank, a full week's
+rows take a slot each with the WEEK FULL box beside them, and [Waiting on you](#waiting-on-you) comes under the slots. One
+card per row (a narrow window) has no blank slots. Under the bars a card can also carry a few words about the numbers:
+how old they are, whether Claude itself has a problem, and where a limit is heading (see
+[Time gone and where a limit is heading](#time-gone-and-where-a-limit-is-heading),
+[Old numbers](#old-numbers-and-when-claude-has-a-problem) and [Usage credits](#usage-credits)).
+
+The top strip is the profile keys, one display and the refresh key. A click on a key shows or hides the profile; dragging
+it left or right reorders the profiles: the others move aside, a lit socket shows where it lands, and letting go saves
+the order ("Saved · order"). The display shows one thing at a time, most
 important first: "Not updating · agent won't start · numbers 7 min old" (red; a click opens Settings ▸ General with
 the reason), "Starting the agent…", "Not updating · agent paused until 14:32" (after repeated crashes),
 "Updating…", "Updated · 2 min ago · Work: no answer" (Anthropic didn't answer for that profile), or "Updated · 2
@@ -314,6 +326,156 @@ full · 5-hour too"), how long until it's back, large ("in 1h 42m"), and when, u
   sessions sit under which account (they show while the window is signed in to it), with **Undo it** (the window
   closed). Switches' backups stay listed and restorable (Settings ▸ the profile ▸ Sessions); an unfinished switch's
   backup is never pruned.
+
+### Time gone and where a limit is heading
+
+How much of a limit's window has passed (the 5 hours, or the week from one reset to the next) shows as a thin bar above
+the limit's usage bar. When the usage bar runs past the thin one, the limit is being used faster than time passes. The
+thin bar is the same grey-white at every level, has no glow and follows the face's ink, so it reads in Silver too.
+
+- **Time gone** has its own setting in each place that shows it: **Mark** (a white tick across the usage bar) or
+  **Bar**. It sits right under the look picker, and only while the look draws time gone: Settings ▸ General ▸
+  **Dashboard cards** (Pace or Segments; Bar by default), Settings ▸ General ▸ **Widget** (Pace or Segments; Bar by
+  default) and, per profile, Settings ▸ the profile ▸ **Dock icon** ▸ Icon (the Pace bars icon; Mark by default, as the
+  icon is tiny; its thin bar is 1.5 points high).
+- The Segments look shows time gone too, on the cards and in the widget: the thin bar above the segments, or the tick
+  across them, with the chip ("on pace", "ahead of pace" or "room to spare") and "31% of the window gone" as in the
+  Pace look. A limit that is 100% used shows no chip, nor does one whose window has barely begun (less than 1% gone).
+  VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace".
+- Old numbers (see below) show no time bar, no tick, no chip and no "of the window gone" words: their line stays
+  "resets in 4 days".
+- Not changed: the Glow look's projection tick, Rings, Numbers, the menu bar icon, the menus' rows and the panels by the
+  Dock icon (their Pace look keeps the tick).
+
+**Where each limit is heading.** On a dashboard card a limit's bar gets a small tick where it will stand at the reset if
+the present rate holds, and the line under it says so ("resets in 2 h 9 min · ≈61% at reset"). The week's rate is the
+last 24 hours', the 5-hour limit's its window so far; in the first hours after a reset there is too little to tell, so
+there is no tick. Past the end the tick sits at the end in red, and the line says when the bar fills ("100% by 22:29").
+The tick is drawn on the Glow bars; the other looks show the words only.
+
+**What moved the week.** While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15
+points since 16:29 · atlas · 3 sessions · Opus 5.5 ›"). A click opens the usage history on its **Limit** card at that
+jump. The Limit card lists the week's jumps, newest first (when, how many points, what ran on this Mac in that time, the
+tokens), and beside the chosen one the likely drivers: the projects and models by their share of the tokens. The **Limit**
+key beside the other charts' turns the card on or off; it starts off. It is an estimate: the percent is Anthropic's and
+the tokens are Claude Code's session files', so the card says "likely" and never "used 15%". With no session on this Mac
+in that time (claude.ai, the Claude app or another Mac), it says that instead of naming a project. A week that jumps 15
+points or more within an hour also sends an alert (see Alerts under [Profile settings](#profile-settings)).
+
+### Old numbers, and when Claude has a problem
+
+- **Old numbers are said plainly.** Once a profile's numbers are older than three of its reads (and at least 30
+  minutes), their bars are hatched and the percents dimmed on the dashboard card, the Dock icon's panel, the menu bar
+  menu and the menu bar and Dock icons. The card's badge and the menu say how old in amber ("43 min old"), and an amber
+  line under the bars says when they're from and why: "Numbers from 14:02 · the usage service is busy, next try in 2
+  min".
+- Fresh numbers always say when they were read: "Updated 14:02" on the card's badge, "Updated 14:02 · 12 min ago" in
+  the menu and the Dock icon's panel. A refresh that failed while the numbers are still recent says so in grey under the
+  bars: "Last refresh failed: usage service busy · next try in 2 min".
+- **A warning sign in the menu bar.** While a profile's numbers are old, its menu bar icon draws no hatched bars (they
+  read like a level). An amber warning triangle and the age take their place: "WORK ⚠ 48m", then "3h", "2d", in every
+  icon style (bars, ring, numbers) and in the system's colours, the menu bar's ink. A full limit's countdown still shows
+  after the triangle. The menu, the card and the Dock icon stay as they were.
+- **When the usage service is busy** (Anthropic turns a read away), the wait before the next try starts at 2 minutes and
+  doubles, but stops at 10 minutes in all. A profile whose own Refresh every is longer keeps it.
+- **When Claude itself has a problem.** While Claude Code, claude.ai or the Claude API has an open incident on
+  status.claude.com, a small amber dot (red for an outage) sits on each profile's menu bar icon and after its name on the
+  dashboard card, with one line saying what it is: "Claude reports a problem: Elevated errors on Claude Code · since
+  14:10". The line is in the icon's menu and under the card's bars, and a click on it opens status.claude.com (in the
+  menu, it closes the menu).
+  - When the problem ends, the dot goes at once and the line stays, muted, for 30 minutes: "Claude resolved a problem at
+    15:02: …".
+  - A refresh that fails on Anthropic's side (the usage service busy, a server error) while Claude reports a problem says
+    so instead of "usage service busy", in the same one line and the problem's colour: "Last refresh failed · Claude
+    reports a problem: Elevated errors on Claude Code · next try in 2 min", and old numbers' amber line "Numbers from
+    14:02 · Claude reports a problem: … · next try in 2 min". A failure that is your Mac's (no connection, a timeout)
+    keeps its own words.
+  - Nothing is shown when nothing is reported or the status page can't be read: it never says "all fine".
+  - cl_audit's background agent reads the public status page at most every 5 minutes, once for all profiles (and once
+    right after a failed refresh), with no cookies and nothing about you or your accounts in the request. Settings ▸
+    General ▸ Privacy ▸ **Show Claude's status problems** turns all of it off (on by default); off, the page isn't read.
+
+### Usage credits
+
+While usage credits are on for an account, **Credits** is a row like the limits, drawn in the card's own look (a bar,
+segments, a third ring or a third number), across the whole card, also under a FULL panel: on the dashboard card, in the
+Dock icon's panel and as a third row in the menu bar menu.
+
+- It reads "of $164" and then what's spent this month, where a limit's percent sits. The amount's colour follows how much
+  of the cap is used: grey at $0, amber under 80%, red from 80%. Without a cap there is no bar, just "$6.40 this month";
+  with a cap but no amount spent in the reply, "Cap $10"; with no amounts or no currency, "On". No amount is ever made up.
+- Credits are spent only once a plan limit is used up. While the plan pays, the words after "Credits" say so in grey: "not
+  in use now", or "not used this month" at $0. What was spent shows on the bar in a calm slate grey, filled to the exact
+  amount ($20.60 of $164 fills one and a half segments, never rounded up). The help always says the month ("Spent $20.60
+  of $164 this month").
+- Only once a limit is used up does the row say "in use now" in amber, with the bar in amber: an amber lamp before
+  "Credits" and the bar's partly filled segment breathe, and the FULL panel ends with "on credits". From 80% of the cap it
+  says what's left in red ("in use · $16 left"), and the segments past 80% turn red.
+- Used up (the cap reached, or out of credits): all red, a steady red lamp, and the FULL panel says "credits used up".
+  Nothing moves.
+- Only Credits ever moves, never the 5-hour or the week, and not with Reduce motion or while cl_audit isn't the active
+  app. Credits read a while ago (three missed reads) are drawn grey, as old numbers are.
+- The amber "Using usage credits" line is gone from the card and the panel; the menu bar menu keeps its line ("Using
+  usage credits · $4.20 spent").
+- The credits alerts (at 50%, 80% and the cap, and when credits are spent while the plan has room) are under Alerts in
+  [Profile settings](#profile-settings).
+
+### Waiting on you
+
+A profile's Claude Code sessions that need your OK or an answer, or have finished a turn, listed under its usage. It is
+off until you turn it on in Settings ▸ the profile ▸ **Waiting on you**.
+
+- **On the card:** one line under the bars, "› WAITING ON YOU" and the count of sessions that need you (a finished turn
+  doesn't count). A click anywhere on the line opens the list, and the card remembers that per profile. Open, it shows at
+  most 3 rows (the folder's name, the reason, how long it has waited): the ones that need you first, the longest waiting
+  first, then the turns that ended, the newest first. With more, the up and down keys, the trackpad or the mouse wheel
+  move the rows one at a time (at the first or last row, the scroll moves the dashboard instead) and "1–3 of 5" says where
+  you are. The card never grows past 3 rows. With nothing waiting there's no line at all.
+- With **Notify when** set to Finished too, the open list has a filter under its header: All, Needs you or Finished, each
+  with its count. The card remembers the choice for each profile and starts on All. With Needs you there's no filter.
+- **In the menu bar:** a small amber count after the profile's icon while something needs you, and the rows in its menu
+  under the Week line (3, then "2 more").
+- A turn that ended shows as Finished, Paused (its background tasks still running) or Stopped (it ended on an error).
+  These don't count as needing you.
+- It needs Claude Code 2.1.326 or later. Turning it on checks the version first and says so if it's older. Only sessions
+  on this Mac that have waited 6 s or more are listed. Cloud and SSH sessions aren't.
+- **Settings ▸ the profile ▸ Waiting on you** is its own card, right after Claude window, open like the other cards and
+  shown with the Claude window off too, since it watches every Claude Code session on the profile, the ones in Terminal
+  included. One row per setting, each with its (i): the switch, then while it's on **Notify when** (Off, Needs you,
+  Finished too) and, while it notifies, **Sound**. Turning it on asks first: cl_audit adds a small helper to that
+  profile's Claude Code settings, and turning it off removes it. **Details** shows the change, like a diff: the file's
+  path, then exactly what cl_audit adds (green) or removes (red). Nothing else from your file shows, so a token or key of
+  yours never appears there. If the change can't be made, Details says why. A click anywhere on the Details line opens it.
+  A copy of the settings file is kept before each change; your own settings stay as they are. When Claude Code's settings
+  for the profile switch such helpers off, Settings says so and leaves that setting alone.
+- **Notifications:** Off, Needs you (the default) or Finished too, which adds a turn that finished, paused or stopped. A
+  repeat replaces the earlier notification instead of stacking, and it goes away when the session moves on. Claude app
+  sessions get no Finished notification, since the app sends its own. Sessions found waiting when cl_audit starts show
+  without a notification, except ones under 2 minutes old. The sound can be turned off. Turning it on, or setting Notify
+  when from Off, has macOS ask whether cl_audit may notify, if you haven't answered yet; if notifications for cl_audit
+  are off in System Settings, the card says so.
+- **What's kept:** a small log per profile in cl_audit's own folder with each wait's session id, its folder's path, why it
+  waits and when. Never what a session says, a prompt or a tool's input. The list and the notifications show only the
+  folder's last name. Folder names aren't hidden by Show emails. The copies of the settings file kept before each change
+  are whole copies, readable only by you, in cl_audit's own folder.
+- Removing a profile, moving it to another Claude Code folder, or uninstalling cl_audit takes the helper out of that
+  profile's Claude Code settings. If the settings can't be changed when you turn it off, Settings says why and offers
+  **Turn off anyway**.
+
+### Use a week reset
+
+When your week runs low, cl_audit offers Claude's week resets through Claude Code itself. It opens Terminal in the
+profile's own Claude Code folder running Claude Code's own reset command; Claude Code shows the resets left and asks before
+using one. cl_audit doesn't count or use resets itself.
+
+- The menu bar menu has **Use a week reset…** after the week line, from 95% of the week and while it's full.
+- While the week is full, the card has a green **USE RESET** key above Switch account, and the Dock icon's panel has one in
+  its keys row.
+- It shows only when Claude Code offers week resets on that folder, and the folder has a Claude Code sign-in that reads.
+  Usage-only profiles get it too. Claude Code offers them only once Claude turns the feature on for the account, so for
+  most accounts it doesn't show yet.
+- When Claude Code ends there, cl_audit reads that profile's usage again at once. Nothing changes on the menu bar icon,
+  the Dock icon or the alerts. A key or another provider set in your login shell is left out of that run, as with Sign in.
 
 ### Widget
 
