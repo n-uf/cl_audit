@@ -529,14 +529,25 @@ do {
           && rej.state == .expired && rej.loginRejected && !rej.needsSignInRead(now: t0.addingTimeInterval(599))
           && rej.needsSignInRead(now: t0.addingTimeInterval(600)), "a rejected sign-in: expired, renewal considered, read again after 10 minutes")
 
-    // busy (429): a backoff from 2 minutes, doubled, at most 30; a good answer clears it
+    // busy (429): a backoff from 2 minutes, doubled; the whole wait to the next try at most 10 minutes; a good answer clears it
     var busy = machine()
     _ = tick(&busy, t0); _ = busy.handle(.signInRead(token, generation: 0, now: t0))
     _ = busy.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0))
-    var backoffs: [TimeInterval] = []
-    for _ in 0..<6 { _ = busy.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t0)); backoffs.append(busy.backoff) }
-    check(backoffs == [120, 240, 480, 960, 1800, 1800] && busy.state == .rateLimited && busy.failing
-          && busy.nextFetch == t0.addingTimeInterval(300 + 1800), "429: backoff 2, 4, 8, 16, then 30 minutes, added to the interval: \(backoffs)")
+    var backoffs: [TimeInterval] = [], busyWaits: [TimeInterval] = []
+    for _ in 0..<6 {
+        _ = busy.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t0))
+        backoffs.append(busy.backoff); busyWaits.append(busy.nextFetch.timeIntervalSince(t0))
+    }
+    check(backoffs == [120, 240, 480, 600, 600, 600] && busyWaits == [420, 540, 600, 600, 600, 600] && busy.state == .rateLimited
+          && busy.failing, "429: backoff 2, 4, 8, then 10 minutes; with the 5-minute interval the wait stops at 10: \(busyWaits)")
+    // the next try asked while still busy is planned with the same cap
+    _ = tick(&busy, t0.addingTimeInterval(600))
+    check(busy.nextFetch == t0.addingTimeInterval(1200), "a try while busy: the next one 10 minutes on, not 15")
+    // a profile's own interval longer than the cap is kept
+    var slow = ReaderMachine(timing: ReaderMachine.Timing(poll: 15 * 60, endpointSource: "endpoint"), linked: mo, firstFetch: t0)
+    _ = tick(&slow, t0); _ = slow.handle(.signInRead(token, generation: 0, now: t0))
+    _ = slow.handle(.usageFailed(.rateLimited, asked: t0, generation: 0, now: t0))
+    check(slow.nextFetch == t0.addingTimeInterval(15 * 60), "busy with a 15-minute interval: tried again at the interval, no backoff added")
     _ = busy.handle(.usageAnswer(endpoint(use(week: 10, at: t0)), key: "k1", asked: t0, generation: 0, now: t0))
     check(busy.backoff == 0 && busy.state == .ok && !busy.failing, "a good answer: no backoff, ok")
     for (f, s) in [(ReaderMachine.Failure.http(500), FetchState.failed("HTTP 500")), (.network("offline"), .failed("offline")),

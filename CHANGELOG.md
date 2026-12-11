@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **The usage service busy: the next try at most 10 minutes away**: when Anthropic's usage service turns a read away
+  (429), the wait before the next try still grows from 2 minutes, but stops at 10 minutes in all (it was the read interval
+  plus up to 30). A profile whose own read interval is longer keeps it.
 - **Time gone: a thin bar above each limit's bar**: how much of a limit's window has passed (the 5 hours, or the week from
   one reset to the next) shows as a thin neutral bar above its usage bar, in place of the white tick. When the usage bar runs
   past the thin one, the limit is being used faster than time passes. The thin bar stays the same grey-white at every level,

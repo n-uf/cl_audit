@@ -15,7 +15,8 @@
 // - whose numbers they are: the account looked up for the token they were read with. A reading whose token's account isn't
 //   known yet is held; at the second such reading it shows as "account not confirmed"; a token once confirmed keeps its
 //   account through a lookup outage;
-// - the endpoint busy (429): a backoff, doubled each time (`Timing.backoffFloor` to `backoffCap`); a rejected sign-in
+// - the endpoint busy (429): a backoff, doubled each time (`Timing.backoffFloor` to `backoffCap`), the whole wait to the
+//   next try at most `busyWaitCap` (10 minutes); a rejected sign-in
 //   (401/403) is expired, and a renewal is considered;
 // - a full limit whose reset has passed is read again at once (at most every `Timing.resetRereadFloor`).
 // The one "is it another account" rule is `belongs(_:)`.
@@ -37,7 +38,10 @@ struct ReaderMachine: Equatable {
         var resetRereadFloor: TimeInterval = 60
         /// The endpoint busy: the backoff starts here, doubles, and stops at the cap.
         var backoffFloor: TimeInterval = 120
-        var backoffCap: TimeInterval = 1800
+        var backoffCap: TimeInterval = 10 * 60
+        /// The endpoint busy: the whole wait to the next try (the interval plus the backoff) is at most this; a longer
+        /// interval of the profile's own is kept.
+        var busyWaitCap: TimeInterval = 10 * 60
         /// The account lookup failing: tried again after this, doubled each time, at most the cap.
         var lookupRetry: TimeInterval = 60
         var lookupCap: TimeInterval = 1800
@@ -449,10 +453,14 @@ struct ReaderMachine: Equatable {
         return [.forgetSignIn, .startedOver]
     }
 
+    /// The wait to the next try: the interval, plus the backoff while the endpoint is busy, that sum at most
+    /// `busyWaitCap` (never under the interval itself).
+    private var wait: TimeInterval { max(timing.poll, min(timing.poll + backoff, timing.busyWaitCap)) }
+
     private mutating func fetch(now: Date) -> [Action] {
         guard !inFlight else { return [] }
         lastAsked = now
-        nextFetch = now.addingTimeInterval(timing.poll + backoff)
+        nextFetch = now.addingTimeInterval(wait)
         inFlight = true
         if needsSignInRead(now: now) { return [.readSignIn(generation: generation)] }
         return ask(kept ?? .notFound, generation: generation, now: now)
@@ -502,7 +510,7 @@ struct ReaderMachine: Equatable {
             case .rateLimited:
                 state = .rateLimited
                 backoff = min(max(backoff * 2, timing.backoffFloor), timing.backoffCap)
-                nextFetch = now.addingTimeInterval(timing.poll + backoff)
+                nextFetch = now.addingTimeInterval(wait)
             case .http(let code):
                 state = .failed("HTTP \(code)")
             }
