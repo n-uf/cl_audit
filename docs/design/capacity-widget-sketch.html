@@ -94,6 +94,16 @@ table.facts td:first-child { width: 34%; }
 .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #ddd; }
 .sw.on { background: var(--amber); } .sw.on::after { left: 14px; background: #fff; }
 .mini { font-size: 11px; color: var(--muted); }
+.brow { display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--rule); font-size: 13px; flex-wrap: wrap; }
+.menu .brow { border-top: 0; padding: 6px 8px; }
+.brow .lb { flex: 1 1 110px; min-width: 0; font-weight: 600; } .brow .lb .mini { font-weight: 400; margin-left: 4px; }
+.brow .fld { min-width: 58px; } .fld.est { border-style: dotted; color: var(--muted); }
+.brow.tot { justify-content: space-between; font-weight: 600; } .brow.tot .lb { flex: none; }
+.brow.off { opacity: .55; }
+.seg { display: inline-flex; background: rgba(0,0,0,.28); border: 1px solid var(--rule); border-radius: 6px; padding: 1px; font-size: 11.5px; }
+.seg > * { padding: 1px 8px; border-radius: 5px; color: var(--muted); font-weight: 500; }
+.seg b { background: var(--key); color: var(--ink); } .seg b.am { color: var(--amber); }
+.acc .sub .ren { text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
 
 /* the menu bar itself */
 .mbar { display: flex; gap: 22px; align-items: center; height: 34px; padding: 0 16px; background: #1c1c1e; border-radius: 8px; max-width: 1000px;
@@ -220,7 +230,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
     <tr><td>Week left, weekly reset day and time</td><td>The usage service, as cl_audit reads it today.</td></tr>
     <tr><td>Plan size against Ultra</td><td>By itself: the account's usage tier in the same record (20×, 5×, 1×).</td></tr>
     <tr><td>Renewal date</td><td>Estimated: the same day each month as the subscription's start, which the record carries. The renewal date itself isn't there, so you can correct it.</td></tr>
-    <tr><td>Price, cancelled</td><td>You, in Settings. Nothing on the Mac says what you pay or that a plan was cancelled. A team seat is paid by its organisation and has no renewal of yours; an account with no billing shows none.</td></tr>
+    <tr><td>Price, cancelled</td><td>You, in Billing (or in place, from the Dashboard). The price is filled in from the plan where it's known; nothing cl_audit may read says a plan was cancelled. A team seat is paid by its organisation and has no renewal of yours; an account with no billing shows none.</td></tr>
     <tr><td>Extra credits spent this month</td><td>The usage service (what the Credits line shows today).</td></tr>
     <tr><td>How much you need</td><td>Your pace: what all accounts used over the last 7 days, from cl_audit's limit history.</td></tr>
     <tr><td>Each account once</td><td>Profiles that share an account count once.</td></tr>
@@ -398,7 +408,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
       <div class="menu">
         <div class="mh"><b>Accounts</b><span>what each adds, against Ultra</span></div>
         <div class="acc"><span class="nm">Work</span><span class="bar"><i style="width:8%"></i></span><span class="p num">8%</span>
-          <span class="pl">Ultra</span><span class="sub"><span>Resets Sat 09:00</span><span>Renews 22 Dec · $200</span></span></div>
+          <span class="pl">Ultra</span><span class="sub"><span>Resets Sat 09:00</span><span class="ren">Renews 22 Dec · $200</span></span></div>
         <div class="acc"><span class="nm">Main</span><span class="bar"><i style="width:70%"></i></span><span class="p num">70%</span>
           <span class="pl">Ultra</span><span class="sub"><span>Resets Mon 14:00</span><span>Renews 3 Jan · $200</span></span></div>
         <div class="acc"><span class="nm">Lab</span><span class="bar"><i style="width:100%"></i></span><span class="p num">25%</span>
@@ -525,8 +535,8 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
 </section>
 
 <section class="opt">
-  <h2>Settings <span class="tag">General ▸ Capacity</span></h2>
-  <p>Which plan to compare with, and what only you know: each account's price and whether it's cancelled, and a renewal date where the estimate is off.</p>
+  <h2>Settings <span class="tag">General ▸ Capacity · display only</span></h2>
+  <p>Which plan to compare with and where capacity shows. What you pay lives in Billing, below.</p>
   <div class="scard">
     <div class="st">Capacity <span class="i">i</span></div>
     <div class="srow"><span class="lb">Compare with<small>100% is one full week of this plan</small></span><span class="pop">Ultra</span></div>
@@ -535,11 +545,46 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
     <div class="srow"><span class="lb">In the launcher<small>on top, above the search field</small></span><span class="sw on" style="background:var(--green)"></span></div>
     <div class="srow"><span class="lb">Plan sizes<small>from each account's usage tier</small></span>
       <span class="mini">Ultra 20× = 100% · Max 5× = 25% · Pro = 5%</span></div>
-    <div class="srow"><span class="lb">Work <span class="mini">Ultra</span><small>renews monthly from its start on 22 Nov · estimated</small></span><span class="mini">Renews</span><span class="fld">22 Dec</span><span class="fld num">$200</span><span class="mini">Cancelled</span><span class="sw"></span></div>
-    <div class="srow"><span class="lb">Side <span class="mini">Max</span></span><span class="mini">Ends</span><span class="fld">18 Dec</span><span class="fld num">$100</span><span class="mini">Cancelled</span><span class="sw on"></span></div>
-    <div class="srow"><span class="lb">Test <span class="mini">Pro</span></span><span class="mini">Renews</span><span class="fld">15 Dec</span><span class="fld num">$20</span><span class="mini">Cancelled</span><span class="sw"></span></div>
   </div>
-  <p class="mini" style="margin-top:8px">Main and Lab rows left out of the sketch; they look the same. With Cancelled on, the date reads "Ends", and the account leaves the totals after it.</p>
+</section>
+
+<section class="opt">
+  <h2>Billing <span class="tag">Settings ▸ General ▸ Billing · one list for fast changes</span></h2>
+  <p>Every paid account on one list, so a renewal date, a price or a cancellation is quick to fix. One row per account, not per
+  profile. The renewal date is estimated (the same day each month as the subscription's start) and can be corrected; Max and
+  Pro prices are filled in from the plan, and Ultra's starts empty until you type it. Nothing cl_audit can read says a plan was
+  cancelled, so that's your switch: Active by default.</p>
+  <div class="scard bill">
+    <div class="st">Billing <span class="i">i</span></div>
+    <div class="brow"><span class="lb">Work <span class="mini">Ultra</span></span><span class="mini">Renews</span><span class="fld est">22 Dec</span><span class="fld num">$200</span><span class="seg"><b>Active</b><span>Cancelled</span></span></div>
+    <div class="brow"><span class="lb">Main <span class="mini">Ultra</span></span><span class="mini">Renews</span><span class="fld est">3 Jan</span><span class="fld num">$200</span><span class="seg"><b>Active</b><span>Cancelled</span></span></div>
+    <div class="brow"><span class="lb">Lab <span class="mini">Max</span></span><span class="mini">Renews</span><span class="fld est">21 Dec</span><span class="fld num">$100</span><span class="seg"><b>Active</b><span>Cancelled</span></span></div>
+    <div class="brow"><span class="lb">Side <span class="mini">Max</span></span><span class="mini" style="color:var(--amber)">Ends</span><span class="fld">18 Dec</span><span class="fld num">$100</span><span class="seg"><span>Active</span><b class="am">Cancelled</b></span></div>
+    <div class="brow"><span class="lb">Test <span class="mini">Pro</span></span><span class="mini">Renews</span><span class="fld est">15 Dec</span><span class="fld num">$20</span><span class="seg"><b>Active</b><span>Cancelled</span></span></div>
+    <div class="brow tot"><span class="lb">December</span><span class="num">$540 plans + $12 extra credits</span></div>
+  </div>
+  <p class="mini" style="margin-top:8px">A dotted date is estimated; once you change it, it's yours. With Cancelled, the date reads "Ends" and the
+  account leaves the totals after it.</p>
+  <div class="row" style="margin-top:14px">
+    <div class="col">
+      <div class="scard bill" style="width:420px">
+        <div class="brow"><span class="lb">Org <span class="mini">Team</span></span><span class="mini">paid by the organisation</span></div>
+        <div class="brow off"><span class="lb">Old <span class="mini">Pro</span></span><span class="mini">Ended 2 Dec</span></div>
+      </div>
+      <div class="cap">A team seat has no renewal of yours and no choice. An account whose plan is gone after its end date turns
+      to Ended everywhere, and the choice goes. An account with no billing isn't listed.</div>
+    </div>
+    <div class="col">
+      <div class="menu" style="width:300px">
+        <div class="mh"><b>Work</b><span>Ultra</span></div>
+        <div class="brow"><span class="mini">Renews</span><span class="fld est">22 Dec</span><span class="fld num">$200</span></div>
+        <div class="brow"><span class="seg"><b>Active</b><span>Cancelled</span></span><span class="mini" style="margin-left:auto">All in Billing</span></div>
+      </div>
+      <div class="cap">The same three fields in place: a click on "Renews 22 Dec · $200" in the Dashboard's Accounts list opens
+      this. They're on the account's own page in Settings ▸ Accounts too. All three places edit the same values, so a change
+      in one shows in the others at once.</div>
+    </div>
+  </div>
 </section>
 
 <div class="pick"><b>To calibrate after you look</b>
@@ -547,7 +592,7 @@ what you use, and what you pay. Sample accounts: Work and Main (Ultra), Lab and 
     <li>Renewal dates are estimated from each subscription's start; an upgrade may move the day. Correct them where they're off.</li>
     <li>The 5-hour window is left out on purpose (it doesn't build up over the week). Say if you want "usable right now" too.</li>
     <li>"You use 175% a week" is the last 7 days across all accounts. A different window, or a need you set yourself, is possible.</li>
-    <li>Cancelled and price are typed in Settings: nothing on the Mac carries them.</li>
+    <li>Cancelled is your switch in Billing: nothing cl_audit may read carries it. "Ended" comes by itself once the plan is gone, not yet seen on a real account.</li>
   </ol>
 </div>
 
