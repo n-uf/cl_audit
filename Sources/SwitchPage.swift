@@ -284,7 +284,8 @@ struct SwitchPage: View {
             } else {
                 // (in the split the line above says why: here, what gives the numbers; numbers not read yet say so instead)
                 let notRead = row.show.display.none == .notRead
-                BoxText(text: notRead ? Self.notReadYet : row.show.numbersHint ?? Self.notReadYet, role: .note)
+                BoxText(text: row.show.planEnded ? NoPlanWords.limitsLine(row.show.planEndedSince)
+                        : notRead ? Self.notReadYet : row.show.numbersHint ?? Self.notReadYet, role: .note)
             }
         }
     }

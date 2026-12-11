@@ -1875,7 +1875,8 @@ struct AccountSettings: View {
             CardLimits(limits: limits, design: DashboardPrefs.shared.cardStyle, credits: credits, creditsOld: creditsOld,
                        timeGone: DashboardPrefs.shared.timeGone)
         } else {
-            BoxNote(text: none ?? st?.problem ?? "No numbers yet: the agent reads them within a few minutes.")
+            BoxNote(text: none ?? (st?.noPlan == true ? NoPlanWords.limitsLine(st?.noPlanSince) : nil) ?? st?.problem
+                    ?? "No numbers yet: the agent reads them within a few minutes.")
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -2951,6 +2951,56 @@ MainActor.assumeIsolated {
     check(UsageNotice.of(expired.settings.inUseRow)?.key == .signIn && !expired.page.inUseRow.lit && expired.page.inUseRow.weekly == nil
           && expired.preview.needsLogin && expired.preview.noNumbers == "Sign-in expired" && same(expired.preview, expired.panel),
           "expired: Settings' Sign in…, the Switch page unlit with no numbers, the preview with Sign in… and its words as the panel")
+    // the plan ended (state noPlan, the day it was first seen): one muted line in place of the limits on the card, the Settings
+    // box and the Switch page, the badge "NO PLAN / SINCE …", the panel's line and the age line "Plan ended", no numbers; the
+    // lamp stays lit (the sign-in is fine) and no key asks for a sign-in
+    var utcEnd = Calendar(identifier: .gregorian); utcEnd.timeZone = TimeZone(identifier: "UTC")!
+    let sinceEnd = utcEnd.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+    var endedRec = rec("noPlan", week: nil, five: nil); endedRec.noPlanSince = sinceEnd; endedRec.updatedAt = nil
+    let ended = surfaces(endedRec)
+    let endedNotice = UsageNotice.of(ended.settings.inUseRow)
+    check(endedNotice?.tone == .muted && endedNotice?.heading == "" && endedNotice?.key == UsageNotice.Key.none && endedNotice?.signedOut == false
+          && endedNotice?.line.hasPrefix("This account's plan ended on ") == true
+          && endedNotice?.line.hasSuffix(". Its limits come back when it has a plan again.") == true,
+          "the plan ended: the card's notice is one muted line, no heading, no key: \(endedNotice?.line ?? "nil")")
+    check(ended.settings.inUseRow.show.planEnded && ended.settings.inUseRow.weekly == nil && ended.settings.inUseRow.show.plan == nil
+          && ended.settings.inUseRow.lit && ended.page.inUseRow.weekly == nil && !ended.settings.inUseSignInKey,
+          "the plan ended: no numbers and no plan name, the lamp lit, no sign-in key")
+    check(ended.panel.planEndedLine == endedNotice?.line && ended.panel.noNumbers == "Plan ended" && ended.panel.plan == nil && same(ended.preview, ended.panel),
+          "the plan ended: the Dock panel's one line is the card's, its age line says \"Plan ended\", the preview the same: \(ended.panel.noNumbers ?? "nil")")
+    check(NoPlanWords.day(sinceEnd, calendar: utcEnd) == "11 Dec" && NoPlanWords.badgeTop == "NO PLAN"
+          && NoPlanWords.badgeBottom(sinceEnd, calendar: utcEnd) == "SINCE 11 DEC" && NoPlanWords.badgeBottom(nil) == "ENDED"
+          && NoPlanWords.menuLine(sinceEnd, calendar: utcEnd) == "Plan ended · no Claude plan on this account since 11 Dec"
+          && NoPlanWords.limitsLine(sinceEnd, calendar: utcEnd) == "This account's plan ended on 11 Dec. Its limits come back when it has a plan again."
+          && NoPlanWords.launcherLine(sinceEnd, calendar: utcEnd) == "Plan ended 11 Dec" && NoPlanWords.underRow == "No plan to read"
+          && NoPlanWords.ended == "ended" && NoPlanWords.widget == "Plan ended" && NoPlanWords.menuLine(nil) == "Plan ended · no Claude plan on this account",
+          "the plan ended: the words, exactly, the day as the app's short dates (11 Dec); without the day, no date")
+    check(ended.settings.inUseRow.subtitle == NoPlanWords.launcherLine(sinceEnd) && ended.settings.inUseRow.subtitle.hasPrefix("Plan ended 1"),
+          "the plan ended: the dashboard row's sub-line")
+    let endedItem = MenuBarItems.item(MenuBarItems.Profile(show: ended.settings.inUseRow.show), now: now)
+    check(endedItem.ended && endedItem.five == nil && endedItem.week == nil && endedItem.countdown == nil && !endedItem.stale,
+          "the plan ended: the menu bar icon's item is the ended one, no numbers, not the grey warning")
+    for style in MenuBarStyle.allCases {
+        var look = MenuBarLook(); look.style = style; look.label = false
+        let withWord = MenuBarGlyph(look: look, item: endedItem).image(dark: true)
+        look.colours = .system
+        check(abs(MenuBarGlyph(look: look, item: endedItem).image(dark: true).size.width - withWord.size.width) < 0.5,
+              "the plan ended: the menu bar icon (\(style)) is the same in the system's colours")
+    }
+    let widthByStyle = Set(MenuBarStyle.allCases.map { s -> CGFloat in
+        var l = MenuBarLook(); l.style = s; return MenuBarGlyph(look: l, item: endedItem).image(dark: true).size.width
+    })
+    check(widthByStyle.count == 1, "the plan ended: every menu bar style draws the same picture (\(widthByStyle))")
+    // the widget reads the same record: "Plan ended", no numbers
+    var widgetEnded = endedRec; widgetEnded.state = "noPlan"
+    _ = Store.writeStatus(e.id, widgetEnded)
+    check(AgentFiles.load(from: Store.folder, now: now).first { $0.id == e.id }.map { $0.ended && $0.week == nil && $0.five == nil && $0.plan == nil } == true,
+          "the plan ended: the widget's profile is the ended one, with no numbers")
+    // a plan seen again: the same surfaces as before
+    let back = surfaces(rec())
+    check(UsageNotice.of(back.settings.inUseRow) == nil && !back.settings.inUseRow.show.planEnded && back.panel.planEndedLine == nil
+          && !MenuBarItems.item(MenuBarItems.Profile(show: back.settings.inUseRow.show), now: now).ended,
+          "a plan back: no ended line, badge or word anywhere")
     // shared seats: the folder on another profile's account (Other's u3) is this profile's account too: lit, its numbers,
     // no Open, the in-use box named u3 on every surface (the clash checks that stood here are retired below)
     let sharedSeat = surfaces(rec(login: u3.email, code: u3))

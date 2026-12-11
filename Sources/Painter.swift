@@ -153,6 +153,8 @@ struct TileModel {
     var timeGone: TimeGone = .mark
     var windowOpen = false              // this account's Claude window is open (a dot at the top-left)
     var countdown: TileCountdown? = nil  // a limit is full: the tile shows how long until it's back (D1), whatever the style
+    /// The account's plan ended: the label and "ended" in place of the bars, ring or numbers, whatever the style.
+    var ended = false
 
     var accent: NSColor { tint.color(fiveHour: fiveHour, stale: stale) }
 }
@@ -228,7 +230,7 @@ enum Painter {
         ctx.translateBy(x: rect.minX + (rect.width - 64 * s) / 2, y: rect.minY + (rect.height - 64 * s) / 2)
         ctx.scaleBy(x: s, y: s)
         unit = s
-        if let c = m.countdown { countdownFace(m, c) } else {
+        if m.ended { endedFace(m) } else if let c = m.countdown { countdownFace(m, c) } else {
         switch m.style {
         case .bars: bars(m)
         case .rings: rings(m)
@@ -245,7 +247,7 @@ enum Painter {
         case .gaugeBar: gauge(m, weekBar: true)
         }
         }
-        if let f = m.frame, m.countdown == nil {
+        if let f = m.frame, m.countdown == nil, !m.ended {
             let p = NSBezierPath(roundedRect: NSRect(x: 3.25, y: 3.25, width: 57.5, height: 57.5), xRadius: 12.8, yRadius: 12.8)
             p.lineWidth = 2.5
             f.color(fiveHour: m.fiveHour, stale: m.stale).setStroke()
@@ -368,6 +370,13 @@ enum Painter {
         NSColor.black.withAlphaComponent(0.25).setFill()
         NSBezierPath(roundedRect: NSRect(x: 8, y: 45, width: 48, height: 14), xRadius: 7, yRadius: 7).fill()
         text("wk \(pct(m.weekly))", sans(11, .bold), .white, x: 32, baseline: 56, align: .center, fit: 42)
+    }
+
+    /// The plan ended: the label, then "ended" in the tile's muted ink, on the plain dark tile (no bars, ring, numbers or hatch).
+    static func endedFace(_ m: TileModel) {
+        tile(tileBg, stroke: nil)
+        text(m.label, mono(10), NSColor.white.withAlphaComponent(0.72), x: 32, baseline: 27, align: .center, kern: 0.5)
+        text(NoPlanWords.ended, sans(17, .bold), NSColor.white.withAlphaComponent(0.5), x: 32, baseline: 46, align: .center, fit: 50)
     }
 
     /// A limit is full (D1): the label, how long until it's back large ("1" + "h42"), which limit under it, a crimson frame.

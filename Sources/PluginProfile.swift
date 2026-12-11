@@ -152,14 +152,14 @@ extension TileModel {
     /// plug-in (from the record, `face(_:record:)`) draw this. Grey for old numbers or none (ProfileDisplay.grey), the
     /// warning for a sign-in on another account, the countdown for the full limit that holds the profile back (none once
     /// its reset has passed).
-    static func face(_ p: PluginProfile, _ display: ProfileDisplay, windowOpen: Bool, now: Date = Date()) -> TileModel {
+    static func face(_ p: PluginProfile, _ display: ProfileDisplay, windowOpen: Bool, ended: Bool = false, now: Date = Date()) -> TileModel {
         // what the face shows is StatusFace's (Sources/StatusFace.swift); how it looks (style, colours, frame, countdown) is the tile's own
         let f = StatusFace.of(display, look: p.look, windowOpen: windowOpen, now: now)
         return TileModel(label: f.label, fiveHour: f.fiveHour, weekly: f.weekly,
                          stale: f.grey, style: p.style, warn: f.otherAccount,
                          tint: p.color, frame: p.frame,
                          fiveHourElapsed: f.fiveHourElapsed, weeklyElapsed: f.weeklyElapsed, timeGone: p.timeGone, windowOpen: f.windowOpen,
-                         countdown: AtLimit.tileCountdown(f.full))
+                         countdown: AtLimit.tileCountdown(f.full), ended: ended)
     }
 
     /// The face from the saved record, as the plug-in draws it: ProfileCore's display of it with the profile's ages (in the
@@ -167,6 +167,7 @@ extension TileModel {
     static func face(_ p: PluginProfile, record: StatusRecord?, windowOpen: Bool, now: Date = Date()) -> TileModel {
         let resolved = record?.current(now: now).resolved
         let ages = StatusAges.of(pollMinutes: p.pollMinutes, splitShowsNumbersOwner: resolved.map(\.namesNumbersOwner) ?? true)
-        return face(p, ProfileDisplay.of(record, ages: ages, source: "Anthropic", now: now), windowOpen: windowOpen, now: now)
+        return face(p, ProfileDisplay.of(record, ages: ages, source: "Anthropic", now: now), windowOpen: windowOpen,
+                    ended: record?.noPlan == true, now: now)
     }
 }

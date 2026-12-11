@@ -31,6 +31,7 @@ struct WidgetProfile: Identifiable {
     var plan: String?
     var updated: Date?
     var noFive = false                  // the plan has no 5-hour limit (Ultra): the week alone, no 5-hour row
+    var ended = false                   // the plan ended (the record's state "noPlan"): "Plan ended", no bars
 
     /// The plan as words: Claude's own name as it is ("Ultra"), the sign-in's lower-case one capitalised ("Max").
     var planWords: String? { plan.map { $0 == $0.lowercased() ? $0.capitalized : $0 } }
@@ -88,6 +89,7 @@ enum AgentFiles {
                 let s = raw.shown(raw.headline(now: now, ages: ages), now: now)
                 p.updated = s.updatedAt
                 p.noFive = s.noFiveHour ?? false
+                p.ended = s.noPlan
                 p.plan = s.plan
                 p.five = s.fiveHour; p.fiveResets = s.fiveHourResets
                 p.week = s.weekly; p.weekResets = s.weeklyResets
@@ -624,7 +626,9 @@ struct WidgetContent: View {
     /// numbers side by side in the middle.
     @ViewBuilder private func spread(_ p: WidgetProfile, resets: Bool, across: Bool) -> some View {
         let f = WLimit(design: look.design, name: "Fable", p: p.fable, scale: scale, theme: theme)
-        if across {
+        if p.ended {
+            Spacer(minLength: 8); endedWords(p); Spacer(minLength: 8)
+        } else if across {
             Spacer(minLength: 8)
             limits(p, fable: true, resets: resets, across: true)
             Spacer(minLength: 8)
@@ -652,7 +656,9 @@ struct WidgetContent: View {
                         dot(p)
                         Text(p.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
                         Spacer(minLength: 2)
-                        if let f = p.full(now: now) {
+                        if p.ended {
+                            Text(NoPlanWords.widget).font(.system(size: 9.5, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
+                        } else if let f = p.full(now: now) {
                             Text(WKit.back(f.resets, now: now)).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(WKit.crimson).lineLimit(1)
                         } else {
                             WMini(design: look.design == .numbers || look.design == .rings ? look.design : .glow,
@@ -667,7 +673,10 @@ struct WidgetContent: View {
                             Text(p.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        if p.noFive { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }   // keeps the columns lined up
+                        if p.ended {
+                            Text(NoPlanWords.widget).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        } else if p.noFive { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }   // keeps the columns lined up
                         else { WMini(design: look.design, name: "5h", p: p.five, theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
                         WMini(design: look.design, name: "wk", p: p.week, theme: theme).frame(maxWidth: .infinity, alignment: .leading)
                         if fable { WMini(design: look.design, name: "Fable", p: p.fable, theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
@@ -701,7 +710,16 @@ struct WidgetContent: View {
         }
     }
 
-    private func limit(_ p: WidgetProfile, five: Bool, resets: Bool) -> WLimit {
+    /// The plan ended: the profile reads "Plan ended" in the muted ink, with no bars.
+    private func endedWords(_ p: WidgetProfile) -> some View {
+        Text(NoPlanWords.widget).font(.system(size: scale.label, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
+    }
+
+    @ViewBuilder private func limit(_ p: WidgetProfile, five: Bool, resets: Bool) -> some View {
+        if p.ended { endedWords(p) } else { limitBars(p, five: five, resets: resets) }
+    }
+
+    private func limitBars(_ p: WidgetProfile, five: Bool, resets: Bool) -> WLimit {
         five ? WLimit(design: look.design, name: "5-hour", p: p.five, resets: resets ? WKit.resets(p.fiveResets, now: now) : nil,
                       elapsed: WKit.elapsed(p.fiveResets, window: 5 * 3600, now: now), timeGone: look.timeGone, scale: scale, theme: theme)
              : WLimit(design: look.design, name: "Week", p: p.week, resets: resets ? WKit.resets(p.weekResets, now: now) : nil,
@@ -712,7 +730,9 @@ struct WidgetContent: View {
     @ViewBuilder private func limits(_ p: WidgetProfile, fable: Bool, resets: Bool, across: Bool = false) -> some View {
         let withFable = fable && p.fable != nil
         let f = WLimit(design: look.design, name: "Fable", p: p.fable, scale: scale, theme: theme)
-        if look.design.round || across {
+        if p.ended {
+            endedWords(p).frame(maxWidth: .infinity, alignment: look.design.round ? .center : .leading)
+        } else if look.design.round || across {
             HStack(alignment: .top, spacing: look.design.round ? 10 : 16) {
                 if !p.noFive { limit(p, five: true, resets: resets) }
                 limit(p, five: false, resets: resets)

@@ -414,6 +414,13 @@ do {
           && ["expired", "noLogin", "denied", "unreadable", "ok", "idle"].allSatisfy { DockTileMenu.problemLine(state: $0) == nil }
           && ["Couldn't update · retrying", "Usage service busy · retrying later"].allSatisfy { $0.count <= DockTileMenu.rowCharacters },
           "the problem line: a few fixed words for a failed read or a busy service, none of the system's own; none for a sign-in state")
+    // the plan ended: "No plan to read" under the account in use (in place of the busy words), never in the Dock menu
+    var ended = record(five: nil, week: nil); ended.state = "noPlan"; ended.noPlanSince = now.addingTimeInterval(-86400); ended.updatedAt = nil
+    let endedBar = DockTileMenu.lines(DockTileMenu.rows(win, ProfileShow.of(win, raw: ended, now: now), windowOpen: false, header: false, now: now), blur: false)
+    check(DockTileMenu.problemLine(state: "noPlan") == "No plan to read" && "No plan to read".count <= DockTileMenu.rowCharacters
+          && Array(endedBar.prefix(2)) == ["✓ ann@example.com", "No plan to read"]
+          && !DockTileMenu.lines(DockTileMenu.rows(win, ProfileShow.of(win, raw: ended, now: now), windowOpen: false, now: now), blur: false).contains("No plan to read"),
+          "the plan ended: \"No plan to read\" under the menu bar's account in use, not in the Dock menu (got \(endedBar))")
     // old numbers, said plainly (OldNumbers): how old, the time they're from and why, the same words on every surface
     check(OldNumbers.span(43) == "43 min" && OldNumbers.span(130) == "2 h 10 min" && OldNumbers.span(-5) == "0 min"
           && OldNumbers.span(599) == "9 h 59 min" && OldNumbers.span(845) == "14 h" && OldNumbers.span(1440) == "1 d"
@@ -556,7 +563,7 @@ do {
     func words(_ m: TileModel) -> String {
         "\(m.label)|\(String(describing: m.fiveHour))|\(String(describing: m.weekly))|\(m.stale)|\(m.style)|\(m.warn)|\(m.tint)|"
             + "\(String(describing: m.frame))|\(String(describing: m.fiveHourElapsed))|\(String(describing: m.weeklyElapsed))|"
-            + "\(m.windowOpen)|\(String(describing: m.countdown))"
+            + "\(m.windowOpen)|\(String(describing: m.countdown))|\(m.ended)"
     }
     var looks = e
     looks.style = .twinRings; looks.color = .teal; looks.frame = .pink; looks.accent = .blue; looks.windowDot = false
@@ -619,6 +626,9 @@ do {
     var denied = record(); denied.state = "denied"
     var unreadable = record(); unreadable.state = "unreadable"
     var unresolved = record(); unresolved.resolved = nil
+    // the plan ended: no numbers, signed in still, the day it was first seen
+    var noPlanRecord = record(five: nil, week: nil); noPlanRecord.state = "noPlan"; noPlanRecord.noPlanSince = now.addingTimeInterval(-86400)
+    noPlanRecord.plan = "Max"; noPlanRecord.updatedAt = nil
     // a full limit whose reset has passed: no countdown (the face shows the numbers again)
     let pastFull = record(five: 100, fiveIn: -600)
     // the split by hand: the Claude app on bob, Claude Code (and the numbers) on ann; then the same while a switch waits for
@@ -634,7 +644,8 @@ do {
     let cases: [(String, StatusRecord?)] = [("fresh", record()), ("five full", record(five: 100)), ("week full", record(week: 100)),
         ("no numbers", record(five: nil, week: nil)), ("old", old), ("expired", expired), ("signed out", noLogin),
         ("denied", denied), ("unreadable", unreadable), ("no account answer", unresolved), ("full, its reset passed", pastFull),
-        ("another account", mismatch), ("split", split), ("split, a switch waiting", splitWaits), ("no record", nil)]
+        ("another account", mismatch), ("split", split), ("split, a switch waiting", splitWaits), ("no record", nil),
+        ("plan ended", noPlanRecord)]
     // a few faces by their expected words (a golden table: both paths could drift together)
     let golden: [(String, StatusRecord?, String)] = [
         ("fresh", record(), "DOCK|Optional(12.0)|Optional(40.0)|false|bars|false|orange|nil"),
@@ -647,6 +658,24 @@ do {
     check(TileModel.face(PluginProfile(e), record: record(five: 100), windowOpen: false, now: now).countdown?.footer == "5H FULL"
           && TileModel.face(PluginProfile(e), record: pastFull, windowOpen: false, now: now).countdown == nil,
           "the countdown while the 5-hour limit is full, none once its reset has passed")
+    // the plan ended: the face says "ended" in place of its bars (every style), from the record and from the app's value alike
+    for style in [IconStyle.bars, .rings, .number, .pace, .gauge] {
+        var ent = e; ent.style = style
+        let plug = TileModel.face(PluginProfile(ent), record: noPlanRecord, windowOpen: false, now: now)
+        let app = TileModel.face(ent, ProfileShow.of(ent, raw: noPlanRecord, now: now), windowOpen: false, now: now)
+        check(plug.ended && app.ended && plug.fiveHour == nil && plug.weekly == nil && plug.countdown == nil,
+              "the plan ended: the Dock face (\(style)) is the ended face, from the plug-in's record and the app's value")
+    }
+    check(!TileModel.face(PluginProfile(e), record: record(), windowOpen: false, now: now).ended
+          && !TileModel.face(PluginProfile(e), record: nil, windowOpen: false, now: now).ended,
+          "numbers, or no record: the face is not the ended one")
+    // the ended face is drawn: label and "ended" over the plain tile, whatever the style (never the style's own picture)
+    func tilePixels(_ m: TileModel) -> Data? { Painter.png(m, pixels: 128) }
+    let endedBars = tilePixels(TileModel.face(PluginProfile(e), record: noPlanRecord, windowOpen: false, now: now))
+    var ringsEntry = e; ringsEntry.style = .rings
+    let endedRings = tilePixels(TileModel.face(PluginProfile(ringsEntry), record: noPlanRecord, windowOpen: false, now: now))
+    check(endedBars != nil && endedBars == endedRings && endedBars != tilePixels(TileModel.face(PluginProfile(e), record: record(five: nil, week: nil), windowOpen: false, now: now)),
+          "the ended face looks the same in every style, and not like a tile with no numbers")
     for entry in [e, looks] {
         for (name, r) in cases {
             for open in [false, true] {

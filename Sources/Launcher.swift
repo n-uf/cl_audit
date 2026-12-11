@@ -199,7 +199,7 @@ struct AccountRow: Identifiable {
                          fiveHourElapsed: windowElapsed(usage?.fiveHourResets, 5 * 3600),
                          weeklyElapsed: windowElapsed(usage?.weeklyResets, 7 * 86400), timeGone: entry.timeGone,
                          windowOpen: activity.desktopOpen && entry.windowDot,
-                         countdown: AtLimit.tileCountdown(d.full(now: now), now: now))
+                         countdown: AtLimit.tileCountdown(d.full(now: now), now: now), ended: show.planEnded)
     }
     var icon: NSImage { Painter.image(tile, pixels: 128) }
 
@@ -237,6 +237,7 @@ struct AccountRow: Identifiable {
         case .unreadable: return status?.state == "denied" ? "signed in, can't read it yet" : "signed in, can't read this kind"
         case .ok: break
         }
+        if show.planEnded { return NoPlanWords.launcherLine(show.planEndedSince) }
         // the account in use as the profile's record says it (AccountResolver): the palette rows show this
         return view.label ?? status?.expectedEmail ?? entry.configDir
     }
@@ -797,12 +798,14 @@ struct PaletteView: View {
                                     .help("\(full.title) · \(full.both())")
                             }
                         }
-                        if row.status?.noFiveHour == true {
+                        if row.show.planEnded {
+                            // no plan: no limits to draw (the tile and the sub-line say so)
+                        } else if row.status?.noFiveHour == true {
                             MiniLimit(tag: "5h", p: nil).hidden()          // no 5-hour limit: the week's stays in its column
                         } else {
                             MiniLimit(tag: "5h", p: row.fiveHour)
                         }
-                        MiniLimit(tag: "wk", p: row.weekly)
+                        if !row.show.planEnded { MiniLimit(tag: "wk", p: row.weekly) }
                     }
                     if i < 9 { Kbd(text: "⌘\(i + 1)") }
                 }
@@ -1181,7 +1184,7 @@ struct AccountCard: View {
                 // the plan over the last refresh, one fixed size on every card
                 PlanBadge(plan: row.show.plan, updated: row.status?.updatedAt,
                           tone: notice?.tone == .amber ? .amber : (notice?.tone == .red || row.full != nil) ? .warn : .normal,
-                          oldSince: old?.at)
+                          oldSince: old?.at, ended: row.show.planEnded, endedSince: row.show.planEndedSince)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             .fixedSize(horizontal: false, vertical: true)     // a shorter card in the row grows below, not here

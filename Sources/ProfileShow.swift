@@ -90,6 +90,11 @@ struct ProfileShow {
     }
     var needsLogin: Bool { display.needsLogin }
 
+    /// The account's Claude plan ended (the record's state "noPlan"): every surface says so in place of numbers, "reading" and
+    /// the busy words (NoPlanWords), with the day it was first seen.
+    var planEnded: Bool { record?.noPlan == true }
+    var planEndedSince: Date? { record?.planEndedSince }
+
     /// The one line of state; `short` where room is short (the menu bar row, the Dock panel: the split's two short lines).
     func lineWords(short: Bool) -> String? {
         switch display.line {
@@ -115,6 +120,7 @@ struct ProfileShow {
     var noNumbersWords: String? {
         if display.none == .expired { return "Sign-in expired" }
         if display.none == .signedOut { return "Signed out" }
+        if planEnded { return NoPlanWords.widget }            // ("Plan ended": the age line's words, never "Reading usage…")
         // with no read time to show: in the split the numbers read are never this account's, and a reading for another
         // account than the folder's isn't either (its line says the way back), so never "Reading usage…" for good
         if display.readAt == nil, display.none == .split || display.none == .otherReading { return "Not read for this account" }

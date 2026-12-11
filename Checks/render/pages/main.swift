@@ -1349,6 +1349,93 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
 MainActor.assumeIsolated { staleRenders() }
 if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== an account whose plan ended (RENDER_ONLY=ended-; ENDED_ONLY=1: this alone)
+// "PDFRIX ended" in place of bars, ring or numbers: the menu bar icon in each style (levels colours and the system's), the Dock
+// icon's tile in each style, the card (Segmented, Std dark and Silver light) with the badge "NO PLAN / SINCE 11 DEC" and its one
+// muted line, the Dock icon's panel, the menu bar menu's row, and the widget (medium and small, one profile and two). The day
+// is fixed, 11 Dec. Files ended-<surface>-<case>.png. Sample names and addresses only.
+@MainActor func endedRenders() {
+    let ann = Seat(account: uuid(45), organization: uuid(85), email: "ann@example.com")
+    var e = AccountEntry(id: "ended", name: "Pdfrix", label: "PDFRIX", configDir: "~/.claude-ended"); e.seat = ann
+    sign(e.configDir, ann)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore }
+    try! Store.save([e])
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+    let since = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9))!
+    let now = since.addingTimeInterval(3 * 3600)
+    var rec = StatusRecord(state: "noPlan"); rec.loginEmail = ann.email; rec.numbersOwner = ann.email; rec.expectedEmail = ann.email
+    rec.noPlanSince = since; rec.plan = "Max"        // (a plan name left from the old record: never shown)
+    rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: ann, loginEmail: ann.email, names: [:], now: now)
+    _ = Store.writeStatus(e.id, rec)
+    let show = ProfileShow.load(e, now: now)
+    print("plan ended:", show.planEnded, show.planEndedSince.map { NoPlanWords.day($0, calendar: cal) } ?? "no day",
+          "| menu:", NoPlanWords.menuLine(since, calendar: cal), "| badge:", NoPlanWords.badgeTop, NoPlanWords.badgeBottom(since, calendar: cal),
+          "| row:", NoPlanWords.launcherLine(since, calendar: cal))
+    func framed(_ v: some View, _ w: CGFloat, _ f: Face) -> some View {
+        let face = FaceTheme.of(f)
+        return v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    func plain(_ v: some View, _ w: CGFloat, dark: Bool) -> some View {
+        v.frame(width: w, alignment: .leading).padding(16).background(dark ? Color(white: 0.17) : Color(white: 0.93))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.colorScheme, dark ? .dark : .light)
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    DashboardPrefs.shared.cardStyle = .segments
+    for f in [Face.std, .silver] {
+        snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, f),
+                 "ended-card-segments-\(f.rawValue)", 384, 460)
+    }
+    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+    let dockActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
+    for dark in [true, false] {
+        let mode = dark ? "dark" : "light"
+        snapshot(plain(DetailsView(info: dockApp.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: dark), "ended-dock-panel-\(mode)", 392, 400)
+        snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 330, dark: dark), "ended-menubar-row-\(mode)", 362, 160)
+        // the menu bar icon: every style, with the label on and off (the word brings the label), and the system's colours
+        for style in MenuBarStyle.allCases {
+            var look = MenuBarLook(); look.style = style; look.label = false
+            let item = MenuBarGlyph.Item(label: "PDFRIX", accent: .systemOrange, five: nil, week: nil, ended: true)
+            let img = MenuBarGlyph(look: look, item: item).image(dark: dark)
+            snapshot(Image(nsImage: img).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                     "ended-menubar-icon-\(style.rawValue)-\(mode)", img.size.width + 16, 34)
+        }
+        var sys = MenuBarLook(); sys.label = true; sys.colours = .system
+        let simg = MenuBarGlyph(look: sys, item: MenuBarGlyph.Item(label: "PDFRIX", accent: .systemOrange, five: nil, week: nil, ended: true)).image(dark: dark)
+        snapshot(Image(nsImage: simg).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.93)),
+                 "ended-menubar-icon-system-\(mode)", simg.size.width + 16, 34)
+    }
+    // the Dock icon's tile (the launcher row's too), in four styles, large and at a small Dock's size
+    for style in [IconStyle.bars, .rings, .number, .pace] {
+        for px in [128, 56] {
+            let m = TileModel(label: "PDFRIX", fiveHour: nil, weekly: nil, stale: true, style: style, tint: .orange, ended: true)
+            snapshot(Image(nsImage: Painter.image(m, pixels: px * 2)).resizable().frame(width: CGFloat(px), height: CGFloat(px)).padding(12).background(Color(white: 0.3)),
+                     "ended-tile-\(style.rawValue)-\(px)", CGFloat(px) + 24, CGFloat(px) + 24)
+        }
+    }
+    // the widget: medium with the ended profile beside a working one, small with it alone, and a row list
+    var working = AgentFiles.demo[0]; working.ended = false
+    var gone = WidgetProfile(id: "pdfrix", name: "Pdfrix", accent: "teal", five: nil, fiveResets: nil, week: nil, weekResets: nil, fable: nil, plan: nil, updated: nil)
+    gone.ended = true
+    for (name, ps, size, w, h) in [("medium", [working, gone], WidgetSize.medium, 364, 170), ("small", [gone], .small, 170, 170),
+                                   ("medium-one", [gone], .medium, 364, 170)] {
+        for plate in [WidgetLook.Plate.std, .silver] {
+            let look = WidgetLook(plate: plate, design: .segments, timeGone: .mark)
+            let v = WidgetContent(profiles: ps, look: look, size: size)
+                .padding(14).frame(width: CGFloat(w), height: CGFloat(h))
+                .background(WidgetPlate(plate: plate)).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .environment(\.colorScheme, plate == .silver ? .light : .dark)
+                .padding(16).background(Color(white: plate == .silver ? 0.7 : 0.05))
+            snapshot(v, "ended-widget-\(name)-\(plate.rawValue)", CGFloat(w) + 32, CGFloat(h) + 32)
+        }
+    }
+}
+MainActor.assumeIsolated { endedRenders() }
+if ProcessInfo.processInfo.environment["ENDED_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== Claude's status (RENDER_ONLY=cstatus-)
 // docs/design/claude-status-sketch.html, option A: Claude reports a problem. The card (Segmented, Std dark and Silver light) with
 // the dot after the name and the line under the bars: an incident, an outage (red), a failed read during an incident (one line),

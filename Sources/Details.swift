@@ -41,6 +41,8 @@ struct DetailsInfo {
     /// The line under the bars (ProfileShow.numbersLine): old numbers' amber "Numbers from 14:02 · why", or the muted "Last
     /// refresh failed: …"; it says the problem then.
     var numbersLine: (text: String, old: Bool)? = nil
+    /// The plan ended (ProfileShow.planEnded): the one muted line (NoPlanWords.limitsLine) in place of the limits.
+    var planEndedLine: String? = nil
 
     /// The active account (AccountResolver, from the profile's record): green lamp and "in use"; nil: the sign-in line.
     var active: String? = nil
@@ -96,6 +98,7 @@ extension DetailsInfo {
         info.weekReset = WeekReset.asKey(s, offered: s.record?.offersWeekResets == true, now: Date())
         info.creditsOld = s.creditsOld()
         info.numbersLine = s.numbersLine()
+        if s.planEnded, d.sign == .ok { info.planEndedLine = NoPlanWords.limitsLine(s.planEndedSince) }
         return info
     }
 }
@@ -231,7 +234,11 @@ struct DetailsView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             // the card's layout while a limit is full (AtLimit.swift)
-            CardLimits(limits: info.limits, design: info.design, large: true, credits: info.credits, creditsOld: info.creditsOld)
+            if let ended = info.planEndedLine {
+                NumbersLine(text: ended, old: false)         // no plan: no bars, the card's one muted line
+            } else {
+                CardLimits(limits: info.limits, design: info.design, large: true, credits: info.credits, creditsOld: info.creditsOld)
+            }
             // right under the bars: old numbers' amber line, or the muted "Last refresh failed: …" (it says the problem then)
             if let l = info.numbersLine { NumbersLine(text: l.text, old: l.old) }
             // the split by hand: the card's amber line under the numbers (they are the named Terminal account's), a link
@@ -308,7 +315,11 @@ struct CompactView: View {
                 if let plan = info.plan { Text(Account.planWords(plan)).font(.caption).foregroundStyle(.secondary) }
                 if let onClose { CloseButton(action: onClose) }
             }
-            CardLimits(limits: info.limits, design: info.design, credits: info.credits, creditsOld: info.creditsOld)
+            if let ended = info.planEndedLine {
+                NumbersLine(text: ended, old: false)
+            } else {
+                CardLimits(limits: info.limits, design: info.design, credits: info.credits, creditsOld: info.creditsOld)
+            }
             if info.mismatch || info.problem != nil {
                 Text(info.mismatch ? "Sign-in is a different account" : info.problem ?? "")
                     .font(.caption2).foregroundStyle(.orange).lineLimit(1)

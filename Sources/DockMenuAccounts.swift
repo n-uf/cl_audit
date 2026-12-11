@@ -74,6 +74,7 @@ extension DockTileMenu {
         guard let state else { return nil }
         if state.hasPrefix("failed") { return "Couldn't update · retrying" }
         if state == "rateLimited" { return "Usage service busy · retrying later" }
+        if state == "noPlan" { return NoPlanWords.underRow }
         return nil
     }
 

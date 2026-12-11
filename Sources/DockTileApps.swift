@@ -146,6 +146,6 @@ extension TileModel {
     /// A profile's Dock icon face from its one value (ProfileShow): the Dock icon app draws this (the plug-in draws the same
     /// face from the record: TileModel.face(_:record:windowOpen:)).
     static func face(_ e: AccountEntry, _ show: ProfileShow, windowOpen: Bool, now: Date = Date()) -> TileModel {
-        face(PluginProfile(e), show.display, windowOpen: windowOpen, now: now)
+        face(PluginProfile(e), show.display, windowOpen: windowOpen, ended: show.planEnded, now: now)
     }
 }

@@ -59,6 +59,7 @@ struct MenuBarGlyph {
         var stale = false               // old numbers (ProfileDisplay's grey tier): drawn grey, or dimmed in the system's colours
         var waiting = 0                 // sessions that need you (Waiting on you; finished doesn't count): a count after the icon
         var oldAge: String?             // old numbers' age ("48m", OldNumbers.tiny): after the warning sign that replaces the icon
+        var ended = false               // the account's plan ended: the label and "ended" in muted ink, whatever the style
     }
 
     let look: MenuBarLook
@@ -115,7 +116,8 @@ struct MenuBarGlyph {
             if !measure { s.draw(at: NSPoint(x: x, y: mid - size.height / 2)) }
             x += ceil(size.width) + gapAfter
         }
-        if look.label && !item.label.isEmpty { put(text(item.label, size: 9, weight: .bold, colour: ink(dark), tracking: 0.6), gapAfter: 4) }
+        // (a plan that ended says whose it is whatever the Label setting: "PDFRIX ended")
+        if (look.label || item.ended) && !item.label.isEmpty { put(text(item.label, size: 9, weight: .bold, colour: ink(dark), tracking: 0.6), gapAfter: 4) }
 
         // the system's colours can't turn crimson, so a full limit always shows its countdown there
         let showCount = item.countdown != nil && (look.whenFull == .countdown || template)
@@ -174,7 +176,10 @@ struct MenuBarGlyph {
             }
             x += 14
         }
-        if item.stale && !showCount {
+        if item.ended {
+            // no plan: no bars, ring, numbers or warning, in every style; the word in the menu bar's muted ink
+            put(text(NoPlanWords.ended, size: 11.5, weight: .semibold, colour: ink(dark).withAlphaComponent(template ? 0.6 : 0.5)))
+        } else if item.stale && !showCount {
             warning()
             if let age = item.oldAge {
                 x += 3
@@ -202,7 +207,7 @@ struct MenuBarGlyph {
             }
         }
         }
-        if showCount, let cd = item.countdown {
+        if showCount, !item.ended, let cd = item.countdown {
             if item.stale || (look.style != .number && look.style != .twoNumbers) { x += 4 }
             put(text(cd, size: 11.5, weight: .semibold, colour: template ? ink(dark) : Painter.crimson))
         }
@@ -375,7 +380,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
                                  countdown: d.full(now: now).map { f in f.resets.map { TimeWords.countdown($0, now: now) } ?? "full" },
                                  noFive: u?.noFiveHour ?? false, stale: d.tier == .stale,
                                  waiting: p.show.record?.waiting?.needsYou ?? 0,
-                                 oldAge: d.tier == .stale ? p.show.record?.updatedAt.map { OldNumbers.tiny($0, now: now) } : nil)
+                                 oldAge: d.tier == .stale ? p.show.record?.updatedAt.map { OldNumbers.tiny($0, now: now) } : nil,
+                                 ended: p.show.planEnded)
     }
 
     private func draw(_ p: Profile, now: Date) {
@@ -390,7 +396,9 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         ClaudeStatusIconMark.apply(to: button, tone: notice?.tone)
         let u = p.usage
         var words: String
-        if let full = p.display.full(now: now) {
+        if p.show.planEnded {
+            words = "Claude \(p.entry.name): " + NoPlanWords.menuLine(p.show.planEndedSince)
+        } else if let full = p.display.full(now: now) {
             words = "Claude \(p.entry.name): \(full.title) · \(full.both(now))"
         } else {
             words = "Claude \(p.entry.name): 5-hour \(Painter.pct(u?.fiveHour)) · week \(Painter.pct(u?.weekly))"
@@ -516,7 +524,8 @@ struct MenuBarRow: View {
             }
             if u == nil {
                 // (a switch waiting says what gives the numbers; the split by hand's numbers are Terminal's account's)
-                Text(link == nil ? profile.show.numbersHint ?? "No numbers yet" : "No numbers yet")
+                Text(profile.show.planEnded ? NoPlanWords.menuLine(profile.show.planEndedSince)
+                     : link == nil ? profile.show.numbersHint ?? "No numbers yet" : "No numbers yet")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             ForEach(u == nil ? [] : limits) { l in

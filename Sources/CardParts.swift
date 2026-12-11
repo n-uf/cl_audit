@@ -11,7 +11,8 @@ import SwiftUI
 /// account. Every other state: a one-line heading about Terminal's sign-in, then one sentence saying what to do. Red: the
 /// sign-in is on the wrong account or gone. Amber: it's fine but can't be read yet, or a switch waits for the Claude app.
 struct UsageNotice: Equatable {
-    enum Tone { case red, amber }
+    /// `muted`: not a problem to act on (the plan ended): one line in the muted ink, no heading.
+    enum Tone { case red, amber, muted }
     enum Key { case signIn, refresh, none }
     let tone: Tone
     let heading: String
@@ -55,6 +56,10 @@ struct UsageNotice: Equatable {
         if d.otherAccount {
             return UsageNotice(tone: .red, heading: "Terminal is signed in to another account", line: signIn(address), key: key)
         }
+        // the plan ended (the sign-in itself is fine): nothing to read, so no bars; one muted line says why and when it ended
+        if show.planEnded, d.sign == .ok {
+            return UsageNotice(tone: .muted, heading: "", line: NoPlanWords.limitsLine(show.planEndedSince), key: .none)
+        }
         switch d.sign {
         case .expired:
             return UsageNotice(tone: .red, heading: "Terminal's sign-in has expired", line: signIn(address), key: key, signedOut: true)
@@ -85,13 +90,16 @@ struct UsageNoticeView: View {
     var body: some View {
         let strong: Color = notice.tone == .red ? face.danger : (face.light ? .hex(0xa85f00) : .hex(0xffb24a))
         VStack(alignment: .leading, spacing: 3) {
-            if let link = notice.link {
+            if notice.tone == .muted {
+                // (no heading: the one muted line, in the ink of the card's other quiet lines)
+                Text(notice.line).font(.system(size: 12)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+            } else if let link = notice.link {
                 LineLink(text: notice.heading, color: SplitAmber.link(face)) { open(link) }
             } else {
                 Text(notice.heading).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(strong)
                     .lineLimit(1).truncationMode(.middle)
             }
-            if !notice.line.isEmpty {
+            if notice.tone != .muted, !notice.line.isEmpty {
                 Text(notice.line).font(.system(size: 12)).foregroundStyle(strong.opacity(face.light ? 0.85 : 0.78))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -174,6 +182,9 @@ struct PlanBadge: View {
     var tone: DisplayWindow.Tone = .normal
     /// Old numbers (ProfileShow.old): the small line says how old, "43 MIN OLD", in amber.
     var oldSince: Date? = nil
+    /// The plan ended (ProfileShow.planEnded): "NO PLAN" over "SINCE 11 DEC", in place of the plan and the last refresh.
+    var ended = false
+    var endedSince: Date? = nil
     @Environment(\.face) private var face
 
     static let width: CGFloat = 92
@@ -183,11 +194,14 @@ struct PlanBadge: View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
             let c = color
             VStack(spacing: 1) {
-                Text(plan.map(Account.planWords) ?? "–").font(.system(size: 10, weight: .semibold, design: .monospaced))
+                Text(ended ? NoPlanWords.badgeTop : plan.map(Account.planWords) ?? "–").font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .tracking(1.4).foregroundStyle(c)
                     .shadow(color: face.displayGlow ? c.opacity(0.75) : .clear, radius: 1.5)
                 // when the numbers were read: "Updated 14:02" (its age in the help), "43 min old" in amber once old
-                if let at = oldSince {
+                if ended {
+                    Text(NoPlanWords.badgeBottom(endedSince)).font(.system(size: 8, weight: .semibold, design: .monospaced))
+                        .tracking(0.8).foregroundStyle(c.opacity(0.55))
+                } else if let at = oldSince {
                     Text(OldNumbers.age(at, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .tracking(0.8).foregroundStyle(OldLook.displayAmber(light: face.light))
                 } else if let at = updated {
