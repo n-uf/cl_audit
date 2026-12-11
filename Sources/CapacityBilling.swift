@@ -20,7 +20,10 @@ import ProfileCore
 final class CapacityBilling {
     #if CL_AUDIT_CHECKS
     /// A check build never touches the app's own preferences or the Mac's profiles: its own per-process domain and nothing gathered.
-    static let shared = CapacityBilling(defaults: UserDefaults(suiteName: "cl-audit-capacity-test-\(getpid())") ?? .standard, gather: { [] })
+    static let shared: CapacityBilling = {
+        CapacityPrefsStore.domain = "cl-audit-capacity-test-\(getpid())"
+        return CapacityBilling(gather: { [] })
+    }()
     #else
     static let shared: CapacityBilling = { let c = CapacityBilling(); c.watch(); return c }()
     #endif
@@ -42,7 +45,7 @@ final class CapacityBilling {
     init(defaults: UserDefaults = CapacityPrefsStore.defaults, calendar: Calendar = .current, clock: @escaping () -> Date = { Date() },
          gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }) {
         self.defaults = defaults; self.calendar = calendar; self.clock = clock; self.gather = gather
-        let p = CapacityPrefsStore.load(defaults, now: clock())
+        let p = CapacityPrefsStore.load(defaults)
         prefs = p
         model = Capacity.model([], prefs: p, now: clock(), calendar: calendar)
         var holder: CapacityBilling?
@@ -73,7 +76,7 @@ final class CapacityBilling {
 
     /// The prefs as they are stored now; pushes when they differ from the copy held.
     func reloadPrefs() {
-        let p = CapacityPrefsStore.load(defaults, now: clock())
+        let p = CapacityPrefsStore.load(defaults)
         guard p != prefs else { return }
         prefs = p
         push()

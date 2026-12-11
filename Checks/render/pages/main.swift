@@ -435,7 +435,8 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
                   input("p-old", "Old", 7, nil)]
     // a suite of this render's own (per process): never the app's domain
     let suite = "cl-audit-capacity-test-\(getpid())"
-    let store = UserDefaults(suiteName: suite)!
+    CapacityPrefsStore.domain = suite
+    let store = CapacityPrefsStore.defaults   // the render process isn't the app: the domain just set
     store.removePersistentDomain(forName: suite)
     var prefs = CapacityPrefs()
     func k(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }

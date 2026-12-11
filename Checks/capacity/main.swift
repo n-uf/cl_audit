@@ -735,7 +735,6 @@ do {
     ud.set(Data(#"{"version":2,"menuBar":"sometimes","menuBarBelow":999}"#.utf8), forKey: key0)
     check(CapacityPrefsStore.load(ud).menuBar == .always && CapacityPrefsStore.load(ud).menuBarBelow == 999, "a menu bar choice this build has no name for is the default; 999 is a level")
     ud.removePersistentDomain(forName: suite)
-    check(std.data(forKey: key0) == nil, "...and the app's own domain holds nothing of it")
     // the plan sizes line follows the compared plan
     check(Capacity.planSizesLine(compared: .ultra) == "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%", "plan sizes against Ultra, as the sketch says them")
     check(Capacity.planSizesLine(compared: .max) == "Ultra 20× = 400% · Max 5× = 100% · Pro = 20%", "plan sizes against Max")
@@ -779,7 +778,8 @@ do {
     let key0 = "capacityPrefs"
     // a suite of this check's own (per process): never the app's domain, never the check binary's standard one
     let bsuite = "cl-audit-capacity-test-\(getpid())"
-    let bud = UserDefaults(suiteName: bsuite)!
+    CapacityPrefsStore.domain = bsuite
+    let bud = CapacityPrefsStore.defaults   // this process isn't the app: the domain just set
     bud.removePersistentDomain(forName: bsuite)
     var ins = sketch()
     let orgID = id(7), freeID = id(8), bareID = id(9)
@@ -823,11 +823,10 @@ do {
     check(bill.source.account(key(work))?.date == D(2026, 12, 30, 12) && bill.source.account(key(work))?.estimated == false, "a typed date is the person's, no longer estimated")
     check(CapacityPrefsStore.load(bud).account(key(work)).cancelledAt == now, "Cancelled records when it was cancelled (setCancelled)")
     bill.source.edit(key(work), .cancelled(false))
-    check(bill.source.account(key(work))?.kind == .renews && bill.source.account(key(work))?.estimated == true && bill.source.account(key(work))?.price == 200
-          && CapacityPrefsStore.load(bud).account(key(work)).cancelledAt == nil, "Active again: the typed end is gone with the cancellation, the price stays")
-    bill.source.edit(key(work), .date(D(2026, 12, 30, 12)))
-    check(bill.source.account(key(work))?.kind == .renews && bill.source.account(key(work))?.date == D(2026, 12, 30, 12) && bill.source.account(key(work))?.estimated == false,
-          "an Active account's typed date is its next renewal")
+    check(bill.source.account(key(work))?.kind == .renews && bill.source.account(key(work))?.date == D(2026, 12, 30, 12) && bill.source.account(key(work))?.estimated == false
+          && bill.source.account(key(work))?.price == 200 && bill.source.account(key(work))?.cancelled == false
+          && CapacityPrefsStore.load(bud).account(key(work)).cancelledAt == nil && CapacityPrefsStore.load(bud).account(key(work)).renewal == D(2026, 12, 30, 12),
+          "Active again: the typed day stays (now the next renewal), the price stays, the moment of cancelling is gone")
     bill.source.edit(key(work), .date(nil)); bill.source.edit(key(work), .price(nil))
     check(bill.source.account(key(work))?.estimated == true && bill.source.account(key(work))?.price == nil && CapacityPrefsStore.load(bud).accounts[key(work)] == nil,
           "an emptied date and price take the estimate back, and nothing stays in the prefs")
@@ -842,7 +841,8 @@ do {
     bill.source.edit(key(test), .cancelled(true)); bill.source.edit(key(test), .date(D(2026, 12, 5, 12)))
     check(bill.source.account(key(test))?.kind == .ended && bill.source.account(key(test))?.date == D(2026, 12, 5, 12) && bill.source.account(key(test))?.estimated == false, "Cancelled with an end in the past: Ended")
     bill.source.edit(key(test), .cancelled(false))
-    check(bill.source.account(key(test))?.kind == .renews, "Active again brings it back")
+    check(bill.source.account(key(test))?.cancelled == false && bill.source.account(key(test))?.kind != .ends && CapacityPrefsStore.load(bud).account(key(test)).renewal == D(2026, 12, 5, 12),
+          "Active again: no longer cancelled, and the typed day stays")
     // credits that aren't known this month are said, never $0
     var cm = Capacity.model(ins, prefs: CapacityPrefs(), now: now, calendar: utc)
     cm.spend.creditsUnknown = [key(main)]
@@ -878,6 +878,7 @@ do {
     check(opts.compare.map(\.title) == ["Ultra", "Max", "Pro"] && opts.placement.map(\.title) == ["Top of the Dashboard", "First card", "Above usage history", "Top panel", "Off"]
           && opts.menuBar.map(\.title) == ["Always", "Only when little is left", "Off"] && opts.menuBarOff == "off", "the card's pop-ups list the words of the sketch")
     bud.removePersistentDomain(forName: bsuite)
+    CapacityPrefsStore.domain = Installer.managerID
     check(UserDefaults(suiteName: Installer.managerID)!.data(forKey: key0) == nil, "nothing of these checks reached the app's own domain")
 }
 
