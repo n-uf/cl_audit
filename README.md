@@ -380,6 +380,16 @@ points or more within an hour also sends an alert (see Alerts under [Profile set
 - Fresh numbers always say when they were read: "Updated 14:02" on the card's badge, "Updated 14:02 · 12 min ago" in
   the menu and the Dock icon's panel. A refresh that failed while the numbers are still recent says so in grey under the
   bars: "Last refresh failed: usage service busy · next try in 2 min".
+- **A plan that ended is said everywhere.** When an account has no Claude plan any more, nothing is read for it and no
+  surface pretends to wait: the menu bar icon and the Dock icon show the profile's label and "ended" in place of bars,
+  ring or numbers; the menu says "Plan ended · no Claude plan on this account since 11 Dec" (and "No plan to read" under
+  the account); the card's badge reads "NO PLAN" over "SINCE 11 DEC" with one muted line in the limits' place; the
+  palette's row says "Plan ended 11 Dec" and the widget "Plan ended". The agent decides it from Anthropic's profile reply
+  (the account has neither Max nor Pro and its organisation has no paid type; or the reply doesn't settle it while Claude
+  Code answers with no limits for the folder's sign-in), never from a busy answer or Claude Code's own record alone. It
+  looks at the profile about every hour and the moment a plan shows again reads as usual. The agent's log has one line
+  per profile lookup, `plan from profile: org_type=… tier=… billing=… max=… pro=…` and the key names the reply has (never an
+  id, address or name).
 - **A warning sign in the menu bar.** While a profile's numbers are old, its menu bar icon draws no hatched bars (they
   read like a level). An amber warning triangle and the age take their place: "WORK ⚠ 48m", then "3h", "2d", in every
   icon style (bars, ring, numbers) and in the system's colours, the menu bar's ink. A full limit's countdown still shows

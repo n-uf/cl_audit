@@ -8,6 +8,20 @@ the notes before updating.
 
 ## Unreleased
 
+- **An account whose Claude plan has ended says so, everywhere**: a profile whose account has no Claude plan any more
+  (a fixed-term plan that ran out) used to show "No numbers yet", "Usage service busy · retrying later", grey bars or "MAX ·
+  READING…" for good. cl_audit now asks Anthropic which plan the account has, and when there is none it says so on every
+  screen and stops reading its usage every few minutes; it looks again about every hour, and the moment a plan is back it
+  reads as usual. Nothing alerts for it.
+  - The menu bar icon and the Dock icon show the profile's label and "ended" in place of the bars, ring or numbers, in every
+    style. The menu bar menu says "Plan ended · no Claude plan on this account since 11 Dec", and "No plan to read" under the
+    account.
+  - The dashboard card's badge reads "NO PLAN" over "SINCE 11 DEC", and its limits give way to one line: "This account's plan
+    ended on 11 Dec. Its limits come back when it has a plan again." The Dock icon's panel says the same line. The palette's
+    row says "Plan ended 11 Dec"; the widget says "Plan ended". Refresh now looks again at once.
+  - A busy service alone never counts as "no plan", and neither does Claude Code's own record of the plan, which can lag a day
+    behind.
+
 - **A busy usage service no longer leaves a profile without numbers: Claude Code is asked next**: when Anthropic's usage
   service turns a read away (busy, a server error, an answer cl_audit can't read, a connection that failed or timed out), cl_audit now asks
   Claude Code, signed in to the same profile, for the same numbers right away, instead of waiting for the next try. Only if
