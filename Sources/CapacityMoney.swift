@@ -5,26 +5,37 @@
 // the renewal date itself. So:
 // - the renewal is estimated: the same day of the month as the start, at the start's time, the next one after now; a month
 //   without that day takes its last day (the 31st renews on the 30th, on the 28th in February), and the next month goes back
-//   to the 31st (each month is worked out from the start's day, never from the month before);
-// - a date the person typed (CapacityPrefs) wins: it is the next renewal, and later months follow its day; for a cancelled
-//   plan it is the day the plan ends;
-// - "cancelled" comes from the prefs only (Active is the default; Cancelled makes the date the end date). "Ended" is derived,
-//   never stored: a cancelled plan whose end has passed and that the record no longer shows;
+//   to the 31st (each month is worked out from the start's day, never from the month before). The start is an instant the
+//   billing system wrote, so its day and time are read in UTC (a Gregorian calendar in UTC), not where the Mac is; the dates
+//   that come out are instants, shown in local time by whoever draws them;
+// - a date the person typed (CapacityPrefs) wins: it is the next renewal, and later months follow its day, read in the user's
+//   own calendar (they typed a day where they are); for a cancelled plan it is the day the plan ends;
+// - "cancelled" comes from the prefs only (Active is the default; Cancelled makes the date the end date): the prefs keep when
+//   it was switched on (`cancelledAt`), and the end that wasn't typed is the first estimated renewal after that moment, so
+//   it stays where it is as time passes. The end passed means out of the totals from then on (Exclusion.endPassed);
+//   "ended" (Payment.Kind.ended) says besides that the record no longer shows a paid plan;
 // - the price is what the person typed; until then it is filled in from the plan where the plan has one list price (Pro 1x:
 //   20, Max 5x: 100; Ultra 20x has none: it stays empty until typed). A team seat and an account billed "none" have none.
-// The day and the time are read in `calendar` (the user's own by default; the checks pass a fixed one).
 
 import Foundation
 
 extension Capacity {
+    /// A Gregorian calendar in UTC: where the subscription's own day and time are read.
+    static let utc: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return c
+    }()
+
     /// How an account pays.
     struct Payment: Equatable {
         enum Kind: Equatable {
             /// A subscription that renews on `date`.
             case renews
-            /// Cancelled: the plan ends on `date` and the account leaves the totals then.
+            /// Cancelled: the plan ends on `date` and the account leaves the totals then (once `date` has passed, too: the
+            /// line is out of the totals as `Exclusion.endPassed`).
             case ends
-            /// Cancelled, its end has passed and the record no longer shows the plan: over. Left out of billing and spend.
+            /// Cancelled, its end has passed and the record no longer shows a paid plan: over. Left out of billing and spend.
             case ended
             /// Billing type "none": nothing is paid.
             case noBilling
@@ -43,18 +54,22 @@ extension Capacity {
         var priceIsDefault = false
         /// This month's payment day (paid already, or due), when the plan pays this month: it is what `spend` adds up.
         var thisMonth: Date?
-        /// The day the payments fall on, for the months after (what `date` and `thisMonth` are worked out from).
+        /// The day the payments fall on, for the months after (what `date` and `thisMonth` are worked out from): the start
+        /// (read in UTC: `anchorIsStart`) when it is known, else the typed date.
         var anchor: Date?
+        var anchorIsStart = false
         var pays: Bool { thisMonth != nil }
+        /// The calendar the anchor's day and time are read in.
+        func calendar(local: Calendar) -> Calendar { anchorIsStart ? Capacity.utc : local }
     }
 
-    /// One account's payment.
+    /// One account's payment. `calendar`: the user's own (their month, and the days they typed).
     static func payment(_ plan: PlanFacts?, prefs p: CapacityPrefs.AccountPrefs, now: Date, calendar: Calendar) -> Payment {
-        func make(_ kind: Payment.Kind, _ date: Date? = nil, estimated: Bool = false, anchor: Date? = nil, requireAfterAnchor: Bool = false) -> Payment {
-            var pay = Payment(kind: kind, date: date, estimated: estimated, price: p.price, anchor: anchor)
+        func make(_ kind: Payment.Kind, _ date: Date? = nil, estimated: Bool = false, anchor: Date? = nil, anchorIsStart: Bool = false) -> Payment {
+            var pay = Payment(kind: kind, date: date, estimated: estimated, price: p.price, anchor: anchor, anchorIsStart: anchorIsStart)
             if p.price == nil, kind == .renews || kind == .ends || kind == .unknown, let d = defaultPrice(plan) { pay.price = d; pay.priceIsDefault = true }
-            if kind == .renews || kind == .ends, let anchor, let occ = occurrence(of: anchor, inMonthOf: now, calendar: calendar),
-               !requireAfterAnchor || occ >= anchor {
+            if kind == .renews || kind == .ends, let anchor, let month = calendar.dateInterval(of: .month, for: now),
+               let occ = occurrence(of: anchor, in: month, calendar: pay.calendar(local: calendar)), !anchorIsStart || occ >= anchor {
                 // a plan that ends pays this month only for a day before its end (the end day itself is no payment)
                 if kind == .renews || date.map({ occ < $0 }) == true { pay.thisMonth = occ }
             }
@@ -64,20 +79,21 @@ extension Capacity {
         if plan?.billingType?.trimmingCharacters(in: .whitespaces).lowercased() == "none" { return make(.noBilling) }
         let start = plan?.startedAt
         if p.cancelled {
-            if let end = p.renewal {
-                // the end has passed and the record shows no plan any more: ended (a plan still shown after its day isn't over)
-                return make(end <= now && !(plan?.isShown ?? false) ? .ended : .ends, end, anchor: end)
-            }
-            if let s = start, let end = nextOccurrence(of: s, after: now, includeAnchor: false, calendar: calendar) {
-                return make(.ends, end, estimated: true, anchor: s, requireAfterAnchor: true)
-            }
-            return make(.unknown)
+            // the end: the typed day, else the first renewal day after the moment it was cancelled (the moment is kept, so the
+            // end doesn't move as time goes on); the payments before it fall on the start's day where the start is known
+            let end: Date?, estimated: Bool
+            if let typed = p.renewal { end = typed; estimated = false }
+            else if let s = start { end = nextOccurrence(of: s, after: p.cancelledAt ?? now, includeAnchor: false, calendar: utc); estimated = true }
+            else { end = nil; estimated = false }
+            guard let end else { return make(.unknown) }
+            let over = end <= now && !(plan?.isShown ?? false)
+            return make(over ? .ended : .ends, end, estimated: estimated, anchor: start ?? end, anchorIsStart: start != nil)
         }
         if let o = p.renewal, let next = nextOccurrence(of: o, after: now, includeAnchor: true, calendar: calendar) {
             return make(.renews, next, anchor: o)
         }
-        if let s = start, let next = nextOccurrence(of: s, after: now, includeAnchor: false, calendar: calendar) {
-            return make(.renews, next, estimated: true, anchor: s, requireAfterAnchor: true)
+        if let s = start, let next = nextOccurrence(of: s, after: now, includeAnchor: false, calendar: utc) {
+            return make(.renews, next, estimated: true, anchor: s, anchorIsStart: true)
         }
         return make(.unknown)
     }
@@ -101,6 +117,17 @@ extension Capacity {
         var c = calendar.dateComponents([.era, .year, .month], from: ref)
         c.day = min(day, last - 1); c.hour = a.hour; c.minute = a.minute; c.second = a.second; c.nanosecond = a.nanosecond
         return calendar.date(from: c)
+    }
+
+    /// The occurrence of `anchor`'s day that falls inside `interval` (the user's month: its edges are theirs while the day is
+    /// worked out in `calendar`, so the two can be different calendars), or nil.
+    static func occurrence(of anchor: Date, in interval: DateInterval, calendar: Calendar) -> Date? {
+        for m in -1...1 {
+            guard let ref = calendar.date(byAdding: .month, value: m, to: interval.start),
+                  let c = occurrence(of: anchor, inMonthOf: ref, calendar: calendar) else { continue }
+            if c >= interval.start, c < interval.end { return c }
+        }
+        return nil
     }
 
     /// The first monthly occurrence of `anchor` after `now`, and after the anchor itself (or at it, `includeAnchor`: a typed
@@ -136,23 +163,29 @@ extension Capacity {
         /// The accounts whose plan pays this month (by key), and those among them with no price told.
         var paying: [String]
         var unpriced: [String]
+        /// The counted accounts whose credits aren't known for this month: the last reading with credits is from an earlier
+        /// month, so it isn't added.
+        var creditsUnknown: [String] = []
     }
 
     /// This month's spend: every account's plan that pays this month (a renewal that came already, or is still to come: the
     /// plan is paid for the month either way; a cancelled plan only for a payment before its end; a team seat or an account
-    /// with no billing, never) at its price, plus the credits spent. A paying plan with no price told adds nothing and is
-    /// named in `unpriced`.
+    /// with no billing, never) at its price, plus the credits spent this month by the accounts that count (a reading from an
+    /// earlier month isn't this month's: the account is named in `creditsUnknown`; an account left out of the totals adds no
+    /// credits). A paying plan with no price told adds nothing and is named in `unpriced`.
     static func spend(_ lines: [Line], now: Date, calendar: Calendar) -> Spend {
         let month = calendar.dateInterval(of: .month, for: now) ?? DateInterval(start: now, duration: 31 * 86400)
         var plans = 0.0, credits = 0.0
-        var paying: [String] = [], unpriced: [String] = []
+        var paying: [String] = [], unpriced: [String] = [], unknown: [String] = []
         for l in lines {
             if l.payment.pays {
                 paying.append(l.key)
                 if let p = l.payment.price { plans += p } else { unpriced.append(l.key) }
             }
+            guard l.counted else { continue }
             credits += l.creditsSpent ?? 0
+            if l.creditsUnknown { unknown.append(l.key) }
         }
-        return Spend(month: month, plans: plans, credits: credits, paying: paying, unpriced: unpriced)
+        return Spend(month: month, plans: plans, credits: credits, paying: paying, unpriced: unpriced, creditsUnknown: unknown)
     }
 }
