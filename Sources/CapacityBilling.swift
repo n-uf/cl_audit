@@ -7,9 +7,14 @@
 //   - `source`, the Billing rows, shared by every place that edits an account's billing (the Billing card, the account's own page and,
 //     in the next stage, the Dashboard's panel): they all observe this one source, so an edit in one shows in the others at once;
 //   - `choices`, the display choices of the Capacity card.
-// An edit writes the prefs through CapacityPrefsStore at once and pushes the rows again. A change made elsewhere (another window, the
-// agent, `defaults write`) comes in through UserDefaults' change notice and is pushed the same way; a push of rows equal to the ones
-// held publishes nothing.
+// An edit writes the prefs through CapacityPrefsStore at once and pushes the rows again. The prefs are read again at the start of every
+// edit and every refresh, so a change made by another process (the agent, `defaults write`) is never written over by an edit made
+// on a stale copy; UserDefaults' change notice (this process's own changes only) pushes the rows at once for a change made here,
+// by another place. A push of rows equal to the ones held publishes nothing.
+//
+// The files are read only while a place that shows billing is on screen (`shown` / `hidden` count them): the notices of the
+// profiles changing only mark the reading stale while none is, and the next `shown` reads it. The reading is done off the main
+// thread (`gather` touches files only) and published on the main one.
 //
 // Foundation and the module's values only (no view).
 
@@ -25,7 +30,7 @@ final class CapacityBilling {
         return CapacityBilling(gather: { [] })
     }()
     #else
-    static let shared: CapacityBilling = { let c = CapacityBilling(); c.watch(); return c }()
+    static let shared: CapacityBilling = { let c = CapacityBilling(background: true); c.watch(); return c }()
     #endif
 
     let source: BillingSource
@@ -40,15 +45,23 @@ final class CapacityBilling {
     private var gathered: Date?
     private var model: Capacity.Model
     private var observer: NSObjectProtocol?
+    /// How many places showing billing are on screen; the reading of the files is stale when the profiles changed while none was.
+    private var visible = 0
+    private var stale = false
+    /// Read off the main thread (the app), or at once (the checks).
+    private let background: Bool
+    private var gathering = false, again = false
 
-    /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks.
-    init(defaults: UserDefaults = CapacityPrefsStore.defaults, calendar: Calendar = .current, clock: @escaping () -> Date = { Date() },
-         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }) {
-        self.defaults = defaults; self.calendar = calendar; self.clock = clock; self.gather = gather
+    /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks;
+    /// `background`: the app reads the files off the main thread, a check wants the rows at once.
+    init(defaults: UserDefaults = CapacityPrefsStore.defaults, calendar: Calendar = .autoupdatingCurrent, clock: @escaping () -> Date = { Date() },
+         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }, background: Bool = false) {
+        self.defaults = defaults; self.calendar = calendar; self.clock = clock; self.gather = gather; self.background = background
         let p = CapacityPrefsStore.load(defaults)
         prefs = p
         model = Capacity.model([], prefs: p, now: clock(), calendar: calendar)
-        var holder: CapacityBilling?
+        // (weak: the source lives in this object, so a strong reference back would keep the two alive for ever)
+        weak var holder: CapacityBilling?
         source = BillingSource(edit: { key, e in holder?.apply(key, e) })
         choices = Feed(Self.choices(p))
         holder = self
@@ -64,30 +77,72 @@ final class CapacityBilling {
 
     // MARK: what goes in, what comes out
 
-    /// Reads the profiles' values again (files) and pushes. Asked when a card shows and when the profiles change; at most once a
-    /// few seconds (a status written by every read doesn't make it read again each time).
+    /// Reads the profiles' values again (files) and pushes; the prefs are read again first. Asked when a place shows billing and
+    /// when the profiles change while one is shown; at most once a few seconds (a status written by every read doesn't make it
+    /// read again each time).
     func refresh(force: Bool = false) {
+        let prefsChanged = loadPrefs()
         let now = clock()
-        if !force, let g = gathered, now.timeIntervalSince(g) < 5 { return }
-        inputs = gather()
-        gathered = now
-        push()
+        if !force, let g = gathered, now.timeIntervalSince(g) < 5 {
+            if prefsChanged { push() }
+            return
+        }
+        stale = false
+        guard background else {
+            inputs = gather()
+            gathered = now
+            push()
+            return
+        }
+        if prefsChanged { push() }
+        if gathering { again = true; return }       // one reading at a time; one more when it is done
+        gathering = true
+        let read = gather
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let ins = read()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.inputs = ins
+                self.gathered = self.clock()
+                self.gathering = false
+                self.push()
+                if self.again { self.again = false; self.refresh(force: true) }
+            }
+        }
     }
 
-    /// The prefs as they are stored now; pushes when they differ from the copy held.
-    func reloadPrefs() {
+    /// A place showing billing came on screen: read again if the profiles changed while none was (or never was read).
+    func shown() {
+        visible += 1
+        refresh(force: stale || gathered == nil)
+    }
+
+    /// A place showing billing went off screen.
+    func hidden() { visible = max(0, visible - 1) }
+
+    /// The prefs as they are stored now, pushing when they differ from the copy held (the Capacity card's choices need nothing else).
+    func reloadPrefs() { if loadPrefs() { push() } }
+
+    /// Takes the stored prefs as the copy held; true when they differ from it.
+    @discardableResult private func loadPrefs() -> Bool {
         let p = CapacityPrefsStore.load(defaults)
-        guard p != prefs else { return }
+        guard p != prefs else { return false }
         prefs = p
-        push()
+        return true
     }
 
-    /// Watches the profiles' files: a change of the profiles (a name, an account) or a new read asks for a fresh gathering. The app's
-    /// one object does it; a check's own doesn't.
+    /// Watches the profiles' files: a change of the profiles (a name, an account) or a new read asks for a fresh gathering, while a
+    /// place showing billing is on screen; otherwise the reading is marked stale and the next `shown` takes it. The app's one object
+    /// does it; a check's own doesn't.
     func watch() {
         let dn = DistributedNotificationCenter.default()
-        watchers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.refresh(force: true) })
-        watchers.append(dn.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
+        watchers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.profilesChanged(force: true) })
+        watchers.append(dn.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] _ in self?.profilesChanged(force: false) })
+    }
+
+    /// The profiles or their readings changed: read again while a place showing billing is on screen, else only note it.
+    func profilesChanged(force: Bool) {
+        if visible > 0 { refresh(force: force) } else { stale = true }
     }
     private var watchers: [NSObjectProtocol] = []
 
@@ -107,6 +162,7 @@ final class CapacityBilling {
     }
 
     func apply(_ key: String, _ e: BillingEdit) {
+        loadPrefs()                     // another process may have written since: edit what is stored, not an older copy
         var p = prefs
         switch e {
         case .date(let d): p.update(key) { $0.renewal = d }
@@ -119,6 +175,7 @@ final class CapacityBilling {
 
     /// A change in the Capacity card.
     func setChoices(_ c: CapacityChoices) {
+        loadPrefs()
         var p = prefs
         if let v = Capacity.ComparedPlan(rawValue: c.compared) { p.compared = v }
         if let v = Capacity.Placement(rawValue: c.placement) { p.placement = v }
@@ -144,7 +201,9 @@ final class CapacityBilling {
 
     /// One row per paid account, and per plan that is not billed on its account (a gift, a promotion, with a plan shown). An
     /// account billed "none" with no plan shown isn't listed, nor one that shows no plan and has nothing to say. An account whose
-    /// end has passed (`Exclusion.endPassed`), or whose record shows no paid plan any more, is an Ended row, dimmed, with no choice.
+    /// end has passed (`Exclusion.endPassed`), or whose record shows no paid plan any more, is an Ended row, dimmed: one line when
+    /// the end was worked out or read from the record, its fields when the person typed it (so it can be undone). A price field is
+    /// there only while the plan pays this month (`paysThisMonth`), which is what puts it in the total.
     static func rows(_ m: Capacity.Model, prefs: CapacityPrefs) -> [BillingAccount] {
         m.lines.compactMap { l in
             let pay = l.payment
@@ -172,7 +231,8 @@ final class CapacityBilling {
             }
             return BillingAccount(key: l.key, name: l.label, plan: words.joined(separator: " · "), kind: kind, date: date,
                                   estimated: kind == .ended ? false : pay.estimated, price: pay.price, priceIsDefault: pay.priceIsDefault,
-                                  cancelled: prefs.account(l.key).cancelled, profiles: l.profiles, since: l.plan?.startedAt)
+                                  cancelled: prefs.account(l.key).cancelled, profiles: l.profiles, since: l.plan?.startedAt,
+                                  typed: prefs.account(l.key).renewal != nil, paysThisMonth: pay.pays)
         }
     }
 
@@ -181,8 +241,10 @@ final class CapacityBilling {
     static func total(_ m: Capacity.Model, rows: [BillingAccount]) -> BillingTotal? {
         guard !rows.isEmpty else { return nil }
         func names(_ keys: [String]) -> [String] { keys.compactMap { k in m.lines.first { $0.key == k }?.label } }
+        // a priced plan with no renewal day yet pays nothing this month (nothing to go by): said, not left silent
+        let noDay = rows.filter { $0.kind == .unknown && $0.price != nil }.map(\.name)
         // the middle of the month: any moment of it names it, whatever zone the words are said in
         return BillingTotal(month: m.spend.month.start.addingTimeInterval(m.spend.month.duration / 2), plans: m.spend.plans, credits: m.spend.credits,
-                            unpriced: names(m.spend.unpriced), creditsUnknown: names(m.spend.creditsUnknown))
+                            unpriced: names(m.spend.unpriced), creditsUnknown: names(m.spend.creditsUnknown), noRenewalDay: noDay)
     }
 }

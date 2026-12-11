@@ -776,6 +776,8 @@ do {
 
 do {
     let key0 = "capacityPrefs"
+    // what the app's own domain holds now (the operator's real prefs may be there): read, never written; compared at the end
+    let realBefore = UserDefaults(suiteName: Installer.managerID)?.data(forKey: key0)
     // a suite of this check's own (per process): never the app's domain, never the check binary's standard one
     let bsuite = "cl-audit-capacity-test-\(getpid())"
     CapacityPrefsStore.domain = bsuite
@@ -807,7 +809,7 @@ do {
     check(bill.source.account(key(orgID))?.kind == .organisation && bill.source.account(key(orgID))?.plan == "Team", "a team seat: paid by the organisation, no fields")
     check(bill.source.account(key(bareID))?.kind == .unknown && bill.source.account(key(bareID))?.date == nil, "a paid plan with no start date: a row whose date waits to be typed")
     check(bill.source.account(profile: "p-work")?.key == key(work), "a profile finds its account")
-    check(bill.source.total.map { $0.credits == 12 && $0.unpriced == ["Work", "Main", "Odd"] && $0.creditsUnknown.isEmpty && utc.component(.month, from: $0.month) == 12 } == true, "the total: December's credits, Work and Main have no price yet")
+    check(bill.source.total.map { $0.credits == 12 && $0.unpriced == ["Work", "Main", "Odd"] && $0.creditsUnknown.isEmpty && $0.noRenewalDay == ["Bare"] && utc.component(.month, from: $0.month) == 12 } == true, "the total: December's credits, Work and Main have no price yet")
 
     // one store, three places: two views of the same source see the same edit at once
     var seenBySecond: [BillingAccount?] = []
@@ -835,11 +837,27 @@ do {
     check(bill.source.account(key(freeID))?.kind == .notBilled && bill.source.account(key(freeID))?.date == D(2026, 12, 20, 12), "a typed end on a plan not billed")
     bill.source.edit(key(freeID), .date(D(2026, 12, 2, 12)))
     check(bill.source.account(key(freeID))?.kind == .ended && bill.source.account(key(freeID))?.date == D(2026, 12, 2, 12), "an end that has passed: Ended on that day")
+    check(bill.source.account(key(freeID))?.typed == true && bill.source.account(key(freeID))?.hasFields == true && bill.source.account(key(freeID))?.showsChoice == false
+          && bill.source.account(key(freeID))?.showsPrice == false, "...its typed end keeps the date field (so it can be cleared), with no choice and no price")
     bill.source.edit(key(freeID), .date(nil))
     check(bill.source.account(key(freeID))?.kind == .notBilled && CapacityPrefsStore.load(bud).accounts[key(freeID)] == nil, "the end emptied: the plan runs on, nothing kept")
     // a cancelled plan whose end has passed is Ended too (and leaves the totals)
     bill.source.edit(key(test), .cancelled(true)); bill.source.edit(key(test), .date(D(2026, 12, 5, 12)))
     check(bill.source.account(key(test))?.kind == .ended && bill.source.account(key(test))?.date == D(2026, 12, 5, 12) && bill.source.account(key(test))?.estimated == false, "Cancelled with an end in the past: Ended")
+    let testEnded = bill.source.account(key(test))
+    check(testEnded?.typed == true && testEnded?.hasFields == true && testEnded?.showsChoice == true && testEnded?.showsPrice == false && testEnded?.paysThisMonth == false,
+          "an Ended row whose end was typed keeps its date field and Active | Cancelled (so it can be undone); it pays nothing more this month, so no price field")
+    bill.source.edit(key(test), .date(nil))
+    check(bill.source.account(key(test))?.typed == false && bill.source.account(key(test))?.cancelled == true, "a typed past end can be cleared (the cancellation stays)")
+    bill.source.edit(key(test), .date(D(2026, 12, 5, 12)))
+    // an Ended row that still pays this month (its payment day came before its end) has a price field, and is in the total
+    bill.source.edit(key(main), .date(D(2026, 12, 8, 12))); bill.source.edit(key(main), .cancelled(true))
+    let mainEnded = bill.source.account(key(main))
+    check(mainEnded?.kind == .ended && mainEnded?.paysThisMonth == true && mainEnded?.showsPrice == true && bill.source.total?.unpriced.contains("Main") == true,
+          "an Ended plan that pays this month has a price field, and the total names it while it has no price: the rows and the total agree")
+    bill.source.edit(key(main), .price(200))
+    check(bill.source.total.map { !$0.unpriced.contains("Main") } == true && bill.source.account(key(main))?.price == 200, "its price typed, it is no longer unpriced")
+    bill.source.edit(key(main), .cancelled(false)); bill.source.edit(key(main), .date(nil)); bill.source.edit(key(main), .price(nil))
     bill.source.edit(key(test), .cancelled(false))
     check(bill.source.account(key(test))?.cancelled == false && bill.source.account(key(test))?.kind != .ends && CapacityPrefsStore.load(bud).account(key(test)).renewal == D(2026, 12, 5, 12),
           "Active again: no longer cancelled, and the typed day stays")
@@ -858,6 +876,43 @@ do {
     bill.reloadPrefs()
     check(pubs == 0, "reading the same prefs again publishes nothing")
     third.cancel(); second.cancel()
+    // another process wrote the prefs since this one read them: an edit changes what is stored, never an older copy
+    var elsewhere = CapacityPrefsStore.load(bud)
+    elsewhere.update(key(main)) { $0.price = 175 }
+    CapacityPrefsStore.save(elsewhere, to: bud)
+    bill.source.edit(key(lab), .price(110))
+    check(CapacityPrefsStore.load(bud).account(key(main)).price == 175 && CapacityPrefsStore.load(bud).account(key(lab)).price == 110 && bill.source.account(key(main))?.price == 175,
+          "an edit made on an older copy keeps what another process stored meanwhile")
+    elsewhere.update(key(main)) { $0.price = 180 }
+    CapacityPrefsStore.save(elsewhere, to: bud)
+    var choose = bill.choices.value; choose.launcher = !choose.launcher
+    bill.setChoices(choose)
+    check(CapacityPrefsStore.load(bud).account(key(main)).price == 180, "...and so does a change in the Capacity card")
+    elsewhere.update(key(main)) { $0.price = 190 }
+    CapacityPrefsStore.save(elsewhere, to: bud)
+    bill.refresh(force: true)
+    check(bill.source.account(key(main))?.price == 190, "a refresh reads the prefs again too (the change notice reaches only this process's own changes)")
+    choose.launcher = true
+    bill.setChoices(choose)
+    bill.source.edit(key(lab), .price(nil)); bill.source.edit(key(main), .price(nil))
+
+    // the files are read only while a place showing billing is on screen
+    var reads = 0
+    let lazy = CapacityBilling(defaults: bud, calendar: utc, clock: { now }, gather: { reads += 1; return ins })
+    lazy.profilesChanged(force: true); lazy.profilesChanged(force: false)
+    check(reads == 0 && lazy.source.accounts.isEmpty, "a notice while no place shows billing reads nothing")
+    lazy.shown()
+    check(reads == 1 && !lazy.source.accounts.isEmpty, "the next place to show it reads, once (the readings were marked stale)")
+    lazy.profilesChanged(force: true)
+    check(reads == 2, "a notice while one is shown reads again")
+    lazy.shown(); lazy.hidden()
+    check(reads == 2, "a second place showing it, and one going, read nothing while the reading is fresh")
+    lazy.hidden()
+    lazy.profilesChanged(force: true)
+    check(reads == 2, "with every place gone, a notice reads nothing")
+    lazy.shown()
+    check(reads == 3, "...the next one shown takes the stale reading")
+    lazy.hidden()
 
     // the Capacity card's choices
     check(bill.choices.value == CapacityChoices(compared: "ultra", placement: "top", menuBar: "always", menuBarBelow: 30, launcher: true,
@@ -879,7 +934,7 @@ do {
           && opts.menuBar.map(\.title) == ["Always", "Only when little is left", "Off"] && opts.menuBarOff == "off", "the card's pop-ups list the words of the sketch")
     bud.removePersistentDomain(forName: bsuite)
     CapacityPrefsStore.domain = Installer.managerID
-    check(UserDefaults(suiteName: Installer.managerID)!.data(forKey: key0) == nil, "nothing of these checks reached the app's own domain")
+    check(UserDefaults(suiteName: Installer.managerID)?.data(forKey: key0) == realBefore, "nothing of these checks reached the app's own domain (its value is as it was before)")
 }
 
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")

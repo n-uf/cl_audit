@@ -60,11 +60,11 @@ struct DashboardSettings: View {
     /// Capacity's display choices and the Billing list: the module's cards (Modules/audit_ui), fed by CapacityBilling.
     private var capacityCard: AnyView {
         let c = CapacityBilling.shared
-        return AnyView(CapacitySettingsCard(feed: c.choices, options: CapacityBilling.options, change: c.setChoices, appear: { c.refresh() }))
+        return AnyView(CapacitySettingsCard(feed: c.choices, options: CapacityBilling.options, change: c.setChoices, appear: { c.reloadPrefs() }))
     }
     private var billingCard: AnyView {
         let c = CapacityBilling.shared
-        return AnyView(BillingCard(source: c.source, appear: { c.refresh() }))
+        return AnyView(BillingCard(source: c.source, appear: { c.shown() }, disappear: { c.hidden() }))
     }
 
     /// One subject per column, printed at its top: cl_audit itself (Usage in the background, Privacy, Backups, About), how

@@ -1467,7 +1467,8 @@ struct AccountSettings: View {
                     if let code = view.codeRow { codeBox(code) }
                 }
                 // the account's billing (renewal or end, price, Active | Cancelled): the same fields as Settings ▸ General ▸ Billing
-                AccountBilling(profile: entry.id, source: CapacityBilling.shared.source, appear: { CapacityBilling.shared.refresh() })
+                AccountBilling(profile: entry.id, source: CapacityBilling.shared.source,
+                               appear: { CapacityBilling.shared.shown() }, disappear: { CapacityBilling.shared.hidden() })
                 // the others, the one a full limit offers first on top (held still while one is selected); click one to
                 // select it, again to deselect
                 ForEach(standbyOrder) { s in standbyBox(s) }
