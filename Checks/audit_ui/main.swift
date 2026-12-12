@@ -244,5 +244,49 @@ check(vs.firstIndex { $0.spark == 60 && $0.lines }! < vs.firstIndex { !$0.lines 
       && vs.firstIndex { $0.spark == nil }! > vs.firstIndex { $0.spark == 60 && !$0.lines }!, "the line shortens (220, 120, 60) before the two lines go, and goes after them")
 check(CapacityTopPanel.widest == 560 && CapacityTopPanel.height <= 40, "the panel is no wider than the sketch's and no taller than the header's row")
 
+// ---- the chart's labels: where they sit is checked as geometry (no line through a label), not by eye
+do {
+    let wide: (String) -> CGFloat = { CGFloat($0.count) * 6 }
+    let full = "100% · 1 Ultra", short = "100%"
+    let y: CGFloat = 80
+    typealias Fit = CapacityLabelFit
+    // free: over its line, at the left
+    let free = Fit.place([full, short], lineY: y, width: 300, top: 30, base: 130, measure: wide, avoid: Fit.Obstacles())
+    check(free?.text == full && free?.rect.maxY ?? 0 < y && free?.trailing == false, "a label with nothing near it sits over its line, at the left, with its whole words")
+    // the path runs through its box: it goes to the other side of its line
+    var crossed = Fit.Obstacles(); crossed.segments = [(CGPoint(x: 0, y: y - 8), CGPoint(x: 120, y: y - 6))]
+    let under = Fit.place([full, short], lineY: y, width: 300, top: 30, base: 130, measure: wide, avoid: crossed)
+    check(under?.text == full && under.map { $0.rect.minY > y && !Fit.hits($0.rect, crossed) } == true,
+          "a path through a label's box moves the label to the other side of its line, clear of it (\(under?.rect ?? .zero))")
+    // the "now" line through the long words: "100%" alone, clear of the line
+    var nowLine = Fit.Obstacles(); nowLine.verticals = [60]
+    let alone = Fit.place([full, short], lineY: y, width: 300, top: 30, base: 130, measure: wide, avoid: nowLine)
+    check(alone?.text == short && alone.map { !Fit.hits($0.rect, nowLine) } == true, "a narrow chart: the 'now' line cuts the whole words, so '100%' alone is drawn (\(alone?.text ?? "-"))")
+    // nothing fits: dropped, never printed over a line
+    var packed = Fit.Obstacles(); packed.verticals = [5, 20, 40, 60, 90]; packed.segments = [(CGPoint(x: 0, y: y - 7), CGPoint(x: 300, y: y - 7)), (CGPoint(x: 0, y: y + 7), CGPoint(x: 300, y: y + 7))]
+    check(Fit.place(["200%"], lineY: y, width: 300, top: 30, base: 130, measure: wide, avoid: packed) == nil, "no free place: the label is dropped, not overprinted")
+    // the plot's edge: a label is never put outside it
+    check(Fit.place(["200%"], lineY: 4, width: 300, top: 30, base: 130, measure: wide, avoid: Fit.Obstacles()).map { $0.rect.minY >= 0 } ?? true,
+          "a label near the top stays inside the picture")
+    // other labels count as obstacles: a second label does not print over the first
+    var boxed = Fit.Obstacles(); boxed.boxes = [free!.rect]
+    let second = Fit.place(["200%"], lineY: y, width: 300, top: 30, base: 130, measure: wide, avoid: boxed)
+    check(second.map { !$0.rect.intersects(free!.rect) } ?? true, "a label does not overprint another")
+    // the segment test itself
+    let r = CGRect(x: 10, y: 10, width: 20, height: 10)
+    check(Fit.segment(CGPoint(x: 0, y: 15), CGPoint(x: 50, y: 15), meets: r) && !Fit.segment(CGPoint(x: 0, y: 30), CGPoint(x: 50, y: 30), meets: r)
+          && Fit.segment(CGPoint(x: 0, y: 0), CGPoint(x: 40, y: 30), meets: r) && !Fit.segment(CGPoint(x: 0, y: 0), CGPoint(x: 5, y: 40), meets: r),
+          "a segment meets a box when a point of it is in it")
+    // many layouts: whatever is placed is clear of everything it was told about
+    var clear = true
+    for k in 0..<60 {
+        var o = Fit.Obstacles()
+        o.segments = (0..<3).map { j in (CGPoint(x: 0, y: 40 + CGFloat((k * 7 + j * 23) % 80)), CGPoint(x: 300, y: 40 + CGFloat((k * 11 + j * 37) % 80))) }
+        o.verticals = [CGFloat((k * 13) % 300)]
+        if let s = Fit.place([full, short], lineY: 40 + CGFloat((k * 5) % 80), width: 300, top: 30, base: 130, measure: wide, avoid: o), Fit.hits(s.rect, o) { clear = false }
+    }
+    check(clear, "in sixty layouts, a placed label never touches a line it was to avoid")
+}
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

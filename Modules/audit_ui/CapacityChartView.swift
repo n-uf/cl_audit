@@ -74,17 +74,22 @@ public struct CapacityChartView: View {
 
     public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176) { self.chart = chart; self.blur = blur; self.height = height }
 
+    /// What the axis takes under the plot: its day names; and, when a payment is on the chart, the "Renews" row below them.
+    static let axisOnly: CGFloat = 20
+    static let axisAndRenewals: CGFloat = 32
+
     public var body: some View {
         let face = self.face
         Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, face: face) }
-            .frame(height: height)
+            .frame(height: height - (chart.renewals.isEmpty ? Self.axisAndRenewals - Self.axisOnly : 0))
             .accessibilityElement()
             .accessibilityLabel(chart.summary)
     }
 
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, chart: CapacityChart, blur: Bool, face: FaceTheme) {
         let w = size.width, h = size.height
-        let sc = CapacityScale(chart, left: 0, right: w, top: 30, base: h - 32)
+        // (no payment on it: the "Renews" row under the axis takes no room)
+        let sc = CapacityScale(chart, left: 0, right: w, top: 30, base: h - (chart.renewals.isEmpty ? Self.axisOnly : Self.axisAndRenewals))
         let ink = face.text, soft = face.muted
         func text(_ s: String, _ at: CGPoint, color: Color, weight: Font.Weight = .regular, anchor: UnitPoint = .center) {
             ctx.draw(Text(verbatim: s).font(.system(size: 10, weight: weight)).foregroundColor(color), at: at, anchor: anchor)
@@ -95,13 +100,14 @@ public struct CapacityChartView: View {
         let nowX = sc.x(chart.now)
 
         // the resets, a line at their time (a full account's greyed and dotted) and the words over them where they fit
-        for t in chart.ticks {
+        // (a full account's dotted line is drawn after the labels, with gaps where one is: it is faint, but it still struck through a word)
+        for t in chart.ticks where t.kind != .full {
             let x = sc.x(t.at)
             var line = Path(); line.move(to: CGPoint(x: x, y: sc.top)); line.addLine(to: CGPoint(x: x, y: sc.base))
-            ctx.stroke(line, with: .color(face.capacityTick(t.kind).opacity(t.kind == .full ? 0.5 : 0.7)),
-                       style: StrokeStyle(lineWidth: 1, dash: t.kind == .full ? [2, 3] : []))
+            ctx.stroke(line, with: .color(face.capacityTick(t.kind).opacity(0.7)), style: StrokeStyle(lineWidth: 1))
         }
         var rowEnd: [CGFloat] = [-1000, -1000]
+        var tickBoxes: [CGRect] = []
         for t in chart.ticks.sorted(by: { $0.at < $1.at }) {
             let label = CapacityLabel.name(t.name, hides: t.nameHides, blur: blur) + " " + t.amount
             let wd = width(label, weight: t.kind == .full ? .regular : .semibold)
@@ -110,6 +116,7 @@ public struct CapacityChartView: View {
                 text(label, CGPoint(x: x + wd / 2, y: 10 + CGFloat(r) * 12), color: t.kind == .full ? soft : face.capacityTick(t.kind),
                      weight: t.kind == .full ? .regular : .semibold)
                 rowEnd[r] = x + wd
+                tickBoxes.append(CGRect(x: x, y: 10 + CGFloat(r) * 12 - 6, width: wd, height: 12))
                 break
             }
         }
@@ -120,15 +127,49 @@ public struct CapacityChartView: View {
         let unit = face.capacityUnit
         var one = Path(); one.move(to: CGPoint(x: 0, y: sc.y(100))); one.addLine(to: CGPoint(x: w, y: sc.y(100)))
         ctx.stroke(one, with: .color(unit.opacity(0.45)), lineWidth: 1)
-        text(chart.unitLabel, CGPoint(x: 2, y: sc.y(100) - 7), color: unit, anchor: .leading)
         let ceilingTop = chart.ceiling.map(\.value).max() ?? 0
-        if ceilingTop >= 200, sc.yMax > 205, abs(sc.y(200) - sc.y(ceilingTop)) > 14 {
+        let showTwo = ceilingTop >= 200 && sc.yMax > 205 && abs(sc.y(200) - sc.y(ceilingTop)) > 14
+        if showTwo {
             var two = Path(); two.move(to: CGPoint(x: 0, y: sc.y(200))); two.addLine(to: CGPoint(x: w, y: sc.y(200)))
             ctx.stroke(two, with: .color(unit.opacity(0.25)), lineWidth: 1)
-            text("200%", CGPoint(x: 2, y: sc.y(200) - 7), color: unit.opacity(0.8), anchor: .leading)
         }
+        // the labels of those lines: each on the side of its line the path doesn't cross, "100%" alone when the whole words don't fit,
+        // and none at all rather than one printed over a line (CapacityLabelFit)
+        var avoid = CapacityLabelFit.Obstacles()
+        for pts in [chart.past, chart.future, chart.ceiling] where pts.count > 1 {
+            for (a, b) in zip(pts, pts.dropFirst()) { avoid.segments.append((CGPoint(x: sc.x(a.at), y: sc.y(a.value)), CGPoint(x: sc.x(b.at), y: sc.y(b.value)))) }
+        }
+        avoid.verticals = [nowX] + chart.ticks.filter { $0.kind != .full }.map { sc.x($0.at) }
+        avoid.boxes = tickBoxes
+        func hline(_ v: Double) -> (CGPoint, CGPoint) { (CGPoint(x: 0, y: sc.y(v)), CGPoint(x: w, y: sc.y(v))) }
+        func label(_ texts: [String], on v: Double, others: [Double], color: Color) {
+            var o = avoid
+            // (a stretch of a path lying along the label's own line is the line itself: it is the label's, not an obstacle)
+            o.segments = avoid.segments.filter { abs($0.0.y - sc.y(v)) > 0.5 || abs($0.1.y - sc.y(v)) > 0.5 }
+            o.segments += others.map(hline)
+            guard let spot = CapacityLabelFit.place(texts, lineY: sc.y(v), width: w, top: sc.top, base: sc.base, measure: { width($0) }, avoid: o) else { return }
+            avoid.boxes.append(spot.rect)
+            text(spot.text, CGPoint(x: spot.trailing ? spot.rect.maxX : spot.rect.minX, y: spot.rect.midY), color: color, anchor: spot.trailing ? .trailing : .leading)
+        }
+        label([chart.unitLabel, chart.unitLabel.components(separatedBy: " · ")[0]], on: 100, others: showTwo ? [200] : [], color: unit)
+        if showTwo { label(["200%"], on: 200, others: [100], color: unit.opacity(0.8)) }
         // (one account: the ceiling is the one-plan line itself, and its label would print over the unit's)
-        if ceilingTop > 0, abs(sc.y(ceilingTop) - sc.y(100)) > 14 { text(chart.ceilingLabel, CGPoint(x: 2, y: sc.y(ceilingTop) - 7), color: soft, anchor: .leading) }
+        if ceilingTop > 0, abs(sc.y(ceilingTop) - sc.y(100)) > 14 {
+            label([chart.ceilingLabel, chart.ceilingLabel.components(separatedBy: " ")[0]], on: ceilingTop, others: [100] + (showTwo ? [200] : []), color: soft)
+        }
+        // the dotted lines of the full accounts, broken where a label is
+        for t in chart.ticks where t.kind == .full {
+            let x = sc.x(t.at)
+            var y = sc.top
+            let gaps = avoid.boxes.filter { x >= $0.minX - 2 && x <= $0.maxX + 2 && $0.maxY > sc.top && $0.minY < sc.base }.sorted { $0.minY < $1.minY }
+            var line = Path()
+            for g in gaps {
+                if g.minY - 1 > y { line.move(to: CGPoint(x: x, y: y)); line.addLine(to: CGPoint(x: x, y: g.minY - 1)) }
+                y = max(y, g.maxY + 1)
+            }
+            if sc.base > y { line.move(to: CGPoint(x: x, y: y)); line.addLine(to: CGPoint(x: x, y: sc.base)) }
+            ctx.stroke(line, with: .color(face.capacityTick(.full).opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+        }
 
         // what was (solid) and what is expected at your pace (dashed)
         func fill(_ pts: [CapacityPoint], _ a: Double) {
@@ -157,13 +198,16 @@ public struct CapacityChartView: View {
         var axis = Path(); axis.move(to: CGPoint(x: 0, y: sc.base)); axis.addLine(to: CGPoint(x: w, y: sc.base))
         ctx.stroke(axis, with: .color(ink.opacity(0.18)), lineWidth: 1)
         var dayEnd: CGFloat = -1000
+        // ("now" is drawn bold and in the box it needs: a day's name keeps clear of that box, not of a fixed distance from the line)
+        let nowWidth = width("now", weight: .bold)
+        let nowAt = min(max(nowX, nowWidth / 2), w - nowWidth / 2)
         for d in chart.days {
             let wd = width(d.text), x = sc.x(d.at)
-            guard abs(x - nowX) > 22, x - wd / 2 >= dayEnd + 6, x + wd / 2 <= w else { continue }
+            guard abs(x - nowAt) > (wd + nowWidth) / 2 + 6, x - wd / 2 >= dayEnd + 6, x + wd / 2 <= w else { continue }
             text(d.text, CGPoint(x: x, y: sc.base + 11), color: soft)
             dayEnd = x + wd / 2
         }
-        text("now", CGPoint(x: min(max(nowX, 12), w - 12), y: sc.base + 11), color: ink, weight: .bold)
+        text("now", CGPoint(x: nowAt, y: sc.base + 11), color: ink, weight: .bold)
         if !chart.renewals.isEmpty {
             text("Renews", CGPoint(x: 0, y: sc.base + 25), color: soft, anchor: .leading)
             var end = width("Renews") + 10
@@ -204,5 +248,67 @@ public struct CapacitySpark: View {
             ctx.stroke(now, with: .color(face.text), lineWidth: 1)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Where a label on the chart's edge sits so that no line runs through it. A label belongs to a horizontal line (the 100% line, the 200% one,
+/// the ceiling): by default it is over its line at the left. When the path, another line, the "now" line or a reset's line crosses its box it
+/// goes to the other side of its line, then to the right edge; short of room the shorter words are tried; and with no free place the label is
+/// dropped, never printed over a line. Pure: the geometry is checked as numbers (Checks/audit_ui), not by eye.
+enum CapacityLabelFit {
+    /// What a label must stay clear of: line segments (the path, other horizontal lines), vertical lines (now, resets) and other labels.
+    struct Obstacles {
+        var segments: [(CGPoint, CGPoint)] = []
+        var verticals: [CGFloat] = []
+        var boxes: [CGRect] = []
+    }
+    struct Spot: Equatable {
+        var text: String
+        var rect: CGRect
+        /// The label is against the right edge (its text ends there), not the left.
+        var trailing: Bool
+    }
+    static let height: CGFloat = 12
+    /// How far from its line a label's centre is.
+    static let lift: CGFloat = 7
+
+    /// The first free place for the first of `texts` that has one: each text over its line at the left, under it, then (for every text but
+    /// the first, which is the long form) at the right edge, over and under. `top`…`base` is the plot's height; nothing is placed outside it.
+    static func place(_ texts: [String], lineY: CGFloat, width w: CGFloat, top: CGFloat, base: CGFloat, measure: (String) -> CGFloat,
+                      avoid: Obstacles) -> Spot? {
+        for (n, text) in texts.enumerated() {
+            let tw = measure(text)
+            let sides: [Bool] = n == 0 && texts.count > 1 ? [false] : [false, true]
+            for trailing in sides {
+                for above in [true, false] {
+                    let cy = lineY + (above ? -lift : lift)
+                    let rect = CGRect(x: trailing ? w - 2 - tw : 2, y: cy - height / 2, width: tw, height: height)
+                    guard rect.minX >= 0, rect.maxX <= w, rect.minY >= 0, rect.maxY <= base else { continue }
+                    if !hits(rect, avoid) { return Spot(text: text, rect: rect, trailing: trailing) }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Whether a line or another label touches the box (one point's margin all round).
+    static func hits(_ rect: CGRect, _ o: Obstacles) -> Bool {
+        let box = rect.insetBy(dx: -1, dy: -1)
+        if o.boxes.contains(where: { $0.intersects(box) }) { return true }
+        if o.verticals.contains(where: { $0 >= box.minX && $0 <= box.maxX }) { return true }
+        for (a, b) in o.segments where segment(a, b, meets: box) { return true }
+        return false
+    }
+
+    /// Whether the segment a→b has a point in the rectangle (clipped to it: Liang–Barsky).
+    static func segment(_ a: CGPoint, _ b: CGPoint, meets r: CGRect) -> Bool {
+        var t0: CGFloat = 0, t1: CGFloat = 1
+        let dx = b.x - a.x, dy = b.y - a.y
+        for (p, q) in [(-dx, a.x - r.minX), (dx, r.maxX - a.x), (-dy, a.y - r.minY), (dy, r.maxY - a.y)] {
+            if p == 0 { if q < 0 { return false }; continue }
+            let t = q / p
+            if p < 0 { if t > t1 { return false }; t0 = max(t0, t) } else { if t < t0 { return false }; t1 = min(t1, t) }
+        }
+        return t0 <= t1
     }
 }
