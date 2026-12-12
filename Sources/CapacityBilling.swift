@@ -3,10 +3,12 @@
 //
 // The one store is CapacityPrefs (CapacityPrefsStore, one value under one key). This object keeps one copy of it, one gathering of the
 // profiles' values (`Capacity.inputs`, files: read when a card shows and when the profiles change, never in a body) and the model worked
-// out from the two. It pushes the result into two things the views observe:
-//   - `source`, the Billing rows, shared by every place that edits an account's billing (the Billing card, the account's own page and,
-//     in the next stage, the Dashboard's panel): they all observe this one source, so an edit in one shows in the others at once;
-//   - `choices`, the display choices of the Capacity card.
+// out from the two. It pushes the result into three things the views observe:
+//   - `source`, the Billing rows, shared by every place that edits an account's billing (the Billing card and the account's own page):
+//     they all observe this one source, so an edit in one shows in the others at once;
+//   - `choices`, the display choices of the Capacity card (where it sits on the Dashboard is one of them: a change is followed at once);
+//   - `card`, what the Dashboard's capacity card and top panel draw (CapacityCardBuilder, Sources/CapacityCard.swift): worked out from
+//     the model, re-worded once a minute while one is on screen.
 // An edit writes the prefs through CapacityPrefsStore at once and pushes the rows again. The prefs are read again at the start of every
 // edit and every refresh, so a change made by another process (the agent, `defaults write`) is never written over by an edit made
 // on a stale copy; UserDefaults' change notice (this process's own changes only) pushes the rows at once for a change made here,
