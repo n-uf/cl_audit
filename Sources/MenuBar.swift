@@ -252,9 +252,12 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         var view: AccountView { show.view }
     }
 
-    private var items: [String: NSStatusItem] = [:]      // by profile id
+    private var items: [String: NSStatusItem] = [:]      // by profile id (and the Capacity item, CapacityBarItem.id)
+    /// The Capacity item and the capacity line in the profiles' menus (CapacityBarItem.swift); nil where there is none (a check).
+    /// Its status item stands after every profile's, in the same rounds.
+    var capacity: CapacityBarItem?
     /// The profiles whose icon is up, for the agent's mark (In the menu bar's switch waits until it's there or gone).
-    var shown: [String] { items.keys.sorted() }
+    var shown: [String] { items.keys.filter { $0 != CapacityBarItem.id }.sorted() }
 
     /// In the menu bar switched: done once the agent's mark shows the icon up (on) or gone (off). An agent from before
     /// the mark had this has nothing to wait for. Not done in 20 s: failed, with why.
@@ -303,7 +306,9 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     /// Adds, removes and redraws the icons as the profiles say (the agent calls this every 30 s and after a change).
     func update(now: Date = Date()) {
         let list = profiles().filter { $0.entry.menuBar }
-        let order = list.map(\.entry.id)
+        // the Capacity item stands after the profiles' icons, in the same order and the same rounds (MenuBarOrder.sequence); with its
+        // choice Off it has no status item at all, and with Only when little is left it keeps its place, out of sight, until it is lit
+        let order = MenuBarOrder.sequence(profiles: list.map(\.entry.id), capacity: capacity.map { $0.mode != .off } ?? false)
         // the icons follow the profile order (cl_audit's tile bar), which wins over a ⌘-drag: a new icon or a new
         // order puts them all up again under new names, which macOS has no place for, so they line up in the order;
         // so does an icon seen out of order on a later look (ProfileOrder.swift: MenuBarOrder). Never while the user
@@ -339,7 +344,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
             NSStatusBar.system.removeStatusItem(it)
             items[id] = nil
         }
-        guard !list.isEmpty else {
+        guard !order.isEmpty else {
             // no icon left: no windows either
             if accessory { NSApp.setActivationPolicy(.prohibited) }
             accessory = false
@@ -363,6 +368,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         // the older rounds' and gone profiles' places macOS kept in cl_audit's defaults (before macOS 26) go
         if again { MenuBarOrder.cleanStale(keep: plan.map(\.name)) }
         for p in list { draw(p, now: now) }
+        if let it = items[CapacityBarItem.id] { capacity?.apply(to: it, now: now) }
         // where macOS put them, once it has (for checking a new order: log show … 'menu bar: left to right')
         if adding {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -414,6 +420,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let id = menu.title, now = Date()
+        // the Capacity item's own menu (CapacityBarItem)
+        if id == CapacityBarItem.id { capacity?.fill(menu, now: now); return }
         guard let p = profiles().first(where: { $0.entry.id == id }) else { return }
         // (a click on the status line opens the status page and closes the menu)
         let view = NSHostingView(rootView: MenuBarRow(profile: p, now: now, close: { [weak menu] in menu?.cancelTracking() }))
@@ -428,6 +436,11 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         }
         // Waiting on you under the Week line: at most 3 rows, then "N more" with the rest (a row's click does nothing yet)
         WaitingMenu.add(p.show.record?.waitingLines ?? [], to: menu, now: now)
+        // all accounts, under the limits: the total, how many are full and the next reset (what the Capacity item says; not with it Off)
+        if let line = capacity?.profileLine(now: now) {
+            menu.addItem(.separator())
+            menu.addItem(line)
+        }
         menu.addItem(.separator())
         // under the row, DockTileMenu's rows without the profile row (the row says it): the accounts with the problem line,
         // the Claude window and the actions; this process draws the menu, so a hidden address is the kit's account row (MenuRows)

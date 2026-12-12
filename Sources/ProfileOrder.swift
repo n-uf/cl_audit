@@ -128,7 +128,8 @@ extension StatsModel {
 /// stand out of order: a new icon (it would land leftmost), a new order, or an icon seen elsewhere on a later look (a
 /// ⌘-drag, or a place macOS remembered from before). An icon going away leaves the others in order. Never while a
 /// mouse button or ⌘ is down or an icon's menu is open (MenuBarItems), and at most 3 rounds in a row for icons seen out
-/// of order: after that a ⌘-drag stays until the list changes.
+/// of order: after that a ⌘-drag stays until the list changes. The Capacity item is the last of them (`sequence`), so it is put up first
+/// where new icons go leftmost and last where they go rightmost, and stands right of the profiles' icons either way.
 enum MenuBarOrder {
     private static let key = "menuBarProfileOrder"
     private static let roundKey = "menuBarProfileOrderRound"
@@ -139,6 +140,11 @@ enum MenuBarOrder {
         var screen: Int
         var minX: CGFloat
     }
+
+    /// The order the icons are put up in: the profiles with a menu bar icon, in profile order, then the Capacity item (CapacityBarItem.id)
+    /// when it is on. It always stands after the last profile's icon, whenever the icons are put up again, and it takes no place among the
+    /// profiles: the order the person made by dragging profile tiles is the profiles' own and is never changed here.
+    static func sequence(profiles ids: [String], capacity: Bool) -> [String] { capacity ? ids + [CapacityBarItem.id] : ids }
 
     /// Whether the icons need putting up again for `ids` (the profiles with a menu bar icon, in profile order), given the
     /// ones put up `before`: one added, or a new order. One only gone, or the first time (nothing kept), is not.

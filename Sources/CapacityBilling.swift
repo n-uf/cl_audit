@@ -39,7 +39,7 @@ final class CapacityBilling {
     /// The profiles the shared one reads in a check build (sample accounts a check or a picture sets; none by default).
     nonisolated(unsafe) static var sample: [Capacity.ProfileInput] = []
     #else
-    static let shared: CapacityBilling = { let c = CapacityBilling(background: true); c.watch(); return c }()
+    static let shared: CapacityBilling = { let c = CapacityBilling(background: true); c.watch(); c.saved = { tellAgent() }; return c }()
     #endif
 
     let source: BillingSource
@@ -306,6 +306,14 @@ final class CapacityBilling {
         prefs = p
         CapacityPrefsStore.save(p, to: defaults)
         push()
+        saved()
+    }
+
+    /// Said after the choices are saved. The app's one object tells the agent at once (the agent draws the menu bar item from these choices;
+    /// it would take them at its next look, within 30 s, anyway); a check's own says nothing to a real agent.
+    var saved: () -> Void = {}
+    static func tellAgent() {
+        DistributedNotificationCenter.default().postNotificationName(CapacityBarItem.changeNote, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
     func apply(_ key: String, _ e: BillingEdit) {

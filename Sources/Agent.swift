@@ -269,8 +269,19 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // The Capacity widget's file (usage-n-uf/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
         // the capacity or billing choices change (looked at every beat) and, at once, when Show emails changes: the file never holds an address
         // the setting hides. The first look comes after the readers' first reads.
-        let widget = CapacityWidgetWriter(blur: { AddressPrivacy.shared.blur })
+        // The menu bar's Capacity item takes the model the writer works out (one gathering, one model: CapacityGathering), and draws it
+        // as it stands at its own moment: no second reading and no second sum. It stands after the profiles' icons (MenuBarItems).
+        let gathering = CapacityGathering()
+        let widget = CapacityWidgetWriter(blur: { AddressPrivacy.shared.blur }, share: gathering)
         capacityWidget = widget
+        menuBar?.capacity = CapacityBarItem(gathering: gathering)
+        gathering.onMade = { [weak self] in self?.menuBar?.update() }
+        // The Capacity choices were saved in the app (Menu bar item: Always, Only when little is left, Off; the level): the item follows at
+        // once, from the app's own preferences; a change of the compared plan or of a price is the writer's, which looks again as well.
+        observers.append(dn.addObserver(forName: CapacityBarItem.changeNote, object: nil, queue: .main) { [weak self, weak widget] _ in
+            self?.menuBar?.update()
+            widget?.changed()
+        })
         observers.append(dn.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak widget] _ in widget?.changed() })
         observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak widget] _ in widget?.changed() })
         observers.append(dn.addObserver(forName: Notification.Name(AddressSettings.changeNote), object: nil, queue: .main) { [weak widget] _ in
