@@ -22,7 +22,8 @@ the notes before updating.
   readings still count and say how old they are. Accounts shown by their email address stay hidden until you click
   one, and a long name or address has a line of its own. The card keeps up with the profiles: it comes back when the
   first profile is added, takes a change that came a moment after the last read, and does nothing while the window
-  can't be seen.
+  can't be seen. A click on an account's payment in the list ("Renews 22 Dec est. · $200") opens its renewal or end
+  day, price and Active | Cancelled in place, the same fields as Settings ▸ General ▸ Billing.
 
 - **A hidden email address shows on a click, not when the pointer is on it**: with Show emails off, the address is drawn as a
   blurred stand-in. Pointing at it used to reveal it, which made it easy to show by accident while moving the mouse across a

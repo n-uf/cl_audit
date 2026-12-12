@@ -230,7 +230,9 @@ full", with "of 310% when all are full" under it.
   An account whose Claude plan has ended (Claude shows none on it now) shows no renewal and no price; a payment whose
   day fell before the day the plan was lost still counts in that month's total, a later one does not, this month or in
   the months after (Settings ▸ Billing says the same). An account that never had a plan has no payment at all, and a
-  cancelled plan whose end has passed keeps its end date.
+  cancelled plan whose end has passed keeps its end date. A click on a payment ("Renews 22 Dec est. · $200") opens that
+  account's renewal or end day, price and Active | Cancelled in place, the same fields as [Billing](#billing); a team
+  seat, a plan that ended with nothing typed and an account with no plan have none, so their payment is plain text.
 - **Said plainly, never as a wrong number:** no account with a plan, one account only ("1 account"), all accounts full,
   no reading yet, an account signed out, an account whose week has reset and whose next read isn't in
   ("Week has reset · waiting for the next read", and the header line says how many aren't counted), a plan that
@@ -1003,8 +1005,8 @@ cancellation is quick to fix. The accounts come from the profiles you have signe
 - **The month's total** sits under the rows: "December $520 plans + $12 extra credits". A note under it names the
   accounts that have no price yet, no renewal day yet or credits cl_audit can't tell this month ("Credits unknown this
   month: Work."), so a missing figure is said, never counted as $0.
-- **The same fields** are on each account's own page (Settings ▸ the profile ▸ Accounts). Edit in either place and the
-  other changes at once.
+- **The same fields** are on each account's own page (Settings ▸ the profile ▸ Accounts), and open in place from a click
+  on the account's payment in the Capacity card's list. Edit in any of the places and the others change at once.
 
 ### Adding a profile
 
