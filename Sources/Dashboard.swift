@@ -60,7 +60,9 @@ struct DashboardSettings: View {
     /// Capacity's display choices and the Billing list: the module's cards (Modules/audit_ui), fed by CapacityBilling.
     private var capacityCard: AnyView {
         let c = CapacityBilling.shared
-        return AnyView(CapacitySettingsCard(feed: c.choices, options: CapacityBilling.options, change: c.setChoices, appear: { c.reloadPrefs() }))
+        // (the id is where the menu bar's "Capacity settings" scrolls to: SettingsModel.scrollTo)
+        return AnyView(CapacitySettingsCard(feed: c.choices, options: CapacityBilling.options, change: c.setChoices, appear: { c.reloadPrefs() })
+            .id(CapacityBarItem.settingsSection))
     }
     private var billingCard: AnyView {
         let c = CapacityBilling.shared

@@ -1952,7 +1952,11 @@ final class ManagerUI {
             if let account, settings.accounts.contains(where: { $0.id == account }) {
                 settings.reloadIfClean(); settings.selection = account
                 settings.scrollTo = section                 // a link's section on that page (SettingsLink), scrolled to
-            } else { settings.openDefault() }
+            } else {
+                settings.openDefault()
+                // no profile named: Settings ▸ General (the Dashboard tile), scrolled to a card of it ("Capacity settings" in the menu bar)
+                if account == nil, settings.selection == settings.homeSelection { settings.scrollTo = section }
+            }
         }
         if mainWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 820),
