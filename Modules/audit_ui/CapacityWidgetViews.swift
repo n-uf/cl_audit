@@ -161,11 +161,14 @@ public struct CapacityWidgetView: View {
 
     private func medium(_ f: CapacityWidgetFrame) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            head(f.fullWords)
+            // (an old reading says so, in the caution colour, where the count was; the count moves under the number)
+            let old = f.staleWords(now: now)
+            head(old ?? f.fullWords, caution: old != nil)
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
                     number(f, 40)
                     Text("\(f.unit) week left").font(font(12)).foregroundStyle(soft).lineLimit(1)
+                    if old != nil { Text(f.fullWords).font(font(10.5)).foregroundStyle(soft).lineLimit(1).minimumScaleFactor(0.8) }
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("COMES BACK").font(font(9.5, .bold)).tracking(1.4).foregroundStyle(soft)
@@ -176,7 +179,7 @@ public struct CapacityWidgetView: View {
                     ForEach(Array(next.enumerated()), id: \.offset) { _, c in
                         HStack(spacing: 6) {
                             Text(when(c)).foregroundStyle(soft).frame(width: 64, alignment: .leading)
-                            Text(c.name).lineLimit(1).foregroundStyle(ink.text)
+                            Text(c.end ? c.name + " ends" : c.name).lineLimit(1).foregroundStyle(ink.text)
                             Spacer(minLength: 2)
                             Text(amount(c)).fontWeight(.semibold).monospacedDigit().foregroundStyle(changeColor(c))
                         }
@@ -203,14 +206,17 @@ public struct CapacityWidgetView: View {
             VStack(alignment: .leading, spacing: 1) {
                 number(f, 34)
                 Text("\(f.unit) week left").font(font(11.5)).foregroundStyle(soft).lineLimit(1)
-                Text(f.fullWords).font(font(10.5)).foregroundStyle(f.isStale(now: now) ? ink.caution : soft).lineLimit(1).minimumScaleFactor(0.8)
+                Text(f.fullWords).font(font(10.5)).foregroundStyle(soft).lineLimit(1).minimumScaleFactor(0.8)
+                // an old reading says so in words, not only by colour
+                if let old = f.staleWords(now: now) { Text(old).font(font(10.5)).foregroundStyle(ink.caution).lineLimit(1) }
             }
             Spacer(minLength: 0)
             if let c = f.coming(now: now, limit: 1).first {
                 HStack(spacing: 4) {
                     Text(when(c)).foregroundStyle(soft).lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 2)
-                    Text(amount(c)).fontWeight(.semibold).monospacedDigit().foregroundStyle(changeColor(c))
+                    // (a plan's end says "ends": a loss is not a reset that brings something back)
+                    Text(c.end ? (c.amount == 0 ? "ends" : "ends " + CapacityWords.change(c.amount)) : amount(c)).fontWeight(.semibold).monospacedDigit().foregroundStyle(changeColor(c))
                 }
                 .font(font(11))
             }

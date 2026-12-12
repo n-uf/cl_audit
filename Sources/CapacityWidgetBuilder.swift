@@ -44,6 +44,11 @@ enum CapacityWidgetBuilder {
                 let old = at.addingTimeInterval(Capacity.staleAfter + 1)
                 if old > now, old < far { events.append(old) }
             }
+            // the moment the account's use stops counting toward the pace (its newest reading is a day old): "covered" is no longer said
+            if l.counted, let newest = l.history.last(where: { $0.week != nil })?.at {
+                let turn = newest.addingTimeInterval(Capacity.paceStale + 1)
+                if turn > now, turn < far { events.append(turn) }
+            }
             if [.ends, .notBilled].contains(l.payment.kind), let d = l.payment.date, d > now, d < far { events.append(d.addingTimeInterval(1)) }
         }
         let monthEnd = m.spend.month.end.addingTimeInterval(1)
@@ -129,10 +134,12 @@ enum CapacityWidgetBuilder {
         f.chart = CapacityCardBuilder.chart(m, unit: unit, total: CapacityWords.percent(t.left), calendar: calendar, locale: locale, hides: { _ in false })
             .map { drawn($0, blur: blur) }
         let s = m.spend
-        f.spend = .init(month: s.month.start.addingTimeInterval(s.month.duration / 2), plans: s.plans, credits: s.credits)
+        f.spend = .init(month: s.month.start.addingTimeInterval(s.month.duration / 2), plans: s.plans, credits: s.credits, unpriced: s.unpriced.count)
         f.renewals = m.lines.compactMap { l -> CapacityWidgetFrame.Renewal? in
+            // (as the launcher block's next renewal: an account that renews, not a cancelled one nor one whose plan ended)
+            if case .endPassed? = l.excluded { return nil }
             guard l.payment.kind == .renews, let d = l.payment.date, d > now else { return nil }
-            return .init(at: d, name: said(l.label, blur: blur), price: l.payment.price)
+            return .init(at: d, name: said(l.label, blur: blur), price: l.payment.price, estimated: l.payment.estimated)
         }.sorted { $0.at < $1.at }.prefix(6).map { $0 }
         return f
     }

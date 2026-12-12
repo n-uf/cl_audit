@@ -64,7 +64,11 @@ public struct CapacityWidgetFrame: Codable, Equatable {
         public var month: Date
         public var plans: Double
         public var credits: Double
-        public init(month: Date, plans: Double, credits: Double) { self.month = month; self.plans = plans; self.credits = credits }
+        /// How many plans have no price set (they are not in `plans`).
+        public var unpriced: Int
+        public init(month: Date, plans: Double, credits: Double, unpriced: Int = 0) {
+            self.month = month; self.plans = plans; self.credits = credits; self.unpriced = unpriced
+        }
         public var total: Double { plans + credits }
     }
 
@@ -73,7 +77,11 @@ public struct CapacityWidgetFrame: Codable, Equatable {
         public var at: Date
         public var name: String
         public var price: Double?
-        public init(at: Date, name: String, price: Double?) { self.at = at; self.name = name; self.price = price }
+        /// The day is an estimate (the same day of the month as the plan's start), not a typed one.
+        public var estimated: Bool
+        public init(at: Date, name: String, price: Double?, estimated: Bool = false) {
+            self.at = at; self.name = name; self.price = price; self.estimated = estimated
+        }
     }
 
     /// The moment this frame is true from.
@@ -145,6 +153,12 @@ public struct CapacityWidgetFrame: Codable, Equatable {
     /// Whether the oldest reading is old at `now`.
     public func isStale(now: Date) -> Bool { readAt.map { now.timeIntervalSince($0) > staleAfter } ?? false }
 
+    /// "read 5 h ago" once the oldest reading is old at `now` (the medium and small widgets' say-so), else nil.
+    public func staleWords(now: Date) -> String? {
+        guard isStale(now: now), let at = readAt else { return nil }
+        return "read " + CapacityWords.ago(at, now: now)
+    }
+
     /// "5 accounts · read 2 min ago", "3 accounts · oldest read 3 h ago", "2 accounts · no reading yet".
     public func note(now: Date) -> String {
         let n = accounts == 1 ? "1 account" : "\(accounts) accounts"
@@ -189,21 +203,25 @@ public struct CapacityWidgetFrame: Codable, Equatable {
 
     /// "Dec: $540 + $12 credits"; nil when nothing is spent.
     public func spendWords(calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
-        guard let s = spend, s.plans > 0 || s.credits > 0 else { return nil }
+        guard let s = spend, s.plans > 0 || s.credits > 0 || s.unpriced > 0 else { return nil }
         var parts: [String] = []
         if s.plans > 0 { parts.append(CapacityWords.money(s.plans)) }
         if s.credits > 0 { parts.append(CapacityWords.money(s.credits) + " credits") }
-        return CapacityWords.monthShort(s.month, calendar: calendar, locale: locale) + ": " + parts.joined(separator: " + ")
+        var out = parts.isEmpty ? "" : CapacityWords.monthShort(s.month, calendar: calendar, locale: locale) + ": " + parts.joined(separator: " + ")
+        // a plan with no price isn't in the total: said, as the launcher's block says it
+        if s.unpriced > 0 { out += (out.isEmpty ? "" : " · ") + "\(s.unpriced) not priced" }
+        return out
     }
 
-    /// "Dec $552 · next pay Tue 15": the month's total and the next payment still to come at `now`.
+    /// "Dec $552 · 1 not priced · next pay Tue 15 est.": the month's total, plans with no price, and the next payment still to come at `now`.
     public func spendShort(now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
         var parts: [String] = []
         if let s = spend, s.total > 0 {
             parts.append(CapacityWords.monthShort(s.month, calendar: calendar, locale: locale) + " " + CapacityWords.money(s.total))
         }
+        if let s = spend, s.unpriced > 0 { parts.append("\(s.unpriced) not priced") }
         if let next = renewals.first(where: { $0.at > now }) {
-            parts.append("next pay " + CapacityWords.weekdayDate(next.at, calendar: calendar, locale: locale))
+            parts.append("next pay " + CapacityWords.weekdayDate(next.at, calendar: calendar, locale: locale) + (next.estimated ? " est." : ""))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -213,13 +231,14 @@ public struct CapacityWidgetFrame: Codable, Equatable {
         let edge = chart?.to ?? now
         let later = renewals.filter { $0.at > now && $0.at > edge }.prefix(limit)
         guard !later.isEmpty else { return nil }
-        return "Then renews: " + later.map { $0.name + " " + CapacityWords.day($0.at, now: now, calendar: calendar, locale: locale) }.joined(separator: " · ")
+        return "Then renews: " + later.map { $0.name + " " + CapacityWords.day($0.at, now: now, calendar: calendar, locale: locale) + ($0.estimated ? " est." : "") }.joined(separator: " · ")
     }
 
     /// What VoiceOver says: no names.
     public func spoken(now: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
         if kind == .message { return "Capacity: " + (message?.title ?? short) + "." }
         var s = "Capacity: \(CapacityWords.percent(total)) \(totalWords[0]), \(fullWords.replacingOccurrences(of: " · ", with: ", "))."
+        if let old = staleWords(now: now) { s += " The numbers are old: " + old + "." }
         if let v = verdict(now: now, calendar: calendar, locale: locale) { s += " " + v.words + "." }
         if let c = coming(now: now, limit: 1).first {
             s += " Next change: " + (c.end && c.amount == 0 ? "a plan ends " : CapacityWords.change(c.amount) + " ") + CapacityWords.moment(c.at, calendar: calendar, locale: locale) + "."
