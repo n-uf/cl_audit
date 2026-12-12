@@ -27,14 +27,18 @@ final class CapacityBilling {
     /// A check build never touches the app's own preferences or the Mac's profiles: its own per-process domain and nothing gathered.
     static let shared: CapacityBilling = {
         CapacityPrefsStore.domain = "cl-audit-capacity-test-\(getpid())"
-        return CapacityBilling(gather: { [] })
+        return CapacityBilling(gather: { sample })
     }()
+    /// The profiles the shared one reads in a check build (sample accounts a check or a picture sets; none by default).
+    nonisolated(unsafe) static var sample: [Capacity.ProfileInput] = []
     #else
     static let shared: CapacityBilling = { let c = CapacityBilling(background: true); c.watch(); return c }()
     #endif
 
     let source: BillingSource
     let choices: Feed<CapacityChoices>
+    /// What the Dashboard's capacity card and top panel show (Sources/CapacityCard.swift): `loading` until the first reading of the profiles is in.
+    let card = Feed(CapacityCardValue())
 
     private let defaults: UserDefaults
     private let gather: () -> [Capacity.ProfileInput]
@@ -51,6 +55,11 @@ final class CapacityBilling {
     /// Read off the main thread (the app), or at once (the checks).
     private let background: Bool
     private var gathering = false, again = false
+    /// The profiles were read at least once (the card says "reading" before).
+    private var loaded = false
+    /// While a place showing capacity is on screen, the card is worked out again every minute: time passes (a reading grows old, "now" moves)
+    /// with no new file read. Only the app has one.
+    private var ticker: Timer?
 
     /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks;
     /// `background`: the app reads the files off the main thread, a check wants the rows at once.
@@ -71,6 +80,7 @@ final class CapacityBilling {
     }
 
     deinit {
+        ticker?.invalidate()
         observer.map { NotificationCenter.default.removeObserver($0) }
         watchers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
     }
@@ -91,6 +101,7 @@ final class CapacityBilling {
         guard background else {
             inputs = gather()
             gathered = now
+            loaded = true
             push()
             return
         }
@@ -98,27 +109,41 @@ final class CapacityBilling {
         if gathering { again = true; return }       // one reading at a time; one more when it is done
         gathering = true
         let read = gather
+        // the files are read, and the model worked out from them, off the main thread; the main one takes the result
+        let atPrefs = prefs, at = now, cal = calendar
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let ins = read()
+            let worked = Capacity.model(ins, prefs: atPrefs, now: at, calendar: cal)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.inputs = ins
                 self.gathered = self.clock()
                 self.gathering = false
-                self.push()
+                self.loaded = true
+                // (prefs changed meanwhile: the model is worked out again from them, there)
+                self.push(worked: self.prefs == atPrefs ? worked : nil)
                 if self.again { self.again = false; self.refresh(force: true) }
             }
         }
     }
 
-    /// A place showing billing came on screen: read again if the profiles changed while none was (or never was read).
+    /// A place showing billing or capacity came on screen: read again if the profiles changed while none was (or never was read).
     func shown() {
         visible += 1
         refresh(force: stale || gathered == nil)
+        if background, ticker == nil {
+            ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                guard let self, self.loaded else { return }
+                self.push()
+            }
+        }
     }
 
-    /// A place showing billing went off screen.
-    func hidden() { visible = max(0, visible - 1) }
+    /// A place showing billing or capacity went off screen.
+    func hidden() {
+        visible = max(0, visible - 1)
+        if visible == 0 { ticker?.invalidate(); ticker = nil }
+    }
 
     /// The prefs as they are stored now, pushing when they differ from the copy held (the Capacity card's choices need nothing else).
     func reloadPrefs() { if loadPrefs() { push() } }
@@ -146,11 +171,14 @@ final class CapacityBilling {
     }
     private var watchers: [NSObjectProtocol] = []
 
-    private func push() {
-        model = Capacity.model(inputs, prefs: prefs, now: clock(), calendar: calendar)
+    /// Works the rows, the total, the choices and the card out of the model: `worked`, one made off the main thread from these same
+    /// prefs, or else one made here from the profiles' values held (no file is read here).
+    private func push(worked: Capacity.Model? = nil) {
+        model = worked ?? Capacity.model(inputs, prefs: prefs, now: clock(), calendar: calendar)
         let rows = Self.rows(model, prefs: prefs)
         source.set(accounts: rows, total: Self.total(model, rows: rows))
         choices.value = Self.choices(prefs)
+        if loaded { card.value = CapacityCardBuilder.value(model, calendar: calendar) }
     }
 
     // MARK: what an edit does
@@ -186,6 +214,9 @@ final class CapacityBilling {
     }
 
     // MARK: pure: values for the views
+
+    /// Where the Dashboard shows the capacity card, from the card's choices (one the app has no name for is the default: the top).
+    static func placement(_ c: CapacityChoices) -> Capacity.Placement { Capacity.Placement(rawValue: c.placement) ?? .top }
 
     static func choices(_ p: CapacityPrefs) -> CapacityChoices {
         CapacityChoices(compared: p.compared.rawValue, placement: p.placement.rawValue, menuBar: p.menuBar.rawValue,

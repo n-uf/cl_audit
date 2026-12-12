@@ -230,6 +230,17 @@ do {
                          prof("b", "B", account: main, plan: shared, status: status(40, resets: H(-1), read: now.addingTimeInterval(-7200))),
                          prof("c", "C", account: lab, plan: shared, status: status(40, resets: H(5), read: read, state: "noLogin"))], now: now, calendar: utc)
     check(ls.allSatisfy { $0.excluded == .noReading }, "no record, a week whose reset has passed, a signed-out sign-in: no reading, left out")
+    check(!ls[0].signedOut && !ls[1].signedOut && ls[2].signedOut && !ls[2].noPlan, "only the signed-out sign-in says signed out (no record and an old week are just no reading)")
+    // a plan that ended on the account (the reader's state noPlan) and an expired sign-in are told apart from a plain missing reading
+    ls = Capacity.lines([prof("a", "A", account: work, plan: shared, status: status(nil, resets: nil, read: read, state: "noPlan")),
+                         prof("b", "B", account: main, plan: shared, status: status(40, resets: H(5), read: read, state: "expired")),
+                         prof("c", "C", account: lab, plan: shared, status: status(40, resets: H(5), read: read))], now: now, calendar: utc)
+    check(ls[0].noPlan && !ls[0].signedOut && ls[1].signedOut && !ls[1].noPlan && !ls[2].signedOut && !ls[2].noPlan,
+          "no plan on the account and an expired sign-in are flagged; an account with a reading is neither")
+    // a profile on a shared account whose sign-in is out does not make the account signed out while another one has a reading
+    ls = Capacity.lines([prof("a", "A", account: work, plan: shared, status: status(40, resets: H(5), read: read, state: "noLogin")),
+                         prof("b", "B", account: work, plan: shared, status: status(30, resets: H(5), read: read))], now: now, calendar: utc)
+    check(ls.count == 1 && ls[0].weekUsed == 30 && !ls[0].signedOut, "one profile signed out, another still reading the same account: the account has its reading")
     // staleness is marked, never dropped
     ls = Capacity.lines([prof("a", "A", account: work, plan: shared, status: status(40, resets: H(5), read: now.addingTimeInterval(-40 * 60))),
                          prof("b", "B", account: main, plan: shared, status: status(40, resets: H(5), read: now.addingTimeInterval(-60)))], now: now, calendar: utc)
@@ -970,6 +981,144 @@ do {
     bud.removePersistentDomain(forName: bsuite)
     CapacityPrefsStore.domain = Installer.managerID
     check(UserDefaults(suiteName: Installer.managerID)?.data(forKey: key0) == realBefore, "nothing of these checks reached the app's own domain (its value is as it was before)")
+}
+
+// MARK: 11. the Dashboard's capacity card: the model's numbers as the module's values (Sources/CapacityCard.swift)
+
+do {
+    let gb = Locale(identifier: "en_GB")
+    let ann = "ann@example.com"
+    func card(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = sketchPrefs(), hides: @escaping (String) -> Bool = { _ in false },
+              compared: Capacity.ComparedPlan = .ultra) -> CapacityCardValue {
+        var p = p; p.compared = compared
+        return CapacityCardBuilder.value(Capacity.model(ins, prefs: p, now: now, calendar: utc), calendar: utc, locale: gb, hides: hides)
+    }
+    func said(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    func row(_ v: CapacityCardValue, _ name: String) -> CapacityRow? { v.rows.first { $0.name == name } }
+    /// Every string the value holds that a screen reader or a label may say: none may hold a hidden address.
+    func spokenParts(_ v: CapacityCardValue) -> [String] {
+        [v.spoken, v.note, v.caption, v.rowsHint, v.panel.spoken, v.panel.message, v.panel.next ?? "", v.panel.second ?? "", v.chart?.summary ?? "",
+         v.message?.title ?? "", v.message?.detail ?? ""] + v.totalWords
+    }
+
+    // the sketch's five accounts: the number, the words, the rows, the timeline, what you use, the panel
+    let m = Capacity.model(sketch(), prefs: sketchPrefs(), now: now, calendar: utc)
+    let v = card(sketch())
+    check(v.phase == .ready && v.total == "188%" && v.totalWords == ["of an Ultra week left · 3 of 5 full", "of 310% when all are full"],
+          "the sketch's number and its words: 188% of an Ultra week left, 3 of 5 full, of 310% when all are full (\(v.total ?? "-"), \(v.totalWords))")
+    check(v.note == "5 accounts · read 2 min ago" && v.rowsHint == "what each adds, against Ultra", "the card's note and the list's hint (\(v.note))")
+    check(v.rows.map(\.name) == ["Work", "Main", "Lab", "Side", "Test"] && v.rows.map(\.adds) == ["8%", "70%", "50%", "50%", "10%"]
+          && v.rows.map(\.plan) == ["Ultra", "Ultra", "Max", "Max", "Pro"], "one row per account, in profile order, with the plan and what it adds against Ultra")
+    check(near(row(v, "Work")?.level, 0.08) && near(row(v, "Main")?.level, 0.7) && near(row(v, "Lab")?.level, 1) && near(row(v, "Test")?.level, 1),
+          "a bar is the account's own week left (Lab full is a whole bar, though it adds 50%)")
+    check(said(row(v, "Work")!.line) == "Resets Sat 09:00" && said(row(v, "Lab")!.line) == "Full · resets Fri 18:00" && said(row(v, "Side")!.line) == "Full"
+          && said(row(v, "Test")!.line) == "Full · resets Sun 11:00", "each row says its reset, a full account says Full first, one with no reset time just Full (\(row(v, "Lab")!.line.map(\.text)))")
+    check(said(row(v, "Work")!.money) == "Renews 22 Dec est. · $200" && said(row(v, "Test")!.money) == "Renews 15 Dec est. · $20"
+          && row(v, "Side")!.tag == "cancelled" && said(row(v, "Side")!.money) == "ends 18 Dec" && row(v, "Work")!.tag == nil,
+          "the payment: an estimated renewal says est., a cancelled plan is tagged and says when it ends (\(row(v, "Work")!.money.map(\.text)))")
+    check(v.rows.allSatisfy { !$0.dim && $0.id == m.lines[v.rows.firstIndex(of: $0)!].key }, "every row is its account's key and none is dimmed")
+    guard let ch = v.chart else { fatalError("the timeline") }
+    check(ch.now == now && ch.to == m.timeline.to && ch.from == m.timeline.past.first?.at && ch.future.count == m.timeline.future.count
+          && ch.unitLabel == "100% · 1 Ultra" && ch.ceilingLabel == "310% all full", "the timeline: the model's points, 100% · 1 Ultra, 310% all full")
+    check(ch.ticks.filter { $0.kind == .back }.map(\.name).sorted() == ["Main", "Work"] && ch.ticks.filter { $0.kind == .full }.map(\.name).sorted() == ["Lab", "Test"]
+          && ch.ticks.filter { $0.kind == .end }.map(\.name) == ["Side"] && ch.ticks.first { $0.kind == .end }!.amount.hasPrefix("ends −")
+          && ch.ticks.filter { $0.kind == .back }.allSatisfy { $0.amount.hasPrefix("+") } && ch.ticks.filter { $0.kind == .full }.allSatisfy { $0.amount == "full" },
+          "the resets: Work and Main bring capacity back, Lab and Test are full (nothing comes back), Side's end takes its half with it (\(ch.ticks.map { $0.name + " " + $0.amount }))")
+    check(ch.renewals.map(\.name).contains("Test") && ch.renewals.first { $0.name == "Test" }?.text == "$20" && !ch.days.isEmpty && ch.days.allSatisfy { $0.at > ch.from && $0.at < ch.to },
+          "the payments and the days' starts are on the axis")
+    check(said(v.needs).hasPrefix("You use ") && said(v.needs).contains(" a week") && said(v.needs).contains("December")
+          && said(v.needs).contains(CapacityWords.money(m.spend.plans) + " plans") && said(v.needs).contains(CapacityWords.money(m.spend.credits) + " credits")
+          && (m.timeline.cover != .covered || said(v.needs).contains("covered to every reset")), "what you use, whether it covers it, and the month (\(said(v.needs)))")
+    check(v.notes.isEmpty, "nothing is old, left out or unpriced: no notes (\(v.notes.map(said)))")
+    check(v.panel.total == "188%" && v.panel.second == "3 of 5 full" && v.panel.next?.hasSuffix(" Sat 09:00") == true && v.panel.next?.hasPrefix("+") == true && !v.panel.caution,
+          "the top panel: the total, the next reset that brings capacity back, how many are full (\(v.panel.next ?? "-"))")
+    check(v.panel.spoken.hasPrefix("Capacity: 188% of an Ultra week left, 3 of 5 full. Next reset: +"), "the panel's spoken line (\(v.panel.spoken))")
+    // the unit follows the compared plan
+    let vMax = card(sketch(), compared: .max)
+    check(vMax.total == "376%" && vMax.totalWords[0].hasPrefix("of a Max week left") && vMax.chart?.unitLabel == "100% · 1 Max" && vMax.rowsHint == "what each adds, against Max"
+          && vMax.caption.contains("Ultra = 200% · Max = 100% · Pro = 20%"), "compared with Max: 376% of a Max week, the unit and the list's words follow (\(vMax.total ?? "-"))")
+    // the words
+    check(CapacityWords.percent(0) == "0%" && CapacityWords.percent(0.3) == "<1%" && CapacityWords.percent(0.5) == "1%" && CapacityWords.percent(187.6) == "188%"
+          && CapacityWords.change(95.4) == "+95%" && CapacityWords.change(-50) == "−50%" && CapacityWords.change(0) == "±0%" && CapacityWords.change(0.2) == "+<1%"
+          && CapacityWords.percent(.nan) == "–" && CapacityWords.week(of: "Ultra") == "an Ultra week" && CapacityWords.week(of: "Max") == "a Max week",
+          "percent never says 0% for what is there, a change has its sign, an Ultra week is an Ultra week")
+    check(CapacityWords.ago(now.addingTimeInterval(-30), now: now) == "just now" && CapacityWords.ago(now.addingTimeInterval(-120), now: now) == "2 min ago"
+          && CapacityWords.ago(now.addingTimeInterval(-3 * 3600), now: now) == "3 h ago" && CapacityWords.ago(now.addingTimeInterval(-3 * 86400), now: now) == "3 days ago"
+          && CapacityWords.ago(now.addingTimeInterval(500), now: now) == "just now", "how long ago, never in the future")
+
+    // edge: no profiles at all, nothing is drawn
+    check(card([]).phase == .nothing && !card([]).isShown, "no profiles: nothing to show")
+    // edge: no account with a plan
+    let noPlans = card([prof("p-a", "Work", account: work, plan: nil, status: status(10, resets: H(30), read: read)),
+                        prof("p-b", "Main", account: nil, plan: nil, status: nil)])
+    check(noPlans.phase == .ready && noPlans.total == nil && noPlans.chart == nil && noPlans.message?.title == "No account with a plan" && noPlans.panel.total == nil
+          && noPlans.panel.message == "No account with a plan" && noPlans.rows.count == 2 && noPlans.rows.allSatisfy { $0.dim && $0.adds == "–" && $0.level == nil },
+          "no account with a plan: said in words, no number, no timeline; the profiles are listed, dimmed")
+    // edge: one account only
+    let one = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read))])
+    check(one.total == "40%" && one.totalWords == ["of an Ultra week left · 1 account", "of 100% when it is full"] && one.panel.second == nil && one.rows.count == 1 && one.chart != nil,
+          "one account only: its own number, '1 account', no 'x of y full' (\(one.totalWords))")
+    // edge: all full
+    let allFull = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(0, resets: H(30), read: read)),
+                        prof("p-b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(0, resets: H(40), read: read)),
+                        prof("p-c", "Test", account: test, plan: plan("Pro", tier: "default_claude_ai", type: "individual"), status: status(0, resets: H(50), read: read))])
+    check(allFull.total == "160%" && allFull.totalWords == ["of an Ultra week left · all 3 full", "nothing used yet this week"] && allFull.panel.second == "3 of 3 full",
+          "all full: the total is what there is, 'all 3 full', nothing used yet (\(allFull.totalWords))")
+    // edge: no reading yet; then every account signed out
+    let noRead = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: nil), prof("p-b", "Lab", account: lab, plan: plan("Max", tier: max5), status: nil)])
+    check(noRead.total == nil && noRead.message?.title == "No weekly reading yet" && noRead.panel.message == "No reading yet" && noRead.chart == nil
+          && said(noRead.rows[0].line) == "No weekly reading yet" && noRead.rows.allSatisfy(\.dim), "no reading yet: said, never a number")
+    let outAll = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(30), read: read, state: "noLogin")),
+                       prof("p-b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(10, resets: H(30), read: read, state: "expired"))])
+    check(outAll.message?.title == "Every account is signed out" && outAll.panel.message == "Signed out" && said(outAll.rows[1].line) == "Signed out",
+          "every account signed out is said so")
+    // edge: stale readings count and are marked
+    let old = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(40, resets: H(30), read: now.addingTimeInterval(-3 * 3600))),
+                    prof("p-b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(0, resets: H(30), read: read))])
+    check(old.total == "110%" && old.panel.caution && old.panel.second == "read 3 h ago" && old.note == "2 accounts · oldest read 3 h ago"
+          && old.notes.count == 1 && said(old.notes[0]) == "Some numbers are old: the oldest was read 3 h ago. They still count." && old.notes[0][0].kind == .caution
+          && said(row(old, "Work")!.line).hasSuffix(" · read 3 h ago") && row(old, "Work")!.line.last?.kind == .caution && !said(row(old, "Lab")!.line).contains("read"),
+          "old numbers still count, and the card, the panel and the row say how old (\(old.note), \(old.panel.second ?? "-"))")
+    // edge: an account signed out among others, and one with no plan
+    let mix = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(40, resets: H(30), read: read)),
+                    prof("p-b", "Main", account: main, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(30), read: read, state: "noLogin")),
+                    prof("p-c", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(nil, resets: nil, read: read, state: "noPlan"))])
+    check(mix.total == "60%" && said(row(mix, "Main")!.line) == "Signed out" && row(mix, "Main")!.line[0].kind == .caution && row(mix, "Main")!.dim && row(mix, "Main")!.adds == "–"
+          && said(row(mix, "Lab")!.line) == "No plan on this account" && said(mix.notes[0]) == "2 of 3 accounts aren't counted: the list says why." && mix.totalWords[0] == "of an Ultra week left · 1 account",
+          "an account signed out, one with no plan: out of the total, each says why, and the card says how many aren't counted (\(mix.notes.map(said)))")
+    // edge: a plan that ended
+    var endedPrefs = sketchPrefs(); endedPrefs.update(key(side)) { $0.renewal = D(2026, 12, 2) }
+    let ended = card(sketch(), endedPrefs)
+    check(ended.total == "138%" && row(ended, "Side")!.tag == "ended" && said(row(ended, "Side")!.line) == "Ended 2 Dec" && row(ended, "Side")!.dim && row(ended, "Side")!.money.isEmpty
+          && ended.totalWords[0] == "of an Ultra week left · 2 of 4 full" && ended.chart!.ticks.allSatisfy { $0.kind != .end },
+          "a plan that ended is out of the total, tagged and dimmed, with its end said once (\(ended.total ?? "-"), \(row(ended, "Side")!.line.map(\.text)))")
+    let allEnded = card([prof("p-a", "Side", account: side, plan: plan("Max", tier: max5, start: D(2026, 7, 18, 9)), status: status(0, resets: H(30), read: read))],
+                        { var p = CapacityPrefs(); p.update(key(side)) { $0.cancelled = true; $0.renewal = D(2026, 12, 2) }; return p }())
+    check(allEnded.total == nil && allEnded.message?.title == "Every plan has ended" && allEnded.panel.message == "Plans ended", "every plan ended: said, no number")
+    // edge: a plan whose size isn't known
+    let odd7 = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(40, resets: H(30), read: read)),
+                     prof("p-b", "Odd", account: odd, plan: plan("Max", tier: "default_claude_max_7x"), status: status(10, resets: H(30), read: read))])
+    check(odd7.total == "60%" && said(row(odd7, "Odd")!.line) == "Plan size not known" && row(odd7, "Odd")!.dim && row(odd7, "Odd")!.plan == "Max",
+          "a plan of no known size is left out and says so, with its plan's name")
+    let onlyOdd = card([prof("p-b", "Odd", account: odd, plan: plan("Max", tier: "default_claude_max_7x"), status: status(10, resets: H(30), read: read))])
+    check(onlyOdd.total == nil && onlyOdd.message?.title == "No plan size known" && onlyOdd.panel.message == "Plan size unknown", "no plan of a known size: said, no number")
+    // edge: pace not known yet (no history), and known from part of the accounts
+    let noPace = card(sketch(history: false))
+    check(noPace.total == "188%" && said(noPace.needs).hasPrefix("Pace not known yet: it needs about 3 days of readings") && noPace.needs[0].kind == .muted
+          && !said(noPace.needs).contains("covered") && !said(noPace.needs).contains("You use") && noPace.chart != nil, "pace not known yet: said, not a pace of 0 (\(said(noPace.needs)))")
+    // edge: a hidden address as a name: the word of the app (`hides`) travels with it, and no spoken part holds it
+    let addr = card([prof("p-a", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read)),
+                     prof("p-b", "Lab", account: lab, plan: plan("Max", tier: max5, start: D(2026, 8, 21, 9)), status: status(0, resets: H(30), read: read))],
+                    sketchPrefs(), hides: { $0.contains("@") })
+    check(row(addr, ann)?.nameHides == true && row(addr, "Lab")?.nameHides == false && addr.chart!.ticks.allSatisfy { $0.nameHides == ($0.name == ann) }
+          && addr.chart!.renewals.allSatisfy { $0.nameHides == ($0.name == ann) }, "a name the app calls an address says so in rows, on the timeline and on the payments' labels")
+    check(!(spokenParts(addr) + [addr.chart!.summary]).contains { $0.contains(ann) && !$0.isEmpty }, "no spoken part of the card holds the address")
+    let addrUnpriced = card([prof("p-a", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read))],
+                            CapacityPrefs(), hides: { $0.contains("@") })
+    check(addrUnpriced.notes.contains { $0.contains { $0.kind == .name(hides: true) && $0.text == ann } }, "a note that names an account holds it as a name run (never as plain text): \(addrUnpriced.notes.map(said))")
+    check(AddressSettings.hides("Ann@Example.com") && AddressSettings.hides("account 1a2b3c4d") && !AddressSettings.hides("Work"), "the app's own rule says what is an address")
+    // the value is a pure function of the model and the calendar: the same twice, and it takes no file
+    check(card(sketch()) == card(sketch()), "the same model gives the same value")
 }
 
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
