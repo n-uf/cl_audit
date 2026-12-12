@@ -5,6 +5,8 @@ import Combine
 import ProfileCore
 import ServiceManagement
 import UserNotifications
+import WidgetKit
+import audit_ui
 
 // MARK: - App
 //
@@ -133,6 +135,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DistributedNotificationCenter.default().addObserver(forName: Store.changed, object: nil, queue: .main) { _ in
                 Installer.lookMayHaveChanged()
             }
+            // Show emails turned off with no agent running: nothing else would take the addresses out of the Capacity widget's file
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name(AddressSettings.changeNote), object: nil, queue: .main) { _ in
+                // (after the setting's own observer has taken the change)
+                DispatchQueue.main.async {
+                    CapacityWidgetWriter.hideWithoutAgent(hidden: AddressPrivacy.shared.blur, agentRuns: Agent.isAlive(Agent.readMark())) {
+                        WidgetCenter.shared.reloadTimelines(ofKind: CapacityWidgetFile.widgetKind)
+                    }
+                }
+            }
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 guard app?.bundleIdentifier?.hasPrefix(Installer.managerID + ".") == true else { return }
@@ -260,8 +271,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A click on the Capacity widget (cl-audit://dashboard) opens the Dashboard, also while cl_audit is open with no window (a plain click
     /// on a widget would only show the launcher then). No other address does anything.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard isSettingsApp, urls.contains(where: { $0.scheme == "cl-audit" && $0.host == "dashboard" }) else { return }
+        // (before the launch has finished the launch plan decides what shows: a cold start already opens the Dashboard)
+        guard isSettingsApp, launched, Self.opensDashboard(urls) else { return }
         showMainScreen()
+    }
+
+    /// The address is exactly cl-audit://dashboard (nothing after the host: no path, no query, no fragment, no credentials), in the settings app.
+    static func opensDashboard(_ urls: [URL]) -> Bool {
+        urls.contains { u in
+            guard let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return false }
+            return c.scheme == "cl-audit" && c.host == "dashboard" && (c.path.isEmpty || c.path == "/") && c.query == nil && c.fragment == nil
+                && c.user == nil && c.password == nil && c.port == nil
+        }
     }
     /// A Dock icon's or the menu bar icon's "Switch to …" (object: "<profile>~<standby account>").
     @objc func showSwitchPage(_ note: Notification) {

@@ -277,6 +277,10 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             // (after the setting's own observer has taken the change: the file is made from what the agent shows now)
             DispatchQueue.main.async { widget?.privacyChanged() }
         })
+        // (the file holds the model for the minutes ahead: after a sleep it is old)
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak widget] _ in
+            widget?.wake()
+        })
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak widget] in widget?.start() }
         // the Mac's accent colour changed: the icons in Accent are drawn again
         observers.append(NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil,
