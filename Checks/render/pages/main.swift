@@ -674,10 +674,6 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         snapshot(framed(CapacityBillingPanel(row: panelRow(main5, "Work"), billing: main5.source, face: face(f)), 300, f), "capcard-fields-panel-\(f.rawValue)-w300", 332, 150)
     }
     snapshot(framed(CapacityBillingPanel(row: panelRow(main5, "Side"), billing: main5.source, face: face(.std)), 300, .std), "capcard-fields-panel-cancelled-std-w300", 332, 150)
-    do {
-        let bare = bill([prof("p-bare", "Bare", 6, plan("Pro", "default_claude_ai", type: "individual"), stat(5, resets: fixed.addingTimeInterval(30 * 3600), read: fixed.addingTimeInterval(-120)))], CapacityPrefs())
-        snapshot(framed(CapacityBillingPanel(row: panelRow(bare, "Bare"), billing: bare.source, face: face(.std)), 300, .std), "capcard-fields-panel-norenewalday-std-w300", 332, 150)
-    }
     snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared, billing: main5.source).inPopup(opening: panelRow(main5, "Work").key), 760, .std),
              "capcard-fields-inline-std-w760", 792, 700)
     snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared, billing: main5.source).inPopup(opening: panelRow(main5, "Side").key), 760, .silver),
@@ -691,6 +687,11 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         snapshot(framed(CapacityCard(feed: b.card, privacy: AddressPrivacy.shared, billing: b.source).inPopup(opening: panelRow(b, "ann@example.com").key), 760, .std),
                  "capcard-fields-inline-hidden-std-w760", 792, 700)
         AddressPrivacy.shared.apply(blur: false)
+    }
+    // (last: every `bill` stores its prefs in the one throwaway domain, and the cards made before it follow them)
+    do {
+        let bare = bill([prof("p-bare", "Bare", 6, plan("Pro", "default_claude_ai", type: "individual"), stat(5, resets: fixed.addingTimeInterval(30 * 3600), read: fixed.addingTimeInterval(-120)))], CapacityPrefs())
+        snapshot(framed(CapacityBillingPanel(row: panelRow(bare, "Bare"), billing: bare.source, face: face(.std)), 300, .std), "capcard-fields-panel-norenewalday-std-w300", 332, 150)
     }
     // the short form (the first card): at the width of a card in the grid, on two faces, with a whole past and with the sketch's partial one
     let whole5 = bill(wholePast(fixed).ins, wholePast(fixed).prefs)

@@ -186,7 +186,8 @@ struct CapacityRowView: View {
     private var money: some View {
         HStack(spacing: 5) {
             if let tag = row.tag {
-                Text(tag.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.6).foregroundStyle(face.caution)
+                // (fixed: the row's layout sizes it first and offers it that width again, and tracked text is cut at its own width)
+                Text(tag.uppercased()).font(.system(size: 9, weight: .bold)).tracking(0.6).foregroundStyle(face.caution).fixedSize()
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(face.caution.opacity(0.15)))
             }
