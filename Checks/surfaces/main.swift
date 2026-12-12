@@ -906,7 +906,7 @@ do {
     }
     // the widget: built on its own, and it may read the profiles file for its profiles and their seats (its decoder, until it
     // takes the record's answer), but never the sign-in files or the folder's address itself
-    for f in ["WidgetViews.swift"] {
+    for f in ["WidgetViews.swift", "CapacityWidgetFeed.swift"] {
         let lines = (try? String(contentsOf: widgetSrc.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? ["(missing Widget/\(f))"]
         for (i, l) in lines.enumerated() where !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
             for p in fileReads where l.contains(p) { reads.append("Widget/\(f):\(i + 1) \(p)") }

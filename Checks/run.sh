@@ -99,7 +99,7 @@ done
 # the app's sources without its own main.swift, plus the widget views the app compiles in
 srcs=()
 for f in "$APP"/Sources/*.swift; do [[ "$(basename "$f")" == main.swift ]] || srcs+=("$f"); done
-srcs+=("$APP/Widget/WidgetViews.swift")
+srcs+=("$APP/Widget/WidgetViews.swift" "$APP/Widget/CapacityWidgetFeed.swift")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
             -framework UserNotifications -framework WidgetKit)
 

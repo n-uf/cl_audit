@@ -135,6 +135,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>After a switch, cl_audit sends the profile's own Claude window one link: a new session there that arranges its sidebar as before.</string>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>cl_audit</string>
+    <key>CFBundleURLSchemes</key><array><string>cl-audit</string></array>
+  </dict></array>
 </dict>
 </plist>
 PLIST
@@ -192,15 +196,16 @@ sign "$helper" ${ent[@]+"${ent[@]}"}
 
 # The widget (Widget/Widget.swift): every profile's limits on the desktop or in Notification Center. A sandboxed
 # extension that may only read the agent's folder (one read-only exception, Widget/widget.entitlements). macOS 14
-# and later; signed before cl_audit.app, which seals it. The Dock icon copies leave it out.
+# and later; signed before cl_audit.app, which seals it. The Dock icon copies leave it out. Its second widget, Capacity,
+# draws with the UI module (audit_ui, with cl_ui and AddressPrivacy under it) linked in, over the one file it reads.
 wx="$app/Contents/PlugIns/$name Widget.appex"
 mkdir -p "$wx/Contents/MacOS"
 echo "compiling the widget…"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
-  -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Sources/TileCountdown.swift" \
-  "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
-  -I "$mods" -L "$mods" -lProfileCore \
-  -framework WidgetKit -framework SwiftUI -Xlinker -e -Xlinker _NSExtensionMain
+  -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Widget/CapacityWidgetFeed.swift" \
+  "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
+  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore "${privacy[@]}" \
+  -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts -Xlinker -e -Xlinker _NSExtensionMain
 cat > "$wx/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
