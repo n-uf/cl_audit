@@ -5139,6 +5139,12 @@ MainActor.assumeIsolated {
         check(!b.tickerRunning, "out of sight: the minute's timer stops at once")
         seenNow = true; b.windowSeenChanged()
         check(b.tickerRunning, "in sight again: it runs again")
+        let before = reads.value
+        b.refresh(force: true)                                         // (a read under way; the window is covered, a profile changes, it is back)
+        seenNow = false; b.windowSeenChanged(); b.profilesChanged(force: false)
+        seenNow = true; b.windowSeenChanged()
+        spin(until: { reads.value >= before + 2 }, max: 5); spin(0.6)
+        check(reads.value == before + 2, "a change noted out of sight while a read is under way is read after it (\(reads.value - before) reads)")
         b.hidden()
         check(!b.tickerRunning, "no place on screen: no timer")
     }

@@ -188,8 +188,8 @@ final class CapacityBilling {
         // (out of sight: the timer stops now, not at its next minute; back in sight it starts again)
         guard seen() else { if ticker != nil { tickMissed = true; stopTicker() }; return }
         startTicker()
-        // (a reading already under way is the first one: it is not asked for twice)
-        if (stale || gathered == nil) && !gathering { refresh(force: true) }
+        // (a first reading already under way isn't asked for twice; a change noted since it began is one more, after it)
+        if stale || (gathered == nil && !gathering) { refresh(force: true) }
         else if tickMissed { repush() }
     }
 

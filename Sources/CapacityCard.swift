@@ -258,7 +258,8 @@ enum CapacityCardBuilder {
             let span = tl.from.timeIntervalSince(f.at)
             if span >= 44 * 3600 { return "last two days and the " }
             if span >= 20 * 3600 { return "last day and the " }
-            return "last \(max(1, Int((span / 3600).rounded()))) hours and the "
+            let hours = max(1, Int((span / 3600).rounded()))
+            return hours == 1 ? "last hour and the " : "last \(hours) hours and the "
         }()
         // (the total and whether the pace is covered are the card's words, said once there; the picture says what only it shows)
         let summary = "Capacity over the " + back + "next \(max(1, Int((tl.to.timeIntervalSince(tl.from) / 86400).rounded()))) days: "
