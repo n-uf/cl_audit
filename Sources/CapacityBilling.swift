@@ -18,6 +18,11 @@
 // profiles changing only mark the reading stale while none is, and the next `shown` reads it. The reading is done off the main
 // thread (`gather` touches files only) and published on the main one.
 //
+// The launcher's capacity block is a second place, with a visibility of its own (`launcherShown` / `launcherHidden`, asked by the app when the
+// palette opens and closes): open, it is seen the whole time, whatever the Dashboard's window is doing, so its numbers are read and its timer
+// runs; the Dashboard's window is seen only while it can be seen (`seen`). With neither seen nothing is read, worked out or re-worded. The
+// launcher shows `launcher` (a value beside `card`, worked out in `push`) as it stands the moment it opens: it never waits for a read.
+//
 // Foundation and the module's values only (no view).
 
 import audit_ui
@@ -41,6 +46,9 @@ final class CapacityBilling {
     let choices: Feed<CapacityChoices>
     /// What the Dashboard's capacity card and top panel show (Sources/CapacityCard.swift): `loading` until the first reading of the profiles is in.
     let card = Feed(CapacityCardValue())
+    /// What the launcher's capacity block shows (Sources/CapacityLauncher.swift), worked out beside the card's from the same model. The launcher
+    /// takes the value held at once when it opens (`loading` before the first reading is in), and the new one when it lands.
+    let launcher = Feed(CapacityLauncherValue())
     /// Whether the card has anything to say (some profile exists): the one thing the Dashboard's window needs of it, so the window
     /// is not redrawn each time the card's numbers move.
     let present = Feed(true)          // (the card says "reading" until the first reading is in, as it does with profiles)
@@ -54,8 +62,14 @@ final class CapacityBilling {
     private var gathered: Date?
     private var model: Capacity.Model
     private var observer: NSObjectProtocol?
-    /// How many places showing billing are on screen; the reading of the files is stale when the profiles changed while none was.
+    /// How many places showing billing are on screen (on the Dashboard's window: it is "seen" while the window can be seen); the reading
+    /// of the files is stale when the profiles changed while none was.
     private var visible = 0
+    /// The launcher is open (its own place: it is seen the whole time it is open, whatever the Dashboard's window is doing).
+    private var launcherOpen = false
+    /// Whether a place showing capacity can be seen now: the Dashboard's (its window can be seen) or the launcher's (it is open).
+    /// Nothing is read, worked out or re-worded while none can.
+    private var active: Bool { (visible > 0 && seen()) || launcherOpen }
     private var stale = false
     /// Read off the main thread (the app), or at once (the checks).
     private let background: Bool
@@ -149,7 +163,7 @@ final class CapacityBilling {
             guard let self else { return }
             self.trailing = nil
             // (not in sight any more: noted, and taken when it is)
-            if self.visible > 0, self.seen() { self.refresh(force: true) } else { self.stale = true }
+            if self.active { self.refresh(force: true) } else { self.stale = true }
         }
         trailing = item
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: item)
@@ -160,12 +174,38 @@ final class CapacityBilling {
         visible += 1
         // (a window nobody can see reads nothing: it is noted, and read when it can be seen)
         if seen() { refresh(force: stale || gathered == nil) } else { stale = true }
-        if seen() { startTicker() }
+        startTicker()
     }
 
-    /// The minute's timer runs only while a place is on screen and the window can be seen: not for a closed or covered window.
+    /// The launcher opened (or the Dashboard's place needs nothing of it): the numbers are made fresh for it, off the main thread, and the
+    /// minute's timer runs while it is open, whether the Dashboard's window is open or not. The launcher shows the value held at once (the
+    /// feeds are never emptied) and takes the new one when it is in; nothing here waits for a read. A launcher with its block switched off
+    /// (Settings ▸ General ▸ Capacity ▸ In the launcher) reads nothing. Asked again while open, it does nothing more.
+    func launcherShown() {
+        guard !launcherOpen else { return }
+        reloadPrefs()                   // (a change made by another process is taken now)
+        guard prefs.launcherBlock else { return }
+        launcherOpen = true
+        // (as the Dashboard's place does: read at once what changed while nothing could be seen, else read again unless the last
+        // reading is under five seconds old, which also words the numbers again: "read 2 min ago" is not yesterday's)
+        refresh(force: stale || gathered == nil)
+        startTicker()
+    }
+
+    /// The launcher closed. The timer stops unless the Dashboard's window can still be seen.
+    func launcherHidden() {
+        guard launcherOpen else { return }
+        launcherOpen = false
+        if !active { stopTicker() }
+    }
+
+    /// Whether the launcher counts as open (a seam for the checks).
+    var launcherIsOpen: Bool { launcherOpen }
+
+    /// The minute's timer runs only while a place can be seen: the Dashboard's, while its window can be seen (not closed or covered),
+    /// or the launcher, while it is open.
     private func startTicker() {
-        guard background, ticker == nil, visible > 0 else { return }
+        guard background, ticker == nil, active else { return }
         ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
     }
     private func stopTicker() { ticker?.invalidate(); ticker = nil }
@@ -173,10 +213,10 @@ final class CapacityBilling {
     var tickerRunning: Bool { ticker != nil }
 
     /// The minute's tick: time has passed (a reading grew old, "now" moved), so the card is worked out again from the profiles' values held.
-    /// Not for a window nobody can see: it is noted, and done when it can be seen again.
+    /// Not for a place nobody can see (a window that is closed or covered, with the launcher shut): it is noted, and done when it can be seen again.
     func tick() {
         guard loaded else { return }
-        guard seen() else { tickMissed = true; stopTicker(); return }
+        guard active else { tickMissed = true; stopTicker(); return }
         repush()
     }
     private var tickMissed = false
@@ -185,8 +225,8 @@ final class CapacityBilling {
     /// What happened while it couldn't be seen is taken now: the profiles read once if they changed, the card re-worded if only time passed.
     func windowSeenChanged() {
         guard visible > 0 else { return }
-        // (out of sight: the timer stops now, not at its next minute; back in sight it starts again)
-        guard seen() else { if ticker != nil { tickMissed = true; stopTicker() }; return }
+        // (out of sight: the timer stops now, not at its next minute; back in sight it starts again. An open launcher keeps it running)
+        guard active else { if ticker != nil { tickMissed = true; stopTicker() }; return }
         startTicker()
         // (a first reading already under way isn't asked for twice; a change noted since it began is one more, after it)
         if stale || (gathered == nil && !gathering) { refresh(force: true) }
@@ -213,7 +253,7 @@ final class CapacityBilling {
     /// A place showing billing or capacity went off screen.
     func hidden() {
         visible = max(0, visible - 1)
-        if visible == 0 { ticker?.invalidate(); ticker = nil }
+        if !active { stopTicker() }
     }
 
     /// The prefs as they are stored now, pushing when they differ from the copy held (the Capacity card's choices need nothing else).
@@ -239,7 +279,7 @@ final class CapacityBilling {
     /// The profiles or their readings changed: read again while a place showing billing is on screen, else only note it.
     func profilesChanged(force: Bool) {
         // (a window nobody can see reads no file: it is noted, and the read comes when the window can be seen again)
-        if visible > 0, seen() { refresh(force: force) } else { stale = true }
+        if active { refresh(force: force) } else { stale = true }
     }
     private var watchers: [NSObjectProtocol] = []
 
@@ -253,6 +293,7 @@ final class CapacityBilling {
         choices.value = Self.choices(prefs)
         if loaded {
             card.value = CapacityCardBuilder.value(model, prefs: prefs, calendar: calendar)
+            launcher.value = CapacityLauncherBuilder.value(model, card: card.value, calendar: calendar)
             if present.value != card.value.isShown { present.value = card.value.isShown }
         }
     }
