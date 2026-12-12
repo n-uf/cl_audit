@@ -852,7 +852,6 @@ if ProcessInfo.processInfo.environment["CAPCARD_ONLY"] != nil { print("done"); e
         return s
     }
     func prof(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?, history: [LimitSnapshot] = []) -> Capacity.ProfileInput {
-<<<<<<< HEAD
         Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s?.current(now: fixed), history: history)
     }
     func key(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
