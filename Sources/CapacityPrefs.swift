@@ -15,8 +15,8 @@
 //
 // Foundation only (no view), so the agent can read it. The agent is another process with its own preferences: it reads the
 // app's domain (`UserDefaults(suiteName: Installer.managerID)`, as ClaudeStatusSetting does), which `CapacityPrefsStore.defaults`
-// picks by the process. The widget is sandboxed: it can read neither these nor Claude's files, so a later stage has the app
-// write a snapshot of the model for it to ~/Library/Application Support/usage-n-uf/.
+// picks by the process. The Capacity widget is sandboxed: it can read neither these nor Claude's files, so the agent works the
+// model out and writes what the widget draws to its own folder (CapacityWidgetWriter).
 //
 // Versioned: `version` is written with the value and only ever gains fields (optional or defaulted); a value from an older
 // build decodes with the new fields at their defaults, a value from a newer one keeps what this build knows, and a field

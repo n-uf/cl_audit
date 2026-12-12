@@ -61,7 +61,8 @@ modules_t0="$(date +%s)"
 echo "compiling the shared modules (cl_kit $modules_tag)…"
 build_modules "$mods" -O
 # and AddressPrivacy (cl_kit's Privacy/: how an account address is hidden on screen), a fourth, standalone one: the app
-# links it; the widget and the Dock tile plug-in (which draw no address) don't
+# links it, and so does the widget (its Capacity widget draws with audit_ui, which imports it; the file it reads holds no address
+# the setting hides); the Dock tile plug-in (which draws no address) doesn't
 echo "compiling AddressPrivacy…"
 build_privacy "$mods" -O
 # and MenuRows (cl_kit's MenuRows/: the menu bar menu's account rows, over AddressPrivacy only). Its flags go before
@@ -205,7 +206,8 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension 
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Widget/CapacityWidgetFeed.swift" \
   "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
   ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore "${privacy[@]}" \
-  -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts -Xlinker -e -Xlinker _NSExtensionMain
+  -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts -Xlinker -dead_strip -Xlinker -dead_strip_dylibs \
+  -Xlinker -e -Xlinker _NSExtensionMain
 cat > "$wx/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
