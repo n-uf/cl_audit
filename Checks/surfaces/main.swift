@@ -1681,7 +1681,7 @@ do {
     ClaudeCLI.openTerminal = { u in scripts.append((try? String(contentsOf: u, encoding: .utf8)) ?? ""); opened.signal(); return true }
     ClaudeCLI.logIn(profile: e)
     pump { opened.wait(timeout: .now()) == .success }
-    check(launches ==["login \(Account(e).configDir)"] && scripts.count == 1 && scripts[0].contains(pat.email!) && !scripts[0].contains(mo.email!),
+    check(launches == ["login \(Account(e).configDir)"] && scripts.count == 1 && scripts[0].contains(pat.email!) && !scripts[0].contains(mo.email!),
           "Sign in from the menus in the split: launched once through the guard, pat's address filled in, never mo's: \(launches)")
     // the Dock icon's Sign in (its panel's key; the Dock menu has none: it lists no account) through the Dock app's own delegate:
     // the same launch as the menu path, through the guard, pat's address, never mo's (the card's key is the same ClaudeCLI.logIn,
