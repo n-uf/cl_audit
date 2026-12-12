@@ -832,6 +832,181 @@ if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capcard-") == t
 }
 if ProcessInfo.processInfo.environment["CAPCARD_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== capacity in the launcher (RENDER_ONLY=caplaunch-; CAPLAUNCH_ONLY=1: this alone)
+// docs/design/capacity-widget-sketch.html, "The launcher": the palette a click on the Dock icon opens, with the capacity block above the search
+// field, on Std, Black and Silver (the block follows the chosen face); the block's states (reading, no account with a plan, signed out, old
+// numbers, one account, a hidden address); a short screen (the rows scroll, the block and the search stay); the switch off (the palette as it was);
+// a typed filter (the block stays put). Sample accounts only (Work, Main, Lab, Side, Test; ann@example.com).
+// Files caplaunch-<what>-<face>.png.
+@MainActor func caplaunchRenders() {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    func acct(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
+    let ultra = "default_claude_max_20x", max5 = "default_claude_max_5x"
+    let fixed = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func plan(_ name: String, _ tier: String, type: String = "claude_max", start: Date? = nil) -> Capacity.PlanFacts {
+        Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: "stripe_subscription", startedAt: start)
+    }
+    func stat(_ weekly: Double?, resets: Date?, read: Date, credits: Double? = nil, state: String = "ok") -> StatusRecord {
+        var s = StatusRecord(state: state); s.weekly = weekly; s.weeklyResets = resets; s.updatedAt = read
+        if let credits { s.credits = Credits(enabled: true, used: credits, cap: nil, currency: "USD", out: false) }
+        return s
+    }
+    func prof(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?, history: [LimitSnapshot] = []) -> Capacity.ProfileInput {
+        Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s?.current(now: fixed), history: history)
+    }
+    func key(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
+    /// The sketch's five accounts, relative to `now` (as the capcard renders have them).
+    func sketch(_ now: Date) -> (ins: [Capacity.ProfileInput], prefs: CapacityPrefs) {
+        func at(_ h: Double) -> Date { now.addingTimeInterval(h * 3600) }
+        func snap(_ h: Double, _ week: Double, _ resets: Date, _ who: String) -> LimitSnapshot {
+            LimitSnapshot(at: at(h), five: nil, fiveResets: nil, week: week, weekResets: resets, who: who)
+        }
+        let read = at(-0.03), wr = at(30), mr = at(84)
+        let ins = [prof("p-work", "Work", 1, plan("Ultra", ultra, start: at(-24 * 19)), stat(92, resets: wr, read: read, credits: 12),
+                        history: [snap(-130, 0, wr, "w"), snap(-100, 30, wr, "w"), snap(-60, 70, wr, "w"), snap(0, 92, wr, "w")]),
+                   prof("p-main", "Main", 2, plan("Ultra", ultra, start: at(-24 * 190)), stat(30, resets: mr, read: read),
+                        history: [snap(-84, 0, mr, "m"), snap(-40, 10, mr, "m"), snap(0, 30, mr, "m")]),
+                   prof("p-lab", "Lab", 3, plan("Max", max5, start: at(-24 * 112)), stat(0, resets: at(15), read: read)),
+                   prof("p-side", "Side", 4, plan("Max", max5, start: at(-24 * 146)), stat(0, resets: nil, read: read)),
+                   prof("p-test", "Test", 5, plan("Pro", "default_claude_ai", type: "individual", start: at(-24 * 87)), stat(0, resets: at(56), read: read))]
+        var p = CapacityPrefs()
+        p.update(key(1)) { $0.price = 200 }; p.update(key(2)) { $0.price = 200 }; p.update(key(3)) { $0.price = 100 }
+        p.update(key(4)) { $0.price = 100; $0.cancelled = true; $0.renewal = at(24 * 7) }; p.update(key(5)) { $0.price = 20 }
+        return (ins, p)
+    }
+    let facePrefs = FacePrefs.shared, faceBefore = facePrefs.face
+    defer { facePrefs.face = faceBefore }
+    let suite = "cl-audit-caplaunch-test-\(getpid())"
+    CapacityPrefsStore.domain = suite
+    let store = CapacityPrefsStore.defaults
+    store.removePersistentDomain(forName: suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    AddressPrivacy.shared.apply(blur: false)
+
+    // the profiles: ten sample accounts in the throwaway home (the palette lists the first ones; a short screen needs them all)
+    var entries: [AccountEntry] = []
+    for (i, n) in ["Work", "Main", "Lab", "Side", "Test", "Spare", "Extra", "Old", "More", "Last"].enumerated() {
+        var e = AccountEntry(id: "cl\(i)", name: n, label: n.uppercased(), configDir: "~/.claude-caplaunch-\(n.lowercased())")
+        e.seat = Seat(account: uuid(800 + i), organization: uuid(900 + i), email: "\(n.lowercased())@example.com")
+        entries.append(e)
+    }
+    for e in entries { sign(e.configDir, e.seat!) }
+    let beforeStore = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle, historyBefore = DashboardPrefs.shared.history
+    defer { try? Store.save(beforeStore); entries.forEach { Store.removeStatus($0.id) }; DashboardPrefs.shared.cardStyle = styleBefore; DashboardPrefs.shared.history = historyBefore }
+    try! Store.save(entries)
+    DashboardPrefs.shared.cardStyle = .segments
+    DashboardPrefs.shared.history = false
+    let nowR = Date()
+    for (i, week) in [92.0, 30, 0, 0, 0, 12, 40, 55, 3, 70].enumerated() {
+        let e = entries[i], s = e.seat!
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = s.email; rec.numbersOwner = s.email; rec.expectedEmail = s.email
+        rec.weekly = week; rec.weeklyResets = nowR.addingTimeInterval(2 * 86400 + 9 * 3600); rec.fiveHour = Double(i * 9 % 80)
+        rec.fiveHourResets = nowR.addingTimeInterval(3 * 3600); rec.plan = i < 2 ? "Ultra" : i < 4 ? "Max" : "Pro"
+        rec.updatedAt = nowR.addingTimeInterval(-60); rec.source = "Anthropic"
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: s, loginEmail: s.email, names: [:], now: nowR)
+        _ = Store.writeStatus(e.id, rec)
+    }
+    let shared = CapacityBilling.shared
+    func read(_ ins: [Capacity.ProfileInput], _ prefs: CapacityPrefs) {
+        CapacityBilling.sample = ins
+        CapacityPrefsStore.save(prefs, to: CapacityPrefsStore.defaults)
+        shared.refresh(force: true)
+    }
+    func model(_ n: Int, query: String = "") -> LauncherModel {
+        let m = LauncherModel(); m.rows = entries.prefix(n).map { cardRow($0, now: nowR) }; m.query = query; m.selectMostRoom()
+        return m
+    }
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    func face(_ f: Face) -> FaceTheme { FaceTheme.of(f) }
+    /// The palette as the panel shows it: on a desktop-coloured backdrop (the material is the window's, which a picture has none of).
+    func palette(_ m: LauncherModel, cap: CGFloat? = nil, _ f: Face, height: CGFloat? = nil) -> some View {
+        PaletteView(model: m, week: WeekSummary(), actions: acts, rowsCap: cap)
+            .padding(20).frame(height: height.map { $0 + 40 }, alignment: .top)
+            .background(f.isLight ? Color(white: 0.78) : Color(white: 0.08))
+            .environment(\.colorScheme, f.isLight ? .light : .dark)
+    }
+    func fit(_ v: some View) -> CGSize { NSHostingView(rootView: v).fittingSize }
+    func shot(_ m: LauncherModel, _ name: String, _ f: Face, cap: CGFloat? = nil, height: CGFloat? = nil) {
+        facePrefs.face = f
+        let size = fit(palette(m, cap: cap, f, height: height))
+        snapshot(palette(m, cap: cap, f, height: height), "caplaunch-\(name)-\(f.rawValue)", size.width, size.height)
+    }
+
+    // the sketch's accounts, on every face
+    let s5 = sketch(fixed)
+    read(sketch(nowR).ins, sketch(nowR).prefs)
+    let five = model(5)
+    for f in Face.allCases { shot(five, "palette", f) }
+    // the block alone, large, to look at its parts
+    for f in [Face.std, .silver] {
+        facePrefs.face = f
+        let b = CapacityLauncherBlock(feed: shared.launcher, privacy: AddressPrivacy.shared, open: {}).face(f).padding(10).frame(width: 440)
+            .background(f.isLight ? Color(white: 0.78) : Color(white: 0.08))
+        snapshot(b, "caplaunch-block-\(f.rawValue)", 440, fit(b).height)
+    }
+    _ = s5
+    // states without a total, and the ones that change its lines
+    func states(_ name: String, _ ins: [Capacity.ProfileInput], _ prefs: CapacityPrefs = CapacityPrefs(), face f: Face = .std, model m: LauncherModel? = nil) {
+        read(ins, prefs)
+        shot(m ?? five, "state-\(name)", f)
+    }
+    let rd = nowR.addingTimeInterval(-120), later = nowR.addingTimeInterval(30 * 3600)
+    func profR(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?) -> Capacity.ProfileInput {
+        Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s?.current(now: nowR), history: [])
+    }
+    let uR = plan("Ultra", ultra, start: nowR.addingTimeInterval(-86400 * 40)), mR = plan("Max", max5, start: nowR.addingTimeInterval(-86400 * 80))
+    states("noplans", [profR("p-a", "Work", 1, nil, stat(10, resets: later, read: rd)), profR("p-b", "Main", 2, nil, nil)])
+    states("signedout", [profR("p-a", "Work", 1, uR, stat(nil, resets: nil, read: rd, state: "expired")), profR("p-b", "Main", 2, uR, stat(nil, resets: nil, read: rd, state: "expired"))])
+    states("noreading", [profR("p-a", "Work", 1, uR, nil), profR("p-b", "Lab", 3, mR, nil)])
+    states("old", [profR("p-a", "Work", 1, uR, stat(40, resets: later, read: nowR.addingTimeInterval(-3 * 3600))), profR("p-b", "Lab", 3, mR, stat(0, resets: later, read: rd))])
+    states("one", [profR("p-a", "Work", 1, uR, stat(60, resets: later, read: rd))])
+    states("nopace", sketch(nowR).ins.map { var i = $0; i.history = []; return i }, sketch(nowR).prefs)
+    // reading: the first time, before anything is read
+    do {
+        let fresh = CapacityBilling(defaults: store, calendar: utc, clock: { fixed }, gather: { [] })
+        facePrefs.face = .std
+        let v = CapacityLauncherBlock(feed: fresh.launcher, privacy: AddressPrivacy.shared, open: {}).face(.std).padding(10).frame(width: 440)
+            .background(Color(white: 0.08))
+        snapshot(v, "caplaunch-state-reading-std", 440, fit(v).height)
+    }
+    // a hidden address: the account that renews next is "hidden address", never the address
+    do {
+        var ins = sketch(nowR).ins
+        ins[4] = profR("p-test", "ann@example.com", 5, plan("Pro", "default_claude_ai", type: "individual", start: nowR.addingTimeInterval(-86400 * 87)), stat(0, resets: nowR.addingTimeInterval(56 * 3600), read: rd))
+        read(ins, sketch(nowR).prefs)
+        AddressPrivacy.shared.apply(blur: true)
+        shot(five, "hidden", .std)
+        AddressPrivacy.shared.apply(blur: false)
+    }
+    read(sketch(nowR).ins, sketch(nowR).prefs)
+    // a short screen: ten accounts, 640 pt of screen: the rows scroll, the block and the search stay
+    do {
+        let ten = model(10)
+        let natural = fit(palette(ten, .std)).height - 40
+        let fixedH = fit(palette(ten, cap: 0, .std)).height - 40
+        let cap = PaletteSize.rowsCap(natural: natural, fixed: fixedH, available: 640 - 16) ?? 0
+        print("caplaunch: ten accounts \(natural) pt, without the rows \(fixedH) pt, on 640 pt of screen the rows get \(cap) pt")
+        shot(ten, "small", .std, cap: cap, height: fixedH + cap)
+        shot(ten, "small", .silver, cap: cap, height: fixedH + cap)
+        shot(ten, "tall", .std)
+    }
+    // the switch off: the palette as it was
+    do {
+        var c = shared.choices.value; c.launcher = false; shared.setChoices(c)
+        shot(five, "off", .std)
+        c.launcher = true; shared.setChoices(c)
+    }
+    // a typed filter: the block and the search stay where they are (the panel keeps the size it was opened with)
+    do {
+        let h = fit(palette(five, .std)).height - 40
+        shot(model(5, query: "lab"), "filter", .std, height: h)
+    }
+}
+if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("caplaunch-") == true || ProcessInfo.processInfo.environment["CAPLAUNCH_ONLY"] != nil {
+    MainActor.assumeIsolated { caplaunchRenders() }
+}
+if ProcessInfo.processInfo.environment["CAPLAUNCH_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== what used my limit (RENDER_ONLY=limit-; LIMIT_ONLY=1: this alone)
 // The pace ticks on the card's bars and the line about the week's newest jump (docs/design/what-used-my-limit-sketch.html, A):
 // the 5-hour under pace (a neutral tick short of the end, "≈61% at reset"), the week over pace (the tick at the end in red,

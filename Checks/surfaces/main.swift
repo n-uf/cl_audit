@@ -5216,5 +5216,261 @@ MainActor.assumeIsolated {
     store.removePersistentDomain(forName: suite)
 }
 
+// Capacity in the launcher (docs/design/capacity-widget-sketch.html, "The launcher"): the block on top of the palette. The launcher is a second place
+// that shows capacity, with a visibility of its own: open, its numbers are fresh whether the Dashboard's window is open or not; with both shut
+// nothing is read and no timer runs; the Dashboard's own rules (what it does while its window can't be seen) are the ones above, unchanged.
+// Then the block in the palette: its place, no gap when it is off, the panel's height on a short screen, the click.
+MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    func spin(until done: () -> Bool, max: TimeInterval) {
+        let end = Date().addingTimeInterval(max)
+        while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func input(_ id: String, _ name: String, _ n: Int, week: Double, tier: String = "default_claude_max_20x", plan: String = "Ultra", at: Date? = nil) -> Capacity.ProfileInput {
+        let now = at ?? now
+        var s = StatusRecord(state: "ok"); s.weekly = week; s.weeklyResets = now.addingTimeInterval(30 * 3600); s.updatedAt = now.addingTimeInterval(-120)
+        let p = Capacity.PlanFacts(name: plan, organizationType: "claude_max", organizationTier: tier, billingType: "stripe_subscription",
+                                   startedAt: now.addingTimeInterval(-86400 * 20))
+        return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: String(format: "00000000-0000-4000-8000-%012d", n), organization: nil), plan: p, status: s)
+    }
+    let suite = "cl-audit-capacity-test3-\(getpid())"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    final class Count: @unchecked Sendable {
+        let lock = NSLock(); private var n = 0, off = 0
+        func bump(onMain: Bool) { lock.lock(); n += 1; if onMain { off += 1 }; lock.unlock() }
+        var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+        /// How many reads ran on the main thread.
+        var onMain: Int { lock.lock(); defer { lock.unlock() }; return off }
+    }
+    let held = [input("p-work", "Work", 1, week: 60), input("p-main", "Main", 2, week: 100)]
+    /// The same two accounts as of the real clock, for the app's one object (it works out the card by the clock of the Mac).
+    func heldNow() -> [Capacity.ProfileInput] { [input("p-work", "Work", 1, week: 60, at: Date()), input("p-main", "Main", 2, week: 100, at: Date())] }
+
+    // 1. neither place can be seen: nothing is read, nothing is worked out, no timer
+    do {
+        let reads = Count()
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { reads.bump(onMain: Thread.isMainThread); return held }, background: true)
+        b.seen = { false }
+        b.profilesChanged(force: true); b.profilesChanged(force: false); b.tick(); b.windowSeenChanged(); b.launcherHidden()
+        check(reads.value == 0 && b.pushes == 0 && !b.tickerRunning && !b.launcherIsOpen, "launcher: both places shut: nothing read, nothing worked out, no timer")
+        b.shown()           // (the Dashboard's place is there, its window can't be seen)
+        check(reads.value == 0 && !b.tickerRunning, "launcher: the Dashboard's place with its window out of sight reads nothing either")
+    }
+
+    // 2. the launcher open, the Dashboard's window not to be seen: fresh numbers for the launcher, off the main thread, the timer runs
+    do {
+        let reads = Count()
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: {
+            reads.bump(onMain: Thread.isMainThread); Thread.sleep(forTimeInterval: 0.3); return held
+        }, background: true)
+        b.seen = { false }
+        b.shown()                                                            // (a Dashboard place exists; its window is closed)
+        check(b.launcher.value.phase == .loading && !b.launcherIsOpen, "launcher: before the first reading the block says it is being read")
+        let t = Date()
+        b.launcherShown()
+        check(Date().timeIntervalSince(t) < 0.2 && b.launcher.value.phase == .loading && b.launcherIsOpen,
+              "launcher: opening never waits for a read: it returns at once with the value held (the 'reading' state the first time)")
+        spin(until: { b.launcher.value.phase == .ready }, max: 5)
+        check(reads.value == 1 && reads.onMain == 0 && b.launcher.value.total == "40%" && b.launcher.value.words.map(\.text).joined() == "of an Ultra week · 0 of 2 full",
+              "launcher: the open launcher read the profiles once, off the main thread, and has the numbers (\(b.launcher.value.total ?? "-"), \(reads.value) reads, \(reads.onMain) on main)")
+        check(b.tickerRunning, "launcher: open, its minute's timer runs though the Dashboard's window is closed")
+        b.launcherShown(); spin(0.5)
+        check(reads.value == 1, "launcher: asked to open again while open, it reads nothing more")
+        let p = b.pushes
+        b.tick(); spin(0.5)
+        check(b.pushes == p + 1, "launcher: open, the minute's tick words the numbers again")
+        b.profilesChanged(force: true); spin(until: { reads.value >= 2 }, max: 5); spin(0.6)
+        check(reads.value == 2, "launcher: open, a changed profile is read (\(reads.value) reads)")
+        b.launcherHidden()
+        check(!b.launcherIsOpen && !b.tickerRunning, "launcher: shut, the timer stops (the Dashboard's window can't be seen)")
+        let r = reads.value, q = b.pushes
+        b.profilesChanged(force: true); b.profilesChanged(force: false); b.tick(); spin(0.5)
+        check(reads.value == r && b.pushes == q, "launcher: shut, nothing is read or worked out any more")
+        // opened again: the value held shows at once, ready, while a read for the change noted meanwhile is made
+        let t2 = Date()
+        b.launcherShown()
+        check(Date().timeIntervalSince(t2) < 0.2 && b.launcher.value.phase == .ready && b.launcher.value.total == "40%",
+              "launcher: opened again it shows the last value at once, never 'reading' again")
+        spin(until: { reads.value > r }, max: 5); spin(0.5)
+        check(reads.value == r + 1, "launcher: ...and the change noted while it was shut is read once, on opening (\(reads.value - r))")
+        b.launcherHidden(); b.hidden()
+    }
+
+    // 3. both places: the launcher shutting leaves the Dashboard's timer; the Dashboard's window going out of sight leaves the launcher's
+    do {
+        let reads = Count()
+        var seenNow = true
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { reads.bump(onMain: Thread.isMainThread); return held }, background: true)
+        b.seen = { seenNow }
+        b.shown(); spin(until: { b.card.value.phase == .ready }, max: 5)
+        check(b.tickerRunning && b.launcher.value.phase == .ready, "launcher: the Dashboard open reads for the launcher's block too (one reading, two feeds)")
+        let before = reads.value
+        b.launcherShown(); spin(0.5)
+        check(reads.value <= before + 1, "launcher: both places at once read once more at most (\(reads.value - before)), never twice")
+        b.launcherHidden()
+        check(b.tickerRunning, "launcher: shut while the Dashboard can be seen: the Dashboard's timer runs on")
+        b.launcherShown()
+        seenNow = false; b.windowSeenChanged()
+        check(b.tickerRunning, "launcher: the Dashboard's window out of sight while the launcher is open: the timer runs on")
+        b.launcherHidden()
+        check(!b.tickerRunning, "launcher: ...and stops when the launcher shuts too")
+        seenNow = true; b.windowSeenChanged()
+        check(b.tickerRunning, "launcher: the Dashboard's window back in sight: its timer runs again")
+        b.hidden()
+        check(!b.tickerRunning, "launcher: the Dashboard's place gone, the launcher shut: no timer")
+    }
+
+    // 4. the switch: off, the launcher reads nothing for itself and no block is made; on again, it does
+    do {
+        let reads = Count()
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { reads.bump(onMain: Thread.isMainThread); return held })
+        var ch = b.choices.value
+        check(ch.launcher, "launcher: the block is on by default")
+        ch.launcher = false; b.setChoices(ch)
+        b.launcherShown()
+        check(reads.value == 0 && !b.launcherIsOpen && !b.tickerRunning && b.launcher.value.phase == .loading, "launcher: the switch off: opening the launcher reads nothing and holds nothing open")
+        ch.launcher = true; b.setChoices(ch)
+        b.launcherShown()
+        check(reads.value == 1 && b.launcherIsOpen && b.launcher.value.total == "40%", "launcher: the switch on again, the next opening reads")
+        b.launcherHidden()
+    }
+
+    // 5. the block in the palette: where it is, no gap when it is off, the height with it, and the rows scrolling on a short screen
+    do {
+        let shared = CapacityBilling.shared
+        CapacityBilling.sample = heldNow()
+        shared.refresh(force: true)
+        var entries: [AccountEntry] = []
+        for (i, n) in ["Work", "Main", "Lab", "Side", "Test", "Spare", "Extra", "Old", "More", "Last"].enumerated() {
+            var e = AccountEntry(id: "pl\(i)", name: n, label: n.uppercased(), configDir: "~/.claude-pl-\(n.lowercased())")
+            e.seat = Seat(account: uuid(400 + i), organization: uuid(500 + i), email: "\(n.lowercased())@example.com")
+            entries.append(e)
+        }
+        func model(_ n: Int) -> LauncherModel { let m = LauncherModel(); m.rows = entries.prefix(n).map { cardRow($0, now: now) }; return m }
+        let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+        func height(_ n: Int, cap: CGFloat? = nil, query: String = "") -> CGFloat {
+            let m = model(n); m.query = query
+            return NSHostingView(rootView: PaletteView(model: m, week: WeekSummary(), actions: acts, rowsCap: cap)).fittingSize.height
+        }
+        var c = shared.choices.value
+        c.launcher = true; shared.setChoices(c)
+        let withBlock = height(3)
+        let blockAlone = NSHostingView(rootView: CapacityLauncherBlock(feed: shared.launcher, privacy: AddressPrivacy.shared, open: {}).face(.std)).fittingSize.height
+        check(shared.launcher.value.phase == .ready && blockAlone > 100, "palette: the block has its height, with the timeline (\(blockAlone))")
+        c.launcher = false; shared.setChoices(c)
+        let withoutBlock = height(3)
+        check(abs((withBlock - withoutBlock) - (blockAlone + 6)) < 1, "palette: the block is its own height and one gap of the palette's: switched off, no block and no gap (\(withBlock) with, \(withoutBlock) without, block \(blockAlone))")
+        c.launcher = true; shared.setChoices(c)
+        check(abs(height(3) - withBlock) < 0.5, "palette: switched on again it is back")
+        // no profile: no block, no gap
+        let noRows = height(0)
+        c.launcher = false; shared.setChoices(c)
+        check(abs(noRows - height(0)) < 0.5, "palette: no profile: no block and no gap, the switch on or off")
+        c.launcher = true; shared.setChoices(c)
+        // a card with nothing to say (the profiles' list is empty): the block is gone with its gap
+        CapacityBilling.sample = []
+        shared.profilesChanged(force: true); shared.refresh(force: true)
+        check(shared.present.value == false && abs(height(3) - withoutBlock) < 0.5, "palette: no profile for the capacity card to read: no block and no gap")
+        CapacityBilling.sample = heldNow()
+        shared.refresh(force: true)
+
+        // a short screen: everything but the rows keeps its place, the rows are what scrolls
+        let fixed = height(10, cap: 0), natural = height(10)
+        check(natural > fixed + 400 && abs(height(10, cap: 200) - (fixed + 200)) < 1 && abs(height(10, cap: 5000) - natural) < 1,
+              "palette: ten accounts in a list of 200 pt scroll: the palette is as tall as what isn't rows plus the list (\(fixed) + 200 = \(height(10, cap: 200)); all rows \(natural))")
+        check(fixed > blockAlone, "palette: what isn't rows (\(fixed)) holds the block (\(blockAlone))")
+        check(PaletteSize.rowsCap(natural: 900, fixed: 300, available: 700) == 400 && PaletteSize.rowsCap(natural: 600, fixed: 300, available: 700) == nil
+              && PaletteSize.rowsCap(natural: 900, fixed: 300, available: 900) == nil && PaletteSize.rowsCap(natural: 1200, fixed: 780, available: 700) == 96
+              && PaletteSize.rowsCap(natural: 701, fixed: 100, available: 700) == 600,
+              "palette: the rows' list takes what the screen leaves, never under 96 pt, and none when everything fits")
+
+        // typing a filter leaves the block and the search field where they are: the top of the picture is the same with every row and with none
+        // (the panel is the size it was opened with: the same one with every row and with none)
+        let panelSize = NSHostingView(rootView: PaletteView(model: model(5), week: WeekSummary(), actions: acts)).fittingSize
+        func top(_ query: String) -> [UInt8] {
+            let m = model(5); m.query = query
+            let v = PaletteView(model: m, week: WeekSummary(), actions: acts)
+            let h = NSHostingView(rootView: v.environment(\.colorScheme, .dark).background(Color(white: 0.13)))
+            let size = panelSize
+            h.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
+            let win = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            win.contentView = h; h.layoutSubtreeIfNeeded(); spin(0.4)
+            guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return [] }
+            h.cacheDisplay(in: h.bounds, to: rep)
+            let rowBytes = rep.bytesPerRow, rowsPx = Int(blockAlone * CGFloat(rep.pixelsHigh) / size.height)
+            return Array(UnsafeBufferPointer(start: rep.bitmapData, count: rowBytes * rowsPx))
+        }
+        let all = top(""), none = top("zzz")
+        check(!all.isEmpty && all == none, "palette: typing a filter leaves the block exactly where it was (\(all.count) bytes of the top of the palette compared)")
+
+        // the click's target: the app's action asks the Dashboard window for the card (a window that is not on screen takes no synthetic click,
+        // so the action is not run here: it would open the real window; what it does after the request is checked in 6.)
+        let manager = ManagerUI()
+        manager.requestCapacityJump()
+        check(manager.nav.jumpToCapacity == !manager.settings.isFirstRun, "palette: the block's action asks the Dashboard for the capacity card (unless this is first run, with no card to go to)")
+        manager.nav.jumpToCapacity = false
+        c.launcher = true; shared.setChoices(c)
+    }
+
+    // 6. a click on the block opens the Dashboard at its card: the page scrolls to it where the Dashboard puts it, and the request is taken back
+    do {
+        let shared = CapacityBilling.shared
+        CapacityBilling.sample = heldNow()
+        shared.refresh(force: true)
+        var entries: [AccountEntry] = []
+        for (i, n) in ["Work", "Main", "Lab", "Side", "Test", "Spare"].enumerated() {
+            var e = AccountEntry(id: "jp\(i)", name: n, label: n.uppercased(), configDir: "~/.claude-jp-\(n.lowercased())")
+            e.seat = Seat(account: uuid(600 + i), organization: uuid(700 + i), email: "\(n.lowercased())@example.com")
+            entries.append(e)
+        }
+        func scroller(_ v: NSView) -> NSScrollView? { v as? NSScrollView ?? v.subviews.lazy.compactMap { scroller($0) }.first }
+        let historyBefore = DashboardPrefs.shared.history
+        DashboardPrefs.shared.history = false
+        let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+        for (place, scrolls) in [(Capacity.Placement.aboveHistory, true), (.top, false), (.firstCard, false), (.topStrip, false), (.off, false)] {
+            var c = shared.choices.value; c.placement = place.rawValue; shared.setChoices(c)
+            let nav = WindowNav(); nav.page = .dashboard
+            let model = LauncherModel(); model.rows = entries.map { cardRow($0, now: now) }
+            let host = NSHostingView(rootView: MainWindowView(nav: nav, model: model, stats: StatsModel(), settings: SettingsModel(), actions: acts))
+            host.frame = NSRect(x: 0, y: 0, width: 1100, height: 600)
+            let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            win.contentView = host; host.layoutSubtreeIfNeeded(); spin(0.8)
+            guard let sc = scroller(host) else { check(false, "launcher click: the Dashboard has a page that scrolls"); continue }
+            let tall = sc.documentView.map { $0.frame.height > sc.contentView.bounds.height + 100 } ?? false
+            check(tall, "launcher click \(place.rawValue): the page is taller than its window, so there is somewhere to scroll to")
+            // the page was scrolled down by the person; the click asks for the card
+            sc.contentView.scroll(to: NSPoint(x: 0, y: 150)); sc.reflectScrolledClipView(sc.contentView); spin(0.2)
+            nav.jumpToCapacity = true
+            spin(until: { !nav.jumpToCapacity }, max: 3); spin(0.8)
+            let y = sc.contentView.bounds.origin.y
+            check(!nav.jumpToCapacity, "launcher click \(place.rawValue): the request is taken back once it is served")
+            check(scrolls ? y > 150 : y == 0, "launcher click \(place.rawValue): the page is \(scrolls ? "at the capacity card, below the fold" : "at the top (the card is the first thing on it, or there is none)") (scrolled \(y))")
+            win.contentView = nil; spin(0.2)
+        }
+        // the Dashboard not on its page yet: the request waits for it, and the page is at the card as soon as it is on screen
+        do {
+            var c = shared.choices.value; c.placement = Capacity.Placement.aboveHistory.rawValue; shared.setChoices(c)
+            let nav = WindowNav(); nav.page = .settings; nav.jumpToCapacity = true
+            let model = LauncherModel(); model.rows = entries.map { cardRow($0, now: now) }
+            let host = NSHostingView(rootView: MainWindowView(nav: nav, model: model, stats: StatsModel(), settings: SettingsModel(), actions: acts))
+            host.frame = NSRect(x: 0, y: 0, width: 1100, height: 600)
+            let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            win.contentView = host; host.layoutSubtreeIfNeeded(); spin(0.5)
+            check(nav.jumpToCapacity, "launcher click: on the Settings page the request waits (it is not served to a page with no card)")
+            nav.page = .dashboard
+            spin(until: { !nav.jumpToCapacity }, max: 3); spin(0.8)
+            check(!nav.jumpToCapacity && (scroller(host)?.contentView.bounds.origin.y ?? 0) > 0, "launcher click: the Dashboard shown after it scrolls to the card")
+            win.contentView = nil; spin(0.2)
+        }
+        var c = shared.choices.value; c.placement = Capacity.Placement.top.rawValue; shared.setChoices(c)
+        DashboardPrefs.shared.history = historyBefore
+    }
+    store.removePersistentDomain(forName: suite)
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
