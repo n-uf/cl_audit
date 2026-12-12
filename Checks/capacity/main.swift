@@ -1431,8 +1431,8 @@ do {
     check(c.chart != nil && b.chart != nil && b.chart?.renewals.isEmpty == true && c.chart?.renewals.isEmpty == false
           && b.chart?.past == c.chart?.past && b.chart?.future == c.chart?.future && b.chart?.ceiling == c.chart?.ceiling && b.chart?.ticks == c.chart?.ticks
           && b.chart?.unitLabel == "100% · 1 Ultra", "launcher block: the card's timeline with its row of payments left out (the line says the next one)")
-    check(b.spoken == "Capacity: 188% of an Ultra week left, 3 of 5 full. You use \(CapacityWords.percent(m5.pace!.perWeek)) a week, covered. December \(CapacityWords.money(m5.spend.total)). Next renewal 15 Dec.",
-          "launcher block: what VoiceOver says (\(b.spoken))")
+    check(b.spoken == "Capacity: 188% of an Ultra week left, 3 of 5 full. You use \(CapacityWords.percent(m5.pace!.perWeek)) a week, covered. December \(CapacityWords.money(m5.spend.total)). Next renewal 15 Dec, estimated.",
+          "launcher block: what VoiceOver says, an estimated renewal said so (\(b.spoken))")
     check(CapacityLauncherBuilder.nextRenewal(m5)?.label == "Test" && CapacityLauncherBuilder.nextRenewal(m5)?.date == D(2026, 12, 15, 8)
           && CapacityLauncherBuilder.nextRenewal(m5)?.estimated == true, "launcher block: the next renewal is the earliest of the accounts that renew, not the cancelled one")
 
@@ -1443,8 +1443,16 @@ do {
 
     // one account: no count of full accounts; full: said; nothing counted: the card's short words
     let one = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read))], CapacityPrefs())
-    check(one.block.total == "40%" && said(one.block.words) == "of an Ultra week" && !said(one.block.month).contains("$") && said(one.block.month).hasPrefix("Work renews "),
-          "launcher block: one account says no count of full ones; with no price there is no month's total, but its renewal is still the next (\(said(one.block.words)) | \(said(one.block.month)))")
+    check(one.block.total == "40%" && said(one.block.words) == "of an Ultra week" && !said(one.block.month).contains("$") && said(one.block.month).hasPrefix("1 not priced · Work renews "),
+          "launcher block: one account says no count of full ones; with no price there is no month's total (it says so: not priced), but its renewal is still the next (\(said(one.block.words)) | \(said(one.block.month)))")
+    check(one.block.spoken.contains("1 not priced. Next renewal ") && one.block.month.first?.kind == .muted && one.block.month.first?.text == "1 not priced",
+          "launcher block: a missing price is spoken too, not only shown (\(one.block.spoken))")
+    // a priced and an unpriced account: the month's total, then what isn't in it
+    let mixed = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read)),
+                       prof("b", "Main", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 25, 12)), status: status(60, resets: H(30), read: read))],
+                      { var p = CapacityPrefs(); p.update(key(work)) { $0.price = 200 }; return p }())
+    check(said(mixed.block.month).hasPrefix("Dec ") && said(mixed.block.month).contains(" · 1 not priced · ") && mixed.block.spoken.contains(", 1 not priced. Next renewal "),
+          "launcher block: a total with one account unpriced says '1 not priced' after it (\(said(mixed.block.month)))")
     let oneFull = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(0, resets: H(30), read: read))], CapacityPrefs())
     check(said(oneFull.block.words) == "of an Ultra week · full" && oneFull.block.spoken.hasPrefix("Capacity: 100% of an Ultra week left, full."), "launcher block: the one account that is full says so (\(said(oneFull.block.words)))")
     let noPlans = block([prof("a", "Work", account: work, plan: nil, status: status(10, resets: H(30), read: read)), prof("b", "Main", account: main, plan: nil, status: nil)], CapacityPrefs())

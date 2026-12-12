@@ -74,11 +74,17 @@ enum CapacityLauncherBuilder {
             month.append(CapacityRun(CapacityWords.monthShort(mid, calendar: calendar, locale: locale) + " " + CapacityWords.money(s.total), .strong))
             spokenMonth = CapacityWords.month(mid, calendar: calendar, locale: locale) + " " + CapacityWords.money(s.total)
         }
+        // a plan with no price isn't in the total: said, so the total isn't taken for all of it (as the card's note says)
+        if !s.unpriced.isEmpty {
+            let n = "\(s.unpriced.count) not priced"
+            month.append(CapacityRun((month.isEmpty ? "" : " · ") + n, .muted))
+            spokenMonth += (spokenMonth.isEmpty ? "" : ", ") + n
+        }
         if let next = nextRenewal(m) {
             if !month.isEmpty { month.append(CapacityRun(" · ")) }
             month += [CapacityRun(next.label, .name(hides: hides(next.label))), CapacityRun(" renews " + day(next.date))]
             if next.estimated { month.append(CapacityRun(" est.", .muted)) }
-            spokenMonth += (spokenMonth.isEmpty ? "" : ". ") + "Next renewal " + day(next.date)
+            spokenMonth += (spokenMonth.isEmpty ? "" : ". ") + "Next renewal " + day(next.date) + (next.estimated ? ", estimated" : "")
         }
 
         // the timeline as the card has it, without its row of payments (the line says the next one)

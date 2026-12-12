@@ -252,7 +252,7 @@ do {
     let said = "Capacity: 188% of an Ultra week left, 3 of 5 full. You use 175% a week, covered. December $552. Next renewal 15 Dec."
     check(CapacityLauncherBlock.label(CapacityLauncherValue(phase: .ready, total: "188%", spoken: said)) == said, "VoiceOver: a block with numbers says its spoken words, one button")
     check(CapacityLauncherBlock.hint == "Opens the Dashboard at its capacity card" && !CapacityLauncherBlock.tip.contains("@")
-          && CapacityLauncherBlock.tip == "Open the capacity card on the Dashboard", "the hint and the tooltip are fixed words: no name of an account can be in them")
+          && CapacityLauncherBlock.tip == CapacityLauncherBlock.hint, "the hint and the tooltip are one fixed sentence (read once by VoiceOver): no name of an account can be in it")
     // the account that renews next is a name run: said as "hidden address" while emails are hidden, as itself when they are shown
     let month = [CapacityRun("Dec $552", .strong), CapacityRun(" · "), CapacityRun(cpAnn, .name(hides: true)), CapacityRun(" renews 15 Dec")]
     check(CapacityLabel.said(month, blur: true) == "Dec $552 · hidden address renews 15 Dec" && !CapacityLabel.said(month, blur: true).contains("example")

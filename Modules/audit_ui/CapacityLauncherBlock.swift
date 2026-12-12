@@ -48,9 +48,10 @@ public struct CapacityLauncherBlock: View {
     let open: () -> Void
     @Environment(\.face) private var face
 
+    /// The one sentence for the tooltip and for VoiceOver's hint (VoiceOver reads a tooltip as a hint too: two wordings would be read twice). No
+    /// name in it.
     public static let hint = "Opens the Dashboard at its capacity card"
-    /// The tooltip: no name in it.
-    public static let tip = "Open the capacity card on the Dashboard"
+    public static let tip = hint
     /// The timeline's height: the sketch's, 332 × 104, at the palette's width.
     public static let chartHeight: CGFloat = 118
 
@@ -82,7 +83,11 @@ public struct CapacityLauncherBlock: View {
                 Printed(text: "Capacity", size: 9)
                 Spacer(minLength: 6)
                 if v.phase == .loading {
-                    Text("reading").font(.system(size: 12)).foregroundStyle(face.muted)
+                    // (the line is as tall as the total's, so the block doesn't change its height when the numbers come)
+                    ZStack(alignment: .trailing) {
+                        Text(verbatim: "0%").font(.system(size: 15, weight: .heavy)).hidden()
+                        Text("reading").font(.system(size: 12)).foregroundStyle(face.muted)
+                    }
                 } else if v.total != nil {
                     headline(v).multilineTextAlignment(.trailing).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -92,6 +97,11 @@ public struct CapacityLauncherBlock: View {
             if v.total != nil {
                 if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur, height: Self.chartHeight) }
                 lines(v)
+            } else if v.phase == .loading {
+                // (the room the numbers will take, so the panel doesn't change its height when they come in at the usual first opening)
+                // (the timeline as the block draws it: with no row of payments, which takes that much less of its height)
+                Color.clear.frame(height: Self.chartHeight - (CapacityChartView.axisAndRenewals - CapacityChartView.axisOnly))
+                Text(verbatim: " ").font(.system(size: 11))
             }
         }
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 8)

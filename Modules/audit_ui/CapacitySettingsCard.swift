@@ -1,7 +1,7 @@
 // audit_ui · Settings ▸ General ▸ Capacity (docs/design/capacity-widget-sketch.html, "Settings · display only"): which plan to compare
 // with, where capacity shows on the Dashboard, when the menu bar item shows and below what level it lights up, the launcher's block,
 // and the plan sizes in a line. Choices only: what you pay lives in Billing. The app hands in the choices as a feed and says what a
-// change does; the surfaces that read them come later.
+// change does; the Dashboard's card and the launcher's block follow them (the menu bar item is not in this build yet).
 import AppKit
 import cl_ui
 import SwiftUI
