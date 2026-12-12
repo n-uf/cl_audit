@@ -14,6 +14,9 @@
 // minutes, the widget's own refresh), apart from a change of Show emails, which is asked for at once. It goes through cl_audit's own program
 // (`UsageDock --widget-reload`, main.swift), as the alerts do: the agent is a helper app of its own, and the widget belongs to cl_audit.
 //
+// The menu bar item shares the work: what a run works out (the model now and at the moments ahead) is also handed to a CapacityGathering,
+// from which the item takes the model in force at its own moment (CapacityBarItem). Nothing is gathered or worked out twice.
+//
 // Show emails: a file is never written with a setting that has changed during its making (it is made again, forced). When the file can't be
 // written while addresses are hidden, the old one (which may hold them) is removed. With no agent running, the app removes the file itself when
 // the setting turns off (`hideWithoutAgent`).
@@ -50,6 +53,8 @@ final class CapacityWidgetWriter {
     private let locale: Locale
     private let ask: () -> Void
     private let background: Bool
+    /// What it works out is handed on to the menu bar item too (CapacityGathering): one gathering, one model, two places that draw it.
+    private let share: CapacityGathering?
     private let minGap: TimeInterval
     private let askGap: TimeInterval
     private let queue = DispatchQueue(label: "local.usage-n-uf.capacity-widget", qos: .utility)
@@ -75,10 +80,10 @@ final class CapacityWidgetWriter {
          gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) },
          blur: @escaping () -> Bool, clock: @escaping () -> Date = { Date() },
          calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent,
-         ask: @escaping () -> Void = CapacityWidgetWriter.askMacOS, background: Bool = true,
+         ask: @escaping () -> Void = CapacityWidgetWriter.askMacOS, background: Bool = true, share: CapacityGathering? = nil,
          minGap: TimeInterval = 20, askGap: TimeInterval = 300) {
         self.folder = folder; self.defaults = defaults; self.gather = gather; self.blur = blur; self.clock = clock
-        self.calendar = calendar; self.locale = locale; self.ask = ask; self.background = background
+        self.calendar = calendar; self.locale = locale; self.ask = ask; self.background = background; self.share = share
         self.minGap = minGap; self.askGap = askGap
     }
 
@@ -227,6 +232,8 @@ final class CapacityWidgetWriter {
             if again { let f = againForced, r = againRefresh; again = false; againForced = false; againRefresh = false; request(force: f, refresh: r) }
         }
         guard let (sig, models, prefs) = out else { return }
+        // (the models hold names as they are; whoever draws them says a name by the setting it sees then)
+        share?.publish(models, prefs: prefs)
         // Show emails turned off (or on) while this was made: a file made with the old setting is never written; it is made again
         if blur != self.blur() { again = true; againForced = true; return }
         let file = CapacityWidgetBuilder.file(models, prefs: prefs, blur: blur, calendar: calendar, locale: locale, written: now)
