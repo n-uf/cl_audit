@@ -135,7 +135,14 @@ public struct CapacityWidgetView: View {
                 HStack(spacing: 8) {
                     if let s = f.spendWords(calendar: calendar, locale: locale) { Text(s).lineLimit(1) }
                     Spacer(minLength: 4)
-                    if let r = f.thenRenews(now: now, calendar: calendar, locale: locale) { Text(r).lineLimit(1).minimumScaleFactor(0.8) }
+                    if let r = f.thenRenews(now: now, calendar: calendar, locale: locale) {
+                        // (two payments when they fit, else one: a long name, "hidden address", never cuts a word in half)
+                        ViewThatFits(in: .horizontal) {
+                            Text(r).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                            Text(f.thenRenews(now: now, limit: 1, calendar: calendar, locale: locale) ?? r).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                            Text(f.thenRenews(now: now, limit: 1, calendar: calendar, locale: locale) ?? r).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }
                 }
                 .font(font(10.5)).foregroundStyle(soft)
             }
