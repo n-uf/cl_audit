@@ -621,6 +621,21 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         p.update(key(4)) { $0.price = 100; $0.cancelled = true; $0.renewal = at(24 * 7) }; p.update(key(5)) { $0.price = 20 }
         return (ins, p)
     }
+    /// The sketch's accounts with readings for every one of them (a whole past: the solid line is drawn from the start).
+    func wholePast(_ now: Date) -> (ins: [Capacity.ProfileInput], prefs: CapacityPrefs) {
+        let base = sketch(now)
+        func snap(_ h: Double, _ week: Double, _ resets: Date?) -> LimitSnapshot {
+            LimitSnapshot(at: now.addingTimeInterval(h * 3600), five: nil, fiveResets: nil, week: week, weekResets: resets, who: "x")
+        }
+        let ins = base.ins.map { i -> Capacity.ProfileInput in
+            guard i.history.isEmpty else { return i }
+            var j = i
+            let r = i.status?.weeklyResets
+            j.history = [snap(-60, 0, r), snap(-30, 0, r), snap(-0.03, 0, r)]
+            return j
+        }
+        return (ins, base.prefs)
+    }
     let fixed = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
     let suite = "cl-audit-capcard-test-\(getpid())"
     CapacityPrefsStore.domain = suite
@@ -649,6 +664,18 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
     }
     snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared), 560, .std), "capcard-card-std-w560", 592, 1000)
     snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared), 360, .silver), "capcard-card-silver-w360", 392, 1100)
+    // the short form (the first card): at the width of a card in the grid, on two faces, with a whole past and with the sketch's partial one
+    let whole5 = bill(wholePast(fixed).ins, wholePast(fixed).prefs)
+    for f in [Face.std, .silver] {
+        snapshot(framed(CapacityCard(feed: whole5.card, privacy: AddressPrivacy.shared, form: .short), 304, f), "capcard-short-\(f.rawValue)-w304", 336, 440)
+    }
+    snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared, form: .short), 304, .std), "capcard-short-sketch-std-w304", 336, 440)
+    // the chart's labels at three widths: a label goes to the other side of its line or shortens rather than sit under a line, by geometry
+    if let ch = whole5.card.value.chart {
+        for w in [CGFloat(420), 300, 240] {
+            snapshot(framed(CapacityChartView(chart: ch, blur: false).padding(10).faceWindow(radius: 6, chart: true), w, .std), "capcard-labels-std-w\(Int(w))", w + 32, 240)
+        }
+    }
     // the states that change its layout
     let rd = fixed.addingTimeInterval(-120), later = fixed.addingTimeInterval(30 * 3600)
     let u = plan("Ultra", ultra, start: fixed.addingTimeInterval(-86400 * 40)), mx = plan("Max", max5, start: fixed.addingTimeInterval(-86400 * 80))
@@ -667,6 +694,23 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         ("unknownsize", [prof("p-a", "Work", 1, u, stat(40, resets: later, read: rd)),
                          prof("p-b", "Test", 5, plan("Max", "default_claude_max_7x"), stat(10, resets: later, read: rd))], CapacityPrefs()),
         ("nopace", sketch(fixed).ins.map { var i = $0; i.history = []; return i }, s5.prefs),
+        // after the review: the week has reset and the next read isn't in; nothing left now; a reading with no plan facts; every account
+        // without a plan (the record lagging); a whole past (readings for every account); a long address, and one account on two profiles
+        ("weekreset", [prof("p-a", "Work", 1, u, stat(92, resets: fixed.addingTimeInterval(-36), read: fixed.addingTimeInterval(-180))),
+                       prof("p-b", "Lab", 3, mx, stat(0, resets: later, read: rd))], CapacityPrefs()),
+        ("nothingleft", [prof("p-a", "Work", 1, u, stat(100, resets: later, read: rd),
+                              history: [LimitSnapshot(at: fixed.addingTimeInterval(-130 * 3600), five: nil, fiveResets: nil, week: 0, weekResets: later, who: "w"),
+                                        LimitSnapshot(at: fixed.addingTimeInterval(-60 * 3600), five: nil, fiveResets: nil, week: 60, weekResets: later, who: "w"),
+                                        LimitSnapshot(at: fixed.addingTimeInterval(-60), five: nil, fiveResets: nil, week: 100, weekResets: later, who: "w")])],
+         CapacityPrefs()),
+        ("noplanfacts", [prof("p-a", "Work", 1, nil, stat(40, resets: later, read: rd))], CapacityPrefs()),
+        ("allnoplan", [prof("p-a", "Work", 1, u, stat(nil, resets: nil, read: rd, state: "noPlan")), prof("p-b", "Lab", 3, mx, stat(nil, resets: nil, read: rd, state: "noPlan"))],
+         CapacityPrefs()),
+        ("wholepast", wholePast(fixed).ins, wholePast(fixed).prefs),
+        ("longaddress", [prof("p-a", "ann.sample.longaddress@example.com", 1, u, stat(60, resets: later, read: rd)),
+                         prof("p-b", "Work", 3, mx, stat(0, resets: later, read: rd)),
+                         Capacity.ProfileInput(id: "p-c", name: "Side", seat: Seat(account: acct(3), organization: nil), plan: mx, status: stat(0, resets: later, read: rd), history: [])],
+         CapacityPrefs()),
     ]
     for (name, ins, prefs) in edges {
         let b = bill(ins, prefs)
@@ -728,6 +772,13 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         let model = LauncherModel(); model.rows = entries.map { cardRow($0, now: nowR) }
         snapshot(MainScreenView(model: model, actions: acts).environment(\.face, face(.std)).environment(\.colorScheme, .dark),
                  "capcard-dash-\(p.rawValue)-std-w1180", 1180, 900)
+    }
+    // the first card among its neighbours at the least window width, too (1180 is in the loop above)
+    place(.firstCard)
+    do {
+        let model = LauncherModel(); model.rows = entries.map { cardRow($0, now: nowR) }
+        snapshot(MainScreenView(model: model, actions: acts).environment(\.face, face(.std)).environment(\.colorScheme, .dark),
+                 "capcard-dash-firstCard-std-w940", 940, 900)
     }
     // the header with the top panel: the window at 1180 and at its least width, 940 (title, panel, keys on one row; the strip below)
     place(.topStrip)
