@@ -206,6 +206,38 @@ works: it refreshes, starts the agent first, or (paused) starts it now.
 - Under the limits: **Sign in** when needed, otherwise **Open/Show window** (with a Claude window), then
   **Terminal**, and "⋯" (Refresh now, Profile settings…); a usage only profile has just "⋯".
 
+### Capacity across accounts
+
+The **Capacity** card adds up what is left across your accounts, in one unit: a share of one week of the plan you compare
+with (Settings ▸ General ▸ Capacity ▸ **Compare with**; Ultra by default, where a Max week is 50% and a Pro week 10%).
+Several accounts on one plan, or a Pro beside an Ultra, then read as one number: "188% of an Ultra week left · 3 of 5
+full", with "of 310% when all are full" under it.
+
+- **The timeline** draws the total from the past two days to the end of the week: a solid line up to now, a dashed one
+  after it, a dashed ceiling for what there would be if every account were full, and at each reset a mark naming the
+  account and what it brings back ("Work +95%"). An account that is already full brings nothing back and is marked "full";
+  a plan that ends takes its share away ("Side ends −50%"). A renewal that falls in the time shown stands on the axis with
+  its price.
+- **What you use** is said once under it: the pace you use capacity at ("You use about 120% a week"), whether it covers
+  that up to every reset, and what this month's plans and credits come to (from [Billing](#billing)).
+- **Accounts** lists one row per account: its plan, a bar of its own week left, what it adds against the plan you compare
+  with, when it resets (a full account says "Full" first), when it renews and what for. An estimated renewal says "est.".
+- **Said plainly, never as a wrong number:** no account with a plan, one account only ("1 account"), all accounts full,
+  no reading yet, an account signed out, a plan that ended (tagged, dimmed, out of the total), a plan whose size isn't
+  known, and a pace that isn't known yet ("Pace not known yet: it needs about 3 days of readings"). Readings that are old
+  still count and say how old they are. A card with no profiles shows nothing.
+- **Hidden emails:** an account named by its address shows as the blurred stand-in everywhere on the card (a click shows
+  it, as elsewhere); names in the timeline and in the words read aloud say "hidden address".
+- **Where it sits** (Settings ▸ General ▸ Capacity ▸ **On the Dashboard**): **Top** (the default; above the profile
+  cards), **First card** (the first cell of the grid, the profile cards follow it and drag around it), **Above usage
+  history**, **Top panel** or **Off**. The **top panel** is a compact form in the header's empty space, between the title
+  and the Dashboard and Settings keys: the total, the next reset that brings capacity back, how many accounts are full
+  and a small line; at narrow widths it gives up parts in order (the line shortens, the two lines go, then the line, then
+  the label) and the total stays. A click on it opens the full card. The strip of keys below keeps its full room.
+
+The numbers come from the same reads as everything else; the card reads no files itself and its numbers are worked
+out off the main thread, then re-worded once a minute while the Dashboard is open.
+
 ### Which account is in use
 
 Each profile has one **active account**, shown with a green lamp and "in use" on every screen: the menu bar icon's
@@ -928,11 +960,11 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
   Other apps keep their places. The card pictures your Dock with the changes marked; **Arrange Dock**
   applies them, and **Restore my Dock** puts back the pins saved before the first change.
 - **Widget:** see [Widget](#widget).
-- **Capacity:** the display choices for a capacity view that arrives in a later build; the view itself (a Dashboard
-  card, a menu bar item and a launcher block) isn't in this one yet. **Compare with** (Ultra, Max or Pro), **On the
-  Dashboard** (where its card will sit, or off), **Menu bar item** (Always, Only when little is left, with the level it
-  lights up below, 30% by default, or Off), **In the launcher** and a **Plan sizes** line. What you pay is in
-  [Billing](#billing).
+- **Capacity:** the display choices for the capacity view: **Compare with** (Ultra, Max or Pro), **On the
+  Dashboard** (where the card sits: top, first card, above usage history, top panel, or off; a change shows at once on an
+  open Dashboard), **Menu bar item** (Always, Only when little is left, with the level it lights up below, 30% by
+  default, or Off; not in this build yet), **In the launcher** (not in this build yet) and a **Plan sizes** line. What the
+  card says is in [Capacity across accounts](#capacity-across-accounts); what you pay is in [Billing](#billing).
 
 ### Billing
 
