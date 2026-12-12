@@ -31,6 +31,13 @@ var passed = 0, failed = 0
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
     if ok { passed += 1 } else { failed += 1; print("FAIL (line \(line)): \(what)") }
 }
+/// Runs the main run loop until `done` (work the app does off the main thread), 30 s at most: a busy Mac takes more than any
+/// fixed second. Then a moment longer, so a second launch would show too.
+func pump(until done: () -> Bool) {
+    let end = Date().addingTimeInterval(30)
+    while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+}
 func uuid(_ n: Int) -> String { "00000000-0000-4000-8000-" + String(format: "%012d", n) }
 func seat(_ n: Int, _ email: String) -> Seat { Seat(account: uuid(n), organization: uuid(n + 100), email: email) }
 func put(_ path: String, _ text: String) {
@@ -1670,10 +1677,11 @@ do {
     ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { ["/usr/bin/false"] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
     launches.removeAll(); scripts.removeAll()
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return true }
-    ClaudeCLI.openTerminal = { u in scripts.append((try? String(contentsOf: u, encoding: .utf8)) ?? ""); return true }
+    let opened = DispatchSemaphore(value: 0)
+    ClaudeCLI.openTerminal = { u in scripts.append((try? String(contentsOf: u, encoding: .utf8)) ?? ""); opened.signal(); return true }
     ClaudeCLI.logIn(profile: e)
-    RunLoop.main.run(until: Date().addingTimeInterval(1.0))
-    check(launches == ["login \(Account(e).configDir)"] && scripts.count == 1 && scripts[0].contains(pat.email!) && !scripts[0].contains(mo.email!),
+    pump { opened.wait(timeout: .now()) == .success }
+    check(launches ==["login \(Account(e).configDir)"] && scripts.count == 1 && scripts[0].contains(pat.email!) && !scripts[0].contains(mo.email!),
           "Sign in from the menus in the split: launched once through the guard, pat's address filled in, never mo's: \(launches)")
     // the Dock icon's Sign in (its panel's key; the Dock menu has none: it lists no account) through the Dock app's own delegate:
     // the same launch as the menu path, through the guard, pat's address, never mo's (the card's key is the same ClaudeCLI.logIn,
@@ -1686,7 +1694,7 @@ do {
     for (what, press) in dockPresses {
         launches.removeAll(); scripts.removeAll()
         press()
-        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        pump { opened.wait(timeout: .now()) == .success }
         check(launches == ["login \(Account(e).configDir)"] && scripts.count == 1 && scripts[0].contains(pat.email!) && !scripts[0].contains(mo.email!),
               "\(what), in the split: launched once through the guard, pat's address filled in, never mo's: \(launches)")
     }
@@ -1703,7 +1711,7 @@ do {
           "the app's account known by its id only: no key (Settings says to open the Claude window once), no address (never mo's): \(anonSplit?.app ?? "-")")
     launches.removeAll(); scripts.removeAll()
     ClaudeCLI.logIn(profile: e)
-    RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+    pump { opened.wait(timeout: .now()) == .success }
     check(launches.count == 1 && scripts.count == 1 && !scripts[0].contains(mo.email!) && !scripts[0].contains("--email"),
           "…and a Sign in then fills in no address at all")
     ClaudeCLI.openTerminal = keepTerminal; FolderGuard.launchSeam = nil; ClaudeLocator.current = keepLocator
@@ -4725,13 +4733,14 @@ do {
     let keepGone = ClaudeCLI.goneSeam, keepEvery = WeekReset.lookEvery
     ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { ["/usr/bin/false"] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return true }
-    ClaudeCLI.openTerminal = { u in scripts.append((u.path, (try? String(contentsOf: u, encoding: .utf8)) ?? "")); return true }
+    let opened = DispatchSemaphore(value: 0)
+    ClaudeCLI.openTerminal = { u in scripts.append((u.path, (try? String(contentsOf: u, encoding: .utf8)) ?? "")); opened.signal(); return true }
     ClaudeCLI.goneSeam = { alerts.append($0) }
     WeekReset.askRead = { reads.append($0) }
     WeekReset.lookEvery = 0.05
     fm.createFile(atPath: mark.path, contents: nil)                 // a mark left from an earlier run
     WeekReset.open(e)
-    RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+    pump { opened.wait(timeout: .now()) == .success }
     let wantLines = WeekReset.scriptLines(claude: "/usr/bin/false", folder: a.authFolder, endMark: mark, shown: tilde(a.configDir))
     let want = wantLines.joined(separator: "\n") + "\n"
     let mode = scripts.first.flatMap { (try? fm.attributesOfItem(atPath: $0.path))?[.posixPermissions] as? NSNumber }?.intValue
