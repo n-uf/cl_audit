@@ -9,6 +9,7 @@ import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, 
 //   --render-app-iconset DIR [STYLE]   the app's own icon (AppIcon.swift) as an .iconset folder
 //   --render-app-icon OUT.png STYLE [PIXELS [PLATE DISPLAY KEYS SLOT]]   one app icon design (the last four: Front panel's look)
 //   --render-preview OUT.png STYLE LABEL FIVEHOUR WEEKLY [COLOR [FRAME]]   one sample icon
+//   --widget-reload KIND         (run by the agent) macOS draws that widget again (the Capacity widget's kind, or the Claude usage one's)
 //   --agent-status | --agent-register | --agent-unregister   the cl_audit agent's background item, for checking
 //   --forget-login-item          (in a Dock icon copy) remove the login item older versions registered for it
 //   --cleanup [--dry-run]        the agent's clean-up now (or only list what it would remove)
@@ -40,6 +41,16 @@ if args.count >= 2, args[1] == "--sync" {
     WidgetCenter.shared.reloadAllTimelines()
     RunLoop.current.run(until: Date().addingTimeInterval(1))     // let the request reach macOS before this run ends
     print("widgets: asked macOS to redraw them")
+    exit(0)
+}
+
+if args.count >= 3, args[1] == "--widget-reload" {
+    // --widget-reload KIND: run by the agent, which keeps the Capacity widget's file: the widget belongs to cl_audit, not to the agent's
+    // helper app, so cl_audit's own program asks macOS to draw it again. Only the two widgets' kinds.
+    if ["local.usage-n-uf.capacity", "local.usage-n-uf.limits"].contains(args[2]) {
+        WidgetCenter.shared.reloadTimelines(ofKind: args[2])
+        RunLoop.current.run(until: Date().addingTimeInterval(1))     // let the request reach macOS before this run ends
+    }
     exit(0)
 }
 

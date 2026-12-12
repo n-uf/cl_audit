@@ -7,6 +7,7 @@
 // so the window can tell "nothing is reading" from "Anthropic didn't answer". Nothing that quits a Dock icon or a
 // Claude window stops it; launchd starts it at login and again after a crash.
 
+import AddressPrivacy
 import AppKit
 import ProfileCore
 import ServiceManagement
@@ -199,6 +200,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private var discoverTimer: Timer?
     private var signInWatch: SignInFiles?
     private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBar.swift)
+    private var capacityWidget: CapacityWidgetWriter?   // the Capacity widget's file (CapacityWidgetWriter.swift)
     private lazy var claudeUpdates = ClaudeUpdateWatch(defaults: defaults)   // reopens windows an update closed
     private var observers: [NSObjectProtocol] = []
     private var askedForAlerts = false
@@ -264,6 +266,18 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             guard let id = note.object as? String, let e = self?.readers[id]?.entry else { return }
             ClQuick.open(configDir: e.configDir)
         })
+        // The Capacity widget's file (usage-n-uf/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
+        // the capacity or billing choices change (looked at every beat) and, at once, when Show emails changes: the file never holds an address
+        // the setting hides. The first look comes after the readers' first reads.
+        let widget = CapacityWidgetWriter(blur: { AddressPrivacy.shared.blur })
+        capacityWidget = widget
+        observers.append(dn.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak widget] _ in widget?.changed() })
+        observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak widget] _ in widget?.changed() })
+        observers.append(dn.addObserver(forName: Notification.Name(AddressSettings.changeNote), object: nil, queue: .main) { [weak widget] _ in
+            // (after the setting's own observer has taken the change: the file is made from what the agent shows now)
+            DispatchQueue.main.async { widget?.privacyChanged() }
+        })
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak widget] in widget?.start() }
         // the Mac's accent colour changed: the icons in Accent are drawn again
         observers.append(NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in self?.menuBar?.update() })
@@ -393,6 +407,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         claudeUpdates.tick(order.compactMap { readers[$0]?.entry })
         rules?.tick()
         menuBar?.update()
+        capacityWidget?.beat()
         beat()
         // ten minutes without crashing: earlier starts no longer count towards a pause
         if Date().timeIntervalSince(started) > 600 { defaults.removeObject(forKey: "agentStarts") }

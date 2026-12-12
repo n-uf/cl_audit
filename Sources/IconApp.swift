@@ -256,6 +256,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.showMain(page: .settings, account: n?.object as? String, section: n?.userInfo?[Installer.sectionKey] as? String)
     }
     @objc func showMainScreen() { manager.showMain() }
+
+    /// A click on the Capacity widget (cl-audit://dashboard) opens the Dashboard, also while cl_audit is open with no window (a plain click
+    /// on a widget would only show the launcher then). No other address does anything.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard isSettingsApp, urls.contains(where: { $0.scheme == "cl-audit" && $0.host == "dashboard" }) else { return }
+        showMainScreen()
+    }
     /// A Dock icon's or the menu bar icon's "Switch to …" (object: "<profile>~<standby account>").
     @objc func showSwitchPage(_ note: Notification) {
         guard let key = note.object as? String else { return }

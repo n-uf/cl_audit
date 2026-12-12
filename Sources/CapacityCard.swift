@@ -57,11 +57,7 @@ enum CapacityCardBuilder {
             needs += [CapacityRun("You use "), CapacityRun(CapacityWords.percent(p.perWeek), .strong), CapacityRun(" a week")]
             if p.accounts < p.of { needs.append(CapacityRun(" (from \(p.accounts) of \(p.of) accounts)", .muted)) }
         } else {
-            // the true reason: readings that cover three days but whose newest is over a day old, else too little history
-            let counted = m.lines.filter { $0.counted && $0.size != nil }
-            let newest = counted.compactMap { $0.history.last(where: { $0.week != nil })?.at }
-            let allOld = !newest.isEmpty && newest.allSatisfy { now.timeIntervalSince($0) > Capacity.paceStale }
-            needs.append(CapacityRun(allOld ? "Pace not known: the newest readings are more than a day old" : "Pace not known yet: it needs about 3 days of readings", .muted))
+            needs.append(CapacityRun(Self.paceWhy(m), .muted))
         }
         switch m.timeline.cover {
         case .covered:
@@ -116,6 +112,15 @@ enum CapacityCardBuilder {
         return CapacityCardValue(phase: .ready, note: accounts + " · " + readNote, total: total, totalWords: words, chart: chart, needs: needs, notes: notes,
                                  rows: rows, rowsHint: hint, caption: caption,
                                  panel: CapacityPanel(total: total, next: nextWords, second: second, caution: t.anyStale, spoken: panelSpoken), spoken: spoken)
+    }
+
+    /// Why the pace isn't known: readings that cover three days but whose newest is over a day old, else too little history (the card's
+    /// words, and the Capacity widget's).
+    static func paceWhy(_ m: Capacity.Model) -> String {
+        let counted = m.lines.filter { $0.counted && $0.size != nil }
+        let newest = counted.compactMap { $0.history.last(where: { $0.week != nil })?.at }
+        let allOld = !newest.isEmpty && newest.allSatisfy { m.at.timeIntervalSince($0) > Capacity.paceStale }
+        return allOld ? "Pace not known: the newest readings are more than a day old" : "Pace not known yet: it needs about 3 days of readings"
     }
 
     // MARK: no account to add up

@@ -1,0 +1,214 @@
+// CapacityWidgetWriter: the agent keeps the Capacity widget's file (usage-n-uf/capacity.json, Modules/audit_ui/CapacityWidgetValue.swift)
+// up to date. The widget is a sandboxed program that reads that one file for capacity and nothing else, so the agent, which reads usage for
+// every profile and runs with every window closed, works the model out and writes what is drawn (CapacityWidgetBuilder).
+//
+// When: a reading is saved, the profiles change, the capacity or billing choices change (the app keeps them in its own preferences, which
+// the agent looks at every beat), Show emails changes (at once: the file never holds an address the setting hides). The work is
+// throttled (`minGap`) and done off the main thread; the words are made on the main one, which owns their formatters.
+//
+// What it doesn't do: rewrite the file when nothing that goes into it changed (a signature of the profiles' values, the choices, Show emails
+// and the Mac's language and calendar, never the time: time is the frames' business), and ask macOS for a redraw when what the widget draws
+// is the same. A redraw is asked for at most once in `askGap` (5 minutes, the widget's own refresh), apart from a change of Show emails,
+// which is asked for at once. It goes through cl_audit's own program (`UsageDock --widget-reload`, main.swift), as the alerts do: the
+// agent is a helper app of its own, and the widget belongs to cl_audit.
+//
+// Foundation and the app's records only (no view). The widget's draw is the module's.
+
+import audit_ui
+import Foundation
+import ProfileCore
+import Runs
+
+final class CapacityWidgetWriter {
+    static let fileName = "capacity.json"
+    /// The widget's kind (Widget/Widget.swift).
+    static let kind = CapacityWidgetFile.widgetKind
+    static func url(in folder: URL = AppPlaces.folder) -> URL { folder.appendingPathComponent(fileName) }
+
+    private let folder: URL
+    private let defaults: UserDefaults
+    private let gather: () -> [Capacity.ProfileInput]
+    private let blur: () -> Bool
+    private let clock: () -> Date
+    private let calendar: Calendar
+    private let locale: Locale
+    private let ask: () -> Void
+    private let background: Bool
+    private let minGap: TimeInterval
+    private let askGap: TimeInterval
+    private let queue = DispatchQueue(label: "local.usage-n-uf.capacity-widget", qos: .utility)
+
+    // all of these on the main thread
+    private var lastSignature: Int?
+    private var lastFrames: [CapacityWidgetFrame]?
+    private var lastPrefsData: Data?
+    private var lastRun = Date.distantPast
+    private var running = false, again = false, againForced = false
+    private var trailing: DispatchWorkItem?
+    private var lastAskedDigest: Int?
+    private var pendingDigest: Int?
+    private var lastAsk = Date.distantPast
+    private var askTrailing: DispatchWorkItem?
+    /// How many times the model was worked out, the file written, a redraw asked for (seams for the checks).
+    private(set) var runs = 0, writes = 0, asks = 0
+
+    /// `folder`: the agent's (a check passes its own); `defaults`: the app's preferences (the capacity and billing choices);
+    /// `gather`, `blur`, `clock`, `calendar`, `locale` and `ask` are seams; `background`: off the main thread (the agent), or at once (a check).
+    init(folder: URL = AppPlaces.folder, defaults: UserDefaults = CapacityPrefsStore.defaults,
+         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) },
+         blur: @escaping () -> Bool, clock: @escaping () -> Date = { Date() },
+         calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent,
+         ask: @escaping () -> Void = CapacityWidgetWriter.askMacOS, background: Bool = true,
+         minGap: TimeInterval = 20, askGap: TimeInterval = 300) {
+        self.folder = folder; self.defaults = defaults; self.gather = gather; self.blur = blur; self.clock = clock
+        self.calendar = calendar; self.locale = locale; self.ask = ask; self.background = background
+        self.minGap = minGap; self.askGap = askGap
+    }
+
+    // MARK: what asks for a run
+
+    /// The agent starts: what is there is looked at once.
+    func start() {
+        lastPrefsData = defaults.data(forKey: CapacityPrefsStore.key)
+        request(force: false)
+    }
+
+    /// A reading was saved, or the profiles changed.
+    func changed() { request(force: false) }
+
+    /// Show emails changed: the file is made again at once, and the widget asked to redraw at once.
+    func privacyChanged() { request(force: true) }
+
+    /// Every beat of the agent: the app's choices, kept in its own preferences, are looked at (a change made there is no note to this
+    /// process), and a quiet quarter of an hour still looks once (a note missed is not a number left old for long).
+    func beat() {
+        let data = defaults.data(forKey: CapacityPrefsStore.key)
+        if data != lastPrefsData { lastPrefsData = data; request(force: false); return }
+        if clock().timeIntervalSince(lastRun) > 15 * 60 { request(force: false) }
+    }
+
+    private func request(force: Bool) {
+        if running { again = true; againForced = againForced || force; return }
+        let wait = force ? 0 : minGap - clock().timeIntervalSince(lastRun)
+        if wait > 0 && clock().timeIntervalSince(lastRun) >= 0 {
+            // (what was asked for isn't dropped: one more look when the gap is over)
+            guard trailing == nil else { return }
+            let item = DispatchWorkItem { [weak self] in self?.trailing = nil; self?.request(force: false) }
+            trailing = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, wait), execute: item)
+            return
+        }
+        trailing?.cancel(); trailing = nil
+        run(force: force)
+    }
+
+    // MARK: one run
+
+    /// The signature of what goes into the file, never the time. Two runs with the same signature give the same file but for its moments.
+    static func signature(_ inputs: [Capacity.ProfileInput], prefs: CapacityPrefs, blur: Bool, calendar: Calendar, locale: Locale) -> Int {
+        var h = Hasher()
+        h.combine(blur); h.combine(calendar.timeZone.identifier); h.combine("\(calendar.identifier)"); h.combine(locale.identifier)
+        let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970; e.outputFormatting = [.sortedKeys]
+        h.combine((try? e.encode(prefs)) ?? Data())
+        for i in inputs {
+            h.combine(i.id); h.combine(i.name); h.combine(i.seat?.account); h.combine(i.seat?.organization)
+            h.combine(String(describing: i.plan))
+            h.combine(i.status.flatMap { StatusCodec.encode($0) } ?? Data())
+            // (the history is long: its length and its newest reading say that it grew)
+            h.combine(i.history.count); h.combine(i.history.last?.at); h.combine(i.history.last?.week)
+        }
+        return h.finalize()
+    }
+
+    /// What the widget draws at the first moment, without how old it is: when it is the same, no redraw is asked for.
+    static func digest(_ f: CapacityWidgetFrame) -> Int {
+        var h = Hasher()
+        func r(_ v: Double) -> Double { (v * 2).rounded() / 2 }
+        h.combine(f.kind.rawValue); h.combine(f.message?.title); h.combine(f.message?.detail); h.combine(f.short); h.combine(f.unit)
+        h.combine(r(f.total)); h.combine(r(f.ceiling)); h.combine(f.full); h.combine(f.counted); h.combine(f.accounts)
+        for c in f.cells { h.combine(c.level.map(r)); h.combine(c.wide) }
+        for n in f.notCounted { h.combine(n.name); h.combine(n.reason) }
+        h.combine(f.paceWeek.map(r)); h.combine(f.paceWhy); h.combine(f.cover.rawValue); h.combine(f.shortFrom)
+        for c in f.changes { h.combine(c.at); h.combine(c.name); h.combine(r(c.amount)); h.combine(c.end) }
+        h.combine(f.spend?.plans); h.combine(f.spend?.credits)
+        for n in f.renewals { h.combine(n.at); h.combine(n.name); h.combine(n.price) }
+        return h.finalize()
+    }
+
+    private func run(force: Bool) {
+        running = true; runs += 1
+        let now = clock(), prefsBlur = blur()
+        lastRun = now
+        let known = lastSignature
+        let cal = calendar, loc = locale, gather = self.gather, defaults = self.defaults
+        let work: () -> (Int, [Capacity.Model], CapacityPrefs)? = {
+            let ins = gather()
+            let prefs = CapacityPrefsStore.load(defaults)
+            let sig = Self.signature(ins, prefs: prefs, blur: prefsBlur, calendar: cal, locale: loc)
+            if !force, sig == known { return nil }
+            return (sig, CapacityWidgetBuilder.models(ins, prefs: prefs, now: now, calendar: cal), prefs)
+        }
+        if background {
+            queue.async { [weak self] in
+                let out = work()
+                DispatchQueue.main.async { self?.finish(out, now: now, blur: prefsBlur, force: force) }
+            }
+        } else {
+            finish(work(), now: now, blur: prefsBlur, force: force)
+        }
+    }
+
+    private func finish(_ out: (Int, [Capacity.Model], CapacityPrefs)?, now: Date, blur: Bool, force: Bool) {
+        defer {
+            running = false
+            if again { let f = againForced; again = false; againForced = false; request(force: f) }
+        }
+        guard let (sig, models, prefs) = out else { return }
+        let file = CapacityWidgetBuilder.file(models, prefs: prefs, blur: blur, calendar: calendar, locale: locale, written: now)
+        // (the same moments' words as the last file: nothing to say again)
+        if !force, let last = lastFrames, last == file.frames { lastSignature = sig; return }
+        guard let data = file.encoded() else { return }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: Self.url(in: folder), options: .atomic)
+        } catch {
+            agentLog.error("capacity widget: the file couldn't be written: \(error.localizedDescription, privacy: .public)")
+            return                                   // (the signature stays: the next look tries again)
+        }
+        writes += 1
+        lastSignature = sig; lastFrames = file.frames
+        if let first = file.frames.first { maybeAsk(Self.digest(first), now: now, forced: force) }
+    }
+
+    // MARK: asking macOS to redraw
+
+    private func maybeAsk(_ digest: Int, now: Date, forced: Bool) {
+        guard digest != lastAskedDigest else { return }
+        pendingDigest = digest
+        let since = now.timeIntervalSince(lastAsk)
+        if forced || since >= askGap || since < 0 { doAsk(now: now); return }
+        guard askTrailing == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.askTrailing = nil
+            if self.pendingDigest != self.lastAskedDigest { self.doAsk(now: self.clock()) }
+        }
+        askTrailing = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(1, askGap - since), execute: item)
+    }
+
+    private func doAsk(now: Date) {
+        askTrailing?.cancel(); askTrailing = nil
+        lastAsk = now; lastAskedDigest = pendingDigest; asks += 1
+        ask()
+    }
+
+    /// cl_audit's own program asks macOS (UsageDock --widget-reload): the agent is a helper app of its own, and the widget is cl_audit's.
+    static func askMacOS() {
+        DispatchQueue.global(qos: .utility).async {
+            guard let app = LegacyCleanup.agentParentApp() else { return }
+            _ = Runs.Runner.run(Runs.Program(app.appendingPathComponent("Contents/MacOS/UsageDock").path, ["--widget-reload", kind], folder: .inherited,
+                                             timeout: 20, grace: 0, killAfterGrace: false))
+        }
+    }
+}
