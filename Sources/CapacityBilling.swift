@@ -150,7 +150,8 @@ final class CapacityBilling {
                 self.loaded = true
                 // (prefs changed meanwhile: the model is worked out again from them, there)
                 self.push(worked: self.prefs == atPrefs ? worked : nil)
-                if self.again { self.again = false; self.refresh(force: true) }
+                // (a change noted during the reading is read again only if a place can still be seen; else it is noted, and taken when one can)
+                if self.again { self.again = false; if self.active { self.refresh(force: true) } else { self.stale = true } }
             }
         }
     }
@@ -177,7 +178,7 @@ final class CapacityBilling {
         startTicker()
     }
 
-    /// The launcher opened (or the Dashboard's place needs nothing of it): the numbers are made fresh for it, off the main thread, and the
+    /// The launcher opened: the numbers are made fresh for it, off the main thread, and the
     /// minute's timer runs while it is open, whether the Dashboard's window is open or not. The launcher shows the value held at once (the
     /// feeds are never emptied) and takes the new one when it is in; nothing here waits for a read. A launcher with its block switched off
     /// (Settings ▸ General ▸ Capacity ▸ In the launcher) reads nothing. Asked again while open, it does nothing more.
@@ -196,7 +197,8 @@ final class CapacityBilling {
     func launcherHidden() {
         guard launcherOpen else { return }
         launcherOpen = false
-        if !active { stopTicker() }
+        // (a minute that went by with nothing to see it is noted: the Dashboard's window, back in sight, words the card again)
+        if !active { if ticker != nil { tickMissed = true }; stopTicker() }
     }
 
     /// Whether the launcher counts as open (a seam for the checks).
