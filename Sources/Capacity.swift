@@ -207,6 +207,10 @@ enum Capacity {
         var isFull = false
         /// The numbers' account couldn't be confirmed (shown as read).
         var unconfirmed = false
+        /// Why there is no reading, where the records say: the account's sign-in is expired or none (its numbers are dropped), or
+        /// the reader found no Claude plan on it. Only without a reading; the screens say it plainly, never as a wrong number.
+        var signedOut = false
+        var noPlan = false
         /// Extra credits spent this month (the reader's `credits.used`), in the credits' currency; only from a reading made
         /// this calendar month. nil with `creditsUnknown`: the last reading with credits is older.
         var creditsSpent: Double?
@@ -303,6 +307,10 @@ enum Capacity {
             line.readAt = s.updatedAt
             line.stale = s.updatedAt.map { now.timeIntervalSince($0) > staleAfter } ?? true
             line.unconfirmed = s.ownerUnconfirmed == true
+        }
+        if primary == nil {
+            line.signedOut = readings.contains { $0.input.status.map { !$0.signedIn } ?? false }
+            line.noPlan = readings.contains { $0.input.status?.noPlan ?? false }
         }
         // credits: the newest reading made this month that carries them; ones from an earlier month are not this month's
         let month = calendar.dateInterval(of: .month, for: now)
