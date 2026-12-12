@@ -252,7 +252,7 @@ final class CapacityBilling {
         source.set(accounts: rows, total: Self.total(model, rows: rows))
         choices.value = Self.choices(prefs)
         if loaded {
-            card.value = CapacityCardBuilder.value(model, calendar: calendar)
+            card.value = CapacityCardBuilder.value(model, prefs: prefs, calendar: calendar)
             if present.value != card.value.isShown { present.value = card.value.isShown }
         }
     }

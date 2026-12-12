@@ -104,6 +104,11 @@ public struct CapacityRow: Equatable {
     public var money: [CapacityRun]
     /// Not counted: drawn dimmed.
     public var dim: Bool
+    /// The account's key as Billing knows it (`BillingAccount.key`): the payment's click opens that account's billing fields.
+    public var key: String
+    /// The account has billing fields to edit (`BillingAccount.hasFields`): false for a team seat, an ended plan with nothing typed and
+    /// an account with no plan; its payment is then plain text, with no click.
+    public var editable: Bool
     /// A profile's name and the app's word on whether it is an address.
     public struct Who: Equatable {
         public var name: String
@@ -112,9 +117,9 @@ public struct CapacityRow: Equatable {
     }
 
     public init(id: String, name: String, nameHides: Bool, others: [Who] = [], plan: String, level: Double?, adds: String, line: [CapacityRun],
-                tag: String? = nil, money: [CapacityRun], dim: Bool) {
+                tag: String? = nil, money: [CapacityRun], dim: Bool, key: String? = nil, editable: Bool = false) {
         self.id = id; self.name = name; self.nameHides = nameHides; self.others = others; self.plan = plan; self.level = level; self.adds = adds
-        self.line = line; self.tag = tag; self.money = money; self.dim = dim
+        self.line = line; self.tag = tag; self.money = money; self.dim = dim; self.key = key ?? id; self.editable = editable
     }
 }
 

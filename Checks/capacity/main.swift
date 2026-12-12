@@ -1321,6 +1321,68 @@ do {
           "an account whose history has no weekly number holds the line flat: no solid line; one that has starts the line at its first weekly number")
 }
 
+// MARK: 13. in place: a row carries its account's key and whether its payment opens the billing fields
+
+do {
+    let gb = Locale(identifier: "en_GB")
+    func said(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    func card(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = CapacityPrefs(), hides: @escaping (String) -> Bool = { _ in false }) -> (v: CapacityCardValue, m: Capacity.Model) {
+        let m = Capacity.model(ins, prefs: p, now: now, calendar: utc)
+        return (CapacityCardBuilder.value(m, prefs: p, calendar: utc, locale: gb, hides: hides), m)
+    }
+    func row(_ v: CapacityCardValue, _ name: String) -> CapacityRow { v.rows.first { $0.name == name }! }
+
+    // the sketch: a renewing plan and a cancelled one are editable, each row's key is its account's (the one Billing's row has)
+    let (v, m) = card(sketch(), sketchPrefs())
+    let billing = CapacityBilling.rows(m, prefs: sketchPrefs())
+    check(v.rows.allSatisfy(\.editable) && v.rows.count == 5, "the sketch's five accounts, renewing or cancelled, each have fields to edit (\(v.rows.map(\.editable)))")
+    check(v.rows.map(\.key) == m.lines.map(\.key) && v.rows.map(\.key) == billing.map(\.key) && Set(v.rows.map(\.key)).count == 5 && v.rows.allSatisfy { $0.key == $0.id },
+          "a row carries its account's key: the model's line, Billing's row (the same keys, in the same order, one each)")
+    check(row(v, "Side").editable && row(v, "Side").tag == "cancelled" && said(row(v, "Side").money) == "ends 18 Dec" && row(v, "Work").tag == nil,
+          "a cancelled plan is editable: its payment text is the end and its tag")
+
+    // an account that has none: a team seat, no billing on its account, an ended plan with nothing typed, a plan gone, no account at all
+    let team = prof("p-org", "Org", account: id(11), org: id(111), plan: plan("Team", tier: nil, type: "claude_team", start: D(2026, 9, 3, 9)), status: status(40, resets: H(30), read: read))
+    let free = prof("p-free", "Free", account: id(12), plan: plan("Free", tier: nil, type: "free", billing: "none", start: D(2026, 5, 4)), status: status(10, resets: H(30), read: read))
+    let lost = prof("p-gone", "Gone", account: id(13), plan: plan("Pro", tier: "default_claude_ai", type: "individual", start: D(2026, 10, 5, 8)),
+                    status: { var s = status(nil, resets: nil, read: read, state: "noPlan"); s.noPlanSince = D(2026, 12, 8, 12); return s }())
+    let nobody = prof("p-none", "Nobody", account: nil, plan: nil, status: nil)
+    let (vn, mn) = card([sketch()[0], team, free, lost, nobody], sketchPrefs())
+    let bn = CapacityBilling.rows(mn, prefs: sketchPrefs())
+    check(row(vn, "Work").editable && !row(vn, "Org").editable && !row(vn, "Free").editable && !row(vn, "Gone").editable && !row(vn, "Nobody").editable,
+          "editable: a renewing plan; not a team seat, a plan not billed at all, a plan gone, a profile with no account (\(vn.rows.map { $0.name + ":" + String($0.editable) }))")
+    check(said(row(vn, "Org").money) == "Paid by your organisation" && bn.first { $0.name == "Org" }?.kind == .organisation && bn.first { $0.name == "Org" }?.hasFields == false,
+          "a team seat says it is paid by the organisation, and has no fields in Billing either")
+    check(vn.rows.allSatisfy { r in r.editable == (bn.first { $0.key == r.key }?.hasFields ?? false) },
+          "a row is editable exactly where Billing's row of the same key has fields (BillingAccount.hasFields), none where Billing has no row")
+
+    // an ended plan: no fields until the end is typed (then it can be undone), as in Billing
+    var typedEnd = sketchPrefs(); typedEnd.update(key(side)) { $0.renewal = D(2026, 12, 2) }
+    let (ve, me) = card(sketch(), typedEnd)
+    let be = CapacityBilling.rows(me, prefs: typedEnd)
+    check(row(ve, "Side").tag == "ended" && row(ve, "Side").editable && be.first { $0.name == "Side" }?.kind == .ended && be.first { $0.name == "Side" }?.hasFields == true,
+          "an ended plan whose end was typed keeps its fields: its row is editable, though the payment is only the tag")
+    let (vd, _) = card(sketch())
+    check(vd.rows.allSatisfy(\.editable), "with nothing typed a renewing plan is editable (its date is the estimate)")
+
+    // a paid plan whose renewal day isn't known yet: editable, and its payment says so (the click needs a text to land on)
+    let bare = prof("p-bare", "Bare", account: id(14), plan: plan("Pro", tier: "default_claude_ai", type: "individual"), status: status(5, resets: H(30), read: read))
+    let (vb, mb) = card([bare])
+    check(row(vb, "Bare").editable && said(row(vb, "Bare").money) == "No renewal day yet" && row(vb, "Bare").money[0].kind == .muted
+          && CapacityBilling.rows(mb, prefs: CapacityPrefs()).first?.kind == .unknown, "a plan with no renewal day yet is editable and its payment says there is none yet")
+    // not billed on its account: an end may be typed
+    let gift = prof("p-gift", "Gift", account: id(15), plan: plan("Ultra", tier: ultra, billing: "none", start: D(2026, 11, 10)), status: status(5, resets: H(30), read: read))
+    let (vg, mg) = card([gift], { var p = CapacityPrefs(); p.update(key(id(15))) { $0.renewal = D(2026, 12, 20) }; return p }())
+    check(row(vg, "Gift").editable && said(row(vg, "Gift").money).hasPrefix("Not billed here") && CapacityBilling.rows(mg, prefs: CapacityPrefs()).first?.kind == .notBilled,
+          "a plan not billed on its account is editable (its end) (\(said(row(vg, "Gift").money)))")
+
+    // a hidden address as a name: the row says so, and nothing the card says holds the address (the panel draws the name from the row's)
+    let ann = "ann@example.com"
+    let (va, _) = card([prof("p-ann", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read))], sketchPrefs(),
+                       hides: { $0.contains("@") })
+    check(va.rows[0].nameHides && va.rows[0].editable && va.rows[0].key == key(work), "an address as the name keeps its word that it is one, on an editable row")
+}
+
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
 print(failed == 0 ? "capacity: \(passed) checks passed" : "capacity: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)

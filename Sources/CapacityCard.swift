@@ -12,8 +12,9 @@ import Foundation
 
 enum CapacityCardBuilder {
     /// The card's value for a model.
-    static func value(_ m: Capacity.Model, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent,
-                      hides: (String) -> Bool = { AddressSettings.hides($0) }) -> CapacityCardValue {
+    /// `prefs`: what the person typed (Billing's rows say from it which accounts have fields to edit: a typed end keeps an ended plan's).
+    static func value(_ m: Capacity.Model, prefs: CapacityPrefs = CapacityPrefs(), calendar: Calendar = .autoupdatingCurrent,
+                      locale: Locale = .autoupdatingCurrent, hides: (String) -> Bool = { AddressSettings.hides($0) }) -> CapacityCardValue {
         guard !m.lines.isEmpty else { return CapacityCardValue(phase: .nothing) }
         let now = m.at, unit = m.compared.title, t = m.totals
         func moment(_ d: Date) -> String { CapacityWords.moment(d, calendar: calendar, locale: locale) }
@@ -23,7 +24,9 @@ enum CapacityCardBuilder {
             labels.enumerated().flatMap { i, s in (i == 0 ? [] : [CapacityRun(", ")]) + [name(s)] }
         }
 
-        let rows = m.lines.map { row($0, now: now, unit: unit, moment: moment, day: day, hides: hides) }
+        // (the one rule of what can be edited is Billing's own: an account has fields where its Billing row has)
+        let editable = Set(CapacityBilling.rows(m, prefs: prefs).filter(\.hasFields).map(\.key))
+        let rows = m.lines.map { row($0, now: now, unit: unit, moment: moment, day: day, hides: hides, editable: editable.contains($0.key)) }
         let accounts = t.accounts == 1 ? "1 account" : "\(t.accounts) accounts"
         let readNote: String = t.oldestRead.map { (t.anyStale ? "oldest read " : "read ") + CapacityWords.ago($0, now: now) } ?? "no reading yet"
         let caption = "Each bar is the account's own week; the number beside it is what it adds, against \(unit). "
@@ -157,7 +160,8 @@ enum CapacityCardBuilder {
     /// An account whose week has reset since its last reading: the numbers were dropped, not zero.
     static let weekResetWords = "Week has reset · waiting for the next read"
 
-    static func row(_ l: Capacity.Line, now: Date, unit: String, moment: (Date) -> String, day: (Date) -> String, hides: (String) -> Bool) -> CapacityRow {
+    static func row(_ l: Capacity.Line, now: Date, unit: String, moment: (Date) -> String, day: (Date) -> String, hides: (String) -> Bool,
+                    editable: Bool = false) -> CapacityRow {
         let plan = l.plan?.isTeam == true ? "Team" : (l.plan?.name?.trimmingCharacters(in: .whitespaces) ?? "")
         var line: [CapacityRun] = []
         var tag: String?
@@ -197,7 +201,10 @@ enum CapacityCardBuilder {
         case .notBilled:
             money = [CapacityRun("Not billed here" + (pay.date.map { " · ends " + day($0) } ?? ""))]
         case .organisation: money = [CapacityRun("Paid by your organisation", .muted)]
-        case .noBilling, .unknown: break
+        case .unknown:
+            // a plan shown whose renewal day isn't known (Billing lists it, the date waits to be typed): the click needs a text to land on
+            if l.plan?.isShown == true { money = [CapacityRun("No renewal day yet", .muted)] }
+        case .noBilling: break
         }
         // an end already shown in the line says it once
         if case .endPassed? = l.excluded { money = [] }
@@ -205,7 +212,8 @@ enum CapacityCardBuilder {
         // (an account on several profiles: the row names them all, "Work, Side")
         let others = l.profileNames.dropFirst().map { CapacityRow.Who(name: $0, hides: hides($0)) }
         return CapacityRow(id: l.key, name: l.label, nameHides: hides(l.label), others: others, plan: plan, level: l.counted ? l.weekUsed.map { (100 - $0) / 100 } : nil,
-                           adds: l.counted ? (l.left.map(CapacityWords.percent) ?? "–") : "–", line: line, tag: tag, money: money, dim: !l.counted)
+                           adds: l.counted ? (l.left.map(CapacityWords.percent) ?? "–") : "–", line: line, tag: tag, money: money, dim: !l.counted,
+                           key: l.key, editable: editable)
     }
 
     // MARK: the timeline
