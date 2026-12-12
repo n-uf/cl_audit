@@ -94,34 +94,42 @@ func sketchPrefs() -> CapacityPrefs {
 
 do {
     func mult(_ name: String?, _ org: String?, user: String? = nil, type: String = "claude_max") -> Double? {
-        plan(name, tier: org, type: type, user: user).multiple
+        plan(name, tier: org, type: type, user: user).weeklyMultiple
     }
-    check(mult("Ultra", "default_claude_max_20x") == 20, "a 20x tier is 20")
-    check(mult("Max", "default_claude_max_5x") == 5, "a 5x tier is 5")
+    // the tier's number is its name, not the weekly multiple: "_20x" is Ultra, 10x Pro's week (claude.com/pricing, 2026-12-11)
+    check(mult("Ultra", "default_claude_max_20x") == 10, "a 20x tier (Ultra) is 10 weeks of Pro, not 20")
+    check(mult("Max", "default_claude_max_5x") == 5, "a 5x tier (Max) is 5")
+    check(mult("Max", "default_claude_max_7x") == nil && mult("Max", "default_claude_max_10x") == nil && mult("Pro", "default_claude_max_1x") == nil
+          && mult("Pro", "default_claude_max_7x") == nil, "any other _<n>x is not known: nil, never guessed (not even under a Pro name)")
+    check(mult("Max", "default_claude_max_20x", user: "default_claude_max_7x", type: "claude_team") == nil,
+          "a seat's own tier that isn't known is not known, whatever its organisation's tier says")
     check(mult("Max", "default_claude_max_20x", user: "default_claude_max_5x", type: "claude_team") == 5, "a team seat's own tier wins over its organisation's")
     check(mult("Max", "default_claude_max_5x", user: "  ", type: "claude_team") == 5, "a blank own tier is none: the organisation's is taken")
-    check(mult("Team", nil, user: "default_claude_max_20x", type: "claude_team") == 20, "a seat's own tier alone sizes it")
+    check(mult("Team", nil, user: "default_claude_max_20x", type: "claude_team") == 10, "a seat's own tier alone sizes it")
     check(mult("Pro", nil, type: "individual") == 1, "a Pro plan with no tier is 1")
     check(mult("Pro", "default_claude_ai", type: "individual") == 1, "a tier with no multiple is 1")
     check(mult("pro", "default_claude_pro") == 1, "a Pro plan's own tier (no multiple) is 1")
     check(mult("Ultra", nil) == nil, "no tier under a plan that isn't Pro: not known, never guessed")
     check(mult(nil, nil) == nil, "no tier, no name: not known")
     check(mult("Max", "default_claude_max") == nil, "a tier with no multiple under a Max plan: not known")
-    check(Capacity.trailingMultiple("default_claude_max_20x") == 20 && Capacity.trailingMultiple("x") == nil
-          && Capacity.trailingMultiple("default_0x") == nil && Capacity.trailingMultiple("default_20") == nil && Capacity.trailingMultiple("") == nil,
-          "the multiple is the last _<n>x, n above 0")
+    check(Capacity.tierNumber("default_claude_max_20x") == 20 && Capacity.tierNumber("x") == nil
+          && Capacity.tierNumber("default_0x") == nil && Capacity.tierNumber("default_20") == nil && Capacity.tierNumber("") == nil,
+          "the tier's number is the last _<n>x, n above 0")
+    check(Capacity.weeklyMultiple(tierNumber: 20) == 10 && Capacity.weeklyMultiple(tierNumber: 5) == 5 && Capacity.weeklyMultiple(tierNumber: 1) == nil
+          && Capacity.weeklyMultiple(tierNumber: 7) == nil && Capacity.weeklyMultiple(tierNumber: 10) == nil,
+          "a tier's number gives its weekly multiple: 20 is 10, 5 is 5, any other is not known")
     check(plan("Team", tier: nil, type: "claude_team").isTeam && !plan("Max", tier: ultra).isTeam, "a team seat is organisationType claude_team")
     check(plan("Ent", tier: nil, type: "claude_enterprise").isTeam && plan("Ent", tier: nil, type: "Team").isTeam
           && ![plan("Pro", tier: nil, type: "claude_pro"), plan("Max", tier: nil, type: "individual"), plan(nil, tier: nil, type: "")].contains { $0.isTeam },
           "any organisation type that isn't personal (team, enterprise) is paid by the organisation; a personal or missing type is not")
     // an unknown tier is never sized as Pro: a team seat whose organisation's tier is only "default_raven" has no size
-    check(plan("Team", tier: "default_raven", type: "claude_team").multiple == nil && plan("Team", tier: "default_raven", type: "claude_team").tier != nil
-          && plan("Team", tier: "default_raven", type: "claude_team", user: "default_claude_max_5x").multiple == 5,
+    check(plan("Team", tier: "default_raven", type: "claude_team").weeklyMultiple == nil && plan("Team", tier: "default_raven", type: "claude_team").tier != nil
+          && plan("Team", tier: "default_raven", type: "claude_team", user: "default_claude_max_5x").weeklyMultiple == 5,
           "a team seat with only default_raven has no size; its own default_claude_max_5x sizes it")
-    check(plan(nil, tier: "default_raven", type: "claude_pro").multiple == 1 && plan("Pro", tier: nil, type: "individual").multiple == 1
-          && plan("Claude Pro", tier: "default_raven", type: "claude_max").multiple == nil && plan(nil, tier: "default_raven", type: "claude_max").multiple == nil,
+    check(plan(nil, tier: "default_raven", type: "claude_pro").weeklyMultiple == 1 && plan("Pro", tier: nil, type: "individual").weeklyMultiple == 1
+          && plan("Claude Pro", tier: "default_raven", type: "claude_max").weeklyMultiple == nil && plan(nil, tier: "default_raven", type: "claude_max").weeklyMultiple == nil,
           "Pro is its name or its organisation type; any other tier with no multiple is not known")
-    check(plan("Free", tier: nil, type: "free").multiple == nil && !plan("Free", tier: nil, type: "free").isShown && !plan("Free", tier: "default_raven", type: "free").isShown
+    check(plan("Free", tier: nil, type: "free").weeklyMultiple == nil && !plan("Free", tier: nil, type: "free").isShown && !plan("Free", tier: "default_raven", type: "free").isShown
           && plan("Max", tier: max5, type: "free").isShown && plan("Team", tier: "default_raven", type: "claude_team").isShown && plan(nil, tier: nil, type: "claude_pro").isShown,
           "a free-type record shows no plan; a known size, a team or a paid type does")
 
@@ -132,7 +140,17 @@ do {
         q.compared = c
         return Capacity.lines([prof("a", "A", account: work, plan: five, status: status(50, resets: H(10), read: read))], prefs: q, now: now, calendar: utc).first?.size
     }
-    check(size(.ultra) == 0.25 && size(.max) == 1 && size(.pro) == 5, "size = multiple / the compared plan's: 5x is 0.25 of Ultra, 1 of Max, 5 of Pro")
+    check(size(.ultra) == 0.5 && size(.max) == 1 && size(.pro) == 5, "size = weekly multiple / the compared plan's: Max (5x) is 0.5 of Ultra, 1 of Max, 5 of Pro")
+    // each plan against Ultra: a 20x tier is a whole Ultra week, Max half, Pro a tenth; an unknown _7x has no size
+    func sizeOf(_ p: Capacity.PlanFacts) -> Double? {
+        q.compared = .ultra
+        return Capacity.lines([prof("a", "A", account: work, plan: p, status: status(50, resets: H(10), read: read))], prefs: q, now: now, calendar: utc).first?.size
+    }
+    check(sizeOf(plan("Ultra", tier: ultra)) == 1.0 && sizeOf(plan("Max", tier: max5)) == 0.5 && sizeOf(plan("Pro", tier: nil, type: "individual")) == 0.1
+          && sizeOf(plan("Max", tier: "default_claude_max_7x")) == nil, "against Ultra: a 20x tier gives 1.0, 5x 0.5, Pro 0.1, an unknown _7x nil")
+    q.compared = .max
+    check(Capacity.lines([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra), status: status(50, resets: H(10), read: read))], prefs: q, now: now, calendar: utc).first?.size == 2.0,
+          "against Max: an Ultra week is 2.0")
 
     // the new record fields, read from a real file (never the account's address or token for this)
     let cfg = home + "/cfg-plan"
@@ -148,7 +166,7 @@ do {
           && rec?.billingType == "stripe_subscription" && rec?.subscriptionCreatedAt == "2026-11-22T12:00:00.123456Z",
           "the record carries the usage tiers, the seat tier, the billing type and the start date")
     let facts = rec.flatMap { Capacity.PlanFacts($0) }
-    check(facts?.name == "Ultra" && facts?.multiple == 5 && facts?.billingType == "stripe_subscription"
+    check(facts?.name == "Ultra" && facts?.weeklyMultiple == 5 && facts?.billingType == "stripe_subscription"
           && abs(facts?.startedAt?.timeIntervalSince(D(2026, 11, 22, 12)) ?? 99) < 1, "plan facts from the record: name, the seat's tier first, the start date with its fractions")
     check(ClaudeFiles.oauthBlock(at: cfg + "/.claude.json")?["billingType"] == nil && ClaudeFiles.oauthBlock(at: cfg + "/.claude.json")?["planDisplayName"] as? String == "Ultra",
           "the kit's parse (oauthBlock) is unchanged")
@@ -221,9 +239,9 @@ do {
 do {
     let m = Capacity.model(sketch(), prefs: sketchPrefs(), now: now, calendar: utc)
     check(m.lines.map(\.label) == ["Work", "Main", "Lab", "Side", "Test"], "one line per account, in profile order")
-    check(m.lines.map { $0.size } == [1, 1, 0.25, 0.25, 0.05], "sizes against Ultra: 1, 1, 0.25, 0.25, 0.05")
-    check(zip(m.lines.map { $0.left }, [8.0, 70, 25, 25, 5]).allSatisfy { near($0, $1) }, "week left x size: 8, 70, 25, 25, 5 (percent of an Ultra week)")
-    check(near(m.totals.left, 133) && near(m.totals.ceiling, 255), "133% left of 255% when all are full (the sketch's numbers)")
+    check(m.lines.map { $0.size } == [1, 1, 0.5, 0.5, 0.1], "sizes against Ultra: 1, 1, 0.5, 0.5, 0.1")
+    check(zip(m.lines.map { $0.left }, [8.0, 70, 50, 50, 10]).allSatisfy { near($0, $1) }, "week left x size: 8, 70, 50, 50, 10 (percent of an Ultra week)")
+    check(near(m.totals.left, 188) && near(m.totals.ceiling, 310), "188% left of 310% when all are full (the sketch's numbers)")
     check(m.totals.full == 3 && m.totals.counted == 5 && m.totals.accounts == 5 && m.totals.excluded.isEmpty, "3 of 5 full")
     check(m.lines.map(\.isFull) == [false, false, true, true, true], "full means nothing used this week")
     check(m.lines[0].weekResets == workReset && m.lines[3].weekResets == nil && m.lines[0].readAt == read && !m.lines[0].stale, "reset time and reading time per account")
@@ -237,12 +255,12 @@ do {
     // the compared plan
     var pr = sketchPrefs(); pr.compared = .max
     let mm = Capacity.model(sketch(), prefs: pr, now: now, calendar: utc)
-    check(near(mm.totals.left, 8 * 4 + 70 * 4 + 100 + 100 + 20) && near(mm.totals.ceiling, 400 + 400 + 100 + 100 + 20), "against a Max (5x) week: Ultra counts 4, Pro 0.2")
+    check(near(mm.totals.left, 8 * 2 + 70 * 2 + 100 + 100 + 20) && near(mm.totals.ceiling, 200 + 200 + 100 + 100 + 20), "against a Max (5x) week: Ultra counts 2, Pro 0.2")
     // an unknown tier is left out of the totals, with its reason, never guessed
     var withOdd = sketch()
     withOdd.append(prof("p-odd", "Odd", account: odd, plan: plan("Ultra", tier: nil), status: status(10, resets: H(40), read: read)))
     let wo = Capacity.model(withOdd, prefs: sketchPrefs(), now: now, calendar: utc)
-    check(near(wo.totals.left, 133) && wo.totals.counted == 5 && wo.totals.accounts == 6 && wo.totals.full == 3, "an account of unknown size is not in the totals")
+    check(near(wo.totals.left, 188) && wo.totals.counted == 5 && wo.totals.accounts == 6 && wo.totals.full == 3, "an account of unknown size is not in the totals")
     check(wo.totals.excluded == [Capacity.Excluded(key: key(odd), label: "Odd", reason: .unknownSize)] && wo.lines[5].size == nil && wo.lines[5].left == nil,
           "...and is named with the reason, with no size")
     check(!wo.timeline.events.contains { $0.account == key(odd) }, "...and has no events on the timeline")
@@ -260,10 +278,10 @@ do {
     check(near(m.pace?.perDay, wRate + mRate) && near(m.pace?.perWeek, (wRate + mRate) * 7), "pace: what rose over the readings' span, a day's worth, in the unit")
     check(m.pace?.accounts == 2 && m.pace?.of == 5 && near(m.pace?.span, 130 * 3600), "made of the two accounts with history, of five counted")
     check(near(m.pace?.byAccount[key(work)], wRate) && near(m.pace?.byAccount[key(main)], mRate), "each account's own part")
-    // sized: a Max account's rise counts a quarter
+    // sized: a Max account's rise counts a half
     var h = [snap(-100, 0, resets: H(50)), snap(-50, 20, resets: H(50)), snap(0, 40, resets: H(50))]
     var ls = Capacity.lines([prof("a", "A", account: lab, plan: plan("Max", tier: max5), status: status(40, resets: H(50), read: read), history: h)], now: now, calendar: utc)
-    check(near(Capacity.pace(ls, now: now)?.perDay, 40 * 0.25 / (100.0 / 24)), "a 5x account's use counts 0.25 of an Ultra's")
+    check(near(Capacity.pace(ls, now: now)?.perDay, 40 * 0.5 / (100.0 / 24)), "a Max (5x) account's use counts 0.5 of an Ultra's")
     // too little history: under three days, under two readings, an old newest reading, none
     h = [snap(-40, 0, resets: H(50)), snap(-20, 10, resets: H(50)), snap(0, 20, resets: H(50))]
     ls = Capacity.lines([prof("a", "A", account: lab, plan: plan("Max", tier: max5), status: status(20, resets: H(50), read: read), history: h)], now: now, calendar: utc)
@@ -316,28 +334,28 @@ do {
     let workOut = 8 / wRate, mainLeftAtReset = 70 - mRate * workOut - P * (1.25 - workOut) - mRate * (83.0 / 24 - 1.25)
     check(near(t.events[3].change, 100 - mainLeftAtReset), "Main's reset brings back what it has used by then, with Work's share spilled onto it while Work is out: \(t.events[3].change)")
     // an end takes what the account has left then
-    check(near(t.events[5].change, -25) && t.events[5].price == 100, "Side ends: -25 (a full Max week), leaving the totals")
+    check(near(t.events[5].change, -50) && t.events[5].price == 100, "Side ends: -50 (a full Max week), leaving the totals")
     check(t.events[4].change == 0 && t.events[4].price == 20, "Test's renewal on the 15th, $20, with no effect on what's left")
     // the line
-    let atWorkBefore = 133 - P * 1.25
+    let atWorkBefore = 188 - P * 1.25
     let atMainBefore = atWorkBefore + 100 - P * (83.0 - 30) / 24
     let atEndBefore = atMainBefore + t.events[3].change - P * (165.0 - 83) / 24
-    check(t.future.count == 8 && t.future[0] == Capacity.Point(at: now, value: 133), "the line starts at what's left now: 133")
+    check(t.future.count == 8 && t.future[0] == Capacity.Point(at: now, value: 188), "the line starts at what's left now: 188")
     check(t.future[1].at == workReset && near(t.future[1].value, atWorkBefore) && t.future[2].at == workReset && near(t.future[2].value, atWorkBefore + 100),
           "falls with the pace to Work's reset, then jumps up by what comes back")
     check(t.future[3].at == mainReset && near(t.future[3].value, atMainBefore) && near(t.future[4].value, atMainBefore + t.events[3].change), "and again at Main's")
-    check(t.future[5].at == sideEnd && near(t.future[5].value, atEndBefore) && near(t.future[6].value, atEndBefore - 25), "steps down by 25 where Side ends")
-    check(t.future[7].at == t.to && near(t.future[7].value, atEndBefore - 25 - P * 3.0 / 24), "and goes on falling to the end of the window")
-    check(t.ceiling == [Capacity.Point(at: now, value: 255), Capacity.Point(at: sideEnd, value: 255), Capacity.Point(at: sideEnd, value: 230), Capacity.Point(at: t.to, value: 230)],
-          "the top line (all full) is 255, steps to 230 where Side ends")
-    check(t.future.allSatisfy { $0.value >= 0 && $0.value <= 255 }, "never below 0 or above everything")
+    check(t.future[5].at == sideEnd && near(t.future[5].value, atEndBefore) && near(t.future[6].value, atEndBefore - 50), "steps down by 50 where Side ends")
+    check(t.future[7].at == t.to && near(t.future[7].value, atEndBefore - 50 - P * 3.0 / 24), "and goes on falling to the end of the window")
+    check(t.ceiling == [Capacity.Point(at: now, value: 310), Capacity.Point(at: sideEnd, value: 310), Capacity.Point(at: sideEnd, value: 260), Capacity.Point(at: t.to, value: 260)],
+          "the top line (all full) is 310, steps to 260 where Side ends")
+    check(t.future.allSatisfy { $0.value >= 0 && $0.value <= 310 }, "never below 0 or above everything")
     check(t.cover == .covered && t.runsOutAt == nil && t.nextBack?.label == "Work", "at this pace it's covered to every reset; the next that brings capacity back is Work's")
 
     // the same without a pace: flat between events, what comes back is only what's been used, "unknown" not "covered"
     let np = Capacity.model(sketch(history: false), prefs: sketchPrefs(), now: now, calendar: utc)
     check(np.pace == nil && np.timeline.cover == .unknown && np.timeline.runsOutAt == nil, "no pace: cover is unknown")
     check(near(np.timeline.events[1].change, 92) && near(np.timeline.events[3].change, 30), "...and a reset brings back only what's used so far: 92, 30")
-    check(near(np.timeline.future[1].value, 133) && near(np.timeline.future[2].value, 225) && np.timeline.future.allSatisfy { $0.value <= 255 }, "...the line is flat to the first reset (133), then +92")
+    check(near(np.timeline.future[1].value, 188) && near(np.timeline.future[2].value, 280) && np.timeline.future.allSatisfy { $0.value <= 310 }, "...the line is flat to the first reset (188), then +92")
     // short: little left, a reset far off, a pace that eats it first
     let hist = [snap(-84, 0, resets: H(83)), snap(-40, 40, resets: H(83)), snap(0, 82, resets: H(83))]
     let one = [prof("a", "Main", account: main, plan: plan("Ultra", tier: ultra), status: status(82, resets: H(83), read: read), history: hist)]
@@ -358,20 +376,21 @@ do {
     if case .short(let f) = cov.timeline.cover { covFrom = f }
     check(cov.timeline.runsOutAt != nil && cov.timeline.runsOutAt! > H(5) && covFrom == cov.timeline.runsOutAt && cov.timeline.nextBack?.at == H(5),
           "a reset before it runs out still leaves it short, from when the line reaches 0 later in the window (not covered)")
-    // fix 4: the split adds up. Work has 8 left and takes all of a 20-a-day pace; Lab (a full Max, 25) resets on day 2. When Work is
-    // out, its share goes to Lab, so Lab's reset brings back the 25 it really used, and the line goes up there
+    // fix 4: the split adds up. Work has 8 left and takes all of a 20-a-day pace; Lab (a full Max, 50) resets on day 3. When Work is
+    // out, its share goes to Lab, so Lab's reset brings back the 50 it really used, and the line goes up there (Work 8 + Lab 50 = 58,
+    // used up at 20 a day on day 2.9, before Lab's reset)
     let spillWork = [snap(-96, 12, resets: H(100)), snap(0, 92, resets: H(100))]
     let spillIn = [prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(92, resets: H(100), read: read), history: spillWork),
-                   prof("b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(0, resets: H(48), read: read))]
+                   prof("b", "Lab", account: lab, plan: plan("Max", tier: max5), status: status(0, resets: H(72), read: read))]
     let sp = Capacity.model(spillIn, now: now, calendar: utc).timeline
     let labBack = sp.events.first { $0.label == "Lab" && $0.kind == .reset }
-    check(near(Capacity.model(spillIn, now: now, calendar: utc).pace?.perDay, 20) && near(labBack?.change, 25) && labBack?.isFull == true,
-          "Work 8 left, Lab full at 25 resetting on day 2, 20 a day all on Work: Lab's reset brings back its 25")
-    check(sp.future.first?.value == 33 && sp.future.contains { abs($0.at.timeIntervalSince(H(48))) < 0.01 && abs($0.value) < 1e-6 }
-          && sp.future.contains { abs($0.at.timeIntervalSince(H(48))) < 0.01 && abs($0.value - 25) < 1e-6 },
-          "...and the line, which reached 0 before that, goes up by 25 there")
-    check(abs((sp.runsOutAt?.timeIntervalSince(now) ?? 0) - 33.0 / 20 * 86400) < 0.01, "...the line reaches 0 when both are used up: 33 at 20 a day")
-    check(sp.future.allSatisfy { $0.value >= -1e-9 && $0.value <= 125 + 1e-9 }, "...never below 0 or above the ceiling")
+    check(near(Capacity.model(spillIn, now: now, calendar: utc).pace?.perDay, 20) && near(labBack?.change, 50) && labBack?.isFull == true,
+          "Work 8 left, Lab full at 50 resetting on day 3, 20 a day all on Work: Lab's reset brings back its 50")
+    check(sp.future.first?.value == 58 && sp.future.contains { abs($0.at.timeIntervalSince(H(72))) < 0.01 && abs($0.value) < 1e-6 }
+          && sp.future.contains { abs($0.at.timeIntervalSince(H(72))) < 0.01 && abs($0.value - 50) < 1e-6 },
+          "...and the line, which reached 0 before that, goes up by 50 there")
+    check(abs((sp.runsOutAt?.timeIntervalSince(now) ?? 0) - 58.0 / 20 * 86400) < 0.01, "...the line reaches 0 when both are used up: 58 at 20 a day")
+    check(sp.future.allSatisfy { $0.value >= -1e-9 && $0.value <= 150 + 1e-9 }, "...never below 0 or above the ceiling")
     // the projection can't stall: a balance the draw empties inside the time's resolution (1e-6 left, a million a day) is 0 at
     // once, instead of leaving the clock where it is; the others go on to the end of the window
     let stallIn = [prof("a", "Tiny", account: work, plan: plan("Ultra", tier: ultra), status: status(100 - 1e-6, resets: H(100), read: read)),
@@ -395,7 +414,7 @@ do {
     check(wr.map(\.at) == [H(5), H(5 + 168), H(5 + 336)] && lr.map(\.at) == [H(20), H(20 + 168), H(20 + 336)], "21 days: three weekly resets of each account")
     check(lr[0].change == 0 && lr[0].isFull && near(wr[1].change, min(100, long.pace!.byAccount[key(work)]! * 7 * 1)),
           "...a full account's reset brings back 0 while nothing is used on it; a later reset of Work brings back a week of expected use, capped")
-    check(near(lr[1].change, 25) && near(lr[2].change, 25), "...Lab's later resets bring back what the spill used (Work's out by then): its whole 25")
+    check(near(lr[1].change, 50) && near(lr[2].change, 50), "...Lab's later resets bring back what the spill used (Work's out by then): its whole 50")
     // a cancelled account's end ahead of its reset: the reset isn't listed after it; an ended plan is out already
     var ended = sketchPrefs(); ended.update(key(work)) { $0.cancelled = true; $0.renewal = H(10) }
     let em = Capacity.model(sketch(), prefs: ended, now: now, calendar: utc)
@@ -405,7 +424,7 @@ do {
     check(near(em.timeline.events.first { $0.label == "Work" && $0.kind == .end }!.change, -workLeft), "...taking what it has left by then")
     var past = sketchPrefs(); past.update(key(work)) { $0.cancelled = true; $0.renewal = H(-5) }
     let pm = Capacity.model(sketch(), prefs: past, now: now, calendar: utc)
-    check(pm.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && pm.lines[0].payment.kind == .ends && near(pm.totals.left, 125) && pm.totals.counted == 4
+    check(pm.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && pm.lines[0].payment.kind == .ends && near(pm.totals.left, 180) && pm.totals.counted == 4
           && pm.totals.excluded.map(\.reason) == [.endPassed(H(-5))],
           "cancelled and its end has passed, whatever the record still shows: out of the totals at once (end passed), with its reason")
     check(!pm.timeline.events.contains { $0.label == "Work" }, "...and it has no events on the timeline, resets included")
@@ -413,7 +432,7 @@ do {
     check(!pm.spend.paying.contains(key(work)) && pm.spend.paying.contains(key(main)), "...and it pays nothing this month (no phantom payment)")
     var gone = sketch(); gone[0].plan = nil
     let gm = Capacity.model(gone, prefs: past, now: now, calendar: utc)
-    check(gm.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && gm.lines[0].payment.kind == .ended && near(gm.totals.left, 125) && gm.totals.counted == 4,
+    check(gm.lines[0].excluded == Capacity.Exclusion.endPassed(H(-5)) && gm.lines[0].payment.kind == .ended && near(gm.totals.left, 180) && gm.totals.counted == 4,
           "cancelled, its day passed and the record no longer shows the plan: ended (derived), out of the totals")
     check(!gm.spend.paying.contains(key(work)), "...and out of this month's spend")
     // fix 1: a cancelled account with no typed end ends on the first renewal day after it was cancelled, and stays there
@@ -432,17 +451,17 @@ do {
     check(!after.spend.paying.contains(key(work)) && !after.timeline.events.contains { $0.label == "Work" },
           "...with no payment this month and no events (no phantom last payment)")
     // the past: from history, ends at now
-    check(m.timeline.past.last == Capacity.Point(at: now, value: 133) && !m.timeline.pastComplete, "the past ends at now with what's left; it isn't complete while some accounts have no readings")
+    check(m.timeline.past.last == Capacity.Point(at: now, value: 188) && !m.timeline.pastComplete, "the past ends at now with what's left; it isn't complete while some accounts have no readings")
     check(m.timeline.past.first.map { $0.at >= H(-48) && $0.at < H(-47) } == true && m.timeline.past.count > 90, "the past is the last two days, every half hour")
     let lateOne = Capacity.model([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra), status: status(10, resets: H(50), read: read),
                                         history: [snap(-0.5, 5, resets: H(50)), snap(0, 10, resets: H(50))])], now: now, calendar: utc).timeline
     check(lateOne.past.isEmpty, "readings under an hour long: no past")
     // fix 12: a profile added just now doesn't erase the past of the others; it is held at its first reading
     let late = Capacity.model(sketch(workSpan: 0.5), prefs: sketchPrefs(), now: now, calendar: utc).timeline
-    check(late.past.count > 90 && near(late.past.first?.at.timeIntervalSince(H(-48)), 0) && !late.pastComplete && near(late.past.first?.value, 100 + 100 + 55),
+    check(late.past.count > 90 && near(late.past.first?.at.timeIntervalSince(H(-48)), 0) && !late.pastComplete && near(late.past.first?.value, 100 + 100 + 110),
           "a late starter (Work, readings from half an hour ago) is held at its first reading, the past stays, and it isn't complete")
-    check(near(late.past.last?.value, 133), "...and the past still ends at what's left now")
-    check(near(m.timeline.past.first?.value, 30 + 100 + 55), "two days ago: Work at its reading by then (70% used: 30 left), Main (0 used: 100), the three with no readings held at 55")
+    check(near(late.past.last?.value, 188), "...and the past still ends at what's left now")
+    check(near(m.timeline.past.first?.value, 30 + 100 + 110), "two days ago: Work at its reading by then (70% used: 30 left), Main (0 used: 100), the three with no readings held at 110")
 }
 
 // MARK: 6. renewals
@@ -577,6 +596,10 @@ do {
           && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == nil && Capacity.defaultPrice(plan("Max", tier: nil)) == nil
           && Capacity.payment(plan("Max", tier: max5, billing: "none"), prefs: .init(), now: now, calendar: utc).price == nil,
           "no default for a team seat, an Ultra, an unknown plan, or an account billed none")
+    // the list price follows the plan, unchanged by the move from tier number to weekly multiple
+    check(Capacity.defaultPrice(plan("Max", tier: max5)) == 100 && Capacity.defaultPrice(plan("Pro", tier: nil, type: "individual")) == 20
+          && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == nil && Capacity.defaultPrice(plan("Max", tier: "default_claude_max_7x")) == nil,
+          "list price per plan: Max 100, Pro 20, Ultra none, an unknown _7x none")
     let st = CapacityPrefs.AccountPrefs()
     check(st.state == .active, "billing state: Active by default")
     var stp = CapacityPrefs()
@@ -712,7 +735,7 @@ do {
     check(CapacityPrefsStore.load(ud).compared == .pro && CapacityPrefsStore.load(ud).accounts.isEmpty, "accounts that isn't an object: none, the rest kept")
     ud.removePersistentDomain(forName: suite)
     CapacityPrefsStore.domain = Installer.managerID
-    check(Capacity.ComparedPlan.allCases.map(\.multiple) == [20, 5, 1] && Capacity.ComparedPlan.ultra.title == "Ultra", "compared plans: Ultra 20, Max 5, Pro 1")
+    check(Capacity.ComparedPlan.allCases.map(\.weeklyMultiple) == [10, 5, 1] && Capacity.ComparedPlan.ultra.title == "Ultra", "compared plans: Ultra 10, Max 5, Pro 1")
 
     // the display choices (Settings ▸ General ▸ Capacity): the menu bar item and its level, version 2
     check(CapacityPrefs.currentVersion == 2 && d.menuBar == .always && d.menuBarBelow == 30, "defaults: the menu bar item always, lit below 30%")
@@ -736,9 +759,9 @@ do {
     check(CapacityPrefsStore.load(ud).menuBar == .always && CapacityPrefsStore.load(ud).menuBarBelow == 999, "a menu bar choice this build has no name for is the default; 999 is a level")
     ud.removePersistentDomain(forName: suite)
     // the plan sizes line follows the compared plan
-    check(Capacity.planSizesLine(compared: .ultra) == "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%", "plan sizes against Ultra, as the sketch says them")
-    check(Capacity.planSizesLine(compared: .max) == "Ultra 20× = 400% · Max 5× = 100% · Pro = 20%", "plan sizes against Max")
-    check(Capacity.planSizesLine(compared: .pro) == "Ultra 20× = 2000% · Max 5× = 500% · Pro = 100%", "plan sizes against Pro")
+    check(Capacity.planSizesLine(compared: .ultra) == "Ultra = 100% · Max = 50% · Pro = 10%", "plan sizes against Ultra, as the sketch says them")
+    check(Capacity.planSizesLine(compared: .max) == "Ultra = 200% · Max = 100% · Pro = 20%", "plan sizes against Max")
+    check(Capacity.planSizesLine(compared: .pro) == "Ultra = 1000% · Max = 500% · Pro = 100%", "plan sizes against Pro")
 }
 
 // MARK: 9. from the Mac's own records, in the throwaway home
@@ -762,12 +785,12 @@ do {
     LimitHistory.flush()
     var linked = e2; linked.seat = Seat(account: work, organization: id(90))
     let ins = Capacity.inputs([e1, linked])
-    check(ins.count == 2 && ins[0].seat?.account == work && ins[0].plan?.multiple == 20 && ins[0].plan?.startedAt == D(2026, 11, 22, 12), "the folder's record gives the account and plan")
+    check(ins.count == 2 && ins[0].seat?.account == work && ins[0].plan?.weeklyMultiple == 10 && ins[0].plan?.startedAt == D(2026, 11, 22, 12), "the folder's record gives the account and plan")
     check(ins[0].status?.weekly == 25 && ins[0].history.count == 4, "the saved status record and the limit history are the profile's own")
     check(ins[1].seat?.account == work && ins[1].plan == nil && ins[1].status == nil, "a folder with no record: the linked account, no plan facts")
     let model = Capacity.model(ins, now: rn, calendar: utc)
     check(model.lines.count == 1 && model.lines[0].profiles == ["zz-cap1", "zz-cap2"] && near(model.totals.left, 75), "two profiles of one linked account: one line, from the one that was read")
-    check(model.lines[0].plan?.multiple == 20, "...and the plan of the one whose record has it")
+    check(model.lines[0].plan?.weeklyMultiple == 10, "...and the plan of the one whose record has it")
     LimitHistory.forget("zz-cap1")
     try? fm.removeItem(at: Store.statusFolder.appendingPathComponent("zz-cap1.json"))
 }
@@ -916,14 +939,14 @@ do {
 
     // the Capacity card's choices
     check(bill.choices.value == CapacityChoices(compared: "ultra", placement: "top", menuBar: "always", menuBarBelow: 30, launcher: true,
-                                                planSizes: "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%"), "the card starts on the defaults")
+                                                planSizes: "Ultra = 100% · Max = 50% · Pro = 10%"), "the card starts on the defaults")
     var c = bill.choices.value
     c.compared = "max"; c.placement = "topStrip"; c.menuBar = "whenLow"; c.menuBarBelow = 45; c.launcher = false
     bill.setChoices(c)
     let stored = CapacityPrefsStore.load(bud)
     check(stored.compared == .max && stored.placement == .topStrip && stored.menuBar == .whenLow && stored.menuBarBelow == 45 && !stored.launcherBlock,
           "each choice is stored")
-    check(bill.choices.value.planSizes == "Ultra 20× = 400% · Max 5× = 100% · Pro = 20%" && bill.choices.value.compared == "max", "the card follows: the plan sizes line too")
+    check(bill.choices.value.planSizes == "Ultra = 200% · Max = 100% · Pro = 20%" && bill.choices.value.compared == "max", "the card follows: the plan sizes line too")
     check(bill.source.account(key(lab))?.price == 100, "Comparing with another plan changes no price")
     c.compared = "huge"; c.placement = "nowhere"; c.menuBar = "sometimes"; c.menuBarBelow = 0
     bill.setChoices(c)

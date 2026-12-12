@@ -21,7 +21,7 @@ public struct CapacityChoices: Equatable {
     /// The level the menu bar item lights up below, in percent.
     public var menuBarBelow: Int
     public var launcher: Bool
-    /// "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%"
+    /// "Ultra = 100% · Max = 50% · Pro = 10%"
     public var planSizes: String
 
     public init(compared: String, placement: String, menuBar: String, menuBarBelow: Int, launcher: Bool, planSizes: String) {

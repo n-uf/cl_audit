@@ -3,8 +3,9 @@
 // values from the Mac; CapacityPace.swift, CapacityTimeline.swift and CapacityMoney.swift hold the other halves.)
 //
 // The unit: a percentage of the compared plan's week (Ultra by default, CapacityPrefs.compared). An account's week counts by
-// the size of its plan: size = its usage multiple / the compared plan's multiple (Ultra 20×, Max 5×, Pro 1×), so a full 5×
-// account is 25% of an Ultra week, and an account with 8% of its own week left adds 8% × size.
+// the size of its plan: size = its weekly multiple / the compared plan's weekly multiple (Ultra 10×, Max 5×, Pro 1× of
+// Pro's week), so a full Max account is 50% of an Ultra week, and an account with 8% of its own week left adds 8% × size.
+// (The weekly multiple is not the number in the usage tier's name: see `weeklyMultiple(ofTier:)`.)
 //
 // Accounts, not profiles: several profiles can sit on one account (a shared seat: SharedReads.key, the account id with its
 // organisation), and an account counts once, by its newest reading. A personal plan and a team seat on one address are two
@@ -56,17 +57,18 @@ enum Capacity {
 
         /// The record still shows a paid plan: the usage tier gives a size, or the organisation's type is a paid one (Max,
         /// Pro, team, enterprise). A free-type record, or one with a name only, shows none.
-        var isShown: Bool { multiple != nil || ["max", "pro", "team", "enterprise"].contains { type.contains($0) } }
+        var isShown: Bool { weeklyMultiple != nil || ["max", "pro", "team", "enterprise"].contains { type.contains($0) } }
 
         /// The tier that sizes it: the seat's own when it has one, else the organisation's.
         var tier: String? { clean(userTier) ?? clean(organizationTier) }
 
-        /// The usage multiple (20, 5, 1), or nil when it isn't known, never guessed: the seat's own tier, else the
-        /// organisation's, says it when it ends in `_<n>x` (an organisation tier with no multiple, such as "default_raven",
-        /// says nothing); a Pro plan (by its name or its organisation type) is 1; anything else is not known.
-        var multiple: Double? {
+        /// The weekly multiple of Pro's week (Ultra 10, Max 5, Pro 1), or nil when it isn't known, never guessed: the seat's
+        /// own tier, else the organisation's, says it when it ends in `_<n>x` (an organisation tier with no `_<n>x`, such as
+        /// "default_raven", says nothing; a tier whose `<n>` isn't one we know is not known, whatever else the record says);
+        /// a Pro plan (by its name or its organisation type) is 1; anything else is not known.
+        var weeklyMultiple: Double? {
             for t in [clean(userTier), clean(organizationTier)] {
-                if let t, let n = Capacity.trailingMultiple(t.lowercased()) { return n }
+                if let t, let n = Capacity.tierNumber(t.lowercased()) { return Capacity.weeklyMultiple(tierNumber: n) }
             }
             return clean(name)?.lowercased() == "pro" || type == "claude_pro" ? 1 : nil
         }
@@ -77,10 +79,23 @@ enum Capacity {
         }
     }
 
-    /// The `<n>` of a tier's last `_<n>x` ("default_claude_max_20x" is 20), or nil.
-    static func trailingMultiple(_ tier: String) -> Double? {
+    /// The `<n>` of a tier's last `_<n>x` ("default_claude_max_20x" is 20), or nil. This is the tier's NAME, not a size: Claude
+    /// Code's record still calls Ultra `default_claude_max_20x`, the name it had as "Max 20x".
+    static func tierNumber(_ tier: String) -> Int? {
         guard let last = tier.split(separator: "_").last, last.hasSuffix("x"), let n = Int(last.dropLast()), n > 0, n <= 1000 else { return nil }
-        return Double(n)
+        return n
+    }
+
+    /// What a tier's number means in weekly usage, as a multiple of Pro's week (claude.com/pricing and support.claude.com
+    /// "What is the Ultra plan" / "What is the Max plan", read 2026-12-11): "The Max 20x plan is now called the Ultra plan" and
+    /// gives 10× Pro's usage every week (so `_20x` is 10, not 20); Max gives 5× (`_5x`, also a 5× team seat). Any other number
+    /// is not known: nil, never guessed.
+    static func weeklyMultiple(tierNumber n: Int) -> Double? {
+        switch n {
+        case 20: return 10
+        case 5: return 5
+        default: return nil
+        }
     }
 
     /// A date as the record writes it (ISO 8601, with or without fractions of a second), or a day alone, which is that day in
@@ -172,8 +187,8 @@ enum Capacity {
         /// Every profile on this account.
         var profiles: [String]
         var plan: PlanFacts?
-        var multiple: Double?
-        /// multiple / the compared plan's multiple; nil: not known.
+        var weeklyMultiple: Double?
+        /// weeklyMultiple / the compared plan's weekly multiple; nil: not known.
         var size: Double?
         var excluded: Exclusion?
         /// The newest reading's time, and whether it is older than `Capacity.staleAfter`.
@@ -267,13 +282,13 @@ enum Capacity {
         let primary = byRead.first { $0.valid }
 
         let plan = primary?.input.plan ?? byRead.compactMap { $0.input.plan }.first
-        let multiple = plan?.multiple
+        let weeklyMultiple = plan?.weeklyMultiple
         let compared = prefs.compared
-        let size = multiple.map { $0 / compared.multiple }
+        let size = weeklyMultiple.map { $0 / compared.weeklyMultiple }
         let accountPrefs = prefs.account(key)
         let payment = Capacity.payment(plan, prefs: accountPrefs, now: now, calendar: calendar)
 
-        var line = Line(key: key, label: group.first?.name ?? "", profiles: group.map(\.id), plan: plan, multiple: multiple, size: size,
+        var line = Line(key: key, label: group.first?.name ?? "", profiles: group.map(\.id), plan: plan, weeklyMultiple: weeklyMultiple, size: size,
                         payment: payment)
         if let p = primary, let s = p.status, let w = s.weekly {
             line.weekUsed = min(max(w, 0), 100)

@@ -19,7 +19,7 @@
 //   end is the typed date only (`AccountPrefs.renewal`); once that has passed the account leaves the totals as "Ended
 //   <date>", though the record, which lags, may still show the plan. With no plan shown it is simply `.noBilling`;
 // - the price is what the person typed; until then it is filled in from the plan where the plan has one list price (Pro 1x:
-//   20, Max 5x: 100; Ultra 20x has none: it stays empty until typed). A team seat and an account billed "none" have none.
+//   20, Max 5x: 100; Ultra (10x) has none: it stays empty until typed). A team seat and an account billed "none" have none.
 
 import Foundation
 
@@ -116,11 +116,11 @@ extension Capacity {
         return make(.unknown)
     }
 
-    /// The plan's own monthly price where it has one list price: Pro (1x) 20, Max (5x) 100. Ultra (20x) has none, nor has a
+    /// The plan's own monthly price where it has one list price: Pro (1×) 20, Max (5×) 100. Ultra (10×) has none, nor has a
     /// plan whose size isn't known. (In the credits' currency, as the prefs' prices are.)
     static func defaultPrice(_ plan: PlanFacts?) -> Double? {
         guard let plan, !plan.isTeam else { return nil }
-        switch plan.multiple {
+        switch plan.weeklyMultiple {
         case 1?: return 20
         case 5?: return 100
         default: return nil

@@ -25,11 +25,12 @@
 import Foundation
 
 extension Capacity {
-    /// The plan whose full week is 100%. A plan's size is its usage multiple (Ultra 20×, Max 5×, Pro 1×).
+    /// The plan whose full week is 100%. A plan's size is its weekly multiple of Pro's week (Ultra 10×, Max 5×, Pro 1×;
+    /// see `Capacity.weeklyMultiple(tierNumber:)` for the sources and the old "Max 20x" name).
     enum ComparedPlan: String, Codable, CaseIterable, Equatable {
         case ultra, max, pro
 
-        var multiple: Double { self == .ultra ? 20 : self == .max ? 5 : 1 }
+        var weeklyMultiple: Double { self == .ultra ? 10 : self == .max ? 5 : 1 }
         var title: String { self == .ultra ? "Ultra" : self == .max ? "Max" : "Pro" }
     }
 
@@ -62,10 +63,10 @@ extension Capacity {
         }
     }
 
-    /// "Ultra 20× = 100% · Max 5× = 25% · Pro = 5%": what each plan's full week is worth, against the compared plan.
+    /// "Ultra = 100% · Max = 50% · Pro = 10%": what each plan's full week is worth, against the compared plan.
     static func planSizesLine(compared: ComparedPlan) -> String {
-        func percent(_ p: ComparedPlan) -> String { "\(Int((p.multiple / compared.multiple * 100).rounded()))%" }
-        return "Ultra 20× = \(percent(.ultra)) · Max 5× = \(percent(.max)) · Pro = \(percent(.pro))"
+        func percent(_ p: ComparedPlan) -> String { "\(Int((p.weeklyMultiple / compared.weeklyMultiple * 100).rounded()))%" }
+        return "Ultra = \(percent(.ultra)) · Max = \(percent(.max)) · Pro = \(percent(.pro))"
     }
 }
 

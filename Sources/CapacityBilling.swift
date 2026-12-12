@@ -227,7 +227,7 @@ final class CapacityBilling {
             if kind == .organisation { words = ["Team"] }
             else {
                 if let n = l.plan?.name?.trimmingCharacters(in: .whitespaces), !n.isEmpty { words.append(n) }
-                if l.plan != nil, l.multiple == nil, kind != .ended { words.append("size unknown") }
+                if l.plan != nil, l.weeklyMultiple == nil, kind != .ended { words.append("size unknown") }
             }
             return BillingAccount(key: l.key, name: l.label, plan: words.joined(separator: " · "), kind: kind, date: date,
                                   estimated: kind == .ended ? false : pay.estimated, price: pay.price, priceIsDefault: pay.priceIsDefault,
