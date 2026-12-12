@@ -322,8 +322,10 @@ enum BillingText {
 
     /// Under the total, when a priced plan has no renewal day yet: "Not in the total, no renewal day yet: Bare."
     static func noRenewalDay(_ names: [String]) -> String? {
-        names.isEmpty ? nil : "Not in the total, no renewal day yet: " + names.joined(separator: ", ") + "."
+        names.isEmpty ? nil : noRenewalDayLead + names.joined(separator: ", ") + "."
     }
+    /// The words before the names (the capacity card says them too, with its names as names).
+    static let noRenewalDayLead = "Not in the total, no renewal day yet: "
 
     /// Under the total, when a paying plan has no price told: "Not in the total, no price yet: Work, Main."
     static func unpriced(_ names: [String]) -> String? {

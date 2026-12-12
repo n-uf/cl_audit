@@ -192,6 +192,8 @@ enum Capacity {
         var label: String
         /// Every profile on this account.
         var profiles: [String]
+        /// Their names, in the same order (the first is `label`).
+        var profileNames: [String] = []
         var plan: PlanFacts?
         var weeklyMultiple: Double?
         /// weeklyMultiple / the compared plan's weekly multiple; nil: not known.
@@ -209,8 +211,12 @@ enum Capacity {
         var unconfirmed = false
         /// Why there is no reading, where the records say: the account's sign-in is expired or none (its numbers are dropped), or
         /// the reader found no Claude plan on it. Only without a reading; the screens say it plainly, never as a wrong number.
+        /// (Both only when every profile on the account says so: one that is signed out beside one that isn't says neither.)
         var signedOut = false
         var noPlan = false
+        /// Its week has reset since the last reading, and the next read hasn't come: the numbers were dropped, and it is not that
+        /// nothing was used. Only without a reading.
+        var weekReset = false
         /// Extra credits spent this month (the reader's `credits.used`), in the credits' currency; only from a reading made
         /// this calendar month. nil with `creditsUnknown`: the last reading with credits is older.
         var creditsSpent: Double?
@@ -296,10 +302,20 @@ enum Capacity {
         let compared = prefs.compared
         let size = weeklyMultiple.map { $0 / compared.weeklyMultiple }
         let accountPrefs = prefs.account(key)
-        let payment = Capacity.payment(plan, prefs: accountPrefs, now: now, calendar: calendar)
+        // why there is no reading, where the records say (and only when every profile on the account says it)
+        let rawStatuses = group.compactMap(\.status)
+        let allNoPlan = primary == nil && rawStatuses.count == group.count && rawStatuses.allSatisfy(\.noPlan)
+        var payment = Capacity.payment(plan, prefs: accountPrefs, now: now, calendar: calendar)
+        if allNoPlan {
+            // the reader found no plan on the account, though the record still shows the old one: it has ended, so it renews nothing and
+            // shows no date; a payment day that already passed this month still counts (as for `.ended`), one still to come doesn't
+            payment.kind = .ended; payment.date = nil; payment.estimated = false
+            if let t = payment.thisMonth, t > now { payment.thisMonth = nil }
+        }
 
         var line = Line(key: key, label: group.first?.name ?? "", profiles: group.map(\.id), plan: plan, weeklyMultiple: weeklyMultiple, size: size,
                         payment: payment)
+        line.profileNames = group.map(\.name)
         if let p = primary, let s = p.status, let w = s.weekly {
             line.weekUsed = min(max(w, 0), 100)
             line.weekResets = s.weeklyResets
@@ -309,8 +325,12 @@ enum Capacity {
             line.unconfirmed = s.ownerUnconfirmed == true
         }
         if primary == nil {
-            line.signedOut = readings.contains { $0.input.status.map { !$0.signedIn } ?? false }
-            line.noPlan = readings.contains { $0.input.status?.noPlan ?? false }
+            line.signedOut = rawStatuses.count == group.count && rawStatuses.allSatisfy { !$0.signedIn }
+            line.noPlan = allNoPlan
+            // the week reset under a signed-in reading that carried a weekly number: waiting for the next read
+            line.weekReset = !line.signedOut && !line.noPlan && !readings.contains { $0.valid } && rawStatuses.contains {
+                $0.signedIn && !$0.noPlan && $0.weekly != nil && Freshness.passed($0.weeklyResets, now: now)
+            }
         }
         // credits: the newest reading made this month that carries them; ones from an earlier month are not this month's
         let month = calendar.dateInterval(of: .month, for: now)

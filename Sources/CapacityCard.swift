@@ -40,9 +40,13 @@ enum CapacityCardBuilder {
 
         let total = CapacityWords.percent(t.left)
         let allFull = t.full == t.counted
+        let missing = t.accounts - t.counted
         var words = ["of \(CapacityWords.week(of: unit)) left" + (t.counted == 1 ? " · 1 account" + (allFull ? " · full" : "")
-                                                                  : allFull ? " · all \(t.counted) full" : " · \(t.full) of \(t.counted) full")]
-        words.append(allFull ? "nothing used yet this week" : "of \(CapacityWords.percent(t.ceiling)) when \(t.counted == 1 ? "it is" : "all are") full")
+                                                                  : allFull ? " · all \(t.counted) full" : " · \(t.full) of \(t.counted) full")
+                     + (missing > 0 ? " · \(missing) not counted" : "")]
+        // (full is what the accounts counted say: with one missing, nothing is said of "this week" as a whole)
+        words.append(allFull ? (missing > 0 ? "nothing used in the counted \(t.counted == 1 ? "account" : "accounts")" : "nothing used yet this week")
+                             : "of \(CapacityWords.percent(t.ceiling)) when \(t.counted == 1 ? "it is" : "all are") full")
 
         // what you use, whether it covers it, and what the month costs
         var needs: [CapacityRun] = []
@@ -56,7 +60,8 @@ enum CapacityCardBuilder {
         case .covered:
             needs += [CapacityRun(" · "), CapacityRun(m.timeline.nextBack == nil ? "covered for 7 days" : "covered to every reset", .good)]
         case .short(let from):
-            needs += [CapacityRun(" · "), CapacityRun("runs out " + moment(from), .caution)]
+            // nothing left at this minute is said as it is, not as a moment it "runs out" at
+            needs += [CapacityRun(" · "), CapacityRun(from.timeIntervalSince(now) <= 60 ? "nothing left now" : "runs out " + moment(from), .caution)]
         case .unknown: break
         }
         let s = m.spend
@@ -81,6 +86,9 @@ enum CapacityCardBuilder {
         if !unpriced.isEmpty {
             notes.append([CapacityRun("No price set for ", .muted)] + names(unpriced) + [CapacityRun(": \(unpriced.count == 1 ? "its plan isn't" : "their plans aren't") in the month's total.", .muted)])
         }
+        // a priced plan with no renewal day pays nothing this month (nothing to go by): said as Settings ▸ Billing says it, never left silent
+        let noDay = m.lines.filter { $0.payment.kind == .unknown && $0.plan?.isShown == true && $0.payment.price != nil }.map(\.label)
+        if !noDay.isEmpty { notes.append([CapacityRun(CapacityWords.noRenewalDayLead, .muted)] + names(noDay) + [CapacityRun(".", .muted)]) }
         let unknownCredits = s.creditsUnknown.compactMap(label)
         if !unknownCredits.isEmpty {
             notes.append([CapacityRun("This month's credits aren't known for ", .muted)] + names(unknownCredits) + [CapacityRun(": the last reading with them is older.", .muted)])
@@ -90,10 +98,14 @@ enum CapacityCardBuilder {
         let next = m.timeline.nextBack
         let nextWords = next.map { CapacityWords.change($0.change) + " " + moment($0.at) }
         let second: String? = t.anyStale ? t.oldestRead.map { "read " + CapacityWords.ago($0, now: now) } : t.counted > 1 ? "\(t.full) of \(t.counted) full" : nil
-        let cover: String = { switch m.timeline.cover { case .covered: return " Your pace is covered."; case .short(let d): return " At your pace it runs out \(moment(d))."; case .unknown: return "" } }()
-        let spoken = "\(total) of \(CapacityWords.week(of: unit)) left. " + words.joined(separator: ", ") + "." + cover
+        let cover: String = { switch m.timeline.cover {
+            case .covered: return " Your pace is covered."
+            case .short(let d): return d.timeIntervalSince(now) <= 60 ? " Nothing is left now." : " At your pace it runs out \(moment(d))."
+            case .unknown: return "" } }()
+        // (the first words start with "of an Ultra week left": the total goes before them, once)
+        let spoken = ([total + " " + words[0]] + words.dropFirst()).map { $0.replacingOccurrences(of: " · ", with: ", ") }.joined(separator: ". ") + "." + cover
         let panelSpoken = "Capacity: \(total) of \(CapacityWords.week(of: unit)) left" + (second.map { ", " + $0 } ?? "")
-            + (nextWords.map { ". Next reset: " + $0 } ?? "") + "."
+            + (nextWords.map { ". Next to bring capacity back: " + $0 } ?? "") + "."
         return CapacityCardValue(phase: .ready, note: accounts + " · " + readNote, total: total, totalWords: words, chart: chart, needs: needs, notes: notes,
                                  rows: rows, rowsHint: hint, caption: caption,
                                  panel: CapacityPanel(total: total, next: nextWords, second: second, caution: t.anyStale, spoken: panelSpoken), spoken: spoken)
@@ -104,7 +116,14 @@ enum CapacityCardBuilder {
     /// Why there is no total, in the card's words and, shorter, the top panel's.
     static func empty(_ lines: [Capacity.Line]) -> (message: CapacityMessage, short: String) {
         func all(_ f: (Capacity.Line) -> Bool) -> Bool { lines.allSatisfy(f) }
-        if all({ $0.plan?.isShown != true }) {
+        // Every account the reader found no plan on (the record may lag and still show the old one)
+        if all({ $0.noPlan }) {
+            return (CapacityMessage(title: "No account with a plan", detail: "Claude shows no plan on any of these accounts now. An account counts again as soon as it has one."),
+                    "No account with a plan")
+        }
+        // Nothing says there is a plan: none shown, no reading, not even a sign-in that was lost. (A live reading is evidence: its plan's
+        // size may be what is missing, not the plan.)
+        if all({ !$0.noPlan && $0.plan?.isShown != true && $0.weekUsed == nil && !$0.weekReset && !$0.signedOut }) {
             return (CapacityMessage(title: "No account with a plan", detail: "None of your profiles is signed in to a Claude plan that cl_audit can see. Sign one in and its week is added up here."),
                     "No account with a plan")
         }
@@ -115,9 +134,14 @@ enum CapacityCardBuilder {
             if all({ $0.signedOut }) {
                 return (CapacityMessage(title: "Every account is signed out", detail: "Sign in again and the week is added up here."), "Signed out")
             }
-            return (CapacityMessage(title: "No weekly reading yet", detail: "cl_audit adds an account's week up once it has read it. The next read brings it."), "No reading yet")
+            // (a mix of signed out and no plan has more than one thing to say: the rows say each)
+            if all({ !$0.signedOut && !$0.noPlan }) {
+                return all({ $0.weekReset })
+                    ? (CapacityMessage(title: "No weekly reading yet", detail: "The week has reset. The next read brings the new numbers."), "No reading yet")
+                    : (CapacityMessage(title: "No weekly reading yet", detail: "cl_audit adds an account's week up once it has read it. The next read brings it."), "No reading yet")
+            }
         }
-        if all({ $0.excluded == .unknownSize }) {
+        if all({ $0.excluded == .unknownSize && !$0.noPlan && !$0.signedOut }) {
             return (CapacityMessage(title: "No plan size known", detail: "Claude's record of these accounts doesn't say how big their plans are, so they can't be added up. Each is listed with its plan."),
                     "Plan size unknown")
         }
@@ -125,6 +149,9 @@ enum CapacityCardBuilder {
     }
 
     // MARK: one account's row
+
+    /// An account whose week has reset since its last reading: the numbers were dropped, not zero.
+    static let weekResetWords = "Week has reset · waiting for the next read"
 
     static func row(_ l: Capacity.Line, now: Date, unit: String, moment: (Date) -> String, day: (Date) -> String, hides: (String) -> Bool) -> CapacityRow {
         let plan = l.plan?.isTeam == true ? "Team" : (l.plan?.name?.trimmingCharacters(in: .whitespaces) ?? "")
@@ -135,10 +162,15 @@ enum CapacityCardBuilder {
         if let ex = l.excluded {
             switch ex {
             case .noAccount: line = [CapacityRun("No account known for this profile", .muted)]
-            case .unknownSize: line = [CapacityRun(l.plan?.isShown == true ? "Plan size not known" : "No plan on this account", .muted)]   // (no plan at all has no size either)
+            case .unknownSize:
+                // the reason the records give comes first; then what is known: a reading or a plan shown without its size, else no plan seen
+                line = l.signedOut ? [CapacityRun("Signed out", .caution)]
+                    : [CapacityRun(l.noPlan ? "No plan on this account" : l.weekReset ? Self.weekResetWords
+                                   : l.plan?.isShown == true || l.weekUsed != nil ? "Plan size not known" : "No plan seen on this account yet", .muted)]
             case .otherAccountsNumbers: line = [CapacityRun("Its numbers were read for another account", .muted)]
             case .noReading:
-                line = [CapacityRun(l.signedOut ? "Signed out" : l.noPlan ? "No plan on this account" : "No weekly reading yet", l.signedOut ? .caution : .muted)]
+                line = l.signedOut ? [CapacityRun("Signed out", .caution)]
+                    : [CapacityRun(l.noPlan ? "No plan on this account" : l.weekReset ? Self.weekResetWords : "No weekly reading yet", .muted)]
             case .endPassed(let d): line = [CapacityRun("Ended " + day(d), .muted)]; tag = "ended"
             }
         } else {
@@ -166,7 +198,9 @@ enum CapacityCardBuilder {
         // an end already shown in the line says it once
         if case .endPassed? = l.excluded { money = [] }
         money = money.filter { !$0.text.isEmpty }
-        return CapacityRow(id: l.key, name: l.label, nameHides: hides(l.label), plan: plan, level: l.counted ? l.weekUsed.map { (100 - $0) / 100 } : nil,
+        // (an account on several profiles: the row names them all, "Work, Side")
+        let others = l.profileNames.dropFirst().map { CapacityRow.Who(name: $0, hides: hides($0)) }
+        return CapacityRow(id: l.key, name: l.label, nameHides: hides(l.label), others: others, plan: plan, level: l.counted ? l.weekUsed.map { (100 - $0) / 100 } : nil,
                            adds: l.counted ? (l.left.map(CapacityWords.percent) ?? "–") : "–", line: line, tag: tag, money: money, dim: !l.counted)
     }
 
@@ -176,10 +210,24 @@ enum CapacityCardBuilder {
         let tl = m.timeline
         guard tl.future.count >= 1 else { return nil }
         func points(_ p: [Capacity.Point]) -> [CapacityPoint] { p.map { CapacityPoint(at: $0.at, value: $0.value) } }
+        // the solid line is what was, so only where every counted account has readings (Timeline.pastComplete): an account with none, or
+        // one that starts late, is held at its value now before that, which isn't what was. It starts where the readings are complete,
+        // and is not drawn when no stretch of two points is.
+        let past: [CapacityPoint] = {
+            let pts = points(tl.past)
+            if tl.pastComplete { return pts }
+            let counted = m.lines.filter { $0.counted && $0.weekUsed != nil }
+            guard !counted.isEmpty, counted.allSatisfy({ !$0.history.isEmpty }),
+                  let from = counted.compactMap({ $0.history.first?.at }).max() else { return [] }
+            let kept = pts.filter { $0.at >= from }
+            return kept.count > 1 ? kept : []
+        }()
         let ticks: [CapacityTick] = tl.events.compactMap { e in
             switch e.kind {
             case .reset:
-                let back = !e.isFull && e.change > 0
+                // by what the reset brings back, as the panel and the line say it: an account that is full now can still bring capacity back
+                // (the pace has used it by then); only a reset that brings nothing is "full"
+                let back = e.change > 0
                 return CapacityTick(at: e.at, kind: back ? .back : .full, name: e.label, nameHides: hides(e.label), amount: back ? CapacityWords.change(e.change) : "full")
             case .end:
                 return CapacityTick(at: e.at, kind: .end, name: e.label, nameHides: hides(e.label), amount: e.change == 0 ? "ends" : "ends " + CapacityWords.change(e.change))
@@ -190,7 +238,7 @@ enum CapacityCardBuilder {
             CapacityMark(at: $0.at, text: $0.price.map(CapacityWords.money) ?? "renews", name: $0.label, nameHides: hides($0.label))
         }
         // the days' starts inside the picture
-        let from = tl.past.first?.at ?? tl.from
+        let from = past.first?.at ?? tl.from
         var days: [CapacityMark] = []
         var cursor = from
         while days.count < 14, let d = calendar.nextDate(after: cursor, matching: DateComponents(hour: 0, minute: 0, second: 0), matchingPolicy: .nextTime), d < tl.to {
@@ -199,10 +247,11 @@ enum CapacityCardBuilder {
         }
         let ceilingTop = tl.ceiling.map(\.value).max() ?? 0
         let cover: String = { switch tl.cover { case .covered: return "covered at your pace"; case .short: return "runs short at your pace"; case .unknown: return "pace not known" } }()
-        let summary = "Capacity over the last two days and the next \(max(1, Int((tl.to.timeIntervalSince(tl.from) / 86400).rounded()))): "
+        let backs = ticks.filter { $0.kind == .back }.count
+        let summary = "Capacity over the " + (past.count > 1 ? "last two days and the " : "") + "next \(max(1, Int((tl.to.timeIntervalSince(tl.from) / 86400).rounded()))) days: "
             + "\(total) of \(CapacityWords.week(of: unit)) left now, up to \(CapacityWords.percent(ceilingTop)) when every account is full, \(cover). "
-            + "\(ticks.filter { $0.kind == .back }.count) resets bring capacity back."
-        return CapacityChart(from: from, to: tl.to, now: tl.from, past: points(tl.past), future: points(tl.future), ceiling: points(tl.ceiling), ticks: ticks,
+            + (backs == 1 ? "1 reset brings capacity back." : "\(backs) resets bring capacity back.")
+        return CapacityChart(from: from, to: tl.to, now: tl.from, past: past, future: points(tl.future), ceiling: points(tl.ceiling), ticks: ticks,
                              days: days, renewals: renewals, unitLabel: "100% · 1 \(unit)", ceilingLabel: CapacityWords.percent(ceilingTop) + " all full", summary: summary)
     }
 }

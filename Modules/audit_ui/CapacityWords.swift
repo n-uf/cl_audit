@@ -21,6 +21,9 @@ public enum CapacityWords {
         return (v > 0 ? "+" : "−") + "\(r)%"
     }
 
+    /// What the Billing card says before the names of priced plans with no renewal day yet ("Not in the total, no renewal day yet: Work.").
+    public static var noRenewalDayLead: String { BillingText.noRenewalDayLead }
+
     /// "$200", "$12.50": whole amounts have no cents (the Billing card's way).
     public static func money(_ v: Double) -> String { BillingText.money(v) }
 

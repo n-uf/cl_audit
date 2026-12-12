@@ -87,6 +87,9 @@ public struct CapacityRow: Equatable {
     public var id: String
     public var name: String
     public var nameHides: Bool
+    /// The other profiles on this account, each with whether it is an address ("Work, Side": `name` is the first). Empty for an account
+    /// on one profile.
+    public var others: [CapacityRow.Who]
     /// "Ultra", "Max", "Pro", "Team"; empty when the record shows no plan.
     public var plan: String
     /// The account's own week left, 0…1; nil: no bar (not counted, or no reading).
@@ -101,9 +104,16 @@ public struct CapacityRow: Equatable {
     public var money: [CapacityRun]
     /// Not counted: drawn dimmed.
     public var dim: Bool
-    public init(id: String, name: String, nameHides: Bool, plan: String, level: Double?, adds: String, line: [CapacityRun], tag: String? = nil,
-                money: [CapacityRun], dim: Bool) {
-        self.id = id; self.name = name; self.nameHides = nameHides; self.plan = plan; self.level = level; self.adds = adds
+    /// A profile's name and the app's word on whether it is an address.
+    public struct Who: Equatable {
+        public var name: String
+        public var hides: Bool
+        public init(name: String, hides: Bool) { self.name = name; self.hides = hides }
+    }
+
+    public init(id: String, name: String, nameHides: Bool, others: [Who] = [], plan: String, level: Double?, adds: String, line: [CapacityRun],
+                tag: String? = nil, money: [CapacityRun], dim: Bool) {
+        self.id = id; self.name = name; self.nameHides = nameHides; self.others = others; self.plan = plan; self.level = level; self.adds = adds
         self.line = line; self.tag = tag; self.money = money; self.dim = dim
     }
 }
