@@ -269,6 +269,25 @@ full", with "of 310% when all are full" under it.
   stay. With the switch off, or no profile, there is no block and no gap. With **Show emails** off, the account that
   renews next is said as "hidden address".
 
+- **In the menu bar** (Settings ▸ General ▸ Capacity ▸ **Menu bar item**: Always, Only when little is left, or Off; a
+  change works at once, with no restart): one item after your profiles' icons, with a small gauge (what is left of
+  everything there would be with every account full, with a tick at one full week of the plan you compare with), the
+  total, and the next weekly reset that brings something back with how much: "188% · Sat 09:00 +95%". A full account's
+  reset brings nothing, so it is skipped. Below the level you set (30% by default) the item lights up and counts down
+  instead: "7% · in 1 d 6 h +95%". With every account full it says the total alone. With nothing to add up (no plan, no
+  reading yet) it shows an empty gauge and a dash, and says why when you hover it. A number that is old shows a "~"
+  before it. Its menu has the total and how many are full, the next reset (the moment and the countdown), who brings it
+  and the one after, the compact timeline, **Open the Dashboard** and **Capacity settings** (which opens Settings ▸
+  General at the Capacity card, whether cl_audit is running or not). Each profile's own menu has the same two things
+  under its limits, in two lines: "All accounts 188% · 3 of 5 full" and "Next reset Sat 09:00 · Work +95%"; they are
+  there while the item is, and gone with it (Off, or Only when little is left while it is not lit). The item sits
+  after the profiles' icons, also after they are put up again to follow the profile order; it never changes the
+  order you made by dragging profile tiles. Its numbers are the card's: the same sum, worked out once for it and for the
+  widget, and a countdown, a reset that has passed or a reading that turned old needs no new reading. The bar names
+  no account, with or without **Show emails**; in its menu an address you hide is the blurred stand-in, a click shows
+  it, as in the profiles' menus; what VoiceOver reads and the tooltip say it in one plain sentence ("Capacity: 188% of
+  an Ultra week left, 3 of 5 full. Next reset Sat 09:00 brings back 95%.").
+
 The numbers come from the same reads as everything else; the card reads no files itself. The files are read, and the
 model worked out from them, off the main thread, and so is the model of the once-a-minute update while the Dashboard is
 open; only the card's words are put together on the main thread. A window that can't be seen (closed, minimised,
@@ -1037,7 +1056,7 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
 - **Capacity:** the display choices for the capacity view: **Compare with** (Ultra, Max or Pro), **On the
   Dashboard** (where the card sits: top, first card, above usage history, top panel, or off; a change shows at once on an
   open Dashboard), **Menu bar item** (Always, Only when little is left, with the level it lights up below, 30% by
-  default, or Off; not in this build yet), **In the launcher** (the capacity block on top of the launcher: shown or
+  default, or Off; it works at once, no restart), **In the launcher** (the capacity block on top of the launcher: shown or
   hidden; shown by default) and a **Plan sizes** line. What the
   card says is in [Capacity across accounts](#capacity-across-accounts); what you pay is in [Billing](#billing).
 

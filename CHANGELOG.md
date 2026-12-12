@@ -8,6 +8,16 @@ the notes before updating.
 
 ## Unreleased
 
+- **Capacity in the menu bar**: one item after your profiles' icons says what is left across all your accounts and when
+  the next reset brings something back: "188% · Sat 09:00 +95%", with a small gauge. A full account's reset brings
+  nothing, so it is skipped. Below the level you choose it lights up and counts down instead ("7% · in 1 d 6 h +95%");
+  with every account full it shows the total alone. Its menu has the numbers, who brings the next reset back, the
+  timeline, Open the Dashboard and Capacity settings, which opens Settings ▸ General at the Capacity card even when
+  cl_audit isn't running. Each profile's own menu has "All accounts … · 3 of 5 full" and "Next reset …" under its
+  limits. Settings ▸ General ▸ Capacity ▸ Menu bar item chooses Always, Only when little is left, or Off, and the level;
+  a change works at once. With Show emails off no address appears in the bar, its tooltip or what VoiceOver reads, and an
+  address in its menu is the blurred stand-in a click shows.
+
 - **A Capacity widget**: a second macOS widget, next to Claude usage, with the Capacity card's numbers on the desktop or in
   Notification Center. Large: the total, how many accounts are full, a timeline of two days back and 7 ahead with each
   reset and what it brings back, the next changes, what you use and whether it covers that, and the month. Medium: the
