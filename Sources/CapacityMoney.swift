@@ -80,8 +80,15 @@ extension Capacity {
             if p.price == nil, kind == .renews || kind == .ends || kind == .ended || kind == .unknown, let d = defaultPrice(plan) { pay.price = d; pay.priceIsDefault = true }
             if kind == .renews || kind == .ends || kind == .ended, let anchor, let month = calendar.dateInterval(of: .month, for: now),
                let occ = occurrence(of: anchor, in: month, calendar: pay.calendar(local: calendar)), !anchorIsStart || occ >= anchor {
-                // a plan that ends pays this month only for a day before its end (the end day itself is no payment)
-                if kind == .renews || date.map({ occ < $0 }) == true { pay.thisMonth = occ }
+                // a plan that ends pays this month only for a day before its end (the end day itself is no payment): days are compared, not
+                // instants (a typed end is stored at noon of the person's day, a payment falls at the start's time of day, in UTC)
+                func dayKey(_ d: Date, _ cal: Calendar) -> Int {
+                    let c = cal.dateComponents([.year, .month, .day], from: d)
+                    return (c.year ?? 0) * 10000 + (c.month ?? 0) * 100 + (c.day ?? 0)
+                }
+                // (an estimated end comes from the start's own day, read in UTC; a typed one is the person's day)
+                let endCalendar = estimated ? Capacity.utc : calendar
+                if kind == .renews || date.map({ dayKey(occ, pay.calendar(local: calendar)) < dayKey($0, endCalendar) }) == true { pay.thisMonth = occ }
             }
             return pay
         }

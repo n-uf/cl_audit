@@ -536,6 +536,25 @@ do {
     check(ct.kind == .ends && ct.date == D(2026, 12, 18) && !ct.estimated && ct.thisMonth == D(2026, 12, 3, 9) && ct.pays,
           "cancelled, ending the 18th, started on the 3rd: the payment on 3 Dec was made, and counts")
     check(pay(nil, CapacityPrefs.AccountPrefs(cancelled: true, renewal: D(2026, 12, 18)), at: now).thisMonth == nil, "...with no start known there is no payment to count")
+    // the end day is no payment, whatever the hour: days are compared (a typed end is noon of the person's day, a payment is at the start's
+    // time of day in UTC), in every time zone
+    for (zone, name) in [("UTC", "UTC"), ("Pacific/Honolulu", "ten hours behind UTC"), ("Pacific/Kiritimati", "fourteen hours ahead of UTC"), ("America/Los_Angeles", "eight behind")] {
+        var local = Calendar(identifier: .gregorian); local.timeZone = TimeZone(identifier: zone)!
+        let noonOf: (Int) -> Date = { day in local.date(from: DateComponents(year: 2026, month: 12, day: day, hour: 12))! }
+        func paying(_ startDay: Int, hour: Int, endDay: Int) -> Capacity.Payment {
+            Capacity.payment(plan("Max", tier: max5, start: D(2026, 7, startDay, hour)), prefs: CapacityPrefs.AccountPrefs(cancelled: true, renewal: noonOf(endDay)), now: now, calendar: local)
+        }
+        let onEnd = paying(18, hour: 8, endDay: 18)
+        check(onEnd.kind == .ends && onEnd.thisMonth == nil && !onEnd.pays, "cancelled, started on the 18th at 08:00 UTC, typed end 18 Dec (\(name)): December's payment on the end day is none")
+        let late = paying(18, hour: 23, endDay: 18)
+        check(late.thisMonth == nil, "...the same at 23:00 UTC (\(name))")
+        let early = paying(18, hour: 0, endDay: 18)
+        check(early.thisMonth == nil, "...and at 00:00 UTC (\(name))")
+        let next = paying(18, hour: 8, endDay: 19)
+        check(next.thisMonth == D(2026, 12, 18, 8) && next.pays, "an end the day after the renewal day still counts that payment (\(name))")
+        let before = paying(18, hour: 8, endDay: 17)
+        check(before.thisMonth == nil, "an end the day before the renewal day: no payment (\(name))")
+    }
     // fix 1: the end is where the cancellation puts it, and stays
     let cs = plan("Max", tier: max5, start: D(2026, 7, 3, 9))
     let ca = CapacityPrefs.AccountPrefs(cancelled: true, cancelledAt: D(2026, 9, 10))
