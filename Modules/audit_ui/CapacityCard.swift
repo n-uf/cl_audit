@@ -63,11 +63,11 @@ struct CapacityRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                HStack(spacing: 0) {
+                // (names of a shared account wrap to the next line, whole, instead of being cut; a single one longer than the row is cut at its end)
+                WrapLayout(spacing: 0, lineSpacing: 1, rowHeight: 0) {
                     CapacityName(name: row.name, hides: row.nameHides)
                     ForEach(Array(row.others.enumerated()), id: \.offset) { _, o in
-                        Text(verbatim: ", ")
-                        CapacityName(name: o.name, hides: o.hides)
+                        HStack(spacing: 0) { Text(verbatim: ", "); CapacityName(name: o.name, hides: o.hides) }
                     }
                 }
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
@@ -211,8 +211,8 @@ public struct CapacityCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Capacity. " + v.spoken)
+        // (a button keeps its role and its press: only its label and hint are set, as the top panel does)
+        .accessibilityLabel(v.phase == .loading ? "Capacity: reading" : "Capacity. " + v.spoken)
         .accessibilityHint("Opens the whole capacity card")
         .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, face: face) }
     }
@@ -234,8 +234,9 @@ public struct CapacityCard: View {
                 }
             }
         }
+        // (the group is only named: its total, its words, the picture, the notes and each row are elements of their own, said once each)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Capacity. " + v.spoken)
+        .accessibilityLabel("Capacity")
     }
 
     @ViewBuilder private func accounts(_ v: CapacityCardValue) -> some View {
