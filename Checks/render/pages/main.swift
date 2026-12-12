@@ -852,6 +852,7 @@ if ProcessInfo.processInfo.environment["CAPCARD_ONLY"] != nil { print("done"); e
         return s
     }
     func prof(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?, history: [LimitSnapshot] = []) -> Capacity.ProfileInput {
+<<<<<<< HEAD
         Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s?.current(now: fixed), history: history)
     }
     func key(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
@@ -1006,6 +1007,102 @@ if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("caplaunch-") ==
     MainActor.assumeIsolated { caplaunchRenders() }
 }
 if ProcessInfo.processInfo.environment["CAPLAUNCH_ONLY"] != nil { print("done"); exit(0) }
+
+// ==================================================================== the Capacity widget (RENDER_ONLY=capwidget-)
+// docs/design/capacity-widget-sketch.html, "The widget": the frames the agent writes (CapacityWidgetBuilder, the model's own numbers) drawn by the
+// module's view (CapacityWidgetView) on the widget's plates, at the widget's three sizes (364x382, 364x170, 170x170): the sketch's five accounts on
+// every plate (Std, Black, Silver, System light and dark), the states (no profiles, no plan, no reading, signed out, one account, everything
+// full, short, some not counted, a reading that has turned old, a week that has reset, a hidden address) and the widget with no file.
+@MainActor func capwidgetRenders() {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let gb = Locale(identifier: "en_GB")
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func at(_ h: Double) -> Date { now.addingTimeInterval(h * 3600) }
+    func acct(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
+    let ultra = "default_claude_max_20x", max5 = "default_claude_max_5x"
+    func plan(_ name: String, _ tier: String, type: String = "claude_max", start: Date? = nil) -> Capacity.PlanFacts {
+        Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: "stripe_subscription", startedAt: start)
+    }
+    func stat(_ weekly: Double?, resets: Date?, read: Date, credits: Double? = nil, state: String = "ok") -> StatusRecord {
+        var s = StatusRecord(state: state); s.weekly = weekly; s.weeklyResets = resets; s.updatedAt = read
+        if let credits { s.credits = Credits(enabled: true, used: credits, cap: nil, currency: "USD", out: false) }
+        return s
+    }
+    func prof(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?, history: [LimitSnapshot] = []) -> Capacity.ProfileInput {
+        Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s?.current(now: now), history: history)
+    }
+    func key(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
+    func snap(_ h: Double, _ week: Double, _ resets: Date, _ who: String) -> LimitSnapshot {
+        LimitSnapshot(at: at(h), five: nil, fiveResets: nil, week: week, weekResets: resets, who: who)
+    }
+    let read = at(-0.03), wr = at(30), mr = at(84)
+    func sketchWork(_ name: String = "Work") -> Capacity.ProfileInput {
+        prof("p-work", name, 1, plan("Ultra", ultra, start: at(-24 * 19)), stat(92, resets: wr, read: read, credits: 12),
+             history: [snap(-130, 0, wr, "w"), snap(-100, 30, wr, "w"), snap(-60, 70, wr, "w"), snap(0, 92, wr, "w")])
+    }
+    func sketch(_ workName: String = "Work") -> [Capacity.ProfileInput] {
+        [sketchWork(workName),
+         prof("p-main", "Main", 2, plan("Ultra", ultra, start: at(-24 * 190)), stat(30, resets: mr, read: read),
+              history: [snap(-84, 0, mr, "m"), snap(-40, 10, mr, "m"), snap(0, 30, mr, "m")]),
+         prof("p-lab", "Lab", 3, plan("Max", max5, start: at(-24 * 112)), stat(0, resets: at(15), read: read)),
+         prof("p-side", "Side", 4, plan("Max", max5, start: at(-24 * 146)), stat(0, resets: nil, read: read)),
+         prof("p-test", "Test", 5, plan("Pro", "default_claude_ai", type: "individual", start: at(-24 * 87)), stat(0, resets: at(56), read: read))]
+    }
+    var prefs = CapacityPrefs()
+    prefs.update(key(1)) { $0.price = 200 }; prefs.update(key(2)) { $0.price = 200 }; prefs.update(key(3)) { $0.price = 100 }
+    prefs.update(key(4)) { $0.price = 100; $0.cancelled = true; $0.renewal = at(24 * 7) }; prefs.update(key(5)) { $0.price = 20 }
+    /// The file the agent writes for these inputs, and the frame in force at `drawn` (the widget's entry date).
+    func frame(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = prefs, blur: Bool = true, drawn: Date? = nil) -> CapacityWidgetFrame? {
+        let ms = CapacityWidgetBuilder.models(ins, prefs: p, now: now, calendar: utc)
+        return CapacityWidgetBuilder.file(ms, prefs: p, blur: blur, calendar: utc, locale: gb, written: now).frame(at: drawn ?? now)
+    }
+    let sizes: [(String, CapacityWidgetSize, CGFloat, CGFloat)] = [("large", .large, 364, 382), ("medium", .medium, 364, 170), ("small", .small, 170, 170)]
+    /// One picture: the widget as macOS draws it, at the size, on the plate, with the widget's own frame at `drawn`.
+    func picture(_ name: String, _ f: CapacityWidgetFrame?, _ size: CapacityWidgetSize, _ w: CGFloat, _ h: CGFloat, _ plate: WidgetLook.Plate,
+                 dark: Bool = true, drawn: Date? = nil) {
+        let scheme: ColorScheme = plate == .silver ? .light : plate == .system ? (dark ? .dark : .light) : .dark
+        let v = CapacityWidgetView(frame: f, now: drawn ?? now, size: size, ink: .of(plate, dark: scheme == .dark), calendar: utc, locale: gb)
+            .padding(14).frame(width: w, height: h)
+            .background(plate == .system ? AnyView(Rectangle().fill(scheme == .dark ? Color(white: 0.17) : Color(white: 0.96))) : AnyView(WidgetPlate(plate: plate)))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .environment(\.colorScheme, scheme)
+            .padding(16).background(Color(white: scheme == .light ? 0.72 : 0.05))
+        snapshot(v, name, w + 32, h + 32)
+    }
+    // the sketch on every plate and size
+    let main = frame(sketch())
+    for (sn, size, w, h) in sizes {
+        for plate in [WidgetLook.Plate.std, .black, .silver] { picture("capwidget-sketch-\(sn)-\(plate.rawValue)", main, size, w, h, plate) }
+        picture("capwidget-sketch-\(sn)-system-dark", main, size, w, h, .system)
+        picture("capwidget-sketch-\(sn)-system-light", main, size, w, h, .system, dark: false)
+    }
+    // the states, on Std at the three sizes (the first two on Silver as well)
+    let oneAccount = [prof("p-main", "Main", 2, plan("Ultra", ultra, start: at(-24 * 190)), stat(40, resets: mr, read: read),
+                           history: [snap(-60, 5, mr, "m"), snap(0, 40, mr, "m")])]
+    let allFull = sketch().map { i in prof(i.id, i.name, Int(i.seat!.account.suffix(2))!, i.plan, stat(0, resets: at(40), read: read)) }
+    let burn = [prof("p-work", "Work", 1, plan("Pro", "default_claude_ai", type: "individual", start: at(-24 * 90)), stat(95, resets: at(60), read: read),
+                     history: [snap(-100, 0, at(60), "w"), snap(-50, 50, at(60), "w"), snap(0, 95, at(60), "w")])]
+    let someNot = sketch() + [prof("p-odd", "Odd", 6, nil, nil)]
+    let noPlan = [prof("p-a", "Work", 1, nil, nil)]
+    let noRead = [prof("p-a", "Work", 1, plan("Pro", "default_claude_ai", type: "individual", start: at(-24 * 90)), nil)]
+    let signedOut = [prof("p-a", "Work", 1, plan("Pro", "default_claude_ai", type: "individual", start: at(-24 * 90)), stat(10, resets: at(30), read: read, state: "expired")),
+                     prof("p-b", "Main", 2, plan("Ultra", ultra, start: at(-24 * 90)), stat(10, resets: at(30), read: read, state: "expired"))]
+    let states: [(String, CapacityWidgetFrame?, Date?)] = [
+        ("none", frame([]), nil), ("noplan", frame(noPlan), nil), ("noread", frame(noRead), nil), ("signedout", frame(signedOut), nil),
+        ("one", frame(oneAccount), nil), ("full", frame(allFull), nil), ("short", frame(burn), nil), ("notcounted", frame(someNot), nil),
+        // a reading that has turned old: the same frame, drawn 50 minutes on (the entry's date), and one drawn after Work's reset passed
+        ("old", main, at(50 / 60)), ("reset", frame(sketch(), drawn: wr.addingTimeInterval(5)), wr.addingTimeInterval(5)),
+        ("hidden", frame(sketch("ann@example.com"), blur: true), nil), ("shown", frame(sketch("ann@example.com"), blur: false), nil),
+        ("nofile", nil, nil)]
+    for (sn, f, drawn) in states {
+        for (zn, size, w, h) in sizes { picture("capwidget-\(sn)-\(zn)-std", f, size, w, h, .std, drawn: drawn) }
+        if ["none", "short", "old", "reset", "hidden", "nofile"].contains(sn) { for (zn, size, w, h) in sizes { picture("capwidget-\(sn)-\(zn)-silver", f, size, w, h, .silver, drawn: drawn) } }
+    }
+}
+if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capwidget-") == true || ProcessInfo.processInfo.environment["CAPWIDGET_ONLY"] != nil {
+    MainActor.assumeIsolated { capwidgetRenders() }
+}
+if ProcessInfo.processInfo.environment["CAPWIDGET_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== what used my limit (RENDER_ONLY=limit-; LIMIT_ONLY=1: this alone)
 // The pace ticks on the card's bars and the line about the week's newest jump (docs/design/what-used-my-limit-sketch.html, A):

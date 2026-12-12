@@ -1492,6 +1492,206 @@ do {
     check(said(max.block.words).hasPrefix("of a Max week"), "launcher block: and the words follow the compared plan (\(said(max.block.words)))")
 }
 
+// MARK: 15. the Capacity widget's file (the agent writes it, the widget draws from it)
+
+do {
+    let gb = Locale(identifier: "en_GB")
+    let prefs = sketchPrefs()
+    func said(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    func file(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = sketchPrefs(), blur: Bool = true) -> CapacityWidgetFile {
+        CapacityWidgetBuilder.file(CapacityWidgetBuilder.models(ins, prefs: p, now: now, calendar: utc), prefs: p, blur: blur, calendar: utc, locale: gb, written: now)
+    }
+    func card(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = sketchPrefs()) -> CapacityCardValue {
+        CapacityCardBuilder.value(Capacity.model(ins, prefs: p, now: now, calendar: utc), prefs: p, calendar: utc, locale: gb, hides: { _ in false })
+    }
+    func text(_ f: CapacityWidgetFile) -> String { String(decoding: f.encoded() ?? Data(), as: UTF8.self) }
+
+    // the sketch: the numbers are the card's (one arithmetic), word for word
+    let f = file(sketch()), first = f.frames[0], c = card(sketch())
+    check(f.version == 1 && f.written == now && first.at == now && first.kind == .ready && f.frames.count >= 6 && f.frames.count <= CapacityWidgetBuilder.maxFrames,
+          "the sketch's file: version 1, written now, a frame at now and the moments after (\(f.frames.count) frames)")
+    check(CapacityWords.percent(first.total) == c.total && first.counted == 5 && first.accounts == 5 && first.full == 3 && first.unit == "Ultra",
+          "the widget's total, count and full count are the card's (\(first.total) \(first.full) of \(first.counted))")
+    check(first.totalWords[0] + " · " + first.fullWords == c.totalWords[0] && first.totalWords[1] == c.totalWords[1],
+          "the words under the number are the card's: \(first.totalWords) \(first.fullWords) / \(c.totalWords)")
+    check(said(first.needs(now: now, calendar: utc, locale: gb)) == said(c.needs).components(separatedBy: " · December").first,
+          "the pace and the cover are the card's words: \(said(first.needs(now: now, calendar: utc, locale: gb))) / \(said(c.needs))")
+    check(first.note(now: now) == c.note, "the note is the card's: \(first.note(now: now)) / \(c.note)")
+    check(first.chart?.ticks == c.chart?.ticks && first.chart?.unitLabel == c.chart?.unitLabel && first.chart?.ceilingLabel == c.chart?.ceilingLabel
+          && first.chart?.summary == c.chart?.summary && first.chart?.renewals == c.chart?.renewals,
+          "the timeline's ticks, labels and summary are the card's")
+    check(first.chart.map { ch in ch.future.count == c.chart?.future.count && zip(ch.future, c.chart?.future ?? []).allSatisfy { abs($0.value - $1.value) < 0.06 && $0.at == $1.at } } == true,
+          "the line ahead is the card's, to a tenth")
+    // the line behind is thinned: a straight run is its two ends, a bend stays
+    var straight: [CapacityPoint] = [], bent: [CapacityPoint] = []
+    for k in 0...60 {
+        let k = Double(k), t = now.addingTimeInterval(k * 3600)
+        straight.append(CapacityPoint(at: t, value: k * 2))
+        bent.append(CapacityPoint(at: t, value: k <= 48 ? k * 2 : 96 + (k - 48) * 2 + (k - 48) * (k - 48)))
+    }
+    let end = now.addingTimeInterval(60 * 3600)
+    let flat = CapacityWidgetBuilder.simplified(Array(straight[0...48]), from: now, to: end, yMax: 310)
+    let thin = CapacityWidgetBuilder.simplified(bent, from: now, to: end, yMax: 310)
+    check(flat.count == 2, "a straight run keeps its two ends")
+    check(thin.count > 2 && thin.first == bent.first && thin.last == bent.last, "a bend keeps its points (\(thin.count) of \(bent.count))")
+    check(first.coming(now: now).count == 3 && first.coming(now: now).first?.name == "Work", "the next three changes are there, Work's reset first (\(first.coming(now: now).map(\.name)))")
+    check(first.coming(now: now).allSatisfy { $0.at > now } && first.coming(now: now).map(\.at) == first.coming(now: now).map(\.at).sorted(), "the changes come in order, all ahead")
+    check(said(c.needs).hasSuffix("December $520 plans + $12 credits") && first.spendWords(calendar: utc, locale: gb) == "Dec: $520 + $12 credits" && first.spend?.total == 532,
+          "the month is the card's: \(first.spendWords(calendar: utc, locale: gb) ?? "-") / \(said(c.needs))")
+    check(first.spendShort(now: now, calendar: utc, locale: gb)?.hasPrefix("Dec $532 · next pay ") == true, "the month, short: \(first.spendShort(now: now, calendar: utc, locale: gb) ?? "-")")
+    check(first.verdict(now: now, calendar: utc, locale: gb)?.covered == true, "the sketch is covered")
+    check(first.cells.count == 5 && first.cells.filter { $0.level == 1 }.count == 3 && first.cells.filter(\.wide).count == 2,
+          "one cell for each account, the full ones whole, the Ultra ones wide (\(first.cells))")
+
+    // the bytes: the same twice, round-trip, small
+    check(f.encoded() == file(sketch()).encoded() && f.encoded() != nil, "the same inputs give the same bytes")
+    check(CapacityWidgetFile.decode(f.encoded()!) == .file(f), "the file reads back as written")
+    check((f.encoded()?.count ?? 1 << 30) < 120_000, "the file is small (\(f.encoded()?.count ?? 0) bytes for \(f.frames.count) frames)")
+
+    // versioning and a file that isn't ours: "Open cl_audit"
+    var v2 = text(f); v2 = v2.replacingOccurrences(of: "\"version\":1", with: "\"version\":2")
+    check(CapacityWidgetFile.decode(Data(v2.utf8)) == .unknownVersion, "a newer version is not guessed at")
+    check(CapacityWidgetFile.decode(Data("not json".utf8)) == .unreadable && CapacityWidgetFile.decode(Data()) == .unreadable
+          && CapacityWidgetFile.decode(Data("{\"version\":1}".utf8)) == .unreadable && CapacityWidgetFile.decode(Data("{\"version\":1,\"written\":1,\"frames\":[]}".utf8)) == .unreadable
+          && CapacityWidgetFile.decode(Data(repeating: 32, count: CapacityWidgetFile.maxBytes + 1)) == .unreadable, "garbled, empty, no frames and too large are unreadable")
+    let dir = URL(fileURLWithPath: home + "/capwidget-feed")
+    try? fm.removeItem(at: dir); try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    check(CapacityWidgetFeed.load(from: dir) == nil, "no file: no frames, the widget says Open cl_audit")
+    try? f.encoded()?.write(to: dir.appendingPathComponent("capacity.json"))
+    check(CapacityWidgetFeed.load(from: dir) == f, "the widget's reader gives the file's frames")
+    try? Data(v2.utf8).write(to: dir.appendingPathComponent("capacity.json"))
+    check(CapacityWidgetFeed.load(from: dir) == nil, "a version it doesn't know: no frames")
+    try? fm.removeItem(at: dir.appendingPathComponent("capacity.json"))
+    try? fm.createSymbolicLink(at: dir.appendingPathComponent("capacity.json"), withDestinationURL: dir)
+    check(CapacityWidgetFeed.load(from: dir) == nil, "a link is none of ours")
+    check(CapacityWidgetFeed.entries(nil, from: now).count == 1 && CapacityWidgetFeed.entries(nil, from: now)[0].frame == nil, "no file: one entry with no frame")
+    try? fm.removeItem(at: dir)
+
+    // nothing in the file that the setting hides, and no id
+    let ann = "ann@example.com"
+    func withAnn(org: String? = nil) -> [Capacity.ProfileInput] {
+        var ins = sketch()
+        ins[0] = prof("p-work", ann, account: work, org: org, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)),
+                      status: status(92, resets: workReset, read: read, credits: 12), history: [snap(-130, 0, resets: workReset), snap(0, 92, resets: workReset)])
+        ins.append(prof("p-odd", "Odd", account: odd, plan: nil, status: nil))
+        return ins
+    }
+    var pr = sketchPrefs(); pr.update(key(work)) { $0.price = 200 }
+    let hidden = text(file(withAnn(org: id(20)), pr, blur: true)), shown = text(file(withAnn(org: id(20)), pr, blur: false))
+    check(!hidden.contains("ann@") && !hidden.contains("example.com") && hidden.contains("hidden address"), "Show emails off: no address in the file, 'hidden address' in its place")
+    check(shown.contains(ann), "Show emails on: the address as the name")
+    for (what, t) in [("hidden", hidden), ("shown", shown)] {
+        check(!t.contains("00000000-0000-4000") && !t.contains("p-work") && !t.contains("p-main") && !t.contains("p-odd") && !t.contains(id(20)),
+              "no account id, profile id or organisation id in the file (\(what))")
+    }
+    check(CapacityWidgetBuilder.said(id(1), blur: false) == "hidden address" && CapacityWidgetBuilder.said("account " + id(1), blur: false) == "hidden address"
+          && CapacityWidgetBuilder.said("Work", blur: true) == "Work" && CapacityWidgetBuilder.said(ann, blur: true) == "hidden address"
+          && CapacityWidgetBuilder.said(ann, blur: false) == ann, "a name: an address follows Show emails, an id is never said")
+    let notCounted = file(withAnn(), pr).frames[0]
+    check(notCounted.accounts == 6 && notCounted.counted == 5 && notCounted.notCounted.map(\.name) == ["Odd"] && notCounted.fullWords.hasSuffix("· 1 not counted"),
+          "an account with no plan is 'not counted', named, with the card's reason (\(notCounted.notCounted.map(\.reason)))")
+
+    // the states
+    func state(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = CapacityPrefs()) -> CapacityWidgetFrame { file(ins, p).frames[0] }
+    let none = state([])
+    check(none.kind == .message && none.message?.title == "No profiles yet" && none.short == "No profiles yet", "no profiles")
+    let pro = plan("Pro", tier: "default_claude_ai", type: "individual", start: D(2026, 9, 15, 8))
+    let noPlan = [prof("a", "A", account: work, plan: nil, status: nil)]
+    let noRead = [prof("a", "A", account: work, plan: pro, status: nil)]
+    let signedOut = [prof("a", "A", account: work, plan: pro, status: status(10, resets: H(30), read: read, state: "expired"))]
+    for (what, ins) in [("no plan", noPlan), ("no reading yet", noRead), ("signed out", signedOut)] {
+        let fr = state(ins), e = CapacityCardBuilder.empty(Capacity.model(ins, prefs: CapacityPrefs(), now: now, calendar: utc).lines)
+        check(fr.kind == .message && fr.message == e.message && fr.short == e.short && fr.chart == nil, "\(what): the card's words (\(fr.short))")
+    }
+    check(state(noRead).short == "No reading yet" && state(signedOut).short == "Signed out" && state(noPlan).short == "No account with a plan", "the short words of the three")
+    let one = state([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read))])
+    check(one.kind == .ready && one.counted == 1 && one.fullWords == "1 account" && one.chart != nil, "one account: '\(one.fullWords)'")
+    let allFull = state(sketch().map { i in prof(i.id, i.name, account: i.seat?.account, plan: i.plan, status: status(0, resets: H(40), read: read)) }, sketchPrefs())
+    check(allFull.full == 5 && allFull.fullWords == "all 5 full" && allFull.totalWords[1] == "nothing used yet this week", "everything full: \(allFull.fullWords), \(allFull.totalWords)")
+    // short: the week is nearly spent and the pace is high
+    let burn = [prof("a", "A", account: work, plan: plan("Pro", tier: "default_claude_ai", type: "individual", start: D(2026, 9, 15, 8)), status: status(95, resets: H(60), read: read),
+                     history: [snap(-100, 0, resets: H(60)), snap(-50, 50, resets: H(60)), snap(0, 95, resets: H(60))])]
+    let burnFrame = state(burn)
+    if case .short = Capacity.model(burn, prefs: CapacityPrefs(), now: now, calendar: utc).timeline.cover {
+        check(burnFrame.cover == .short && burnFrame.shortFrom != nil && burnFrame.verdict(now: now, calendar: utc, locale: gb)?.covered == false
+              && burnFrame.verdict(now: now, calendar: utc, locale: gb)?.words.hasPrefix("Short from ") == true, "short: \(burnFrame.verdict(now: now, calendar: utc, locale: gb)?.words ?? "-")")
+    } else { check(false, "the burn fixture is short on the model") }
+
+    // time passes while the app doesn't: each frame is the model at its moment
+    let moments = f.frames.map(\.at)
+    check(moments == moments.sorted() && Set(moments).count == moments.count, "the frames' moments are in order, none twice")
+    check(moments.contains(labReset.addingTimeInterval(1)) && moments.contains(workReset.addingTimeInterval(1)) && moments.contains(sideEnd.addingTimeInterval(1)),
+          "a frame just after each reset in the next days, and after a plan's end")
+    // (Lab has no readings kept: the card says "no reading" of it, as the widget does; Work has, so its reset is told)
+    let afterLab = f.frame(at: labReset.addingTimeInterval(5))!
+    check(afterLab.counted == 4 && afterLab.accounts == 5 && afterLab.notCounted.map(\.name) == ["Lab"] && afterLab.notCounted.first?.reason == "No weekly reading yet",
+          "after Lab's reset with no new reading: not counted, no number made up (\(afterLab.notCounted.map(\.reason)))")
+    let afterWork = f.frame(at: workReset.addingTimeInterval(5))!
+    check(afterWork.counted == 3 && afterWork.notCounted.contains { $0.name == "Work" && $0.reason == CapacityCardBuilder.weekResetWords }
+          && afterWork.full == 2,
+          "after Work's reset (readings kept): 'week has reset', the card's words, and no new number for it (\(afterWork.notCounted.map(\.reason)), \(afterWork.counted) counted)")
+    check(f.frame(at: labReset.addingTimeInterval(-5))!.counted == 5, "...and still counted a moment before")
+    check(first.isStale(now: now) == false && first.isStale(now: now.addingTimeInterval(27 * 60)) == false && first.isStale(now: now.addingTimeInterval(32 * 60)),
+          "an old reading says it is old once it is")
+    check(first.note(now: now.addingTimeInterval(40 * 60)).contains("oldest read 42 min ago"), "the note moves with the time: \(first.note(now: now.addingTimeInterval(40 * 60)))")
+    check(first.coming(now: workReset.addingTimeInterval(60)).allSatisfy { $0.at > workReset }, "after the first reset only later changes are listed")
+    var shortF = CapacityWidgetFrame(at: now); shortF.cover = .short; shortF.shortFrom = now.addingTimeInterval(1800)
+    check(shortF.verdict(now: now, calendar: utc, locale: gb)?.words.hasPrefix("Short from") == true && shortF.verdict(now: now.addingTimeInterval(1790), calendar: utc, locale: gb)?.words == "Nothing left now"
+          && said(shortF.needs(now: now.addingTimeInterval(1790), calendar: utc, locale: gb)).hasSuffix("nothing left now"), "'runs out' becomes 'nothing left now' as the moment comes")
+    let es = f.entries(from: now)
+    check(es.first?.date == now && es.count >= 8 && es.map(\.date) == es.map(\.date).sorted() && es.allSatisfy { $0.date <= now.addingTimeInterval(2 * 3600) }, "the timeline's entries: now, then every five minutes, then every quarter hour (\(es.count))")
+    check(f.entries(from: labReset.addingTimeInterval(-60)).contains { $0.date >= labReset && $0.frame.counted == 4 } && f.entries(from: labReset.addingTimeInterval(-60)).first?.frame.counted == 5,
+          "an entry at the moment of a reset takes the frame after it")
+    check(f.frame(at: now.addingTimeInterval(-3600))?.at == now && f.frame(at: D(2027, 3, 1))?.at == f.frames.last?.at, "before the first frame the first, after the last the last")
+    check(f.frames.dropFirst().allSatisfy { $0.at.timeIntervalSince(now) <= CapacityWidgetBuilder.eventHorizon + 3 * 3600 }, "no frame beyond the horizon")
+    // a long file keeps its events
+    var many = sketch()
+    for k in 0..<20 { many.append(prof("p\(k)", "N\(k)", account: id(40 + k), plan: pro, status: status(Double(k), resets: H(5 + Double(k) * 7), read: read))) }
+    let big = file(many, CapacityPrefs())
+    check(big.frames.count <= CapacityWidgetBuilder.maxFrames && (big.encoded()?.count ?? 1 << 30) < 400_000, "many accounts: at most \(CapacityWidgetBuilder.maxFrames) frames, still small (\(big.frames.count), \(big.encoded()?.count ?? 0) bytes)")
+
+    // the writer: no rewrite and no redraw ask when nothing changed
+    let wf = URL(fileURLWithPath: home + "/capwidget-out")
+    try? fm.removeItem(at: wf)
+    let suite = "capwidget.check"
+    let ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
+    var gathered = sketch(), clk = now, blurNow = true
+    let w = CapacityWidgetWriter(folder: wf, defaults: ud, gather: { gathered }, blur: { blurNow }, clock: { clk }, calendar: utc, locale: gb, ask: {}, background: false, minGap: 0, askGap: 300)
+    var asked = 0
+    let w2 = CapacityWidgetWriter(folder: wf, defaults: ud, gather: { gathered }, blur: { blurNow }, clock: { clk }, calendar: utc, locale: gb, ask: { asked += 1 }, background: false, minGap: 0, askGap: 300)
+    _ = w
+    w2.start()
+    let url = CapacityWidgetWriter.url(in: wf)
+    check(w2.writes == 1 && fm.fileExists(atPath: url.path) && asked == 1, "the first look writes the file once and asks for one redraw (\(w2.writes), \(asked))")
+    if let a = try? fm.attributesOfItem(atPath: url.path), let p = a[.posixPermissions] as? Int { check(p & 0o022 == 0 && p & 0o400 != 0, "the file isn't writable by others (\(String(p, radix: 8)))") }
+    check(CapacityWidgetFeed.load(from: wf)?.frames.first?.counted == 5, "what the agent wrote is what the widget reads")
+    let stamp = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    clk = now.addingTimeInterval(60); gathered = sketch(); w2.changed(); w2.beat()
+    check(w2.writes == 1 && asked == 1, "nothing capacity-related changed: no rewrite, no redraw ask (\(w2.writes), \(asked))")
+    check((try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date == stamp, "...the file's own date didn't move")
+    // a reading that changes what is drawn: rewritten, and a redraw (the gap since the last one is not over: held)
+    gathered[0] = prof("p-work", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(80, resets: workReset, read: read.addingTimeInterval(60), credits: 12), history: [])
+    clk = now.addingTimeInterval(120); w2.changed()
+    check(w2.writes == 2 && asked == 1, "a new number: the file is rewritten at once, the redraw waits for its gap (\(w2.writes), \(asked))")
+    clk = now.addingTimeInterval(600)
+    gathered[0] = prof("p-work", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(70, resets: workReset, read: read.addingTimeInterval(500), credits: 12), history: [])
+    w2.changed()
+    check(w2.writes == 3 && asked == 2, "after the gap the next change asks again (\(w2.writes), \(asked))")
+    // a change of Show emails: at once, whatever the gap, and the file holds no address
+    gathered = withAnn(); blurNow = false; clk = now.addingTimeInterval(660); w2.privacyChanged()
+    check(w2.writes == 4 && asked == 3 && ((try? String(contentsOf: url, encoding: .utf8)) ?? "").contains(ann), "Show emails on: rewritten and asked at once, with the address (\(w2.writes), \(asked))")
+    blurNow = true; clk = now.addingTimeInterval(670); w2.privacyChanged()
+    let body = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    check(w2.writes == 5 && asked == 4 && !body.contains("ann@") && !body.contains("example.com"), "Show emails off: rewritten and asked at once, no address left (\(w2.writes), \(asked))")
+    // the app's choices (its own preferences) are looked at on the beat
+    var changed = sketchPrefs(); changed.update(key(work)) { $0.price = 250 }
+    CapacityPrefsStore.save(changed, to: ud); clk = now.addingTimeInterval(700); w2.beat()
+    check(w2.writes == 6, "a changed capacity or billing choice is picked up on the beat (\(w2.writes))")
+    check(CapacityWidgetWriter.digest(first) == CapacityWidgetWriter.digest(file(sketch()).frames[0]) && CapacityWidgetWriter.digest(first) != CapacityWidgetWriter.digest(allFull),
+          "the redraw digest: the same for the same numbers, different for other ones")
+    ud.removePersistentDomain(forName: suite); try? fm.removeItem(at: wf)
+}
+
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
 print(failed == 0 ? "capacity: \(passed) checks passed" : "capacity: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)
