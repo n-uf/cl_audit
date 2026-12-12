@@ -5160,5 +5160,61 @@ MainActor.assumeIsolated {
     store.removePersistentDomain(forName: suite)
 }
 
+// The capacity card's payment opens the account's billing fields in place: they edit the one store Settings ▸ General ▸ Billing and the
+// account's own page edit, so an edit through the source changes the card's row and the Billing row together, and the row stays
+// (its key is its identity: the list's order and the row's place don't move, whatever the edit does to its words).
+MainActor.assumeIsolated {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    let suite = "cl-audit-capacity-test3-\(getpid())"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    func input(_ id: String, _ name: String, _ n: Int, org: Bool = false) -> Capacity.ProfileInput {
+        var s = StatusRecord(state: "ok"); s.weekly = 40; s.weeklyResets = now.addingTimeInterval(30 * 3600); s.updatedAt = now.addingTimeInterval(-120)
+        let plan = Capacity.PlanFacts(name: "Ultra", organizationType: org ? "claude_team" : "claude_max", organizationTier: "default_claude_max_20x",
+                                      billingType: "stripe_subscription", startedAt: utc.date(from: DateComponents(year: 2026, month: 11, day: 22, hour: 12)))
+        return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: String(format: "00000000-0000-4000-8000-%012d", n), organization: org ? "org-\(n)" : nil),
+                                     plan: plan, status: s)
+    }
+    let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { [input("p-work", "Work", 1), input("p-main", "Main", 2), input("p-org", "Org", 3, org: true)] })
+    b.shown()
+    func row(_ name: String) -> CapacityRow? { b.card.value.rows.first { $0.name == name } }
+    guard let work = row("Work"), let main = row("Main"), let org = row("Org") else { check(false, "in place: the three sample rows are there"); b.hidden(); return }
+    let order = b.card.value.rows.map(\.key)
+    check(work.editable && main.editable && !org.editable && b.source.account(work.key) != nil && b.source.account(org.key)?.hasFields == false,
+          "in place: the card's row and Billing's row of an account agree on whether it has fields (a team seat has none)")
+    let before = work.money.map(\.text).joined()
+    var billingChanged = 0
+    let sub = b.source.objectWillChange.sink { billingChanged += 1 }
+
+    // a price typed through the source (what the in-place fields call): the card's payment and the Billing row change together
+    b.source.edit(work.key, .price(250))
+    check(b.source.account(work.key)?.price == 250 && row("Work")?.money.map(\.text).joined().contains("$250") == true && row("Work")?.money.map(\.text).joined() != before
+          && billingChanged > 0, "in place: a price typed through the source shows on the card's row and in Billing at once (\(row("Work")?.money.map(\.text).joined() ?? "-"))")
+    // a date typed
+    let typed = utc.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 12))!
+    b.source.edit(work.key, .date(typed))
+    check(b.source.account(work.key)?.date == typed && b.source.account(work.key)?.typed == true && row("Work")?.money.map(\.text).joined().contains("est.") == false,
+          "in place: a date typed is the person's (no \"est.\") on the card and in Billing")
+    // cancelled: the row's words change (tag, "ends"); its key, its place in the list and its fields stay
+    b.source.edit(work.key, .cancelled(true))
+    check(b.source.account(work.key)?.kind == .ends && b.source.account(work.key)?.cancelled == true && row("Work")?.tag == "cancelled"
+          && row("Work")?.money.map(\.text).joined().hasPrefix("ends") == true && row("Work")?.editable == true && row("Work")?.key == work.key
+          && b.card.value.rows.map(\.key) == order, "in place: Cancelled changes the row to its tag and \"ends\" in both places, and the row stays: same key, same place, still editable")
+    // an end already passed: the plan ended; typed, so its fields stay (it can be undone)
+    b.source.edit(work.key, .date(utc.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 12))!))
+    check(b.source.account(work.key)?.kind == .ended && row("Work")?.tag == "ended" && row("Work")?.editable == true && b.card.value.rows.map(\.key) == order,
+          "in place: an end typed in the past turns the row to Ended, which keeps its fields so it can be undone, in its place")
+    // Active again: the typed end goes with it, the row is a renewing plan again
+    b.source.edit(work.key, .cancelled(false))
+    check(b.source.account(work.key)?.kind == .renews && row("Work")?.tag == nil && row("Work")?.editable == true && b.card.value.rows.map(\.key) == order
+          && b.source.account(work.key)?.cancelled == false, "in place: Active again brings the renewing plan back, the same row in the same place")
+    // a team seat has no edit: the card's row of it stays plain whatever is sent for its key
+    check(row("Org")?.editable == false && b.card.value.rows.map(\.key) == order, "in place: the team seat's row has no fields, and the list is as it was")
+    sub.cancel()
+    b.hidden()
+    store.removePersistentDomain(forName: suite)
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
