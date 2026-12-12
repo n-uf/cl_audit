@@ -278,6 +278,13 @@ The launcher is a place of its own: while it is open its numbers are made fresh 
 the Dashboard is open or not; it opens at once with the numbers it had (never waiting for a read) and takes the new ones
 when they are in. With the launcher and the Dashboard's window both shut, nothing is read and no timer runs.
 
+**The Capacity widget** puts the same numbers on the desktop or in Notification Center (a second widget, see
+[Widget](#widget)): the **large** size has the total, how many accounts are full, one timeline (two days back, 7 ahead,
+with each reset and what it brings back), the next changes, what you use and whether it covers that, and the month; the
+**medium** size has the number, the next three changes, covered or not and what the month costs; the **small** size has the
+number, how many are full, and "Covered" or the next reset or when it is short. Its words are the card's. A click on it
+opens the Dashboard. Settings ▸ General ▸ Capacity has a line saying it exists and where to add it.
+
 ### Which account is in use
 
 Each profile has one **active account**, shown with a green lamp and "in use" on every screen: the menu bar icon's
@@ -604,6 +611,25 @@ It only reads what cl_audit saves (the profiles, their usage and `widget.json` w
 sandbox exception for cl_audit's own folder; no Keychain, no network. macOS refreshes it every few minutes, and at
 once when the look changes. It shows the limits only: no Credits row, no Waiting on you, and no marks for old numbers (a
 full limit that is old is just not shown as full).
+
+**Capacity** is the second widget, in the same gallery, in three sizes (see [Capacity across
+accounts](#capacity-across-accounts)). It takes its look from the same setting (System, Std, Black or Silver: one choice
+for both widgets) and draws in the Mac's tinted rendering too; nothing in it relies on colour alone (a reset says "+95%",
+a plan's end says "ends", the verdict says "Covered" or "Short from"). A click opens the Dashboard (the one widget that
+does; a click on Claude usage opens cl_audit as before).
+
+- **Where the numbers come from:** the agent, which reads usage for every profile and keeps running with the windows
+  closed, works the capacity out when a reading, the profiles or the Capacity and Billing choices change, and keeps one
+  small file for the widget. The widget reads that file and nothing else for capacity: no profile, no sign-in, no
+  network. Nothing is written or redrawn while nothing capacity-related changed; a change that only moves the numbers
+  asks macOS to redraw at most every five minutes, and a change of Show emails at once.
+- **Time moves without cl_audit:** the file holds the numbers for the minutes and the resets ahead, so the widget keeps
+  saying "read 2 min ago", marks a reading as old once it is, and, when a reset has passed and no new reading is in,
+  says the week has reset instead of making a number up, as the card does.
+- **Hidden emails:** with Show emails off the file never holds an address: a name that is one reads "hidden address"
+  (the file is made again at once when you change the setting). It holds no account or organisation numbers either.
+- **When it has nothing to show:** "Open cl_audit" when the file isn't there yet, or was written by a newer cl_audit;
+  otherwise the card's own words for no profiles, no plan, no reading yet and signed out.
 
 ### Fable's weekly limit and usage credits
 

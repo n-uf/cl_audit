@@ -8,6 +8,15 @@ the notes before updating.
 
 ## Unreleased
 
+- **A Capacity widget**: a second macOS widget, next to Claude usage, with the Capacity card's numbers on the desktop or in
+  Notification Center. Large: the total, how many accounts are full, a timeline of two days back and 7 ahead with each
+  reset and what it brings back, the next changes, what you use and whether it covers that, and the month. Medium: the
+  number, the next three changes, covered or not and the spend. Small: the number, how many are full, and "Covered" or the
+  next reset. Add it from Edit Widgets; its look is the one Settings ▸ General ▸ Widget sets for both widgets, and a click
+  opens the Dashboard. It keeps right on its own while cl_audit isn't looking: it says how old a reading is, and when a
+  reset has passed with no new reading it says the week has reset instead of showing a made-up number. With Show emails
+  off it never holds an address. Settings ▸ General ▸ Capacity has a line saying where to add it.
+
 - **A Capacity card on the Dashboard adds up what is left across your accounts**: one number in one unit, a share of a
   week of the plan you compare with ("188% of an Ultra week left · 3 of 5 full", with "of 310% when all are full" under
   it), a timeline of it over the past two days and the next 7 days with each reset marked by the account and what it
