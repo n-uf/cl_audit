@@ -1052,8 +1052,9 @@ do {
     let noPlans = card([prof("p-a", "Work", account: work, plan: nil, status: status(10, resets: H(30), read: read)),
                         prof("p-b", "Main", account: nil, plan: nil, status: nil)])
     check(noPlans.phase == .ready && noPlans.total == nil && noPlans.chart == nil && noPlans.message?.title == "No account with a plan" && noPlans.panel.total == nil
-          && noPlans.panel.message == "No account with a plan" && noPlans.rows.count == 2 && noPlans.rows.allSatisfy { $0.dim && $0.adds == "–" && $0.level == nil },
-          "no account with a plan: said in words, no number, no timeline; the profiles are listed, dimmed")
+          && noPlans.panel.message == "No account with a plan" && noPlans.rows.count == 2 && noPlans.rows.allSatisfy { $0.dim && $0.adds == "–" && $0.level == nil }
+          && said(noPlans.rows[0].line) == "No plan on this account" && said(noPlans.rows[1].line) == "No account known for this profile",
+          "no account with a plan: said in words, no number, no timeline; the profiles are listed, dimmed, each saying why (no plan; no account)")
     // edge: one account only
     let one = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read))])
     check(one.total == "40%" && one.totalWords == ["of an Ultra week left · 1 account", "of 100% when it is full"] && one.panel.second == nil && one.rows.count == 1 && one.chart != nil,

@@ -135,7 +135,7 @@ enum CapacityCardBuilder {
         if let ex = l.excluded {
             switch ex {
             case .noAccount: line = [CapacityRun("No account known for this profile", .muted)]
-            case .unknownSize: line = [CapacityRun("Plan size not known", .muted)]
+            case .unknownSize: line = [CapacityRun(l.plan?.isShown == true ? "Plan size not known" : "No plan on this account", .muted)]   // (no plan at all has no size either)
             case .otherAccountsNumbers: line = [CapacityRun("Its numbers were read for another account", .muted)]
             case .noReading:
                 line = [CapacityRun(l.signedOut ? "Signed out" : l.noPlan ? "No plan on this account" : "No weekly reading yet", l.signedOut ? .caution : .muted)]

@@ -127,7 +127,8 @@ public struct CapacityChartView: View {
             ctx.stroke(two, with: .color(unit.opacity(0.25)), lineWidth: 1)
             text("200%", CGPoint(x: 2, y: sc.y(200) - 7), color: unit.opacity(0.8), anchor: .leading)
         }
-        if ceilingTop > 0 { text(chart.ceilingLabel, CGPoint(x: 2, y: sc.y(ceilingTop) - 7), color: soft, anchor: .leading) }
+        // (one account: the ceiling is the one-plan line itself, and its label would print over the unit's)
+        if ceilingTop > 0, abs(sc.y(ceilingTop) - sc.y(100)) > 14 { text(chart.ceilingLabel, CGPoint(x: 2, y: sc.y(ceilingTop) - 7), color: soft, anchor: .leading) }
 
         // what was (solid) and what is expected at your pace (dashed)
         func fill(_ pts: [CapacityPoint], _ a: Double) {

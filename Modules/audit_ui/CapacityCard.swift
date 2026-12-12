@@ -170,7 +170,8 @@ public struct CapacityCard: View {
             default:
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 18) {
-                        main(v).frame(minWidth: 320, maxWidth: .infinity, alignment: .topLeading)
+                        // (ideal 320: the one-line "what you use" sentence must not make the wide form's ideal width its own length)
+                        main(v).frame(minWidth: 320, idealWidth: 320, maxWidth: .infinity, alignment: .topLeading)
                         accounts(v).frame(width: 340)
                     }
                     VStack(alignment: .leading, spacing: 12) { main(v); accounts(v) }
