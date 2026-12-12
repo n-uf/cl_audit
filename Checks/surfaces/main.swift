@@ -5324,6 +5324,36 @@ MainActor.assumeIsolated {
         check(!b.tickerRunning, "launcher: the Dashboard's place gone, the launcher shut: no timer")
     }
 
+    // 3b. a minute that went by unseen is noted when the launcher shuts, and a change noted during a read isn't read once nothing can be seen
+    do {
+        let reads = Count()
+        var seenNow = false
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { reads.bump(onMain: Thread.isMainThread); return held }, background: true)
+        b.seen = { seenNow }
+        b.shown()                                           // the Dashboard's place, its window not in sight
+        b.launcherShown(); spin(until: { b.launcher.value.phase == .ready }, max: 5); spin(0.3)
+        check(b.tickerRunning, "launcher: the launcher open, the Dashboard's window out of sight: the timer runs")
+        b.launcherHidden()
+        check(!b.tickerRunning, "launcher: shut, the timer stops")
+        let q = b.pushes
+        seenNow = true; b.windowSeenChanged(); spin(0.5)
+        check(b.pushes > q, "launcher: the minute that went by while the launcher was the only place is worded again when the Dashboard's window comes in sight (\(b.pushes - q))")
+        b.hidden()
+
+        // a read in progress when the launcher shuts, with a change noted during it: not read again (nothing can be seen), but kept to read
+        let slow = Count()
+        let c = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { slow.bump(onMain: Thread.isMainThread); Thread.sleep(forTimeInterval: 0.4); return held }, background: true)
+        c.launcherShown()
+        c.profilesChanged(force: true)                      // noted during the first reading: one more after it
+        c.launcherHidden()
+        spin(until: { c.launcher.value.phase == .ready }, max: 5); spin(1.0)
+        check(slow.value == 1, "launcher: the launcher shut during a reading with a change noted: it isn't read again with nothing to see it (\(slow.value) reads)")
+        c.launcherShown()
+        spin(until: { slow.value >= 2 }, max: 5); spin(0.8)
+        check(slow.value == 2, "launcher: ...and the change is read once, when the launcher opens again (\(slow.value) reads)")
+        c.launcherHidden()
+    }
+
     // 4. the switch: off, the launcher reads nothing for itself and no block is made; on again, it does
     do {
         let reads = Count()
@@ -5406,6 +5436,62 @@ MainActor.assumeIsolated {
         }
         let all = top(""), none = top("zzz")
         check(!all.isEmpty && all == none, "palette: typing a filter leaves the block exactly where it was (\(all.count) bytes of the top of the palette compared)")
+
+        // ...and the box hugs what it holds: a filter that takes the rows out leaves the box shorter, not a panel-high box with nothing in it; the
+        // rest of the panel is clear (no material, no stroke), as main's panel was
+        func alphaAt(_ query: String, fromBottom px: Int) -> (alpha: UInt8, rowPx: Int) {
+            let m = model(5); m.query = query
+            let h = NSHostingView(rootView: PaletteView(model: m, week: WeekSummary(), actions: acts).environment(\.colorScheme, .dark))
+            h.frame = NSRect(x: 0, y: 0, width: panelSize.width, height: panelSize.height)
+            let win = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            win.contentView = h; h.layoutSubtreeIfNeeded(); spin(0.4)
+            guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return (255, 0) }
+            h.cacheDisplay(in: h.bounds, to: rep)
+            guard let data = rep.bitmapData else { return (255, 0) }
+            let y = rep.pixelsHigh - 1 - px, x = rep.pixelsWide / 2
+            return (data[y * rep.bytesPerRow + x * (rep.bitsPerPixel / 8) + 3], rep.pixelsHigh)
+        }
+        let boxFull = alphaAt("", fromBottom: 30), boxNone = alphaAt("zzz", fromBottom: 30)
+        check(boxFull.alpha > 40 && boxNone.alpha == 0, "palette: with every row the box reaches the panel's foot; with a filter that matches nothing the foot of the panel is clear (alpha \(boxFull.alpha) / \(boxNone.alpha))")
+        let hugging = height(5, query: "zzz"), whole = height(5)
+        check(hugging < whole - 150 && hugging > blockAlone, "palette: the box with a filter that matches nothing is its own height, not the panel's (\(hugging) of \(whole))")
+
+        // the loading block holds the room of the numbers, so the panel the first opening makes needn't change its height when they come
+        let loadingHeight = NSHostingView(rootView: CapacityLauncherBlock(feed: Feed(CapacityLauncherValue(phase: .loading)), privacy: AddressPrivacy.shared, open: {}).face(.std)).fittingSize.height
+        check(abs(loadingHeight - blockAlone) < 1.5, "palette: the block still reading has the height of the one with numbers (\(loadingHeight) and \(blockAlone))")
+
+        // the size is measured in the one hosting view that is then the panel's content, again and again as the content changes
+        let fm = model(10)
+        let fhost = PanelHostingView(rootView: PaletteView(model: fm, week: WeekSummary(), actions: acts))
+        let tall = PaletteFit.apply(to: fhost, model: fm, week: WeekSummary(), actions: acts, available: 5000)
+        let freshNatural = NSHostingView(rootView: PaletteView(model: fm, week: WeekSummary(), actions: acts)).fittingSize
+        check(tall.cap == nil && abs(tall.size.height - freshNatural.height) < 0.5 && abs(tall.size.width - freshNatural.width) < 0.5,
+              "palette: on a screen that holds it, one hosting view measures the whole palette as a fresh one does (\(tall.size.height))")
+        let short = PaletteFit.apply(to: fhost, model: fm, week: WeekSummary(), actions: acts, available: 600)
+        check(short.cap != nil && abs(short.size.height - 600) < 2 && fhost.rootView.rowsCap == short.cap && abs(height(10, cap: short.cap) - short.size.height) < 1,
+              "palette: on a short screen the same view is the one with the rows' list set, and fits the screen (\(short.size.height) of 600, list \(short.cap ?? -1))")
+        fm.query = "zzz"
+        let typed = PaletteFit.apply(to: fhost, model: fm, week: WeekSummary(), actions: acts, available: 600)
+        check(typed.cap == nil && typed.size.height < short.size.height - 100, "palette: measured again with a filter typed it is the smaller box (\(typed.size.height))")
+        fm.query = ""
+        let back = PaletteFit.apply(to: fhost, model: fm, week: WeekSummary(), actions: acts, available: 5000)
+        check(back.cap == nil && abs(back.size.height - tall.size.height) < 0.5, "palette: and again with the filter cleared it is the whole palette's height (\(back.size.height))")
+
+        // the chosen row is in sight: a palette that opens with the chosen row far down is scrolled to it, and ↑ ↓ keep it in sight
+        func scrollView(in v: NSView) -> NSScrollView? { v as? NSScrollView ?? v.subviews.lazy.compactMap { scrollView(in: $0) }.first }
+        let sm = model(10); sm.selected = 9
+        let shost = NSHostingView(rootView: PaletteView(model: sm, week: WeekSummary(), actions: acts, rowsCap: 200))
+        let ssize = shost.fittingSize
+        shost.frame = NSRect(x: 0, y: 0, width: ssize.width, height: ssize.height)
+        let swin = NSWindow(contentRect: shost.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        swin.contentView = shost; shost.layoutSubtreeIfNeeded(); spin(0.6)
+        let sv = scrollView(in: shost)
+        let down = sv?.documentVisibleRect.origin.y ?? -1
+        check(sv != nil && down > 100, "palette: opened with the last of ten accounts chosen on a short screen, the list is scrolled to it (\(down))")
+        sm.selected = 0; spin(0.6)
+        let up = sv?.documentVisibleRect.origin.y ?? -1
+        check(up < down - 100, "palette: ↑ to the first account scrolls the list back (\(up) from \(down))")
+        swin.contentView = nil; spin(0.2)
 
         // the click's target: the app's action asks the Dashboard window for the card (a window that is not on screen takes no synthetic click,
         // so the action is not run here: it would open the real window; what it does after the request is checked in 6.)
