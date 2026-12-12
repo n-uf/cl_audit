@@ -25,6 +25,16 @@ the notes before updating.
   can't be seen. A click on an account's payment in the list ("Renews 22 Dec est. · $200") opens its renewal or end
   day, price and Active | Cancelled in place, the same fields as Settings ▸ General ▸ Billing.
 
+- **The launcher shows Capacity on top**: the palette a click on cl_audit's Dock icon opens has a Capacity block above the
+  search field: the total ("188% of an Ultra week · 3 of 5 full"), the timeline with the 100% line, and one line with what
+  you use a week and whether that is covered, and at the right the month's total and the next renewal. A click on it opens
+  the Dashboard at its capacity card (scrolled to it when it sits below the fold). The accounts, the search field and the
+  keys (↑↓, ↩, ⌘↩, ⌘1–9, typing a filter) are as before: the block takes none of them, stays put while you type, and is one
+  button for VoiceOver. The launcher opens as fast as it did, with the numbers it had; they are made fresh while it is open,
+  whether the Dashboard is open or not, and nothing is read once both are shut. On a short screen the accounts scroll and the
+  block and the search field stay. Settings ▸ General ▸ Capacity ▸ **In the launcher** switches it off (no block, no gap).
+  With **Show emails** off the account that renews next is said as "hidden address".
+
 - **A hidden email address shows on a click, not when the pointer is on it**: with Show emails off, the address is drawn as a
   blurred stand-in. Pointing at it used to reveal it, which made it easy to show by accident while moving the mouse across a
   screen you are sharing. Now the pointer only turns into a pointing hand over it, and a click shows the address (a second

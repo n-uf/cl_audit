@@ -253,12 +253,29 @@ full", with "of 310% when all are full" under it.
   the total, the next reset that brings capacity back, how many accounts are full and a small line; at narrow widths it
   gives up parts in order (the line shortens, the two lines go, then the line, then the label) and the total stays. A
   click on it opens the full card. The strip of keys below keeps its full room.
+- **In the launcher** (Settings ▸ General ▸ Capacity ▸ **In the launcher**, on by default): the palette a click on the
+  Dock icon opens has a **Capacity** block on top, above the search field. It says "Capacity", the total with its words
+  ("188% of an Ultra week · 3 of 5 full"), the timeline in its compact form with the 100% line, and one line under it:
+  what you use a week and whether that is covered, and at the right the month's total and the next renewal ("Dec $552 ·
+  Test renews 15 Dec est."). The block says what the card says, shorter: numbers that are old say how old in the
+  caution colour; with nothing to add up it says the same short words as the top panel ("No account with a plan",
+  "Signed out", "No reading yet"), and the first time, before anything is read, "reading". A click on it opens the
+  Dashboard at its capacity card, scrolled to it when it sits below the fold (above usage history); with the card first
+  on the page, or the top panel in the header, the Dashboard opens at the top; with the place **Off** it just opens.
+  The rest of the launcher is as it was: the block takes no keys (↑↓, ↩, ⌘1–9 and typing a filter work in the search field as
+  before), stays put while you type a filter, and is one button for VoiceOver ("Opens the Dashboard at its capacity
+  card"). On a screen too short for the block and every account, the accounts scroll and the block and the search field
+  stay. With the switch off, or no profile, there is no block and no gap. With **Show emails** off, the account that
+  renews next is said as "hidden address".
 
 The numbers come from the same reads as everything else; the card reads no files itself. The files are read, and the
 model worked out from them, off the main thread, and so is the model of the once-a-minute update while the Dashboard is
 open; only the card's words are put together on the main thread. A window that can't be seen (closed, minimised,
 covered) reads nothing and updates nothing; what changed meanwhile is taken once when it can be seen again. A change a
 moment after the last read is read at the end of those five seconds, so the card agrees with the profile cards.
+The launcher is a place of its own: while it is open its numbers are made fresh and the once-a-minute update runs, whether
+the Dashboard is open or not; it opens at once with the numbers it had (never waiting for a read) and takes the new ones
+when they are in. With the launcher and the Dashboard's window both shut, nothing is read and no timer runs.
 
 ### Which account is in use
 
@@ -637,7 +654,7 @@ cl_audit stays in the Dock as a launcher:
 
 | On the cl_audit icon | What happens |
 |---|---|
-| Click | The launcher palette: every profile with its icon and mini bars; ↑↓, ↩ Claude window, ⌘↩ Terminal, ⌘1–9, type to filter |
+| Click | The launcher palette: the **Capacity** block on top (the total, the timeline and one line; a click on it opens the Dashboard at its capacity card), then every profile with its icon and mini bars; ↑↓, ↩ Claude window, ⌘↩ Terminal, ⌘1–9, type to filter |
 | Click, with the cl_audit window open | Behind other windows: brings it to the front as it was (Dashboard or Settings). Already in front: goes to the Dashboard |
 | Press and hold | The dashboard |
 | Right-click | Open Claude for any profile, Dashboard, Launcher, Settings… |
@@ -985,7 +1002,8 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
 - **Capacity:** the display choices for the capacity view: **Compare with** (Ultra, Max or Pro), **On the
   Dashboard** (where the card sits: top, first card, above usage history, top panel, or off; a change shows at once on an
   open Dashboard), **Menu bar item** (Always, Only when little is left, with the level it lights up below, 30% by
-  default, or Off; not in this build yet), **In the launcher** (not in this build yet) and a **Plan sizes** line. What the
+  default, or Off; not in this build yet), **In the launcher** (the capacity block on top of the launcher: shown or
+  hidden; shown by default) and a **Plan sizes** line. What the
   card says is in [Capacity across accounts](#capacity-across-accounts); what you pay is in [Billing](#billing).
 
 ### Billing
