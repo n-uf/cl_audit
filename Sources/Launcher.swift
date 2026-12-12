@@ -408,6 +408,8 @@ struct LauncherActions {
     var terminal: (AccountRow) -> Void
     var logIn: (AccountRow) -> Void
     var mainScreen: () -> Void
+    /// The capacity block on top of the launcher was clicked: the Dashboard, at its capacity card.
+    var capacityCard: () -> Void = {}
     var settings: () -> Void
     var refresh: () -> Void = {}
     var refreshAll: () -> Void = {}
@@ -762,13 +764,48 @@ struct MiniLimit: View {
 
 // MARK: - Click: the launcher palette
 
+/// How tall the palette may be on a short screen. The palette is as tall as its content; where the screen can't hold that, the account
+/// rows take what is left after everything else (the capacity block, the search field, the Dashboard card, the footer) and scroll.
+enum PaletteSize {
+    /// The height of the rows' scrolling area: nil when the whole palette (`natural`, its height with every row) fits in `available`;
+    /// else what `available` leaves after what isn't rows (`fixed`: the palette's height with the rows area empty), and never under `least`
+    /// (a screen too short even for that has a palette that is cut by the screen's edge, not one without rows).
+    static func rowsCap(natural: CGFloat, fixed: CGFloat, available: CGFloat, least: CGFloat = 96) -> CGFloat? {
+        guard natural > available else { return nil }
+        return max(available - fixed, least)
+    }
+}
+
+extension DetailsController {
+    /// The height a panel may take: the visible part of the screen the pointer is on, less the gap kept at both edges (as `frame(for:)`).
+    static func availableHeight() -> CGFloat {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        return screen.visibleFrame.height - 16
+    }
+}
+
 struct PaletteView: View {
     @ObservedObject var model: LauncherModel
     let week: WeekSummary
     let actions: LauncherActions
+    /// Set when the screen is too short for every row: the height of the rows' scrolling area (the block and the search stay above it).
+    var rowsCap: CGFloat? = nil
+    // the capacity block on top: whether the launcher shows it (Settings ▸ General ▸ Capacity ▸ In the launcher) and whether there is
+    // anything to say (no profile: no block and no gap); the block observes its own value
+    @ObservedObject private var capacityChoices = CapacityBilling.shared.choices
+    @ObservedObject private var capacityPresent = CapacityBilling.shared.present
+    @ObservedObject private var facePrefs = FacePrefs.shared
+
+    /// The block is there: switched on, something to say, and a profile to say it of.
+    private var capacityBlock: Bool { capacityChoices.value.launcher && capacityPresent.value && !model.rows.isEmpty }
 
     var body: some View {
         VStack(spacing: 6) {
+            if capacityBlock {
+                CapacityLauncherBlock(feed: CapacityBilling.shared.launcher, privacy: AddressPrivacy.shared, open: actions.capacityCard)
+                    .face(facePrefs.face)
+            }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Open Claude for…", text: $model.query).textFieldStyle(.plain)
@@ -778,6 +815,46 @@ struct PaletteView: View {
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
 
+            rowsArea
+
+            DashboardCard(week: week, open: actions.mainScreen).padding(.top, 2)
+
+            HStack(spacing: 10) {
+                Text("click or ↩ desktop · ⌘↩ terminal").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button(action: actions.settings) { Image(systemName: "gearshape") }.buttonStyle(.plain)
+                    .foregroundStyle(.secondary).help("Settings…")
+            }
+            .padding(.horizontal, 6).padding(.top, 2)
+        }
+        .padding(10)
+        .frame(width: 440)
+        // (the palette is as tall as the panel was made, with what it holds at the top: typing a filter takes rows out of the list, and the
+        // capacity block and the search field stay where they are)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.primary.opacity(0.12)))
+    }
+
+    /// The accounts: as tall as they are, or, on a screen too short for them (`rowsCap`), in a list that scrolls, which follows the chosen row
+    /// (↑ ↓). The block above it and the search field stay.
+    @ViewBuilder private var rowsArea: some View {
+        if let cap = rowsCap {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) { rowsList }
+                    .frame(maxHeight: cap)
+                    .onChange(of: model.selected) { i in
+                        let list = model.filtered
+                        if list.indices.contains(i) { proxy.scrollTo(list[i].id) }
+                    }
+            }
+        } else {
+            rowsList
+        }
+    }
+
+    private var rowsList: some View {
+        VStack(spacing: 6) {
             if model.filtered.isEmpty {
                 if model.rows.isEmpty {
                     Button("Set up cl_audit", action: actions.settings).padding(.vertical, 14)
@@ -822,21 +899,7 @@ struct PaletteView: View {
                 .onTapGesture { actions.open(row) }        // one click opens that account's Claude window
                 .help("Open Claude \(row.entry.name)")
             }
-
-            DashboardCard(week: week, open: actions.mainScreen).padding(.top, 2)
-
-            HStack(spacing: 10) {
-                Text("click or ↩ desktop · ⌘↩ terminal").font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-                Button(action: actions.settings) { Image(systemName: "gearshape") }.buttonStyle(.plain)
-                    .foregroundStyle(.secondary).help("Settings…")
-            }
-            .padding(.horizontal, 6).padding(.top, 2)
         }
-        .padding(10)
-        .frame(width: 440)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.primary.opacity(0.12)))
     }
 }
 
@@ -848,6 +911,8 @@ final class WindowNav: ObservableObject {
     @Published var page: MainPage = .dashboard
     /// Set when code (not the Dashboard/Settings switch) opened Settings and already chose its page.
     var keepSettingsSelection = false
+    /// The launcher's capacity block was clicked: the Dashboard scrolls to its capacity card as soon as it is on screen, and takes this back.
+    @Published var jumpToCapacity = false
 }
 
 /// The one cl_audit window: a top bar to switch between Dashboard and Settings, and the page.
@@ -927,7 +992,7 @@ struct MainWindowView: View {
             EngravedRule(dark: .black(facePrefs.face.isLight ? 0.3 : 0.6))
             Group {
                 if nav.page == .dashboard {
-                    MainScreenView(model: model, stats: stats, actions: actions)
+                    MainScreenView(model: model, stats: stats, actions: actions, jump: $nav.jumpToCapacity)
                 } else {
                     SettingsPage(model: settings)
                 }
@@ -953,9 +1018,19 @@ struct MainScreenView: View {
     @ObservedObject private var capacityChoices = CapacityBilling.shared.choices      // where the capacity card sits: followed at once
     @ObservedObject private var capacityPresent = CapacityBilling.shared.present      // whether it has anything to say (no profiles: no card, no place)
     @Environment(\.face) private var face
+    /// The launcher's capacity block was clicked (WindowNav.jumpToCapacity): scroll to where the card sits, then take the request back.
+    var jump: Binding<Bool>? = nil
+
+    /// Where a click on the launcher's capacity block scrolls to: the card, where it sits below the profile cards; else the top of the
+    /// page (the card is the first thing on it, or the top panel in the header, or there is none).
+    private static let cardID = "capacity-card", topID = "dashboard-top"
 
     var body: some View {
-        ScrollView { content }
+        ScrollViewReader { proxy in
+            ScrollView { content }
+                .onChange(of: jump?.wrappedValue ?? false) { if $0 { scrollToCapacity(proxy) } }
+                .onAppear { if jump?.wrappedValue == true { scrollToCapacity(proxy) } }
+        }
         .frame(minWidth: 600, minHeight: 360)
         // Capacity reads the profiles' files while the Dashboard shows a place for it (any but Off), whether or not it has a card to draw
         // at the moment: with no profile the card is gone, and the first one added must bring it back with no relaunch
@@ -969,6 +1044,13 @@ struct MainScreenView: View {
     /// The capacity card (Modules/audit_ui/CapacityCard.swift), fed by CapacityBilling: the whole card, or its short form in the first place.
     private func capacityCard(_ form: CapacityCard.Form = .full) -> some View {
         CapacityCard(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared, billing: CapacityBilling.shared.source, form: form)
+    }
+
+    private func scrollToCapacity(_ proxy: ScrollViewProxy) {
+        jump?.wrappedValue = false
+        let target = CapacityBilling.placement(capacityChoices.value) == .aboveHistory ? Self.cardID : Self.topID
+        // (a moment later: a window that has just opened has not laid its cards out yet)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { proxy.scrollTo(target, anchor: .top) }
     }
 
     var content: some View {
@@ -987,10 +1069,11 @@ struct MainScreenView: View {
                 if noneShown {
                     Text("No profile selected: pick one or more above.").foregroundStyle(face.muted)
                 }
-                if place == .aboveHistory { capacityCard() }
+                if place == .aboveHistory { capacityCard().id(Self.cardID) }
                 if !noneShown, let stats, prefs.history { StatsSection(stats: stats).padding(.top, 6) }
             }
             .padding(16)
+            .id(Self.topID)
     }
 }
 
@@ -1522,6 +1605,7 @@ final class ManagerUI {
             ClaudeCLI.logIn(Account(r.entry), email: r.show.loginAddress)
         },
         mainScreen: { [weak self] in self?.closePalette(); self?.showMain() },
+        capacityCard: { [weak self] in self?.closePalette(); self?.showCapacityCard() },
         settings: { [weak self] in self?.showMain(page: .settings) },
         refresh: { [weak self] in self?.model.reload(); self?.stats.reload() },
         refreshAll: { [weak self] in
@@ -1644,8 +1728,10 @@ final class ManagerUI {
         model.query = ""
         model.selectMostRoom()
         week.reload(hidden: model.hidden)
-        let host = PanelHostingView(rootView: PaletteView(model: model, week: week, actions: actions))
-        let size = host.fittingSize
+        let fit = paletteFit()
+        let host = PanelHostingView(rootView: fit.view)
+        paletteCap = fit.view.rowsCap
+        let size = fit.size
         let p = palette ?? DetailsPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered, defer: false)
         p.isOpaque = false
@@ -1667,9 +1753,62 @@ final class ManagerUI {
         NSApp.activate(ignoringOtherApps: true)
         p.makeKeyAndOrderFront(nil)
         startKeys()
+        // The capacity block: it shows the value held at once. While the launcher is open the numbers are made fresh for it (off the main
+        // thread, whether the Dashboard is open or not), and the panel follows the block as it changes (reading → the numbers).
+        if !model.rows.isEmpty {
+            let b = CapacityBilling.shared
+            paletteWatch = b.launcher.objectWillChange.merge(with: b.choices.objectWillChange, b.present.objectWillChange)
+                .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refitPalette() }
+            b.launcherShown()
+        }
     }
 
+    private var paletteWatch: AnyCancellable?
+    /// The rows' scrolling height the panel was made with (nil: every row shows).
+    private var paletteCap: CGFloat?
+
+    /// The palette's view and the size of its panel: as tall as the view is, or, on a screen too short for every row, with the rows in a
+    /// list that scrolls and everything else (the capacity block, the search field, the Dashboard card, the footer) kept.
+    private func paletteFit() -> (view: PaletteView, size: NSSize) {
+        func view(_ cap: CGFloat? = nil) -> PaletteView { PaletteView(model: model, week: week, actions: actions, rowsCap: cap) }
+        let natural = PanelHostingView(rootView: view()).fittingSize
+        let available = DetailsController.availableHeight()
+        guard natural.height > available else { return (view(), natural) }
+        let fixed = PanelHostingView(rootView: view(0)).fittingSize.height
+        let cap = PaletteSize.rowsCap(natural: natural.height, fixed: fixed, available: available) ?? 0
+        return (view(cap), NSSize(width: natural.width, height: fixed + cap))
+    }
+
+    /// The block changed (the numbers came in, or the switch moved): the panel takes the new height, keeping its lower edge (the Dock's side)
+    /// and the screen's. Not while a filter is typed (the panel keeps the size it was opened with then).
+    private func refitPalette() {
+        guard paletteShown, model.query.isEmpty, let p = palette, let host = p.contentView as? PanelHostingView<PaletteView> else { return }
+        let fit = paletteFit()
+        if fit.view.rowsCap != paletteCap { host.rootView = fit.view; paletteCap = fit.view.rowsCap }
+        var f = p.frame
+        guard abs(fit.size.height - f.height) > 0.5 else { return }
+        f.size.height = fit.size.height
+        if let v = (p.screen ?? NSScreen.main)?.visibleFrame {
+            if f.maxY > v.maxY - 8 { f.origin.y = v.maxY - 8 - f.height }
+            if f.minY < v.minY + 8 { f.origin.y = v.minY + 8 }
+        }
+        p.setFrame(f, display: true)
+    }
+
+    /// The Dashboard at its capacity card (a click on the launcher's block): scrolled to it where the Dashboard puts it. With no card to go
+    /// to (the place is Off), or the top panel (it is in the header), the Dashboard just opens.
+    func showCapacityCard() {
+        requestCapacityJump()
+        showMain(page: .dashboard)
+    }
+
+    /// The Dashboard is asked to scroll to the card as soon as it is on screen (not at first run: it shows Settings, which has none).
+    func requestCapacityJump() { nav.jumpToCapacity = !settings.isFirstRun }
+
     func closePalette() {
+        // (before the guard: a panel ordered out some other way is no longer open all the same; nothing is read for it, no timer runs)
+        CapacityBilling.shared.launcherHidden()
+        paletteWatch = nil
         guard paletteShown else { return }
         palette?.orderOut(nil)
         closedAt = Date()
