@@ -47,9 +47,19 @@ public enum CapacityWords {
         OverviewFormat.formatter("MMMM", calendar: calendar, locale: locale).string(from: d)
     }
 
-    /// "Dec" (the launcher's block is short of room).
+    /// "Dec" (the launcher's block and the widget are short of room).
     public static func monthShort(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
         OverviewFormat.formatter("MMM", calendar: calendar, locale: locale).string(from: d)
+    }
+
+    /// "Tue 15": the weekday and the day of the month.
+    public static func weekdayDate(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+        OverviewFormat.formatter("EEEd", calendar: calendar, locale: locale).string(from: d)
+    }
+
+    /// "Fri 18 Dec": the weekday, the day and the month (a plan's end, which is a day, not a time).
+    public static func weekdayDay(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+        OverviewFormat.formatter("EEEdMMM", calendar: calendar, locale: locale).string(from: d)
     }
 
     /// How long ago: "just now", "2 min ago", "3 h ago", "2 days ago". Never in the future.

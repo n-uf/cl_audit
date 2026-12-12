@@ -60,37 +60,60 @@ struct CapacityScale {
     }
 }
 
+/// The colours the timeline is drawn in: the plain ink and its soft one, the green of a reset that brings capacity back, the caution
+/// colour of a plan's end and the blue of the 100% line. The Dashboard takes them from its face (`FaceTheme.capacityInk`); the Capacity
+/// widget, which has no face, from its plate.
+public struct CapacityInk: Equatable {
+    public var text: Color
+    public var soft: Color
+    public var back: Color
+    public var caution: Color
+    public var unit: Color
+    public init(text: Color, soft: Color, back: Color, caution: Color, unit: Color) {
+        self.text = text; self.soft = soft; self.back = back; self.caution = caution; self.unit = unit
+    }
+    func tick(_ k: CapacityTick.Kind) -> Color { k == .back ? back : k == .end ? caution : soft }
+}
+
 extension FaceTheme {
     /// The colour of the 100% line.
     var capacityUnit: Color { light ? .hex(0x0a6aa1) : .hex(0x38bdf8) }
     func capacityTick(_ k: CapacityTick.Kind) -> Color { k == .back ? levelGreen : k == .end ? caution : muted }
+    var capacityInk: CapacityInk { CapacityInk(text: text, soft: muted, back: levelGreen, caution: caution, unit: capacityUnit) }
 }
 
 public struct CapacityChartView: View {
     let chart: CapacityChart
     let blur: Bool
     var height: CGFloat = 176
+    /// The colours of its own (the widget's plate); nil: the face's.
+    var ink: CapacityInk? = nil
     @Environment(\.face) private var face
 
-    public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176) { self.chart = chart; self.blur = blur; self.height = height }
+    public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176, ink: CapacityInk? = nil) {
+        self.chart = chart; self.blur = blur; self.height = height; self.ink = ink
+    }
 
     /// What the axis takes under the plot: its day names; and, when a payment is on the chart, the "Renews" row below them.
     static let axisOnly: CGFloat = 20
     static let axisAndRenewals: CGFloat = 32
 
+    /// The height to ask for so that the picture is `plot` tall (the "Renews" row takes room only when a payment is on the chart).
+    public static func height(plot: CGFloat, for chart: CapacityChart) -> CGFloat { plot + (chart.renewals.isEmpty ? axisAndRenewals - axisOnly : 0) }
+
     public var body: some View {
-        let face = self.face
-        Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, face: face) }
+        let colours = ink ?? face.capacityInk
+        Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, colours: colours) }
             .frame(height: height - (chart.renewals.isEmpty ? Self.axisAndRenewals - Self.axisOnly : 0))
             .accessibilityElement()
             .accessibilityLabel(chart.summary)
     }
 
-    static func draw(_ ctx: inout GraphicsContext, size: CGSize, chart: CapacityChart, blur: Bool, face: FaceTheme) {
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, chart: CapacityChart, blur: Bool, colours: CapacityInk) {
         let w = size.width, h = size.height
         // (no payment on it: the "Renews" row under the axis takes no room)
         let sc = CapacityScale(chart, left: 0, right: w, top: 30, base: h - (chart.renewals.isEmpty ? Self.axisOnly : Self.axisAndRenewals))
-        let ink = face.text, soft = face.muted
+        let ink = colours.text, soft = colours.soft
         func text(_ s: String, _ at: CGPoint, color: Color, weight: Font.Weight = .regular, anchor: UnitPoint = .center) {
             ctx.draw(Text(verbatim: s).font(.system(size: 10, weight: weight)).foregroundColor(color), at: at, anchor: anchor)
         }
@@ -104,7 +127,7 @@ public struct CapacityChartView: View {
         for t in chart.ticks where t.kind != .full {
             let x = sc.x(t.at)
             var line = Path(); line.move(to: CGPoint(x: x, y: sc.top)); line.addLine(to: CGPoint(x: x, y: sc.base))
-            ctx.stroke(line, with: .color(face.capacityTick(t.kind).opacity(0.7)), style: StrokeStyle(lineWidth: 1))
+            ctx.stroke(line, with: .color(colours.tick(t.kind).opacity(0.7)), style: StrokeStyle(lineWidth: 1))
         }
         var tickBoxes: [CGRect] = []
         let labels = chart.ticks.map { t in CapacityLabel.name(t.name, hides: t.nameHides, blur: blur) + " " + t.amount }
@@ -114,7 +137,7 @@ public struct CapacityChartView: View {
         for (i, t) in chart.ticks.enumerated() {
             guard let s = spots[i] else { continue }
             let wd = width(labels[i], weight: t.kind == .full ? .regular : .semibold)
-            text(labels[i], CGPoint(x: s.left + wd / 2, y: 10 + CGFloat(s.row) * 12), color: t.kind == .full ? soft : face.capacityTick(t.kind),
+            text(labels[i], CGPoint(x: s.left + wd / 2, y: 10 + CGFloat(s.row) * 12), color: t.kind == .full ? soft : colours.tick(t.kind),
                  weight: t.kind == .full ? .regular : .semibold)
             tickBoxes.append(CGRect(x: s.left, y: 10 + CGFloat(s.row) * 12 - 6, width: wd, height: 12))
         }
@@ -122,7 +145,7 @@ public struct CapacityChartView: View {
         // what there'd be when every account is full
         ctx.stroke(sc.path(chart.ceiling), with: .color(ink.opacity(0.3)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         // one full compared plan, and two when the scale reaches them
-        let unit = face.capacityUnit
+        let unit = colours.unit
         var one = Path(); one.move(to: CGPoint(x: 0, y: sc.y(100))); one.addLine(to: CGPoint(x: w, y: sc.y(100)))
         ctx.stroke(one, with: .color(unit.opacity(0.45)), lineWidth: 1)
         let ceilingTop = chart.ceiling.map(\.value).max() ?? 0
@@ -166,7 +189,7 @@ public struct CapacityChartView: View {
                 y = max(y, g.maxY + 1)
             }
             if sc.base > y { line.move(to: CGPoint(x: x, y: y)); line.addLine(to: CGPoint(x: x, y: sc.base)) }
-            ctx.stroke(line, with: .color(face.capacityTick(.full).opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            ctx.stroke(line, with: .color(colours.tick(.full).opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
         }
 
         // what was (solid) and what is expected at your pace (dashed)
@@ -189,7 +212,7 @@ public struct CapacityChartView: View {
         // where a reset or an end lands on the line
         for t in chart.ticks where t.kind != .full {
             guard let v = sc.value(chart.future, at: t.at) else { continue }
-            ctx.fill(Path(ellipseIn: CGRect(x: sc.x(t.at) - 2.6, y: sc.y(v) - 2.6, width: 5.2, height: 5.2)), with: .color(face.capacityTick(t.kind)))
+            ctx.fill(Path(ellipseIn: CGRect(x: sc.x(t.at) - 2.6, y: sc.y(v) - 2.6, width: 5.2, height: 5.2)), with: .color(colours.tick(t.kind)))
         }
 
         // the axis: days (their midnights), now, and the payments

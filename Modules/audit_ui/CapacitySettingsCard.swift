@@ -124,6 +124,15 @@ public struct CapacitySettingsCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             }
+            // where the widget is: one plain line (its look is the Widget card's, under General ▸ Widget)
+            SRow(label: "Widget", info: "The Capacity widget comes in three sizes. It takes the look chosen under Widget.", stacked: true) {
+                Text(Self.widgetLine).font(.system(size: 11.5)).foregroundStyle(face.soft).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
+            }
         }
     }
+
+    /// Where the Capacity widget is added (the same way as the Claude usage widget).
+    static let widgetLine = "There is a Capacity widget too: click the date in the menu bar, then Edit Widgets, and add Capacity."
 }
