@@ -33,7 +33,13 @@ the notes before updating.
   button for VoiceOver. The launcher opens as fast as it did, with the numbers it had; they are made fresh while it is open,
   whether the Dashboard is open or not, and nothing is read once both are shut. On a short screen the accounts scroll and the
   block and the search field stay. Settings ▸ General ▸ Capacity ▸ **In the launcher** switches it off (no block, no gap).
-  With **Show emails** off the account that renews next is said as "hidden address".
+  With **Show emails** off the account that renews next is said as "hidden address". A plan with no price is said ("1 not
+  priced") beside the month's total, and an estimated renewal is spoken as estimated. Typing a filter leaves the panel the
+  size it was opened with and the block where it is, and the first opening doesn't change size when the numbers come in.
+
+- **A cancelled plan's end day is no payment**: a plan cancelled with a typed end day no longer counts that month's payment
+  on the end day itself because of the hour it was made at (the days are compared, in any time zone); the Capacity card, the
+  launcher's block and Billing agree.
 
 - **A hidden email address shows on a click, not when the pointer is on it**: with Show emails off, the address is drawn as a
   blurred stand-in. Pointing at it used to reveal it, which made it easy to show by accident while moving the mouse across a

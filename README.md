@@ -257,7 +257,8 @@ full", with "of 310% when all are full" under it.
   Dock icon opens has a **Capacity** block on top, above the search field. It says "Capacity", the total with its words
   ("188% of an Ultra week · 3 of 5 full"), the timeline in its compact form with the 100% line, and one line under it:
   what you use a week and whether that is covered, and at the right the month's total and the next renewal ("Dec $552 ·
-  Test renews 15 Dec est."). The block says what the card says, shorter: numbers that are old say how old in the
+  Test renews 15 Dec est."; a plan with no price is said, "1 not priced", beside the total). The block says what the card
+  says, shorter: numbers that are old say how old in the
   caution colour; with nothing to add up it says the same short words as the top panel ("No account with a plan",
   "Signed out", "No reading yet"), and the first time, before anything is read, "reading". A click on it opens the
   Dashboard at its capacity card, scrolled to it when it sits below the fold (above usage history); with the card first
