@@ -666,6 +666,32 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
     }
     snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared), 560, .std), "capcard-card-std-w560", 592, 1000)
     snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared), 360, .silver), "capcard-card-silver-w360", 392, 1100)
+    // the payment's click, in place (docs/design/capacity-widget-sketch.html, Billing): what the popover holds (the account's name as the row shows
+    // it, its plan, the three fields) on each face, for a renewing plan, a cancelled one and one with no renewal day yet; the same fields under their
+    // row inside the whole card's popover (a popover of a popover isn't relied on); and a hidden address as the name
+    func panelRow(_ b: CapacityBilling, _ name: String) -> CapacityRow { b.card.value.rows.first { $0.name == name }! }
+    for f in Face.allCases {
+        snapshot(framed(CapacityBillingPanel(row: panelRow(main5, "Work"), billing: main5.source, face: face(f)), 300, f), "capcard-fields-panel-\(f.rawValue)-w300", 332, 150)
+    }
+    snapshot(framed(CapacityBillingPanel(row: panelRow(main5, "Side"), billing: main5.source, face: face(.std)), 300, .std), "capcard-fields-panel-cancelled-std-w300", 332, 150)
+    do {
+        let bare = bill([prof("p-bare", "Bare", 6, plan("Pro", "default_claude_ai", type: "individual"), stat(5, resets: fixed.addingTimeInterval(30 * 3600), read: fixed.addingTimeInterval(-120)))], CapacityPrefs())
+        snapshot(framed(CapacityBillingPanel(row: panelRow(bare, "Bare"), billing: bare.source, face: face(.std)), 300, .std), "capcard-fields-panel-norenewalday-std-w300", 332, 150)
+    }
+    snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared, billing: main5.source).inPopup(opening: panelRow(main5, "Work").key), 760, .std),
+             "capcard-fields-inline-std-w760", 792, 700)
+    snapshot(framed(CapacityCard(feed: main5.card, privacy: AddressPrivacy.shared, billing: main5.source).inPopup(opening: panelRow(main5, "Side").key), 760, .silver),
+             "capcard-fields-inline-cancelled-silver-w760", 792, 700)
+    do {
+        var ins = s5.ins
+        ins[0] = prof("p-work", "ann@example.com", 1, ins[0].plan, ins[0].status, history: ins[0].history)
+        let b = bill(ins, s5.prefs)
+        AddressPrivacy.shared.apply(blur: true)
+        snapshot(framed(CapacityBillingPanel(row: panelRow(b, "ann@example.com"), billing: b.source, face: face(.std)), 300, .std), "capcard-fields-panel-hidden-std-w300", 332, 150)
+        snapshot(framed(CapacityCard(feed: b.card, privacy: AddressPrivacy.shared, billing: b.source).inPopup(opening: panelRow(b, "ann@example.com").key), 760, .std),
+                 "capcard-fields-inline-hidden-std-w760", 792, 700)
+        AddressPrivacy.shared.apply(blur: false)
+    }
     // the short form (the first card): at the width of a card in the grid, on two faces, with a whole past and with the sketch's partial one
     let whole5 = bill(wholePast(fixed).ins, wholePast(fixed).prefs)
     for f in [Face.std, .silver] {
