@@ -1021,6 +1021,12 @@ enum Installer {
         return true
     }
 
+    /// What a Dock icon app's Info.plist keeps of cl_audit's: not its address (cl-audit://, which the Capacity widget's click uses). A copy that
+    /// claimed it too could be the app macOS opens the address with.
+    static func stripAppOnlyKeys(_ plist: NSMutableDictionary) {
+        plist.removeObject(forKey: "CFBundleURLTypes")
+    }
+
     static func install(_ e: AccountEntry, at dst: URL, source: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: appsFolder, withIntermediateDirectories: true)
@@ -1050,6 +1056,7 @@ enum Installer {
         plist["UsageStyle"] = e.style.rawValue
         plist["UsageBuild"] = buildStamp(source)
         plist["NSDockTilePlugIn"] = tile ? DockTile.bundleName : nil
+        stripAppOnlyKeys(plist)
         try plist.write(to: plistURL)
 
         let tmp = fm.temporaryDirectory.appendingPathComponent("usage-n-uf-\(e.id).iconset")
