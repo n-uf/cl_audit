@@ -1,12 +1,14 @@
 // The AddressPrivacy module's own checks (Checks/run.sh addressprivacy): only the module (Privacy/), no app code, no window
-// shown, no mouse, no Keychain, nothing written outside Checks/.work. Sample addresses only (example.com and the like,
+// on screen (the click checks use an invisible borderless window far off screen), no real mouse (synthetic events only), no
+// Keychain, nothing written outside Checks/.work. Sample addresses only (example.com and the like,
 // reserved names).
 //
 // What they prove, for every way an app can show an address: with the blur on, what is drawn, put in a sentence or spoken
 // is the fixed stand-in or "hidden address" and never any part of the real address (asserted on the string each piece
 // draws, and, for the views, on the pixels too: they draw the same for two addresses and are not blank); with the blur off,
-// or on an explicit reveal (the pointer, a peek), it is the real address; the room is the stand-in's alone, so the address's
-// length is never in a neighbour's position; a reveal ends reliably; and the setting is a value the app passes in.
+// or on an explicit reveal (a click on it, a peek), it is the real address; the room is the stand-in's alone, so the address's
+// length is never in a neighbour's position; a reveal ends reliably; and the setting is a value the app passes in. The click
+// checks send real mouse events to a hosting view in an invisible borderless window far off screen.
 
 import AddressPrivacy
 import AppKit
@@ -109,51 +111,62 @@ do {
 }
 check("setting: the module reads no key of its own: on until an app says otherwise", AddressPrivacy().blur)
 
-// ── the hover gate: the pointer, a hover cut short, an outside reveal (a peek) ─────────────────────────────
+// ── the reveal gate: a click, the pointer leaving, a pointer cut off, an outside reveal (a peek) ───────────
 do {
-    var g = AddressHoverGate()
+    var g = AddressRevealGate()
     check("gate: at rest nothing is revealed", !g.on)
-    g.pointer(true)
-    check("gate: the pointer on it reveals", g.on)
-    g.pointer(false)
-    check("gate: the pointer off blurs it again", !g.on)
-    g.pointer(true)
+    // (the pointer coming has no call at all: hovering never shows an address; the other calls only ever hide)
+    g.pointerLeft(); g.sync(AddressPrivacy.shared.hoverEnded + 1); g.reset()
+    check("gate: nothing but a click or a peek turns it on (the pointer leaving, a sync, a reset never do)", !g.on && !g.isOn(at: AddressPrivacy.shared.hoverEnded))
     g.sync(AddressPrivacy.shared.hoverEnded)
-    check("gate: with no cut-short hover in between, the sync changes nothing", g.on)
+    g.click()
+    check("gate: a click on it reveals", g.on)
+    g.click()
+    check("gate: a second click blurs it again", !g.on)
+    g.click()
+    g.pointerLeft()
+    check("gate: the pointer leaving blurs it again", !g.on)
+    g.pointerLeft()
+    check("gate: …the pointer leaving a blurred address changes nothing", !g.on)
+    g.click()
+    g.sync(AddressPrivacy.shared.hoverEnded)
+    check("gate: with no cut-off pointer in between, the sync changes nothing", g.on)
     AddressPrivacy.shared.endHover()
     g.sync(AddressPrivacy.shared.hoverEnded)
-    check("gate: a hover cut short (no exit comes) ends it", !g.on)
+    check("gate: a pointer cut off (no exit comes) ends it", !g.on)
     g.sync(AddressPrivacy.shared.hoverEnded)
-    check("gate: …and it stays ended until the pointer enters anew", !g.on)
-    g.pointer(true)
-    check("gate: …when it enters, it reveals again", g.on)
+    check("gate: …and it stays ended until the address is clicked again", !g.on)
+    g.click()
+    check("gate: …when it is, it reveals again", g.on)
     g.reset()
     check("gate: a view that went away or whose text changed ends it there and then", !g.on)
-    var p = AddressHoverGate()
+    var p = AddressRevealGate()
     p.peek = true
-    check("gate: an outside reveal (a peek) reveals with no pointer", p.on)
-    p.pointer(true); p.pointer(false)
-    check("gate: …the pointer coming and going doesn't end it", p.on)
+    check("gate: an outside reveal (a peek) reveals with no click", p.on)
+    p.pointerLeft()
+    check("gate: …the pointer leaving doesn't end it", p.on)
     AddressPrivacy.shared.endHover()
     p.sync(AddressPrivacy.shared.hoverEnded)
-    check("gate: …nor does a hover cut short (a peek is the app's own)", p.on)
+    check("gate: …nor does a pointer cut off (a peek is the app's own)", p.on)
     p.peek = false
     check("gate: …and the app turning it off blurs it", !p.on)
 
     // a view that computes the reveal in its body from the counter is never one update late
-    var q = AddressHoverGate()
-    q.pointer(true)
+    var q = AddressRevealGate()
+    q.click()
     let now = AddressPrivacy.shared.hoverEnded
     check("gate: isOn(at:) with the counter as the gate last saw it: revealed", q.isOn(at: now))
-    check("gate: …at once false when the counter has moved on (the hover ended), before any sync", !q.isOn(at: now + 1) && q.on)
+    check("gate: …at once false when the counter has moved on (the pointer was cut off), before any sync", !q.isOn(at: now + 1) && q.on)
+    q.click(counter: now + 1)
+    check("gate: …a click then reveals again (the cut-off reveal was over: it is not a second click that hides)", q.isOn(at: now + 1))
     q.sync(now + 1)
-    check("gate: …and after the sync too", !q.on && !q.isOn(at: now + 1))
-    q.pointer(true, counter: now + 1)
-    check("gate: a pointer entering anew takes the counter as it is: revealed", q.isOn(at: now + 1))
-    var pk = AddressHoverGate(); pk.peek = true
+    check("gate: …and a sync to the counter it has now changes nothing", q.on && q.isOn(at: now + 1))
+    q.sync(now + 2)
+    check("gate: …a sync to a newer one ends it", !q.on && !q.isOn(at: now + 2))
+    var pk = AddressRevealGate(); pk.peek = true
     check("gate: a peek is revealed whatever the counter", pk.isOn(at: now + 5))
 
-    // a hover ends by itself when the app loses focus, a window loses focus or closes, a menu starts tracking
+    // a reveal ends by itself when the app loses focus, a window loses focus or closes, a menu starts tracking
     let before = AddressPrivacy.shared.hoverEnded
     NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
     spin(0.05)
@@ -175,9 +188,9 @@ do {
 // ── the views ──────────────────────────────────────────────────────────────────────────────────────────
 check("view: BlurredAddress draws the stand-in at rest, never any part of the address",
       samples.allSatisfy { let d = BlurredAddress.drawn(address: $0, readable: false, blur: true); return d == AddressText.standIn && !leaks(d, of: $0) })
-check("view: …the address when readable (the pointer, a peek or `revealed`), and when the blur is off",
+check("view: …the address when readable (a click, a peek or `revealed`), and when the blur is off",
       BlurredAddress.drawn(address: one, readable: true, blur: true) == one && BlurredAddress.drawn(address: one, readable: false, blur: false) == one)
-check("view: it says 'hidden address' to accessibility, whether or not the pointer is on it; the address only with the blur off",
+check("view: it says 'hidden address' to accessibility, whether or not it was clicked; the address only with the blur off",
       samples.allSatisfy { BlurredAddress.spoken(address: $0, blur: true) == "hidden address" } && BlurredAddress.spoken(address: one, blur: false) == one)
 check("view: the blur radius is a fifth of the text size at rest, none when revealed or off",
       abs(BlurredAddress.blurRadius(size: 12.5, revealed: false) - 2.625) < 0.01 && BlurredAddress.blurRadius(size: 12.5, revealed: true) == 0
@@ -237,6 +250,186 @@ if #available(macOS 14, *) {
         let heightHidden = two1.fittingSize.height
         let two2 = NSHostingView(rootView: row(long, revealed: true).frame(width: 600, alignment: .leading))
         check("layout: no jump in height on a reveal (one line, whatever the address)", heightHidden == two2.fittingSize.height && heightHidden > 0)
+    }
+
+    // ── the click: real mouse events into a real hosting view (an invisible borderless window far off screen, never on screen)
+    // A hidden address is shown by a click on it and not by the pointer being on it; a second click, the pointer leaving, a
+    // pointer cut off, the view going away and a change of address hide it; the blur off is plain text with no click handling;
+    // and the click is the address's: it never reaches the Button or the tap row it sits in.
+    MainActor.assumeIsolated {
+        var log: [String] = []
+        func stage<V: View>(_ v: V) -> (NSWindow, NSHostingView<AnyView>) {
+            let host = NSHostingView(rootView: AnyView(v.padding(10).environment(\.colorScheme, .dark)))
+            let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.contentView = host; w.alphaValue = 0.01; w.orderFrontRegardless()
+            spin(0.3)
+            return (w, host)
+        }
+        func mouse(_ w: NSWindow, _ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        func click(_ w: NSWindow, _ p: NSPoint) { w.sendEvent(mouse(w, .leftMouseDown, p)); spin(0.05); w.sendEvent(mouse(w, .leftMouseUp, p)); spin(0.2) }
+        func picture(_ h: NSView) -> Data? {
+            guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return nil }
+            h.cacheDisplay(in: h.bounds, to: rep)
+            return rep.tiffRepresentation
+        }
+        func line(_ a: String = one, revealed: Bool = false, blur: Bool = true) -> some View {
+            HStack(spacing: 0) { Text("Account "); BlurredAddress(address: a, revealed: revealed, blur: blur); Text(" end") }
+        }
+        AddressPrivacy.shared.apply(blur: true)
+
+        let (w, h) = stage(line())
+        let mid = NSPoint(x: h.bounds.midX, y: h.bounds.midY)
+        let rest = picture(h)
+        let (rw, rh) = stage(line(revealed: true))
+        let shown = picture(rh)
+        rw.orderOut(nil)
+        check("click: the staged hidden and shown pictures differ (the harness sees a reveal)", rest != nil && shown != nil && rest != shown)
+
+        // (The pointer's coming and going can't be driven here: SwiftUI's onHover takes its enters and exits from the window
+        // server's tracking, which a synthetic event can't forge. What it does is in the gate's checks above: `pointerLeft`
+        // hides, and nothing but a click or a peek turns the gate on. The cursor is for a hand check in an app.)
+        click(w, mid)
+        check("click: a click on it shows the address (the same picture as a revealed one)", picture(h) == shown)
+        click(w, mid)
+        check("click: a second click hides it again", picture(h) == rest)
+        click(w, mid)
+        AddressPrivacy.shared.endHover()
+        spin(0.2)
+        check("click: a pointer cut off with no exit (a menu tracking, the window hidden, focus lost: hoverEnded) hides it", picture(h) == rest)
+        click(w, mid)
+        check("click: …one click shows it again (the cut-off reveal was over: that click is not a second one)", picture(h) == shown)
+        h.rootView = AnyView(line(two).padding(10).environment(\.colorScheme, .dark)); spin(0.2)
+        check("click: a change of address hides it", picture(h) == rest)
+        click(w, mid)
+        h.rootView = AnyView(EmptyView()); spin(0.2)
+        h.rootView = AnyView(line().padding(10).environment(\.colorScheme, .dark)); spin(0.2)
+        // (SwiftUI's @State dies with the view, so this only shows that a view taken out and put back starts hidden; what
+        // onDisappear adds, for a view kept alive, is the same `reset()` the gate's own check holds)
+        check("click: a view taken out of the tree and put back starts hidden", picture(h) == rest)
+        // a window that goes away with no event we watch (not key, ordered out, covered): its occlusion state ends the reveal
+        click(w, mid)
+        check("click: (staged again) a click shows the address", picture(h) == shown)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: w)      // w is not visible (offscreen)
+        spin(0.2)
+        check("click: a window whose occlusion state no longer holds visible ends the reveal (it is hidden when the window returns)",
+              !w.occlusionState.contains(.visible) && picture(h) == rest)
+        click(w, mid)
+        let tip = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 20), styleMask: [.borderless], backing: .buffered, defer: true)
+        tip.ignoresMouseEvents = true                                      // a tooltip's kind: it can hold no clicked address
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: tip)
+        spin(0.2)
+        check("click: …a window that ignores the mouse (a tooltip) changing its occlusion ends nothing", picture(h) == shown)
+        click(w, mid)
+        check("click: …a click hides it again", picture(h) == rest)
+
+        // a clickable that turns false while the address is shown hides it
+        final class Flag: ObservableObject { @Published var clickable = true }
+        struct Switchable: View {
+            @ObservedObject var flag: Flag
+            var body: some View { HStack(spacing: 0) { Text("Account "); BlurredAddress(address: one, clickable: flag.clickable, blur: true); Text(" end") } }
+        }
+        let flag = Flag()
+        let (fw, fh) = stage(Switchable(flag: flag))
+        let fmid = NSPoint(x: fh.bounds.midX, y: fh.bounds.midY), frest = picture(fh)
+        click(fw, fmid)
+        check("clickable: a click shows it while clickable", picture(fh) == shown)
+        flag.clickable = false; spin(0.3)
+        check("clickable: …turning it false while shown hides it", picture(fh) == frest)
+        flag.clickable = true; spin(0.3)
+        check("clickable: …and turning it true again doesn't bring it back", picture(fh) == frest)
+        fw.orderOut(nil)
+
+        // the shared setting going off and on while a BlurredAddress (blur: nil, the app's setting) is shown: it is hidden after.
+        // A never-clicked control goes through the same switches (a never-clicked address also looks different after off/on,
+        // so a picture from before is no reference)
+        func throughSwitches(clicked: Bool) -> (Data?, Data?) {
+            AddressPrivacy.shared.apply(blur: true)
+            let (sw, sh) = stage(HStack(spacing: 0) { Text("Account "); BlurredAddress(address: one); Text(" end") })
+            let smid = NSPoint(x: sh.bounds.midX, y: sh.bounds.midY)
+            let before = picture(sh)
+            if clicked { click(sw, smid) }
+            AddressPrivacy.shared.apply(blur: false); spin(0.2)
+            AddressPrivacy.shared.apply(blur: true); spin(0.3)
+            let after = picture(sh)
+            sw.orderOut(nil)
+            return (before, after)
+        }
+        let control = throughSwitches(clicked: false), clickedOne = throughSwitches(clicked: true)
+        check("setting: a shown address is hidden once the shared setting has gone off and on (same picture as a never-clicked control through the same switches)",
+              control.1 != nil && clickedOne.1 == control.1 && clickedOne.0 == control.0)
+        w.orderOut(nil)
+
+        // the blur off: plain text, no click handling, no hand. The click is not kept for later either: with the setting off a
+        // click, then the setting on, leaves it hidden (a picture of a plain address at rest can't tell)
+        AddressPrivacy.shared.apply(blur: true)
+        let (pw, ph) = stage(line(blur: false))
+        let plain = picture(ph), pmid = NSPoint(x: ph.bounds.midX, y: ph.bounds.midY)
+        click(pw, pmid)
+        check("click: with the blur off a click changes nothing (the address is plain, whole, at rest)", picture(ph) == plain && plain != nil)
+        pw.orderOut(nil)
+        func offThenOn(click doClick: Bool) -> Data? {
+            AddressPrivacy.shared.apply(blur: false)
+            let (qw, qh) = stage(HStack(spacing: 0) { Text("Account "); BlurredAddress(address: one); Text(" end") })
+            if doClick { click(qw, NSPoint(x: qh.bounds.midX, y: qh.bounds.midY)) }
+            AddressPrivacy.shared.apply(blur: true); spin(0.3)
+            defer { qw.orderOut(nil) }
+            return picture(qh)
+        }
+        let kept = offThenOn(click: true), notKept = offThenOn(click: false)
+        check("click: …a click made while the setting was off is not kept: with it on again it looks as a never-clicked one does", kept != nil && kept == notKept)
+
+        // the click is the address's alone: not passed on to the Button or the tap row it sits in (and with the blur off it is)
+        func inButton(_ blur: Bool, plain: Bool) -> some View {
+            let label = HStack(spacing: 0) { BlurredAddress(address: one, blur: blur); Text("   pad ") }.contentShape(Rectangle())
+            return Group {
+                if plain { Button { log.append("button") } label: { label }.buttonStyle(.plain) } else { Button { log.append("button") } label: { label } }
+            }
+        }
+        func inRow(_ blur: Bool) -> some View {
+            HStack(spacing: 0) { BlurredAddress(address: one, blur: blur); Text("   pad ") }.contentShape(Rectangle()).onTapGesture { log.append("row") }
+        }
+        func tries<V: View>(_ name: String, _ v: @autoclosure () -> V, blur: Bool, fires: String) {
+            let (tw, th) = stage(v())
+            let onAddress = NSPoint(x: 10 + 40, y: th.bounds.midY), onPad = NSPoint(x: th.bounds.maxX - 20, y: th.bounds.midY)
+            let before = picture(th)
+            log = []; click(tw, onAddress)
+            let atAddress = log, changed = picture(th) != before
+            log = []; click(tw, onPad)
+            let atPad = log
+            check("click in \(name), blur \(blur ? "on" : "off"): a click on the address \(blur ? "shows it and fires nothing around it" : "reaches the \(fires) (it is plain text)")",
+                  blur ? (atAddress.isEmpty && changed) : (atAddress == [fires] && !changed), "\(atAddress) changed=\(changed)")
+            check("click in \(name), blur \(blur ? "on" : "off"): a click beside the address still fires the \(fires)", atPad == [fires], "\(atPad)")
+            tw.orderOut(nil)
+        }
+        tries("a Button", inButton(true, plain: false), blur: true, fires: "button")
+        tries("a plain Button", inButton(true, plain: true), blur: true, fires: "button")
+        tries("a tap row", inRow(true), blur: true, fires: "row")
+        tries("a Button", inButton(false, plain: false), blur: false, fires: "button")
+        tries("a plain Button", inButton(false, plain: true), blur: false, fires: "button")
+        tries("a tap row", inRow(false), blur: false, fires: "row")
+        // clickable: false (what a pop-up Menu's label uses): no click handling, so the click reaches the parent, and the address
+        // stays blurred; `revealed` is still the caller's
+        func notClickable<V: View>(_ name: String, _ v: V, fires: String) {
+            let (tw, th) = stage(v)
+            let onAddress = NSPoint(x: 10 + 40, y: th.bounds.midY)
+            let before = picture(th)
+            log = []; click(tw, onAddress)
+            check("clickable: false in \(name): a click on the address fires the \(fires), and the address stays blurred", log == [fires] && picture(th) == before, "\(log)")
+            tw.orderOut(nil)
+        }
+        notClickable("a Button", Button { log.append("button") } label: { HStack(spacing: 0) { BlurredAddress(address: one, clickable: false, blur: true); Text("   pad ") }.contentShape(Rectangle()) }, fires: "button")
+        notClickable("a plain Button", Button { log.append("button") } label: { HStack(spacing: 0) { BlurredAddress(address: one, clickable: false, blur: true); Text("   pad ") }.contentShape(Rectangle()) }.buttonStyle(.plain), fires: "button")
+        notClickable("a tap row", HStack(spacing: 0) { BlurredAddress(address: one, clickable: false, blur: true); Text("   pad ") }.contentShape(Rectangle()).onTapGesture { log.append("row") }, fires: "row")
+        let (cw, ch) = stage(line(revealed: true))
+        let cshown = picture(ch)
+        let (kw, kh) = stage(HStack(spacing: 0) { Text("Account "); BlurredAddress(address: one, revealed: true, clickable: false, blur: true); Text(" end") })
+        check("clickable: false: `revealed` still shows it (the caller decides)", picture(kh) != nil && picture(kh) == cshown)
+        cw.orderOut(nil); kw.orderOut(nil)
+        // (a pop-up Menu's label: its click opens the menu whatever a child's gesture does, so use clickable: false there. Tried
+        // by hand in a scratch harness, a real NSMenu tracking can't be run in a suite: see README ▸ AddressPrivacy)
     }
 
     // accessibility: walk a note with an address and a Menu label; the address is masked, the rest is readable
@@ -352,10 +545,30 @@ do {
     check("label: its accessibility label is 'hidden address', never the address", l1.accessibilityLabel() == "hidden address" && l1.isAccessibilityElement())
     check("label: as wide for a short, a usual and a very long address (the room is the stand-in's alone)", l1.frame.width == l2.frame.width && longL.frame.width == l1.frame.width)
     let rest = pic(l1)
-    l1.mouseEntered(with: NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
-    check("label: the pointer entering reveals the address", l1.revealed && l1.drawnText == one && pic(l1) != rest)
-    l1.mouseExited(with: NSEvent.enterExitEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!)
-    check("label: …and leaving blurs it again", !l1.revealed && l1.drawnText == AddressText.standIn && pic(l1) == rest)
+    func crossing(_ t: NSEvent.EventType) -> NSEvent { NSEvent.enterExitEvent(with: t, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)! }
+    func mouse(_ t: NSEvent.EventType, at p: NSPoint) -> NSEvent { NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+    /// A click (mouse down and up) at a point of the label (its centre unless told), as the window would send it.
+    func press(_ l: AddressLabel, at p: NSPoint? = nil) {
+        let at = l.convert(p ?? NSPoint(x: l.bounds.midX, y: l.bounds.midY), to: nil)
+        l.mouseDown(with: mouse(.leftMouseDown, at: at)); l.mouseUp(with: mouse(.leftMouseUp, at: at))
+    }
+    l1.mouseEntered(with: crossing(.mouseEntered))
+    check("label: the pointer entering shows nothing (hovering never reveals)", !l1.revealed && l1.drawnText == AddressText.standIn && pic(l1) == rest)
+    press(l1)
+    check("label: a click on it reveals the address", l1.revealed && l1.drawnText == one && pic(l1) != rest)
+    press(l1)
+    check("label: …a second click blurs it again", !l1.revealed && l1.drawnText == AddressText.standIn && pic(l1) == rest)
+    press(l1)
+    l1.mouseExited(with: crossing(.mouseExited))
+    check("label: …the pointer leaving blurs it again", !l1.revealed && l1.drawnText == AddressText.standIn && pic(l1) == rest)
+    press(l1, at: NSPoint(x: l1.bounds.maxX + 30, y: l1.bounds.midY))
+    check("label: a click released outside it does nothing", !l1.revealed)
+    check("label: with the blur on it keeps the click (the window is not dragged by it, a first click counts)",
+          !l1.mouseDownCanMoveWindow && l1.acceptsFirstMouse(for: nil))
+    let plainL = AddressLabel(address: one, blur: false)
+    press(plainL)
+    check("label: with the blur off a click changes nothing, and it passes the click on (it is plain text)",
+          !plainL.revealed && plainL.drawnText == one && plainL.mouseDownCanMoveWindow && !plainL.acceptsFirstMouse(for: nil))
     // a modal alert gets no enter and exit: the label reads where the pointer is in its window (never shown here)
     let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
     host.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
@@ -371,47 +584,60 @@ do {
     l1.surroundings.modalWindow = { modal }; l1.surroundings.pointer = { _ in pointer }
     func put(_ p: NSPoint?) { pointer = p; l1.follow(inWindow: p) }
     put(inside(l1))
-    check("label: the pointer read on it reveals the address (no enter event)", l1.revealed && l1.drawnText == one)
+    check("label: the pointer read on it shows nothing (no enter event, and hovering never reveals)", !l1.revealed && l1.drawnText == AddressText.standIn)
+    press(l1)
+    put(inside(l1))
+    check("label: a click reveals the address, and the pointer read on it keeps it", l1.revealed && l1.drawnText == one)
     NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
     spin(0.05)
     check("label: the app losing focus ends the reveal at once", !l1.revealed && l1.drawnText == AddressText.standIn)
     put(inside(l1))
-    check("label: …and the poll doesn't take it up again while the pointer hasn't left (ended stays ended)", !l1.revealed && l1.suppressed)
+    check("label: …and the poll doesn't take it up again while the pointer is on it (ended stays ended)", !l1.revealed)
     put(outside(l1))
-    check("label: …until the pointer has left the label", !l1.revealed && !l1.suppressed)
-    put(inside(l1))
-    check("label: …then it reveals again on the next entry", l1.revealed)
+    press(l1)
+    check("label: …a click shows it again", l1.revealed)
     NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: host)
     spin(0.05)
     check("label: its window losing focus ends it (and keeps it ended)", !l1.revealed); put(inside(l1)); check("label: …even when the poll reads the pointer on it", !l1.revealed)
-    put(outside(l1)); put(inside(l1))
+    press(l1)
     NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
     spin(0.05)
     check("label: a menu starting to track ends it", !l1.revealed)
-    put(outside(l1))
-    check("label: the pointer read off it keeps it blurred", !l1.revealed && l1.drawnText == AddressText.standIn)
-    put(inside(l1)); put(nil)
-    check("label: no pointer at all blurs it too", !l1.revealed)
+    press(l1); put(outside(l1))
+    check("label: the pointer read off it hides a shown address (no exit event comes in a modal alert)", !l1.revealed && l1.drawnText == AddressText.standIn)
+    press(l1); put(nil)
+    check("label: no pointer at all hides it too", !l1.revealed)
 
     // the poll: it runs while the label is in a window, and its readings come through swappable surroundings
     check("poll: it runs while the label is in a window", l1.isPolling)
     pointer = inside(l1)
     l1.tick()
-    check("poll: shown, key and active, with the pointer on it: readable", l1.revealed)
+    check("poll: shown, key and active, with the pointer on it: nothing is revealed by it", !l1.revealed)
+    press(l1); l1.tick()
+    check("poll: …a click shows it, and the poll keeps it while the pointer stays on it", l1.revealed)
     shown = false; l1.tick()
     check("poll: shown → hidden (a hidden app, a covered window): the reveal ends, and the poll keeps running (it resumes when shown again)", !l1.revealed && l1.isPolling)
-    shown = true; put(outside(l1)); pointer = inside(l1); l1.tick()
-    check("poll: …and reveals again once shown, after the pointer has left", l1.revealed)
-    key = false; l1.tick()
-    check("poll: a window that is not key never reveals", !l1.revealed)
-    key = true; put(outside(l1)); pointer = inside(l1); active = false; l1.tick()
-    check("poll: nor does an app that isn't active", !l1.revealed && l1.isPolling)
-    active = true; put(outside(l1)); pointer = inside(l1); l1.tick()
-    check("poll: active again, it reveals", l1.revealed)
+    shown = true; l1.tick()
+    check("poll: …and it stays hidden once shown again, until a click", !l1.revealed)
+    press(l1); key = false; l1.tick()
+    check("poll: a window that is not key ends it", !l1.revealed)
+    key = true; active = false; press(l1); l1.tick()
+    check("poll: nor does an app that isn't active keep it", !l1.revealed && l1.isPolling)
+    active = true; press(l1); l1.tick()
+    check("poll: active again, a click shows it", l1.revealed)
     modal = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: [.borderless], backing: .buffered, defer: true)
     l1.tick()
     check("poll: another window taking over the modal session stops the poll and ends the reveal", !l1.isPolling && !l1.revealed)
     modal = nil
+    pointer = inside(l1)
+    press(l1)
+    check("poll: a click that shows the address starts the poll again when it had stopped", l1.revealed && l1.isPolling)
+    pointer = outside(l1); spin(0.3)
+    check("poll: …and the pointer off the label then hides it", !l1.revealed)
+    press(l1)
+    NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: host)      // host is never visible
+    spin(0.1)
+    check("poll: its window no longer visible (ordered out, covered) ends the reveal", !host.occlusionState.contains(.visible) && !l1.revealed)
     host.contentView?.addSubview(l1)       // moved out and in again: the poll starts anew
     l1.removeFromSuperview()
     check("poll: the label leaving its window stops the poll, and it is blurred", !l1.isPolling && !l1.revealed)
@@ -435,6 +661,10 @@ do {
           live.drawnText == one && live.accessibilityLabel() == one && live.frame.width == width0)
     AddressPrivacy.shared.apply(blur: true)
     check("live: …and back", live.drawnText == AddressText.standIn && live.accessibilityLabel() == "hidden address")
+    press(live)
+    check("live: a click shows it", live.revealed && live.drawnText == one)
+    AddressPrivacy.shared.apply(blur: false); AddressPrivacy.shared.apply(blur: true)
+    check("live: the setting going off and on again leaves it hidden (no reveal outlives the setting)", !live.revealed && live.drawnText == AddressText.standIn)
     let fixed = AddressLabel(address: one, blur: true)
     host.contentView?.addSubview(fixed)
     fixed.needsDisplay = false

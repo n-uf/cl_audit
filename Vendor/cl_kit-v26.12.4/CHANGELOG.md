@@ -3,6 +3,60 @@
 All notable changes to cl_kit are listed here, newest first. Calendar versions, `YY.M.R`, tagged `vYY.M.R` (see README ▸
 Versions and release).
 
+## 26.12.4
+
+**AddressPrivacy: a hidden address is shown on a click, not on hover.** A breaking API change; vendoring apps adapt when they
+take the tag. MenuRows is not touched.
+
+- `BlurredAddress`: the pointer on a hidden address shows nothing; the cursor over it is a pointing hand, the one hint.
+  A click shows it. It is hidden again by a second click, the pointer leaving it, a cut-off pointer (`hoverEnded`: focus
+  lost, a menu tracking, the window closing, miniaturized, ordered out or covered: a window whose occlusion state no longer
+  holds visible, a tooltip's window excepted), the view going away, a change of address, and `clickable` or the setting
+  turning off (a cut-off reveal stays hidden until the next click). The pointing hand follows where the pointer is: it
+  comes with a setting that turns hiding on under a resting pointer, and goes at a cut-off until the pointer comes back in
+  (a closing window may report no exit, and the hand would stay over the whole app). The swap stays instant; the
+  accessibility label still follows the setting, never the reveal. With the blur off there is no click handling and no
+  cursor. There is no "Show address" accessibility action: no pointer would end the reveal.
+- The click is the address's: a tap on the address does not reach the `Button` or `onTapGesture` row around it (proved by a
+  check for a Button, a plain Button and a tap row). A pop-up `Menu` is the exception: its label opens on every click, and
+  the menu's tracking ends a reveal at once. New `BlurredAddress(clickable: Bool = true)`: with `false` there is no tap
+  gesture and no pointing hand, so the click reaches the parent, and the address stays blurred unless `revealed`; use it in
+  a Menu's label (checked in a Button, a plain Button and a tap row).
+- `AddressLabel` (an alert's address): the same. A click shows or hides it, the pointer entering shows nothing, the
+  modal-alert poll only hides (pointer off the label, window not key or not visible, app not active), and a click that shows
+  the address starts the poll again if it had stopped. `suppressed` is gone (a cut-off reveal stays hidden until a click).
+  With the blur off the label passes a click on.
+- Renamed, no aliases: `AddressHoverGate` is `AddressRevealGate`; `pointer(_:counter:)` is `click(counter:)` (shows or, when
+  shown by a click, hides) and `pointerLeft()` (hides). `isOn(at:)`, `on`, `peek`, `sync(_:)` and `reset()` stay.
+- **Migration for an app that revealed an address by hovering through the gate** (a key or a button with an address in its
+  label, its own `@State var gate = AddressHoverGate()`):
+  - Delete the app's outer gate, its `onHover` and its `revealed:` argument. `BlurredAddress` handles its own click and
+    its own cut-offs; the app has nothing to pass.
+  - Never call `click()` from an `onHover`: that would put hovering back (and a hover that enters and leaves would toggle it).
+  - A click on the address inside a key no longer fires the key; a click beside the address still does. If the key must
+    fire wherever it is clicked, keep the address out of its label or pass `clickable: false`.
+  - In a pop-up `Menu`'s label pass `clickable: false` (the click opens the menu, whose tracking would end a reveal at once).
+  - `revealed:` and `peek` keep working as the app's own reveal (a press-to-show key, say).
+- Checks: the gate, real mouse events into a hosting view (show, second click, cut-off, address change, view gone, blur off,
+  Button, plain Button, tap row) and into an `AddressLabel`.
+
+## 26.12.3
+
+**ProfileCore: `Pace`, the one pace rule for cl_audit and cl_quick.** Foundation only, no colours, no UI. An addition; nothing
+else changes.
+
+- `elapsed(_:_:now:)`: the share of a limit's window already gone, 0…100. It is nil with no reset time, or with a window of
+  0 or less or one that isn't finite, and nil for a reset date that gives a share that isn't finite (no trap on NaN or
+  infinity). Windows: `fiveHourWindow` (5 h) and `weeklyWindow` (7 days).
+- `Verdict` (`ahead`, `onPace`, `spare`; Hashable) with `words`: "ahead of pace", "on pace", "room to spare".
+  `verdict(used:elapsed:)` is ahead past +10 points, spare past −10, on pace at the edges.
+- `shown(used:elapsed:stale:)`: when an app shows the pace chip. Not when a number is missing, the reading is stale, under
+  1% of the window is gone, or the limit is full (`AtLimit.isFull`).
+- `gone(_:)` ("N% of the window gone", rounded to the nearest whole number, held to 0…100) and `spoken(used:elapsed:stale:)`
+  for VoiceOver: the gone words, plus the verdict's words only when the chip shows.
+- Adopting it changes cl_audit's VoiceOver text for a full limit: it will say the gone words, which it leaves out today
+  (README ▸ Pace).
+
 ## 26.12.2
 
 **`Waiting.Ask`: a question (the AskUserQuestion tool) can be answered from an app's buttons.** The kit's part of cl_quick's
