@@ -5236,7 +5236,7 @@ MainActor.assumeIsolated {
                                    startedAt: now.addingTimeInterval(-86400 * 20))
         return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: String(format: "00000000-0000-4000-8000-%012d", n), organization: nil), plan: p, status: s)
     }
-    let suite = "cl-audit-capacity-test3-\(getpid())"
+    let suite = "cl-audit-capacity-test4-\(getpid())"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     final class Count: @unchecked Sendable {
