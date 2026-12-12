@@ -209,5 +209,40 @@ bSrc.edit("k1", .price(300)); bSrc.edit("k1", .cancelled(true)); bSrc.edit("k1",
 check(bEdits == ["k1 price(Optional(300.0))", "k1 cancelled(true)", "k1 date(nil)"], "an edit reaches the app: \(bEdits)")
 bSub.cancel()
 
+// ---- the capacity card (Modules/audit_ui/Capacity*.swift): names, the timeline's scale, the top panel's shrinking order
+let cpAnn = "ann@example.com"
+check(CapacityLabel.name(cpAnn, hides: true, blur: true) == "hidden address" && CapacityLabel.name(cpAnn, hides: true, blur: false) == cpAnn
+      && CapacityLabel.name("Work", hides: false, blur: true) == "Work", "a name is said as 'hidden address' only while it is an address and addresses are hidden")
+let cpSentence = [CapacityRun("No price set for "), CapacityRun(cpAnn, .name(hides: true)), CapacityRun(": its plan isn't in the total.")]
+check(CapacityLabel.said(cpSentence, blur: true) == "No price set for hidden address: its plan isn't in the total."
+      && CapacityLabel.said(cpSentence, blur: false).contains(cpAnn) && !CapacityLabel.said(cpSentence, blur: true).contains("example"),
+      "a sentence with an address in it says hidden address, nothing of the address")
+let cpNow = utcDate(2026, 12, 11)
+func cpPt(_ h: Double, _ v: Double) -> CapacityPoint { CapacityPoint(at: cpNow.addingTimeInterval(h * 3600), value: v) }
+let cpChart = CapacityChart(from: cpNow.addingTimeInterval(-48 * 3600), to: cpNow.addingTimeInterval(168 * 3600), now: cpNow,
+                            past: [cpPt(-48, 150), cpPt(0, 188)], future: [cpPt(0, 188), cpPt(30, 140), cpPt(30, 235), cpPt(168, 60)], ceiling: [cpPt(0, 310), cpPt(168, 310)],
+                            ticks: [CapacityTick(at: cpNow.addingTimeInterval(30 * 3600), kind: .back, name: "Work", nameHides: false, amount: "+95%")], days: [], renewals: [],
+                            unitLabel: "100% · 1 Ultra", ceilingLabel: "310% all full", summary: "")
+let cpScale = CapacityScale(cpChart, left: 0, right: 900, top: 30, base: 130)
+check(cpScale.x(cpNow) == 200 && cpScale.x(cpChart.from) == 0 && cpScale.x(cpChart.to) == 900 && cpScale.x(cpNow.addingTimeInterval(-1e6)) == 0 && cpScale.x(cpNow.addingTimeInterval(1e6)) == 900,
+      "the timeline's scale: two days of past before now, nine in all, held inside the box")
+check(cpScale.y(0) == 130 && cpScale.y(100) > cpScale.y(188) && cpScale.y(310) > 30 && cpScale.y(310) < 40 && cpScale.y(5000) == cpScale.y(cpScale.yMax),
+      "the scale: 0 on the axis, the whole ceiling just under the top, never past it")
+check(cpScale.value(cpChart.future, at: cpNow.addingTimeInterval(30 * 3600)) == 235 && abs((cpScale.value(cpChart.future, at: cpNow.addingTimeInterval(15 * 3600)) ?? 0) - 164) < 1e-9
+      && cpScale.value(cpChart.future, at: cpNow.addingTimeInterval(200 * 3600)) == nil, "a reset's dot sits after the jump, a moment between points is on the line, past the end is none")
+// the top panel gives parts up in order: the line gets shorter, then the two lines go, then the line, then the label; the total stays
+let vs = CapacityTopPanel.variants
+var ordered = true
+for (a, b) in zip(vs, vs.dropFirst()) {
+    if b.label && !a.label { ordered = false }
+    if b.lines && !a.lines { ordered = false }
+    if b.lines == a.lines, let wb = b.spark { if a.spark == nil || wb > a.spark! { ordered = false } }     // (with the lines gone the line has the room back)
+}
+check(ordered && vs.first.map { $0.label && $0.lines && $0.spark == 220 } == true && vs.last.map { !$0.label && !$0.lines && $0.spark == nil } == true,
+      "the top panel: each step keeps no more than the one before, from everything to the total alone")
+check(vs.firstIndex { $0.spark == 60 && $0.lines }! < vs.firstIndex { !$0.lines }! && vs.filter { $0.lines }.map { $0.spark! } == [220, 120, 60]
+      && vs.firstIndex { $0.spark == nil }! > vs.firstIndex { $0.spark == 60 && !$0.lines }!, "the line shortens (220, 120, 60) before the two lines go, and goes after them")
+check(CapacityTopPanel.widest == 560 && CapacityTopPanel.height <= 40, "the panel is no wider than the sketch's and no taller than the header's row")
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
