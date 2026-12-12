@@ -33,7 +33,7 @@ enum SignInRead: Equatable {
         }
     }
 
-    /// No item, or one in an unknown form: a sign-in may be on its way (looked for again soon).
+    /// No sign-in, or one in an unknown form: a sign-in may be on its way (looked for again soon).
     var waits: Bool {
         switch self {
         case .notFound, .unreadable: return true

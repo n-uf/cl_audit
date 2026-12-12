@@ -1843,6 +1843,9 @@ do {
     if case .notFound = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#)])) {} else {
         check(false, "an item Claude Code emptied: signed out")
     }
+    if case let .token(t, _, _) = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#), slash + "|any": (0, json)])) {
+        check(t == "sk-made-up-0000", "an emptied item, a sign-in under the second name: that one")
+    } else { check(false, "an emptied item doesn't hide the sign-in under the second name") }
     // through the authenticator: its tools and user name
     var tools = fakes
     tools.stored = KeychainSignInReader(tool: fake([item + "|user": (0, json)])); tools.userName = "ann"
@@ -1870,6 +1873,7 @@ do {
                         ("only the refresh token", #"{"claudeAiOauth":{"accessToken":"","refreshToken":"made-up"}}"#),
                         ("a sign-in that isn't an object", #"{"claudeAiOauth":"made-up"}"#),
                         ("a sign-in under another name", #"{"claudeSignIn":{"accessToken":"made-up"}}"#),
+                        ("an empty one beside another name", #"{"claudeAiOauth":{},"claudeSignIn":{"accessToken":"made-up"}}"#),
                         ("null beside another name", #"{"claudeAiOauth":null,"claudeSignIn":{}}"#)] {
         if case .unreadable = Login.parse(Data(out.utf8)) { check(true, what) } else { check(false, "\(what): unreadable") }
     }

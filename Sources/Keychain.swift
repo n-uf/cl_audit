@@ -36,17 +36,16 @@ extension Login {
     private static let signInFacts: Set<String> = ["refreshToken", "expiresAt", "refreshTokenExpiresAt", "scopes", "subscriptionType", "rateLimitTier"]
 
     /// An item Claude Code emptied (it does when Anthropic refuses to renew the sign-in): signed out, until someone signs in
-    /// again. The sign-in is gone or null with nothing unknown beside it, or it is there with both its tokens missing or
-    /// empty and nothing under a name cl_audit doesn't know. Anything else may be a sign-in in a new form: not called signed out.
+    /// again. Either the access token is there by name and blank, with no refresh token; or no access token is named at all, and
+    /// then only when every name in the item is one listed above: an unknown one could be a sign-in in a new form, never called
+    /// signed out. (The lists are by hand: a name Claude Code adds later makes such an item "can't be read yet" again.)
     private static func emptied(_ json: [String: Any]) -> Bool {
-        guard let held = json["claudeAiOauth"], !(held is NSNull) else {
-            return Set(json.keys).subtracting(besideSignIn).subtracting(["claudeAiOauth"]).isEmpty
-        }
-        guard let oauth = held as? [String: Any] else { return false }
-        func none(_ key: String) -> Bool { oauth[key] == nil || oauth[key] is NSNull || (oauth[key] as? String)?.isEmpty == true }
-        // (with no access token named at all, a name cl_audit doesn't know could be the renamed one)
-        let known = oauth["accessToken"] != nil || Set(oauth.keys).isSubset(of: signInFacts)
-        return known && none("accessToken") && none("refreshToken")
+        func blank(_ v: Any?) -> Bool { v == nil || v is NSNull || (v as? String)?.isEmpty == true }
+        let held = json["claudeAiOauth"]
+        guard let oauth = held is NSNull || held == nil ? [:] : held as? [String: Any],
+              blank(oauth["accessToken"]), blank(oauth["refreshToken"]) else { return false }
+        if oauth["accessToken"] != nil { return true }
+        return Set(oauth.keys).isSubset(of: signInFacts) && Set(json.keys).isSubset(of: besideSignIn.union(["claudeAiOauth"]))
     }
 
     /// `security -w` prints the stored text, or hex when it isn't plain text.
@@ -90,8 +89,8 @@ enum KeychainSignIn {
     /// `security`'s exit status for "no such item".
     static let notFoundStatus: Int32 = 44
 
-    /// The folder's sign-in: a token (with its expiry and plan), no item at all or an emptied one (`.notFound`), an item refused or that
-    /// timed out (`.denied`), or an item whose text isn't a sign-in in a known form (`.unreadable`). Each item name the
+    /// The folder's sign-in: a token (with its expiry and plan), no item at all or only emptied ones (`.notFound`), an item
+    /// refused or that timed out (`.denied`), or an item whose text isn't a sign-in in a known form (`.unreadable`). Each item name the
     /// folder may have (AuthFolder.keychainItems), first under the user's own account name, then under any.
     static func read(_ folder: AuthFolder, user: String = NSUserName(), tool: Tool = system) -> Login {
         for service in folder.keychainItems {
@@ -101,7 +100,9 @@ enum KeychainSignIn {
                 let (status, out) = tool(args)
                 if status == notFoundStatus { continue }
                 if status != 0 { return .denied }
-                return Login.parse(out)
+                let login = Login.parse(out)
+                if case .notFound = login { continue }      // an emptied one: the sign-in may be under the next name
+                return login
             }
         }
         return .notFound
