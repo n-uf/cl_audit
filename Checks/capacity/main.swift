@@ -1850,6 +1850,173 @@ do {
     try? fm.removeItem(at: af)
 }
 
+// MARK: Capacity in the menu bar (Sources/CapacityBar*.swift, CapacityGathering.swift, Modules/audit_ui/CapacityBar*.swift): the item, its menu and the line
+
+do {
+    let gbL = Locale(identifier: "en_GB")
+    func prefs(_ mode: Capacity.MenuBarItem = .always, below: Int = 30) -> CapacityPrefs { var p = sketchPrefs(); p.menuBar = mode; p.menuBarBelow = below; return p }
+    func bar(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs, at t: Date = now, detail: Bool = false,
+             hides: @escaping (String) -> Bool = { _ in false }) -> CapacityBarValue? {
+        CapacityBarBuilder.value(Capacity.model(ins, prefs: p, now: t, calendar: utc), prefs: p, detail: detail, calendar: utc, locale: gbL, hides: hides)
+    }
+    let pro1 = plan("Pro", tier: "default_claude_ai", type: "individual", start: D(2026, 9, 15, 8))
+    // (one Ultra account, the compared plan: its week left is the total, so 70% used is 30% left)
+    func proAt(_ used: Double) -> [Capacity.ProfileInput] {
+        [prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(used, resets: H(40), read: read))]
+    }
+    /// A value with its next reset at another moment (the countdown's width is checked across them).
+    func withNext(_ v: CapacityBarValue, at t: Date) -> CapacityBarValue {
+        var v = v; v.next = CapacityBarReset(at: t, moment: "x", amount: "+95%", back: "95%", name: "Work", nameHides: false); return v
+    }
+
+    // the sketch's five accounts: the item says the total and the first reset that brings something back, which is Work's (Lab's and Test's are full: they bring nothing)
+    let q = bar(sketch(), prefs())!
+    check(q.state == .quiet && q.total == "188%" && q.counted == 5 && q.full == 3 && q.accounts == 5 && q.fullWords == "3 of 5 full" && q.headline == "188% left · 3 of 5 full",
+          "the item at the sketch's numbers: quiet, 188%, 3 of 5 full (\(q.state), \(q.total), \(q.headline))")
+    let workBack = Capacity.model(sketch(), prefs: prefs(), now: now, calendar: utc).timeline.nextBack
+    check(q.next?.name == "Work" && q.next?.moment == "Sat 09:00" && workBack?.label == "Work" && q.next?.amount == CapacityWords.change(workBack?.change ?? -1)
+          && q.next?.back == CapacityWords.percent(workBack?.change ?? -1) && q.next?.at == workBack?.at,
+          "...the next reset is the timeline's own first that brings something back: Work's, Sat 09:00 \(q.next?.amount ?? "-")")
+    check(q.after?.name == "Main" && (q.after?.at ?? .distantPast) > (q.next?.at ?? .distantFuture),
+          "...and the one after it is Main's, later (\(q.after?.name ?? "-"))")
+    let everyReset = CapacityBarBuilder.resets(Capacity.model(sketch(), prefs: prefs(), now: now, calendar: utc), calendar: utc, locale: gbL, hides: { _ in false })
+    check(!everyReset.contains { $0.name == "Lab" || $0.name == "Test" } && everyReset.allSatisfy { $0.at > now } && everyReset.map(\.at) == everyReset.map(\.at).sorted(),
+          "a full account's reset (Lab's before Work's, Test's) brings nothing and is skipped; the rest are in order (\(everyReset.map(\.name)))")
+    check(near(q.fill, 188.0 / 310.0, 0.001) && near(q.tick, 100.0 / 310.0, 0.001), "the gauge is what is left of everything with all accounts full, a tick at one Ultra week (\(q.fill), \(q.tick ?? -1))")
+    check(q.unit == "an Ultra week" && CapacityBarBuilder.value(Capacity.model([], prefs: prefs(), now: now, calendar: utc), prefs: prefs(), calendar: utc, locale: gbL) == nil,
+          "the unit is the compared plan's week, and no profile at all is no value (nothing to draw)")
+
+    // the three settings: Always, Only when little is left, Off (the item, and the line in the profiles' menus, which follows it)
+    let lit = bar(sketch(), prefs(below: 200))!, full = bar(sketch().map { i in prof(i.id, i.name, account: i.seat?.account, plan: i.plan, status: status(0, resets: H(40), read: read)) }, prefs())!
+    let noPlan = bar([prof("a", "A", account: work, plan: nil, status: nil)], prefs())!
+    check(lit.state == .lit && full.state == .allFull && noPlan.state == .nothing && q.state == .quiet, "the four states: quiet, lit, all full, nothing countable")
+    func shownBy(_ m: Capacity.MenuBarItem) -> [Bool] { [q, lit, full, noPlan].map { CapacityBarBuilder.shown(m, $0) } }
+    func lineBy(_ m: Capacity.MenuBarItem) -> [Bool] { [q, lit, full, noPlan].map { CapacityBarBuilder.lineShown(m, $0) } }
+    check(shownBy(.always) == [true, true, true, true] && shownBy(.whenLow) == [false, true, false, false] && shownBy(.off) == [false, false, false, false],
+          "Always: up in every state; Only when little is left: up only while lit; Off: never (\(shownBy(.always)) \(shownBy(.whenLow)) \(shownBy(.off)))")
+    check(lineBy(.always) == [true, true, true, false] && lineBy(.whenLow) == [false, true, false, false] && lineBy(.off) == [false, false, false, false]
+          && !CapacityBarBuilder.shown(.always, nil) && !CapacityBarBuilder.lineShown(.always, nil),
+          "the line in a profile's menu follows the item, and says nothing when there is no number (\(lineBy(.always)) \(lineBy(.whenLow)) \(lineBy(.off)))")
+    // it works at once, from the app's own preferences domain, as the writer reads it
+    do {
+        let suite = "capbar.check.\(getpid())", ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
+        let g = CapacityGathering()
+        g.publish(CapacityWidgetBuilder.models(sketch(), prefs: prefs(), now: now, calendar: utc), prefs: prefs())
+        let item = CapacityBarItem(gathering: g, defaults: ud, clock: { now }, calendar: utc, locale: gbL, hides: { _ in false })
+        func lineUp(_ i: CapacityBarItem) -> Bool { let p = i.present(now: now); return CapacityBarBuilder.lineShown(p.mode, p.value) }
+        check(item.mode == .always && item.present(now: now).shown && item.present(now: now).value?.state == .quiet, "no choice saved: Always, up (the default)")
+        var p = prefs(.whenLow, below: 30); CapacityPrefsStore.save(p, to: ud)
+        check(item.mode == .whenLow && !item.present(now: now).shown, "Only when little is left, saved: taken at once, no restart; not lit, so out of sight")
+        p.menuBarBelow = 200; CapacityPrefsStore.save(p, to: ud)
+        check(item.present(now: now).shown && item.present(now: now).value?.state == .lit, "...and the level moved above the total: lit, up (\(item.present(now: now).value?.state ?? .nothing))")
+        p.menuBar = .off; CapacityPrefsStore.save(p, to: ud)
+        check(item.mode == .off && !item.present(now: now).shown && !lineUp(item), "Off, saved: no item and no line")
+        p.menuBar = .always; CapacityPrefsStore.save(p, to: ud)
+        check(item.present(now: now).shown && lineUp(item), "Always again: the item and the line are back")
+        ud.removePersistentDomain(forName: suite)
+    }
+
+    // lit and unlit around the level: what is shown is what is compared ("30%" is never "below 30%")
+    check(bar(proAt(70), prefs(below: 30))!.state == .quiet && bar(proAt(70), prefs(below: 31))!.state == .lit && bar(proAt(70), prefs(below: 30))!.total == "30%",
+          "30% left: not lit at 30, lit at 31")
+    check(bar(proAt(70.4), prefs(below: 30))!.state == .quiet && bar(proAt(70.4), prefs(below: 30))!.total == "30%" && bar(proAt(70.6), prefs(below: 30))!.state == .lit
+          && bar(proAt(71.4), prefs(below: 30))!.state == .lit, "29.6% reads 30%, which is not below 30; 29.4% reads 29%, which is")
+    check(bar(proAt(98.6), prefs(below: 1))!.state == .quiet && bar(proAt(98.6), prefs(below: 2))!.state == .lit && bar(proAt(99.6), prefs(below: 1))!.state == .lit,
+          "the lowest level (1): 1% left is not below 1 (lit from level 2), and under 1% left ('\(bar(proAt(99.6), prefs())!.total)') is")
+    check(bar(proAt(100), prefs(below: 30))!.state == .lit && bar(proAt(100), prefs(below: 30))!.total == "0%", "nothing left (0%) is lit")
+    check(bar(proAt(0), prefs(below: 999))!.state == .allFull, "everything full is never lit, whatever the level")
+
+    // all full: the total, and nothing to count down to
+    check(full.total == "310%" && full.next == nil && full.after == nil && full.fullWords == "all 5 full" && full.headline == "310% · all 5 full"
+          && full.upcoming(now: now).isEmpty, "all full: the total and the count only, no next reset (\(full.headline))")
+    check(full.drawn(now: now).tail == nil && full.drawn(now: now).amount == nil && full.spoken(now: now).hasSuffix("Every account is full: no reset brings anything back."),
+          "all full: nothing after the total in the bar, and the sentence says why (\(full.spoken(now: now)))")
+
+    // nothing countable: no number made up; the card's words say why
+    check(noPlan.total == "–" && noPlan.counted == 0 && noPlan.next == nil && noPlan.message == "No account with a plan" && noPlan.fill == 0 && noPlan.tick == nil
+          && noPlan.spoken(now: now) == "Capacity: No account with a plan." && noPlan.headline == "No account with a plan",
+          "nothing countable: a dash, no gauge, the card's words (\(noPlan.spoken(now: now)))")
+    let noRead = bar([prof("a", "A", account: work, plan: pro1, status: nil)], prefs())!
+    check(noRead.state == .nothing && noRead.message == "No reading yet" && !noRead.spoken(now: now).contains("%"), "no reading yet: the same quiet state, no percent said (\(noRead.spoken(now: now)))")
+
+    // time passes without a new reading: the countdown, a reset that passed, a reading that turned old
+    let l = bar(sketch(), prefs(below: 200))!, workAt = l.next!.at
+    check(l.drawn(now: now).tail == "in 1 d 6 h" && l.drawn(now: now).amount == l.next?.amount && q.drawn(now: now).tail == "Sat 09:00" && q.drawn(now: now).amount == q.next?.amount,
+          "lit counts down (in 1 d 6 h +n%), quiet says the moment (Sat 09:00 +n%) (\(l.drawn(now: now).tail ?? "-"), \(q.drawn(now: now).tail ?? "-"))")
+    check(l.drawn(now: now.addingTimeInterval(10)) == l.drawn(now: now) && q.drawn(now: now.addingTimeInterval(3000)) == q.drawn(now: now)
+          && l.drawn(now: now.addingTimeInterval(61)) != l.drawn(now: now) && l.drawn(now: now.addingTimeInterval(3600)).tail == "in 1 d 5 h",
+          "the picture changes only when its words do: not in ten seconds, a minute when lit, never for a quiet one")
+    check(l.upcoming(now: workAt.addingTimeInterval(60)).first?.name == "Main" && l.drawn(now: workAt.addingTimeInterval(60)).tail?.hasPrefix("in ") == true
+          && l.drawn(now: workAt.addingTimeInterval(60)).amount == l.after?.amount && q.drawn(now: workAt.addingTimeInterval(60)).tail == q.after?.moment,
+          "a reset that has passed is dropped at once (no new reading): the next one is counted down to, not 'in 0 min'")
+    check(l.upcoming(now: l.after!.at.addingTimeInterval(60)).isEmpty && l.drawn(now: l.after!.at.addingTimeInterval(60)).tail == nil
+          && l.drawn(now: l.after!.at.addingTimeInterval(60)).total == l.total, "both passed: the total alone, until the next model arrives")
+    check(CapacityBarWords.countdown(now.addingTimeInterval(42 * 60), now: now) == "42 min" && CapacityBarWords.countdown(now.addingTimeInterval(30 * 3600), now: now) == "1 d 6 h"
+          && CapacityBarWords.countdown(now.addingTimeInterval(5 * 3600 + 9 * 60), now: now) == "5 h 09 min" && CapacityBarWords.countdown(now.addingTimeInterval(10 * 86400), now: now) == "10 days"
+          && CapacityBarWords.countdown(now, now: now) == "0 min" && CapacityBarWords.countdown(now.addingTimeInterval(-90), now: now) == "0 min",
+          "the countdown's words: 42 min, 5 h 09 min, 1 d 6 h, 10 days; never negative")
+    check(CapacityBarWords.spokenCountdown(now.addingTimeInterval(30 * 3600), now: now) == "1 day 6 hours" && CapacityBarWords.spokenCountdown(now.addingTimeInterval(5 * 3600 + 540), now: now) == "5 hours 9 minutes"
+          && CapacityBarWords.spokenCountdown(now.addingTimeInterval(60), now: now) == "1 minute", "...and said aloud: 1 day 6 hours, 5 hours 9 minutes, 1 minute")
+    let secondsAhead: [TimeInterval] = [18_540, 18_480, 21_540, 7_800, 10_860]     // 5 h 09, 5 h 08, 5 h 59, 2 h 10, 3 h 01
+    let widths: [CGFloat] = secondsAhead.map { (s: TimeInterval) -> CGFloat in CapacityBarGlyph.width(withNext(l, at: now.addingTimeInterval(s)), now: now) }
+    check(Set(widths).count == 1, "the width does not move as the minutes go (monospaced digits, minutes in two figures): \(widths)")
+    var old = bar(sketch(), prefs())!; old.oldestRead = now.addingTimeInterval(-40 * 60)
+    check(old.old && old.drawn(now: now).old && old.spoken(now: now).contains("oldest reading") && !q.old && !q.drawn(now: now).old, "an old reading is said, in the bar's picture and the words")
+
+    // Show emails off: no address anywhere in what the bar says; the menu's names are the stand-ins the profiles' menus use
+    let ann = "ann@example.com"
+    let named = sketch().map { i in i.name == "Work" ? prof(i.id, ann, account: work, plan: i.plan, status: status(92, resets: workReset, read: read)) : i }
+    let hidden = bar(named, prefs(below: 200), detail: true, hides: { $0.contains("@") })!, shownNames = bar(named, prefs(below: 200), detail: true)!
+    check(hidden.next?.name == ann && hidden.next?.nameHides == true && shownNames.next?.nameHides == false, "the app's word on whether a name is an address travels with the name")
+    let said3 = [hidden.spoken(now: now), hidden.headline, hidden.fullWords, hidden.total, hidden.drawn(now: now).tail ?? "", hidden.drawn(now: now).amount ?? "", hidden.chart?.summary ?? ""]
+        + hidden.upcoming(now: now).map { $0.moment + $0.amount + $0.back }
+    check(said3.allSatisfy { !$0.contains("ann") && !$0.contains("example") && !$0.contains("@") },
+          "hidden addresses: not one word of the bar, its tooltip, its spoken sentence or the menu's summary holds the address (\(said3.joined(separator: " | ")))")
+    check(shownNames.spoken(now: now) == hidden.spoken(now: now) && shownNames.drawn(now: now) == hidden.drawn(now: now),
+          "...and the bar and its sentence carry no account name at all: the same with Show emails on or off")
+
+    // the order of the icons: the Capacity item after every profile's, however they are put up again; the profiles' own order is never touched
+    let profs = ["main", "work", "new"]
+    check(MenuBarOrder.sequence(profiles: profs, capacity: true) == profs + [CapacityBarItem.id] && MenuBarOrder.sequence(profiles: profs, capacity: false) == profs
+          && MenuBarOrder.sequence(profiles: [], capacity: true) == [CapacityBarItem.id], "the item is the last of the sequence, and not there with it Off")
+    let rounds = MenuBarOrder.plan(MenuBarOrder.sequence(profiles: profs, capacity: true), round: 4)
+    check(rounds.map(\.id) == [CapacityBarItem.id, "new", "work", "main"] && rounds.map(\.name).first == "cl_audit 4.03 ~capacity",
+          "put up again: made from the last (the item first, since new icons go leftmost), it ends right of every profile's (\(rounds.map(\.name)))")
+    check(MenuBarOrder.plan(MenuBarOrder.sequence(profiles: profs, capacity: true), round: 4, rightmost: true).map(\.id) == ["main", "work", "new", CapacityBarItem.id],
+          "...and the other way round on a Mac that puts new icons rightmost")
+    check(MenuBarOrder.needsRound(before: profs, now: MenuBarOrder.sequence(profiles: profs, capacity: true))
+          && !MenuBarOrder.needsRound(before: MenuBarOrder.sequence(profiles: profs, capacity: true), now: profs)
+          && !MenuBarOrder.needsRound(before: MenuBarOrder.sequence(profiles: profs, capacity: true), now: MenuBarOrder.sequence(profiles: profs, capacity: true)),
+          "the item switched on puts the icons up again once, so it lands after them; switched off, nothing is put up again")
+    typealias At = MenuBarOrder.Place
+    let seq = MenuBarOrder.sequence(profiles: profs, capacity: true)
+    check(MenuBarOrder.outOfOrder(seq, places: ["main": At(screen: 0, minX: 700), "work": At(screen: 0, minX: 740), "new": At(screen: 0, minX: 790), CapacityBarItem.id: At(screen: 0, minX: 600)])
+          && !MenuBarOrder.outOfOrder(seq, places: ["main": At(screen: 0, minX: 700), "work": At(screen: 0, minX: 740), "new": At(screen: 0, minX: 790), CapacityBarItem.id: At(screen: 0, minX: 840)]),
+          "the item left of a profile's icon is out of order; right of them it is not")
+    check(CapacityBarItem.id.contains { !"abcdefghijklmnopqrstuvwxyz0123456789-".contains($0) }, "the item's id can never be a profile's (a profile's is lower-case letters, digits and '-')")
+    check(MenuBarOrder.staleKeys(["NSStatusItem Preferred Position cl_audit 3.00 ~capacity", "NSStatusItem Preferred Position cl_audit 4.00 ~capacity"], keep: ["cl_audit 4.00 ~capacity"])
+          == ["NSStatusItem Preferred Position cl_audit 3.00 ~capacity"], "older rounds' keys of the item are cleaned up like a profile's")
+
+    // one gathering for the widget and the item: the model in force at the item's own moment
+    do {
+        let g = CapacityGathering(), ms = CapacityWidgetBuilder.models(sketch(), prefs: prefs(), now: now, calendar: utc)
+        var told = 0; g.onMade = { told += 1 }
+        check(g.model(at: now) == nil && g.made == nil, "before the first run there is no model")
+        g.publish(ms, prefs: prefs())
+        check(told == 1 && g.model(at: now)?.at == now && g.model(at: now.addingTimeInterval(-3600))?.at == now && g.model(at: labReset.addingTimeInterval(5))?.at == labReset.addingTimeInterval(1),
+              "published once, told once; the model in force at a moment is the newest made at or before it (a clock set back: the first)")
+        check(g.model(at: workReset.addingTimeInterval(5)).flatMap { CapacityBarBuilder.value($0, prefs: prefs(), calendar: utc, locale: gbL) }?.next?.name == "Main"
+              && g.model(at: D(2027, 3, 1))?.at == ms.last?.at, "after Work's reset the model made for that moment says Main's is next, and after the last the last")
+    }
+
+    // Capacity settings opens Settings ▸ General at the Capacity card, with the way the agent already asks the app (a launch argument or a note); not a new address
+    check(Installer.settingsArguments(account: nil, section: CapacityBarItem.settingsSection) == ["--settings", "--section=capacity-card"]
+          && Installer.settingsArguments(account: "p-work", section: nil) == ["--settings", "--account=p-work"] && Installer.settingsArguments(account: nil, section: nil) == ["--settings"],
+          "Capacity settings: a cold start is launched with --settings --section=capacity-card; the profile pages' arguments are as they were")
+    check(!AppDelegate.opensDashboard([URL(string: "cl-audit://settings?section=capacity-card")!]) && !AppDelegate.opensDashboard([URL(string: "cl-audit://capacity")!]),
+          "the cl-audit:// address is not widened: it still opens the Dashboard only")
+}
+
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
 print(failed == 0 ? "capacity: \(passed) checks passed" : "capacity: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)

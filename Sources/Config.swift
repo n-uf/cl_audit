@@ -1222,6 +1222,12 @@ enum Installer {
         }
     }
 
+    /// What a cl_audit that isn't running is started with to open Settings: the profile's page and the section, when given
+    /// (none: Settings ▸ General, which is where the Capacity card's "Capacity settings" lands).
+    static func settingsArguments(account: String?, section: String?) -> [String] {
+        ["--settings"] + (account.map { ["--account=\($0)"] } ?? []) + (section.map { ["--section=\($0)"] } ?? [])
+    }
+
     /// Open the settings window of the "cl_audit" app (it lives next to the icon apps), on `account`'s page, scrolled to
     /// `section` on it when given (SettingsLink: the note's "section", or `--section=` at launch).
     static func openSettings(account: String? = nil, section: String? = nil) {
@@ -1234,7 +1240,7 @@ enum Installer {
             NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == managerID }?.activate(options: [])
         } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: managerID) {
             let cfg = NSWorkspace.OpenConfiguration()
-            cfg.arguments = ["--settings"] + (account.map { ["--account=\($0)"] } ?? []) + (section.map { ["--section=\($0)"] } ?? [])
+            cfg.arguments = settingsArguments(account: account, section: section)
             NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in }
         } else {
             NSSound.beep()
