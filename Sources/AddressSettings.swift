@@ -10,7 +10,8 @@
 //
 // With it off, no address is shown anywhere in clear: not its first letter, its length or its domain. A view draws one fixed
 // blurred stand-in (the address itself only after a click on it; the launcher's rows, the dashboard's cards and the
-// Dock panels too, AccountValue; the menu bar's and Dock menus are NSMenu rows and show it while the pointer is on the row),
+// Dock panels too, AccountValue; the menu bar icon's menu and the dashboard's Switch account menu are NSMenu rows and
+// show it while the pointer is on the row),
 // a sentence says "hidden address", and the Dock menus, which the Dock draws from plain
 // titles, use DockTileMenu's text form.
 //

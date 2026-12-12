@@ -1643,7 +1643,7 @@ struct AccountSettings: View {
         return AccountBox(lamp: FaceTheme.ledAmber, badge: "", detail: (own?.plan).map(Account.planWords), inUse: true, split: .terminal,
                           tap: StandbyPick.inUseTap(picked) { clearPick() },
                           tapHelp: StandbyPick.clearHelp, tapName: StandbyPick.clearName) {
-            AccountBoxTitle(text: code)
+            AccountBoxTitle(text: code, arrows: false)          // no menu here
         } content: {
             limitsOrWhy(own, entry: entry, none: nil)
             splitKey(SplitUsage.appSignInKey) { if let p = pick { model.showSwitch(AccountEntry.switchKey(entry.id, p.id)) } }
@@ -1812,7 +1812,7 @@ struct AccountSettings: View {
                           litAction: pick.map { p in { model.showSwitch(AccountEntry.switchKey(entry.id, p.id)) } },
                           tap: switching ? nil : pick.map { p in { toggle(p) } },
                           tapHelp: switching || pick == nil ? nil : chosen ? "Click to deselect" : "Click to select, then Switch account") {
-            AccountBoxTitle(text: code)
+            AccountBoxTitle(text: code, arrows: false)          // no menu here
         } content: {
             // its sign-in signed out or expired: that one line (A3), with its key; else the numbers (they are its)
             limitsOrWhy(own, entry: entry, none: own?.state == "noLogin" ? noSignInWords

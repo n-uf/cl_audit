@@ -3984,7 +3984,7 @@ MainActor.assumeIsolated {
     check(switched.shortLine == "Switching to \(a2): one step left", "shown: the switch's short line names the address")
     AddressPrivacy.shared.apply(blur: true)
 
-    // the Forget… question: its text says "hidden address", the address only in an accessory view that follows the pointer
+    // the Forget… question: its text says "hidden address", the address only in an accessory view, shown by a click
     let standby = StandbyAccount(email: a3, seat: seat(43, a3), id: "k3")
     let alertHidden = AccountSettings.forgetAlert(standby, profile: "Work", blur: true)
     check(alertHidden.messageText == "Forget hidden address?" && clean(alertHidden.messageText) && clean(alertHidden.informativeText)

@@ -136,8 +136,8 @@ enum NewAccountSetup {
     static func shared(_ d: NewAccountDraft) -> URL { URL(fileURLWithPath: expand(d.shareFrom)) }
 
     /// The address the Account pop-up's label holds, when it holds one (or an account id): the label draws it through
-    /// AddressPrivacy (one fixed blurred stand-in while emails are hidden, the address itself after a click on it),
-    /// never the address under a blur or a mask of it. Its other words ("Choose an account", "not signed in yet") are plain.
+    /// AddressPrivacy (one fixed blurred stand-in while emails are hidden; a click there opens the pop-up, the address
+    /// shows on a click in step 1's "Signed in as" line), never the address under a blur or a mask of it. Its other words ("Choose an account", "not signed in yet") are plain.
     static func wellAddress(_ text: String) -> String? { AddressSettings.hides(text) ? text : nil }
 
     static func exists(_ path: String) -> Bool { !path.isEmpty && FileManager.default.fileExists(atPath: expand(path)) }

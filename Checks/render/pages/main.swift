@@ -114,9 +114,9 @@ MainActor.assumeIsolated {
     var bad: [String] = []
     var treeExposed = false
     func title(_ a: String) -> some View { AccountBoxTitle(text: a) }
-    /// The title in its real control, as Settings builds it (the account box's address pop-up): a Menu with the plain button look.
+    /// The whole title as a Menu's label: how AddressPopUp draws a shown address, and the baseline its hidden form must match.
     func menuTitle(_ a: String) -> some View {
-        Menu { Button("Switch to it…") {} } label: { AccountBoxTitle(text: a) }
+        Menu { Button("Switch to it…") {} } label: { AccountBoxTitle(text: a, clickable: false) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
     }
     /// How many pixels in the address's own region (x from 16 to 96 pt: after the host's padding, before the chevron, which sits

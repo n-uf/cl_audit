@@ -689,7 +689,8 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
   - The **account in use** box shows the profile's **active account** (see
     [Which account is in use](#which-account-is-in-use)): its lamp is green while it is in use, also when only Claude
     Code's account can be shown (the Claude app signed out or unreadable: a muted line says so), and an account in use
-    is never listed on standby at the same time. Its address is a pop-up: it ticks the account Claude Code in the
+    is never listed on standby at the same time. Its address is a pop-up (while emails are hidden, the arrows beside it
+    open the menu, and a click on the address shows it): it ticks the account Claude Code in the
     folder is signed in to (a clock when the sign-in ran out; a long address is cut at its end), then **Sign in…**
     (Claude Code's sign-in in Terminal with its address filled in, watched like a switch: "Signing in: finish it in
     Terminal and the browser." until Claude Code's sign-in ends well, with **Cancel**; the same **Sign in** key under
@@ -707,7 +708,7 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
     Code on b…@example.com"). A switch moves the window's Code-tab sessions and scheduled tasks inside the profile's
     folder (a backup first, with Undo); the Claude app's own sign-in is yours to change. For a week after a switch, the line under Accounts says when, which account it was and what stays with it.
     See [Moving a profile to another account](#moving-a-profile-to-another-account).
-  - A **standby** account's address is a pop-up with **Switch to it…** and **Forget…** (asks first; it takes the account
+  - A **standby** account's address is a pop-up (the same arrows while emails are hidden) with **Switch to it…** and **Forget…** (asks first; it takes the account
     off the profile for good, and nothing on this Mac changes).
   - The standby accounts are **found by themselves** (see the dashboard's Another account above); no sign-in is ever
     copied. An account can be in more than one profile, and each of them shows the same numbers. **Sign in with another account…** runs Claude Code's own sign-in on

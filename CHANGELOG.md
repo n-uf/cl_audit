@@ -14,7 +14,8 @@ the notes before updating.
   click, moving the pointer off it, or switching away hides it again). In a row you can click, a click on the address only
   shows it, and a click anywhere else on the row does what it did. Account titles that open a menu (Settings ▸ Accounts) keep
   the address outside the menu while it is hidden: click the address to show it, click the arrows beside it to open the menu.
-  The rows of the menu bar's and the Dock icon's menus still show the address while the pointer is on the row.
+  The account rows of the menu bar icon's menu and of the dashboard's Switch account menu still show the address while the
+  pointer is on the row. ⌃⌄ now only stands beside a title that opens a menu.
 - **A profile Claude Code signed out says "Terminal is signed out", with its Sign in key**: when Anthropic refuses to renew a
   sign-in, Claude Code empties the saved one. cl_audit took that for a sign-in it couldn't read yet, and kept the old numbers
   with "the sign-in can't be read yet", as if it would pass. It now shows the profile as signed out on every screen, and with
