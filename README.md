@@ -213,7 +213,7 @@ with (Settings ▸ General ▸ Capacity ▸ **Compare with**; Ultra by default, 
 Several accounts on one plan, or a Pro beside an Ultra, then read as one number: "188% of an Ultra week left · 3 of 5
 full", with "of 310% when all are full" under it.
 
-- **The timeline** draws the total from the past two days to the next 7 days: a solid line up to now, a dashed one
+- **The timeline** draws the total from the past two days (or as many hours as the readings cover) to the next 7 days: a solid line up to now, a dashed one
   after it, a dashed ceiling for what there would be if every account were full, and at each reset a mark naming the
   account and what it brings back ("Work +95%"). A reset that brings something back is marked with it, even for an
   account that is full now (at your pace it will have used some by then); only a reset that brings nothing back is marked
@@ -227,13 +227,17 @@ full", with "of 310% when all are full" under it.
 - **Accounts** lists one row per account: its name (a shared account names every profile on it, "Work, Side"; the name
   has the row's whole width), its plan, a bar of its own week left, what it adds against the plan you compare with,
   when it resets (a full account says "Full" first), when it renews and what for. An estimated renewal says "est.".
-  An account whose Claude plan has ended shows no renewal and no price; a payment whose day already passed this month
-  still counts in the month's total, one still to come does not (Settings ▸ Billing says the same).
+  An account whose Claude plan has ended (Claude shows none on it now) shows no renewal and no price; a payment whose
+  day fell before the day the plan was lost still counts in that month's total, a later one does not, this month or in
+  the months after (Settings ▸ Billing says the same). An account that never had a plan has no payment at all, and a
+  cancelled plan whose end has passed keeps its end date.
 - **Said plainly, never as a wrong number:** no account with a plan, one account only ("1 account"), all accounts full,
   no reading yet, an account signed out, an account whose week has reset and whose next read isn't in
   ("Week has reset · waiting for the next read", and the header line says how many aren't counted), a plan that
   ended (tagged, dimmed, out of the total), a plan whose size isn't known, and a pace that isn't known yet ("Pace not
-  known yet: it needs about 3 days of readings"). Readings that are old still count and say how old they are. A card
+  known yet: it needs about 3 days of readings", or, when the newest readings are over a day old, "Pace not known:
+  the newest readings are more than a day old"). The week that has reset is told from the readings kept, since the
+  record itself drops a week whose reset has passed. Readings that are old still count and say how old they are. A card
   with no profiles shows nothing, and comes back by itself when the first profile is added.
 - **Hidden emails:** an account named by its address shows as the blurred stand-in in the list of accounts, on a line
   of its own (a click shows it whole, as elsewhere); names in the timeline and in the words read aloud say "hidden
