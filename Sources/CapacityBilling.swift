@@ -41,6 +41,9 @@ final class CapacityBilling {
     let choices: Feed<CapacityChoices>
     /// What the Dashboard's capacity card and top panel show (Sources/CapacityCard.swift): `loading` until the first reading of the profiles is in.
     let card = Feed(CapacityCardValue())
+    /// Whether the card has anything to say (some profile exists): the one thing the Dashboard's window needs of it, so the window
+    /// is not redrawn each time the card's numbers move.
+    let present = Feed(true)          // (the card says "reading" until the first reading is in, as it does with profiles)
 
     private let defaults: UserDefaults
     private let gather: () -> [Capacity.ProfileInput]
@@ -62,6 +65,11 @@ final class CapacityBilling {
     /// While a place showing capacity is on screen, the card is worked out again every minute: time passes (a reading grows old, "now" moves)
     /// with no new file read. Only the app has one.
     private var ticker: Timer?
+    /// Whether the Dashboard's window can be seen (open, not minimised, not covered): the app sets it. Nothing is read, worked out or
+    /// re-worded for a window that can't be seen; what changed meanwhile is noted and taken when it can be seen again.
+    var seen: () -> Bool = { true }
+    /// How many times the card was worked out (a seam for the checks).
+    private(set) var pushes = 0
 
     /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks;
     /// `background`: the app reads the files off the main thread, a check wants the rows at once.
@@ -97,11 +105,14 @@ final class CapacityBilling {
         let now = clock()
         if !force, let g = gathered, now.timeIntervalSince(g) < 5 {
             if prefsChanged { push() }
+            // what was asked for isn't dropped: one more reading at the end of the five seconds, however many asks came
+            trailAfter(5 - now.timeIntervalSince(g))
             return
         }
+        trailing?.cancel(); trailing = nil
         stale = false
         guard background else {
-            inputs = gather()
+            inputs = gather(); held += 1
             gathered = now
             loaded = true
             push()
@@ -118,7 +129,7 @@ final class CapacityBilling {
             let worked = Capacity.model(ins, prefs: atPrefs, now: at, calendar: cal)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.inputs = ins
+                self.inputs = ins; self.held += 1
                 self.gathered = self.clock()
                 self.gathering = false
                 self.loaded = true
@@ -129,17 +140,63 @@ final class CapacityBilling {
         }
     }
 
+    /// The one more reading asked for within the throttle's five seconds (a status notice that came a moment after the last gathering).
+    private var trailing: DispatchWorkItem?
+    private func trailAfter(_ delay: TimeInterval) {
+        guard trailing == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.trailing = nil
+            // (not in sight any more: noted, and taken when it is)
+            if self.visible > 0, self.seen() { self.refresh(force: true) } else { self.stale = true }
+        }
+        trailing = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: item)
+    }
+
     /// A place showing billing or capacity came on screen: read again if the profiles changed while none was (or never was read).
     func shown() {
         visible += 1
-        refresh(force: stale || gathered == nil)
+        // (a window nobody can see reads nothing: it is noted, and read when it can be seen)
+        if seen() { refresh(force: stale || gathered == nil) } else { stale = true }
         if background, ticker == nil {
-            ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-                guard let self, self.loaded else { return }
-                self.push()
+            ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
+        }
+    }
+
+    /// The minute's tick: time has passed (a reading grew old, "now" moved), so the card is worked out again from the profiles' values held.
+    /// Not for a window nobody can see: it is noted, and done when it can be seen again.
+    func tick() {
+        guard loaded else { return }
+        guard seen() else { tickMissed = true; return }
+        repush()
+    }
+    private var tickMissed = false
+
+    /// The Dashboard's window came in sight or went out of it (closed, minimised, covered, on another Space).
+    /// What happened while it couldn't be seen is taken now: the profiles read once if they changed, the card re-worded if only time passed.
+    func windowSeenChanged() {
+        guard visible > 0, seen() else { return }
+        if stale || gathered == nil { refresh(force: true) }
+        else if tickMissed { repush() }
+    }
+
+    /// Time passed with the profiles as they are: the model is worked out again, off the main thread (the app), and the main one takes it
+    /// and puts the words to it. (A reading of the files that lands first, or a change of the prefs, makes the one worked out here old: dropped.)
+    private func repush() {
+        tickMissed = false
+        guard background else { push(); return }
+        let ins = inputs, atPrefs = prefs, at = clock(), cal = calendar, generation = held
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let worked = Capacity.model(ins, prefs: atPrefs, now: at, calendar: cal)
+            DispatchQueue.main.async {
+                guard let self, self.held == generation, self.prefs == atPrefs else { return }
+                self.push(worked: worked)
             }
         }
     }
+    /// Counts the readings of the files taken (a worked-out model is for one of them).
+    private var held = 0
 
     /// A place showing billing or capacity went off screen.
     func hidden() {
@@ -169,18 +226,23 @@ final class CapacityBilling {
 
     /// The profiles or their readings changed: read again while a place showing billing is on screen, else only note it.
     func profilesChanged(force: Bool) {
-        if visible > 0 { refresh(force: force) } else { stale = true }
+        // (a window nobody can see reads no file: it is noted, and the read comes when the window can be seen again)
+        if visible > 0, seen() { refresh(force: force) } else { stale = true }
     }
     private var watchers: [NSObjectProtocol] = []
 
     /// Works the rows, the total, the choices and the card out of the model: `worked`, one made off the main thread from these same
     /// prefs, or else one made here from the profiles' values held (no file is read here).
     private func push(worked: Capacity.Model? = nil) {
+        pushes += 1
         model = worked ?? Capacity.model(inputs, prefs: prefs, now: clock(), calendar: calendar)
         let rows = Self.rows(model, prefs: prefs)
         source.set(accounts: rows, total: Self.total(model, rows: rows))
         choices.value = Self.choices(prefs)
-        if loaded { card.value = CapacityCardBuilder.value(model, calendar: calendar) }
+        if loaded {
+            card.value = CapacityCardBuilder.value(model, calendar: calendar)
+            if present.value != card.value.isShown { present.value = card.value.isShown }
+        }
     }
 
     // MARK: what an edit does

@@ -51,32 +51,40 @@ struct CapacityRuns: View {
     }
 }
 
-/// One account: its name, its own week as a bar, and what it adds; under it its plan, its reset (or why it isn't counted) and its payment.
+/// One account: its name (or names, where several profiles share it) on a line of its own, with the plan at the right; under it its own
+/// week as a bar and what it adds; under that its reset (or why it isn't counted) and its payment. The name has the row's whole width, so a
+/// long name or an address shows whole (a click on a hidden one reads it).
 struct CapacityRowView: View {
     let row: CapacityRow
     let blur: Bool
     let odd: Bool
     @Environment(\.face) private var face
-    static let nameWidth: CGFloat = 66
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(spacing: 0) {
+                    CapacityName(name: row.name, hides: row.nameHides)
+                    ForEach(Array(row.others.enumerated()), id: \.offset) { _, o in
+                        Text(verbatim: ", ")
+                        CapacityName(name: o.name, hides: o.hides)
+                    }
+                }
+                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
+                .layoutPriority(1)
+                Spacer(minLength: 6)
+                Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1)
+            }
             HStack(spacing: 8) {
-                CapacityName(name: row.name, hides: row.nameHides).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
-                    .frame(width: Self.nameWidth, alignment: .leading)
                 bar.frame(height: 6)
                 Text(row.adds).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(face.text)
                     .frame(width: 44, alignment: .trailing)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1)
-                    .frame(width: Self.nameWidth, alignment: .leading)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) { CapacityRuns(runs: row.line, blur: blur, size: 10.5); Spacer(minLength: 6); money }
-                    VStack(alignment: .leading, spacing: 1) { CapacityRuns(runs: row.line, blur: blur, size: 10.5); money }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) { CapacityRuns(runs: row.line, blur: blur, size: 10.5); Spacer(minLength: 6); money }
+                VStack(alignment: .leading, spacing: 1) { CapacityRuns(runs: row.line, blur: blur, size: 10.5); money }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 5).fill(odd ? face.text.opacity(face.light ? 0.05 : 0.04) : Color.clear))
@@ -105,9 +113,10 @@ struct CapacityRowView: View {
         }
     }
 
-    /// What VoiceOver says: the name as it is said in a sentence, the plan, what it adds, its line and its payment.
+    /// What VoiceOver says: the names as they are said in a sentence, the plan, what it adds, its line and its payment.
     var spoken: String {
-        [CapacityLabel.name(row.name, hides: row.nameHides, blur: blur), row.plan, row.level == nil ? "not counted" : "adds \(row.adds)",
+        [([CapacityLabel.name(row.name, hides: row.nameHides, blur: blur)] + row.others.map { CapacityLabel.name($0.name, hides: $0.hides, blur: blur) })
+            .joined(separator: ", "), row.plan, row.level == nil ? "not counted" : "adds \(row.adds)",
          CapacityLabel.said(row.line, blur: blur), row.tag ?? "", CapacityLabel.said(row.money, blur: blur)]
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
@@ -139,26 +148,73 @@ struct CapacityRows: View {
     }
 }
 
-public struct CapacityCard: View {
+/// The card, in the popover the top panel and the first card's short form open: the whole card at the width it needs, on its own chassis.
+struct CapacityPopup: View {
     @ObservedObject var feed: Feed<CapacityCardValue>
     @ObservedObject var privacy: AddressPrivacy
-    let appear: () -> Void
-    let disappear: () -> Void
+    /// A popover doesn't inherit the window's face: the caller's own is handed in.
+    let face: FaceTheme
+
+    var body: some View {
+        CapacityCard(feed: feed, privacy: privacy)
+            .padding(14).frame(width: 760)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+            .background(ChassisBackground())
+    }
+}
+
+public struct CapacityCard: View {
+    /// The whole card (timeline, what you use, every note and the list of accounts), or the short form for the first place of the cards' grid:
+    /// the total with its two lines, a lower timeline, what you use and the one note about old numbers, about as tall as an account's card,
+    /// and a click opens the whole card in the same popover as the top panel.
+    public enum Form { case full, short }
+
+    @ObservedObject var feed: Feed<CapacityCardValue>
+    @ObservedObject var privacy: AddressPrivacy
+    let form: Form
+    @State private var open = false
     @Environment(\.face) private var face
 
-    /// `privacy`: the app's setting for hidden addresses (observed: a change redraws every name). `appear` and `disappear` tell the app
-    /// that a place showing capacity came on or went off screen (it reads its files only while one is).
-    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, appear: @escaping () -> Void = {}, disappear: @escaping () -> Void = {}) {
-        self.feed = feed; self.privacy = privacy; self.appear = appear; self.disappear = disappear
+    /// `privacy`: the app's setting for hidden addresses (observed: a change redraws every name).
+    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, form: Form = .full) {
+        self.feed = feed; self.privacy = privacy; self.form = form
     }
 
     public var body: some View {
         let v = feed.value
         Group {
-            if v.phase != .nothing { card(v) }
+            if v.phase != .nothing {
+                if form == .full { card(v) } else { short(v) }
+            }
         }
-        .onAppear(perform: appear)
-        .onDisappear(perform: disappear)
+    }
+
+    /// The short form, one button: a click opens the whole card.
+    private func short(_ v: CapacityCardValue) -> some View {
+        Button { open = true } label: {
+            ChartCard(title: "Capacity", note: v.phase == .loading ? "reading" : v.note, screen: false) {
+                if v.phase == .loading {
+                    Text("Working out what is left across your accounts.").font(.system(size: 12)).foregroundStyle(face.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        headline(v, split: true)
+                        if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur, height: 128).padding(8).faceWindow(radius: 6, chart: true) }
+                        if !v.needs.isEmpty { CapacityRuns(runs: v.needs, blur: privacy.blur, size: 11.5) }
+                        // (only the note about old numbers: the rest is in the whole card)
+                        ForEach(Array(v.notes.filter { $0.first?.kind == .caution }.enumerated()), id: \.offset) { _, n in
+                            CapacityRuns(runs: n, blur: privacy.blur, size: 11)
+                        }
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Capacity. " + v.spoken)
+        .accessibilityHint("Opens the whole capacity card")
+        .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, face: face) }
     }
 
     private func card(_ v: CapacityCardValue) -> some View {
@@ -186,24 +242,30 @@ public struct CapacityCard: View {
         if !v.rows.isEmpty { CapacityRows(rows: v.rows, hint: v.rowsHint, caption: v.caption, blur: privacy.blur) }
     }
 
-    private func main(_ v: CapacityCardValue) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let total = v.total {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(verbatim: total).font(.system(size: 40, weight: .heavy)).monospacedDigit().foregroundStyle(face.text).lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(Array(v.totalWords.enumerated()), id: \.offset) { _, s in
-                            Text(verbatim: s).font(.system(size: 12)).foregroundStyle(face.muted)
-                        }
+    /// The total with its two lines, or in its place the words for why there is none.
+    @ViewBuilder private func headline(_ v: CapacityCardValue, split: Bool = false) -> some View {
+        if let total = v.total {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: total).font(.system(size: 40, weight: .heavy)).monospacedDigit().foregroundStyle(face.text).lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                VStack(alignment: .leading, spacing: 1) {
+                    // (the short form is narrow: each part of the header line has a line of its own, so a phrase isn't broken across two)
+                    ForEach(Array((split ? v.totalWords.flatMap { $0.components(separatedBy: " · ") } : v.totalWords).enumerated()), id: \.offset) { _, s in
+                        Text(verbatim: s).font(.system(size: 12)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-            } else if let m = v.message {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: m.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(face.text)
-                    Text(verbatim: m.detail).font(.system(size: 12)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-                }
             }
+        } else if let m = v.message {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: m.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(face.text)
+                Text(verbatim: m.detail).font(.system(size: 12)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func main(_ v: CapacityCardValue) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            headline(v)
             if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur).padding(10).faceWindow(radius: 6, chart: true) }
             if !v.needs.isEmpty { CapacityRuns(runs: v.needs, blur: privacy.blur, size: 12) }
             ForEach(Array(v.notes.enumerated()), id: \.offset) { _, n in CapacityRuns(runs: n, blur: privacy.blur, size: 11) }

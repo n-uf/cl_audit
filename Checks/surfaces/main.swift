@@ -5023,5 +5023,102 @@ MainActor.assumeIsolated {
     store.removePersistentDomain(forName: suite)
 }
 
+// After the review: the card appears when the first profile is added (whatever place), takes a read that came a moment after the last,
+// and does no work for a window nobody can see.
+MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    func spin(_ s: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    func spin(until done: () -> Bool, max: TimeInterval) {
+        let end = Date().addingTimeInterval(max)
+        while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func input(_ id: String, _ name: String, _ n: Int, week: Double, at: Date) -> Capacity.ProfileInput {
+        var s = StatusRecord(state: "ok"); s.weekly = week; s.weeklyResets = at.addingTimeInterval(30 * 3600); s.updatedAt = at.addingTimeInterval(-60)
+        let plan = Capacity.PlanFacts(name: "Ultra", organizationType: "claude_max", organizationTier: "default_claude_max_20x", billingType: "stripe_subscription")
+        return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: String(format: "00000000-0000-4000-8000-%012d", n), organization: nil), plan: plan, status: s)
+    }
+    let suite = "cl-audit-capacity-test2-\(getpid())"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+
+    // 1. the Dashboard open with no profile, then the first one added: the card (or the panel) comes, in every place
+    let shared = CapacityBilling.shared
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    for p in Capacity.Placement.allCases {
+        CapacityBilling.sample = []
+        shared.profilesChanged(force: true)          // (no profile again: noted, and read when this Dashboard comes on screen)
+        var c = shared.choices.value; c.placement = p.rawValue; shared.setChoices(c)
+        let nav = WindowNav(); nav.page = .dashboard
+        let host = NSHostingView(rootView: MainWindowView(nav: nav, model: LauncherModel(), stats: StatsModel(), settings: SettingsModel(), actions: acts))
+        host.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        win.contentView = host
+        host.layoutSubtreeIfNeeded(); spin(0.8)
+        if p != .off { check(shared.card.value.phase == .nothing, "\(p.rawValue): the Dashboard open with no profile: nothing to say (\(shared.card.value.phase))") }
+        // (Off gets a name of its own: the card still shows what an earlier place read, so "nothing read" is told by the new name's absence)
+        CapacityBilling.sample = [input("p-work", p == .off ? "Fresh" : "Work", 1, week: 60, at: Date())]
+        shared.profilesChanged(force: true)        // what the app's notice of a new profile does
+        spin(0.8)
+        if p == .off {
+            check(!shared.card.value.rows.map(\.name).contains("Fresh"), "off: no place on screen, nothing is read for it")
+            c = shared.choices.value; c.placement = Capacity.Placement.topStrip.rawValue; shared.setChoices(c)
+            host.layoutSubtreeIfNeeded(); spin(0.8)
+            check(shared.card.value.phase == .ready && shared.card.value.rows.map(\.name) == ["Fresh"], "off, then the top panel chosen: it reads at once and shows")
+        } else {
+            check(shared.card.value.phase == .ready && shared.card.value.rows.map(\.name) == ["Work"],
+                  "\(p.rawValue): the first profile added to an open Dashboard: the card comes, no relaunch (\(shared.card.value.phase))")
+        }
+        win.contentView = nil; spin(0.3)
+    }
+    CapacityBilling.sample = []
+
+    // 2. a read that lands a moment after the last one is taken at the end of the throttle (one, however many notices)
+    do {
+        var t = now, reads = 0, lab = 0.0
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { t }, gather: {
+            reads += 1
+            return [input("p-a", "Work", 1, week: 40, at: now), input("p-b", "Lab", 2, week: lab, at: now)]
+        })
+        b.shown()
+        check(reads == 1 && b.card.value.total == "160%", "first read: Work 60% left + Lab full (\(b.card.value.total ?? "-"))")
+        t = now.addingTimeInterval(3); lab = 80
+        b.profilesChanged(force: false)
+        for _ in 0..<4 { b.profilesChanged(force: false) }
+        check(reads == 1, "a notice within 5 s of the last gathering reads nothing at once")
+        spin(until: { reads >= 2 }, max: 8)
+        spin(0.5)
+        check(b.card.value.total == "80%", "...and the card takes it at the end of the 5 s (Lab 20% left: \(reads) reads, \(b.card.value.total ?? "-"))")
+        check(reads == 2, "five notices in the 5 s are one read, not five (\(reads))")
+        b.hidden()
+    }
+
+    // 4. a window nobody can see does no work: no read, no re-wording; what changed is taken when it can be seen again
+    do {
+        var seenNow = true, reads = 0, lab = 0.0
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: {
+            reads += 1
+            return [input("p-a", "Work", 1, week: 40, at: now), input("p-b", "Lab", 2, week: lab, at: now)]
+        })
+        b.seen = { seenNow }
+        b.shown()
+        seenNow = false; lab = 90
+        let r = reads, p = b.pushes
+        b.profilesChanged(force: true); b.profilesChanged(force: false)
+        check(reads == r, "window closed: a changed profile reads no file (\(reads) reads, from \(r))")
+        b.tick()
+        check(b.pushes == p, "window closed: the minute's tick works nothing out")
+        seenNow = true; b.windowSeenChanged()
+        check(reads == r + 1 && b.card.value.total != nil, "in sight again: what changed meanwhile is read once (\(reads) reads, from \(r))")
+        let r2 = reads
+        seenNow = false; b.windowSeenChanged(); seenNow = true; b.windowSeenChanged()
+        check(reads == r2, "in sight again with nothing changed: nothing is read")
+        b.hidden()
+    }
+    store.removePersistentDomain(forName: suite)
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

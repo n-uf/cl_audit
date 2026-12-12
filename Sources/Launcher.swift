@@ -860,11 +860,12 @@ struct MainWindowView: View {
     @ObservedObject private var facePrefs = FacePrefs.shared
     // where the capacity card sits, and what it shows (Settings ▸ General ▸ Capacity): a change of the place is followed at once
     @ObservedObject private var capacityChoices = CapacityBilling.shared.choices
-    @ObservedObject private var capacityCard = CapacityBilling.shared.card
+    // (only whether it has anything to say: this window is not redrawn each time the card's numbers move)
+    @ObservedObject private var capacityPresent = CapacityBilling.shared.present
 
     /// The capacity card's compact form sits in the header: chosen, on the Dashboard, and there is something to say.
     private var capacityPanel: Bool {
-        nav.page == .dashboard && CapacityBilling.placement(capacityChoices.value) == .topStrip && capacityCard.value.isShown
+        nav.page == .dashboard && CapacityBilling.placement(capacityChoices.value) == .topStrip && capacityPresent.value
     }
 
     private var brand: some View {
@@ -899,8 +900,7 @@ struct MainWindowView: View {
                         HStack(spacing: 12) {
                             brand
                             Spacer(minLength: 8)
-                            CapacityTopPanel(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared,
-                                             appear: { CapacityBilling.shared.shown() }, disappear: { CapacityBilling.shared.hidden() })
+                            CapacityTopPanel(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared)
                             Spacer(minLength: 8)
                             pageKeys
                         }
@@ -951,26 +951,32 @@ struct MainScreenView: View {
     let actions: LauncherActions
     @ObservedObject private var prefs = DashboardPrefs.shared      // Usage history off: no history section
     @ObservedObject private var capacityChoices = CapacityBilling.shared.choices      // where the capacity card sits: followed at once
-    @ObservedObject private var capacityValue = CapacityBilling.shared.card            // whether it has anything to say (no profiles: no card, no place)
+    @ObservedObject private var capacityPresent = CapacityBilling.shared.present      // whether it has anything to say (no profiles: no card, no place)
     @Environment(\.face) private var face
 
     var body: some View {
         ScrollView { content }
         .frame(minWidth: 600, minHeight: 360)
+        // Capacity reads the profiles' files while the Dashboard shows a place for it (any but Off), whether or not it has a card to draw
+        // at the moment: with no profile the card is gone, and the first one added must bring it back with no relaunch
+        .background {
+            if CapacityBilling.placement(capacityChoices.value) != .off {
+                Color.clear.onAppear { CapacityBilling.shared.shown() }.onDisappear { CapacityBilling.shared.hidden() }
+            }
+        }
     }
 
-    /// The capacity card (Modules/audit_ui/CapacityCard.swift), fed by CapacityBilling: it reads its files only while a card is on screen.
-    private var capacityCard: some View {
-        CapacityCard(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared,
-                     appear: { CapacityBilling.shared.shown() }, disappear: { CapacityBilling.shared.hidden() })
+    /// The capacity card (Modules/audit_ui/CapacityCard.swift), fed by CapacityBilling: the whole card, or its short form in the first place.
+    private func capacityCard(_ form: CapacityCard.Form = .full) -> some View {
+        CapacityCard(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared, form: form)
     }
 
     var content: some View {
         let place = CapacityBilling.placement(capacityChoices.value)
             return VStack(alignment: .leading, spacing: 14) {
-                if place == .top { capacityCard }
+                if place == .top { capacityCard() }
                 ProfileCards(model: model, actions: actions,                               // drag a card to change the order (ProfileOrder.swift)
-                             lead: place == .firstCard && capacityValue.value.isShown ? AnyView(capacityCard) : nil)
+                             lead: place == .firstCard && capacityPresent.value ? AnyView(capacityCard(.short)) : nil)
                 if model.rows.isEmpty {
                     HStack(spacing: 10) {
                         Text("No profiles yet.").foregroundStyle(face.muted)
@@ -981,7 +987,7 @@ struct MainScreenView: View {
                 if noneShown {
                     Text("No profile selected: pick one or more above.").foregroundStyle(face.muted)
                 }
-                if place == .aboveHistory { capacityCard }
+                if place == .aboveHistory { capacityCard() }
                 if !noneShown, let stats, prefs.history { StatsSection(stats: stats).padding(.top, 6) }
             }
             .padding(16)
@@ -1563,9 +1569,12 @@ final class ManagerUI {
     var dashboardShown: Bool { mainWindow?.isVisible == true && mainWindow?.isMiniaturized == false }
     /// The dashboard's usage history can be seen: the window on the Dashboard, not minimised or hidden behind other
     /// windows or on another Space, and Usage history on. Only then is it read again every minute.
-    private var historyShown: Bool {
+    private var historyShown: Bool { windowSeen && nav.page == .dashboard && DashboardPrefs.shared.history }
+    /// The main window can be seen: open, not minimised, not hidden behind other windows or on another Space. (Closing it takes none of its
+    /// views off, so a view's own on-screen notice can't say it.)
+    var windowSeen: Bool {
         guard let w = mainWindow, w.isVisible, !w.isMiniaturized, w.occlusionState.contains(.visible) else { return false }
-        return nav.page == .dashboard && DashboardPrefs.shared.history
+        return true
     }
     /// The history read again when it can be seen and was last asked for over a minute ago: every minute while it's
     /// in sight, and as soon as it's back in sight.
@@ -1778,12 +1787,16 @@ final class ManagerUI {
             for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification] {
                 appObservers.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
                     self?.historyIfStale()
+                    CapacityBilling.shared.windowSeenChanged()          // what the capacity card missed while it couldn't be seen
                 })
             }
+            // closing the window doesn't take its views off (it isn't released), so Capacity asks the window itself whether it can be seen
+            CapacityBilling.shared.seen = { [weak self] in self?.windowSeen ?? false }
         }
         if page == .dashboard { stats.reload() }          // Settings has no history; going to the Dashboard reads it
         NSApp.activate(ignoringOtherApps: true)
         mainWindow?.makeKeyAndOrderFront(nil)
+        CapacityBilling.shared.windowSeenChanged()               // (shown again after it was closed)
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
                 guard let self, self.mainWindow?.isVisible == true || self.paletteShown else { return }

@@ -11,8 +11,6 @@ import SwiftUI
 public struct CapacityTopPanel: View {
     @ObservedObject var feed: Feed<CapacityCardValue>
     @ObservedObject var privacy: AddressPrivacy
-    let appear: () -> Void
-    let disappear: () -> Void
     @State private var open = false
     @Environment(\.face) private var face
 
@@ -20,9 +18,7 @@ public struct CapacityTopPanel: View {
     public static let widest: CGFloat = 560
     public static let height: CGFloat = 36
 
-    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, appear: @escaping () -> Void = {}, disappear: @escaping () -> Void = {}) {
-        self.feed = feed; self.privacy = privacy; self.appear = appear; self.disappear = disappear
-    }
+    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy) { self.feed = feed; self.privacy = privacy }
 
     public var body: some View {
         let v = feed.value
@@ -32,16 +28,9 @@ public struct CapacityTopPanel: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(v.phase == .loading ? "Capacity: reading" : v.panel.spoken)
                     .accessibilityHint("Opens the capacity card")
-                    .popover(isPresented: $open, arrowEdge: .bottom) {
-                        CapacityCard(feed: feed, privacy: privacy)
-                            .padding(14).frame(width: 760)
-                            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
-                            .background(ChassisBackground())
-                    }
+                    .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, face: face) }
             }
         }
-        .onAppear(perform: appear)
-        .onDisappear(perform: disappear)
     }
 
     private func shape(_ v: CapacityCardValue) -> some View {
