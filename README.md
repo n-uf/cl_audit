@@ -625,7 +625,7 @@ icons follow at once; a profile's name or icon label is saved when you press Ret
 because that renames its Dock icon app; the top strip says when it's done ("Saved · …" for a moment, then the version and
 build again). **Show emails** (General settings) off leaves email addresses out of the launcher, the dashboard's
 account lines and the panels, writes "hidden address" in their place in menus and sentences, and draws one fixed blurred
-stand-in in Settings (the address only while the pointer is on it), for screen sharing: nothing of a hidden address shows, not its
+stand-in in Settings (a click on it shows the address, another click hides it), for screen sharing: nothing of a hidden address shows, not its
 first letter, its length or its domain. An unset setting means hidden.
 
 **Profile order:** drag a profile's tile left or right along the top (General stays first, ＋ last), its card on

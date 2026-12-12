@@ -9,8 +9,9 @@
 // first profile is made. A key that is there (the new one or the legacy `blurEmails`) is never touched.
 //
 // With it off, no address is shown anywhere in clear: not its first letter, its length or its domain. A view draws one fixed
-// blurred stand-in (the address itself only while the pointer is on it; the launcher's rows, the dashboard's cards and the
-// Dock panels too, AccountValue), a sentence says "hidden address", and the Dock menus, which the Dock draws from plain
+// blurred stand-in (the address itself only after a click on it; the launcher's rows, the dashboard's cards and the
+// Dock panels too, AccountValue; the menu bar's and Dock menus are NSMenu rows and show it while the pointer is on the row),
+// a sentence says "hidden address", and the Dock menus, which the Dock draws from plain
 // titles, use DockTileMenu's text form.
 //
 // Every process that shows an address calls `AddressSettings.start()` at launch (Sources/main.swift: the settings app, the
@@ -121,12 +122,15 @@ enum AddressSettings {
 /// A value in a view that is the REAL address of an account (or an account id) when AddressSettings.hides says so, and plain
 /// text otherwise ("Choose an account", "signed in"). An address is drawn through AddressPrivacy: one fixed blurred stand-in
 /// while emails are hidden (as wide as itself whatever the address: `reserve`, false only inline in flowing text), the
-/// address only while the pointer is on it or Show emails is on, and read as "hidden address". The font, weight, colour and
-/// line limit are the caller's; `size` is the font size, for the blur's radius.
+/// address only after a click on it (or when Show emails is on), and read as "hidden address". The font, weight, colour and
+/// line limit are the caller's; `size` is the font size, for the blur's radius. A click on it shows it and does nothing else
+/// (the row around it keeps its action for a click beside it); `clickable` false, in the label of a pop-up Menu (a click
+/// there opens the menu): no click, so it stays hidden.
 struct AccountValue: View {
     let text: String
     var size: CGFloat = 12.5
     var reserve = true
+    var clickable = true
     var blur: Bool? = nil
     @ObservedObject private var privacy = AddressPrivacy.shared
 
@@ -134,7 +138,7 @@ struct AccountValue: View {
     /// the caller's truncation (a card's middle cut) applies.
     var body: some View {
         if AddressSettings.hides(text) && (blur ?? privacy.blur) {
-            BlurredAddress(address: text, size: size, reserve: reserve, blur: blur)
+            BlurredAddress(address: text, size: size, reserve: reserve, clickable: clickable, blur: blur)
         } else {
             Text(text)
         }

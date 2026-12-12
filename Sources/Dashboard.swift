@@ -196,7 +196,7 @@ struct DashboardSettings: View {
     // Privacy: what cl_audit shows (Show emails, for screen sharing and screenshots) and what it reads (Usage history)
     var emailsCard: some View {
         SCard(title: "Privacy", info: "What cl_audit shows and what it reads on this Mac.") {
-            SRow(label: "Show emails", info: "Off: email addresses are left out of the dashboard's account lines, the launcher and the usage panels, written as “hidden address” in menus and sentences, and drawn as one fixed blurred stand-in in Settings (point at one to see it). For screen sharing and screenshots.", first: true) {
+            SRow(label: "Show emails", info: "Off: email addresses are left out of the dashboard's account lines, the launcher and the usage panels, written as “hidden address” in menus and sentences, and drawn as one fixed blurred stand-in in Settings (click one to see it). For screen sharing and screenshots.", first: true) {
                 SSwitch(isOn: Binding(get: { !privacy.blur }, set: { privacy.setBlur(!$0) }), on: "shown", off: "hidden")
             }
             SRow(label: "Usage history", info: "The dashboard's history (when you use Claude, tokens per day, where they go), the cost estimate, the CSV export and the launcher's 7-day row. Read from the session files Claude Code keeps on this Mac: only the time, model, token counts, project folder and surface of each reply, never the messages. Off: no session file is read, and those are hidden. The limits come from Anthropic either way.") {
