@@ -858,6 +858,14 @@ struct MainWindowView: View {
     let settings: SettingsModel
     let actions: LauncherActions
     @ObservedObject private var facePrefs = FacePrefs.shared
+    // where the capacity card sits, and what it shows (Settings ▸ General ▸ Capacity): a change of the place is followed at once
+    @ObservedObject private var capacityChoices = CapacityBilling.shared.choices
+    @ObservedObject private var capacityCard = CapacityBilling.shared.card
+
+    /// The capacity card's compact form sits in the header: chosen, on the Dashboard, and there is something to say.
+    private var capacityPanel: Bool {
+        nav.page == .dashboard && CapacityBilling.placement(capacityChoices.value) == .topStrip && capacityCard.value.isShown
+    }
 
     private var brand: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -883,17 +891,36 @@ struct MainWindowView: View {
             // the front panel's top strip: the name, the page's own controls, the page keys
             // one row: the name, one sunken strip (profile keys | Updated and refresh), the page keys;
             // when the window is narrow the strip takes its own row under them
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    brand
-                    strip                       // the same place on every page
-                    Spacer(minLength: 8)
-                    pageKeys
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) { brand; Spacer(minLength: 8); pageKeys }
-                    TopStrip(model: model, settings: settings, dashboard: nav.page == .dashboard, fill: true, refresh: actions.refreshAll, openGeneral: actions.settings,
-                             moveProfile: actions.moveProfile)
+            Group {
+                if capacityPanel {
+                    // the top panel: the capacity card's compact form fills the header's empty space between the title and the keys,
+                    // and the strip takes its own row below it, its whole room
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 12) {
+                            brand
+                            Spacer(minLength: 8)
+                            CapacityTopPanel(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared,
+                                             appear: { CapacityBilling.shared.shown() }, disappear: { CapacityBilling.shared.hidden() })
+                            Spacer(minLength: 8)
+                            pageKeys
+                        }
+                        TopStrip(model: model, settings: settings, dashboard: true, fill: true, refresh: actions.refreshAll, openGeneral: actions.settings,
+                                 moveProfile: actions.moveProfile)
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            brand
+                            strip                       // the same place on every page
+                            Spacer(minLength: 8)
+                            pageKeys
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 12) { brand; Spacer(minLength: 8); pageKeys }
+                            TopStrip(model: model, settings: settings, dashboard: nav.page == .dashboard, fill: true, refresh: actions.refreshAll, openGeneral: actions.settings,
+                                     moveProfile: actions.moveProfile)
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 11)
@@ -923,6 +950,8 @@ struct MainScreenView: View {
     var stats: StatsModel? = nil
     let actions: LauncherActions
     @ObservedObject private var prefs = DashboardPrefs.shared      // Usage history off: no history section
+    @ObservedObject private var capacityChoices = CapacityBilling.shared.choices      // where the capacity card sits: followed at once
+    @ObservedObject private var capacityValue = CapacityBilling.shared.card            // whether it has anything to say (no profiles: no card, no place)
     @Environment(\.face) private var face
 
     var body: some View {
@@ -930,22 +959,37 @@ struct MainScreenView: View {
         .frame(minWidth: 600, minHeight: 360)
     }
 
+    /// The capacity card (Modules/audit_ui/CapacityCard.swift), fed by CapacityBilling: it reads its files only while a card is on screen.
+    private var capacityCard: some View {
+        CapacityCard(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared,
+                     appear: { CapacityBilling.shared.shown() }, disappear: { CapacityBilling.shared.hidden() })
+    }
+
     var content: some View {
-            VStack(alignment: .leading, spacing: 14) {
-                ProfileCards(model: model, actions: actions)      // drag a card to change the order (ProfileOrder.swift)
+        let place = CapacityBilling.placement(capacityChoices.value)
+            return VStack(alignment: .leading, spacing: 14) {
+                if place == .top { capacityCard }
+                ProfileCards(model: model, actions: actions,                               // drag a card to change the order (ProfileOrder.swift)
+                             lead: place == .firstCard && capacityValue.value.isShown ? AnyView(capacityCard) : nil)
                 if model.rows.isEmpty {
                     HStack(spacing: 10) {
                         Text("No profiles yet.").foregroundStyle(face.muted)
                         Button("Set up cl_audit", action: actions.settings).buttonStyle(PillButtonStyle(tint: nil, compact: true))
                     }
                 }
-                if !model.rows.isEmpty && model.shownRows.isEmpty {
+                let noneShown = !model.rows.isEmpty && model.shownRows.isEmpty
+                if noneShown {
                     Text("No profile selected: pick one or more above.").foregroundStyle(face.muted)
-                } else if let stats, prefs.history { StatsSection(stats: stats).padding(.top, 6) }
+                }
+                if place == .aboveHistory { capacityCard }
+                if !noneShown, let stats, prefs.history { StatsSection(stats: stats).padding(.top, 6) }
             }
             .padding(16)
     }
 }
+
+/// Marks the capacity card the grid holds in its first place (CardGrid).
+struct CapacityLead: LayoutValueKey { static let defaultValue = false }
 
 /// Cards in columns of at least `minWidth`; every card in a row gets the row's tallest height, so the
 /// cards line up whatever panel design each account uses.
@@ -978,33 +1022,46 @@ struct CardGrid: Layout {
         return max(1, fit.isFinite ? Int(min(fit, 1000)) : 1)
     }
 
-    private func grid(_ subviews: [LayoutSubview], width rawWidth: CGFloat) -> (cols: Int, colWidth: CGFloat, heights: [CGFloat]) {
-        let width = usable(rawWidth, count: subviews.count)
-        let cols = Self.columns(width, count: subviews.count, minWidth: minWidth, spacing: spacing)
+    /// `lead`: the capacity card in the first place (Settings ▸ General ▸ Capacity ▸ On the Dashboard ▸ First card). It is a card of the grid
+    /// without being one of the profiles' cards: it takes the first column's place and the cards follow it, it can't be dragged, and it
+    /// never counts among the cards a drag moves.
+    private func grid(_ subviews: [LayoutSubview], lead: LayoutSubview?, width rawWidth: CGFloat) -> (cols: Int, colWidth: CGFloat, heights: [CGFloat]) {
+        let all = (lead.map { [$0] } ?? []) + subviews
+        let width = usable(rawWidth, count: all.count)
+        let cols = Self.columns(width, count: all.count, minWidth: minWidth, spacing: spacing)
         let colWidth = (width - CGFloat(cols - 1) * spacing) / CGFloat(cols)
-        let heights = stride(from: 0, to: subviews.count, by: cols).map { start in
-            subviews[start..<min(start + cols, subviews.count)]
+        let heights = stride(from: 0, to: all.count, by: cols).map { start in
+            all[start..<min(start + cols, all.count)]
                 .map { $0.sizeThatFits(ProposedViewSize(width: colWidth, height: nil)).height }.max() ?? 0
         }
         return (cols, colWidth, heights)
     }
 
-    /// The cards, not the drop socket shown while one is dragged.
-    private func cards(_ subviews: Subviews) -> [LayoutSubview] { subviews.filter { !$0[ProfileDragSocket.self] } }
+    /// The cards, not the drop socket shown while one is dragged, and not the capacity card in the first place.
+    private func cards(_ subviews: Subviews) -> [LayoutSubview] { subviews.filter { !$0[ProfileDragSocket.self] && !$0[CapacityLead.self] } }
+    private func lead(_ subviews: Subviews) -> LayoutSubview? { subviews.first { $0[CapacityLead.self] } }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let cards = cards(subviews)
-        let width = usable(proposal.width, count: cards.count)
-        let g = grid(cards, width: width)
+        let cards = cards(subviews), lead = lead(subviews)
+        let width = usable(proposal.width, count: cards.count + (lead == nil ? 0 : 1))
+        let g = grid(cards, lead: lead, width: width)
         var height = g.heights.reduce(0, +) + CGFloat(max(0, g.heights.count - 1)) * spacing
         if dragged != nil {     // the rows around where a dragged card lands can stand taller: room for them
             let heights = cards.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
+            let leadHeight = lead.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
             let plan = ProfileDragPlan(count: cards.count, dragged: dragged, offset: offset,
-                                       arrange: Self.arrange(heights, cols: g.cols, colWidth: g.colWidth, spacing: spacing,
+                                       arrange: Self.arrange(heights, lead: leadHeight, cols: g.cols, colWidth: g.colWidth, spacing: spacing,
                                                              in: CGRect(x: 0, y: 0, width: width, height: height)))
             height = max(height, (plan.frames + [plan.socket ?? .zero]).map(\.maxY).max() ?? 0)
         }
         return CGSize(width: width, height: height)
+    }
+
+    /// The cards in `order`, with the capacity card (its height, if there is one) before them in the first place.
+    static func arrange(_ heights: [CGFloat], lead: CGFloat?, cols: Int, colWidth: CGFloat, spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
+        guard let lead else { return arrange(heights, cols: cols, colWidth: colWidth, spacing: spacing, in: bounds) }
+        let all = arrange([lead] + heights, cols: cols, colWidth: colWidth, spacing: spacing, in: bounds)
+        return { order in Array(all([0] + order.map { $0 + 1 }).dropFirst()) }
     }
 
     /// The cards in `order`, row by row: a column's width each, every card in a row the row's tallest height.
@@ -1024,13 +1081,19 @@ struct CardGrid: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let cards = cards(subviews)
-        let g = grid(cards, width: bounds.width)
+        let cards = cards(subviews), lead = lead(subviews)
+        let g = grid(cards, lead: lead, width: bounds.width)
         let heights = cards.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
+        let leadHeight = lead.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
         // without a drag, the cards in their order; while one is dragged, the others around where it lands
         let plan = ProfileDragPlan(count: cards.count, dragged: dragged, offset: offset,
-                                   arrange: Self.arrange(heights, cols: g.cols, colWidth: g.colWidth, spacing: spacing, in: bounds))
+                                   arrange: Self.arrange(heights, lead: leadHeight, cols: g.cols, colWidth: g.colWidth, spacing: spacing, in: bounds))
         plan.place(cards, socket: subviews.first { $0[ProfileDragSocket.self] }, landing: landing)
+        // the capacity card keeps the first place: as tall as the first row's tallest card
+        if let lead, let leadHeight {
+            let first = Self.arrange([leadHeight] + heights, cols: g.cols, colWidth: g.colWidth, spacing: spacing, in: bounds)(Array(0...heights.count))[0]
+            lead.place(at: first.origin, proposal: ProposedViewSize(first.size))
+        }
     }
 }
 
@@ -1053,11 +1116,15 @@ struct CardSlots: Equatable {
 
     /// Every card, the slots of its row: the cards in rows of `cols`, in order. One card per row has its own, so no
     /// blank slots.
-    static func rows(_ cards: [CardSlots], cols: Int) -> [CardSlots] {
+    /// `lead`: the capacity card holds the first place of the first row, so that row has one account card fewer (none when a row holds one).
+    static func rows(_ cards: [CardSlots], cols: Int, lead: Bool = false) -> [CardSlots] {
         let cols = max(1, cols)
-        return stride(from: 0, to: cards.count, by: cols).flatMap { start in
-            let row = cards[start..<min(start + cols, cards.count)]
-            return row.map { c in
+        var rows: [ArraySlice<CardSlots>] = []
+        var start = 0
+        if lead { rows.append(cards[0..<min(cols - 1, cards.count)]); start = min(cols - 1, cards.count) }
+        while start < cards.count { rows.append(cards[start..<min(start + cols, cards.count)]); start += cols }
+        return rows.flatMap { row in
+            row.map { c in
                 CardSlots(count: row.map(\.count).max() ?? 0, credits: row.contains { $0.credits },
                           fullRows: row.contains { $0.fullRows }, header: row.map(\.header).max() ?? 0, card: c.card)
             }

@@ -4950,5 +4950,78 @@ MainActor.assumeIsolated {
           && c("a", 2).on(.rings) == nil && c("a", 2).on(.numbers) == nil, "slots: bars in rows only, not rings or big numbers")
 }
 
+// The capacity card's places on the Dashboard (Settings ▸ General ▸ Capacity ▸ On the Dashboard): which place the setting names, the first
+// card's place in the grid and in the rows' slots, and a switch of the place reaching an open Dashboard at once, with no file read.
+MainActor.assumeIsolated {
+    func choices(_ placement: String) -> CapacityChoices {
+        CapacityChoices(compared: "ultra", placement: placement, menuBar: "always", menuBarBelow: 30, launcher: true, planSizes: "")
+    }
+    check(Capacity.Placement.allCases.map { CapacityBilling.placement(choices($0.rawValue)) } == Capacity.Placement.allCases
+          && Capacity.Placement.allCases.map(\.rawValue) == ["top", "firstCard", "aboveHistory", "topStrip", "off"],
+          "placements: each of the five choices is a place, in the order Settings lists them")
+    check(CapacityBilling.placement(choices("nowhere")) == .top && CapacityBilling.placement(choices("")) == .top, "placements: a choice the app has no name for is the top")
+    check(CapacityCardValue().phase == .loading && !CapacityCardValue(phase: .nothing).isShown && CapacityCardValue(phase: .ready).isShown && CapacityCardValue().isShown,
+          "placements: a card with no profiles takes no place; one still being read does (it says so)")
+
+    // the first card: the capacity card is the grid's first cell, the account cards follow it, none of its slots is theirs
+    func c(_ id: String, _ n: Int) -> CardSlots { CardSlots(count: n, card: id) }
+    let four = [c("a", 2), c("b", 1), c("c", 3), c("d", 1)]
+    check(CardSlots.rows(four, cols: 3, lead: true).map(\.count) == [2, 2, 3, 3], "first card: three columns hold it and two cards, then the next row's")
+    check(CardSlots.rows(four, cols: 2, lead: true).map(\.count) == [2, 3, 3, 1], "first card: two columns, it and one card, then two, then one")
+    check(CardSlots.rows(four, cols: 1, lead: true).map(\.count) == [2, 1, 3, 1], "first card: one column, it alone in its row, every card its own")
+    check(CardSlots.rows(four, cols: 3, lead: false) == CardSlots.rows(four, cols: 3) && CardSlots.rows([], cols: 3, lead: true).isEmpty
+          && CardSlots.rows([c("a", 1)], cols: 3, lead: true).map(\.count) == [1], "first card: off, nothing changes; no cards, no slots; one card shares the row with it")
+    check(CardSlots.rows(four, cols: 3, lead: true).map(\.card) == ["a", "b", "c", "d"], "first card: the slots stay in the cards' order")
+    let heights: [CGFloat] = [100, 80, 120]
+    let bounds = CGRect(x: 0, y: 0, width: 944, height: 400)
+    let plain = CardGrid.arrange(heights, lead: nil, cols: 3, colWidth: 304, spacing: 16, in: bounds)([0, 1, 2])
+    let led = CardGrid.arrange(heights, lead: 90, cols: 3, colWidth: 304, spacing: 16, in: bounds)([0, 1, 2])
+    check(plain.map(\.minX) == [0, 320, 640] && led.map(\.minX) == [320, 640, 0] && led.map(\.minY) == [0, 0, 116] && led.map(\.height) == [100, 100, 120],
+          "first card: the cards start in the second column, the first row is as tall as its tallest, the third card wraps (\(led.map { "\($0.minX),\($0.minY)" }))")
+    let reordered = CardGrid.arrange(heights, lead: 90, cols: 3, colWidth: 304, spacing: 16, in: bounds)([2, 0, 1])
+    check(reordered.map(\.height) == [120, 120, 80] && reordered[2].minY == 136 && reordered.map(\.minX) == [320, 640, 0], "first card: a dragged card's new order moves the rest around it, never the capacity card")
+    let alone = CardGrid.arrange([], lead: 90, cols: 3, colWidth: 304, spacing: 16, in: bounds)([])
+    check(alone.isEmpty, "first card: with no cards it is alone")
+    let plan = ProfileDragPlan(count: 3, dragged: 1, offset: CGSize(width: -330, height: 0),
+                               arrange: CardGrid.arrange(heights, lead: 90, cols: 3, colWidth: 304, spacing: 16, in: bounds))
+    check(plan.target == 0 && plan.frames.count == 3 && plan.frames.allSatisfy { $0.minX >= 0 && $0.maxX <= 944 } && plan.socket?.minX == 320,
+          "first card: a card dragged left lands first among the cards, in the second column, never on the capacity card (\(String(describing: plan.target)))")
+
+    // a switch of the place is followed at once by an open Dashboard (its feed publishes), with no new read of the files; the card
+    // takes the new compared plan at once too
+    let suite = "cl-audit-capacity-test-\(getpid())"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func input(_ id: String, _ name: String, _ n: Int, week: Double) -> Capacity.ProfileInput {
+        var s = StatusRecord(state: "ok"); s.weekly = week; s.weeklyResets = now.addingTimeInterval(30 * 3600); s.updatedAt = now.addingTimeInterval(-120)
+        let plan = Capacity.PlanFacts(name: "Ultra", organizationType: "claude_max", organizationTier: "default_claude_max_20x", billingType: "stripe_subscription")
+        return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: String(format: "00000000-0000-4000-8000-%012d", n), organization: nil), plan: plan, status: s)
+    }
+    var reads = 0
+    let bill = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { reads += 1; return [input("p-work", "Work", 1, week: 60), input("p-main", "Main", 2, week: 100)] })
+    check(bill.card.value.phase == .loading && reads == 0, "a card not yet asked for says it is being read, and reads nothing")
+    var published = 0
+    let sub = bill.choices.objectWillChange.sink { published += 1 }
+    bill.shown()
+    check(reads == 1 && bill.card.value.phase == .ready && bill.card.value.total == "40%" && bill.card.value.rows.map(\.name) == ["Work", "Main"],
+          "the first card on screen reads the profiles once: Work 40% left, Main nothing left (\(bill.card.value.total ?? "-"))")
+    var ch = bill.choices.value
+    published = 0
+    ch.placement = "topStrip"
+    bill.setChoices(ch)
+    check(published == 1 && CapacityBilling.placement(bill.choices.value) == .topStrip && reads == 1, "the place changes at once for an open Dashboard: its feed publishes, no file is read again")
+    for p in Capacity.Placement.allCases {
+        ch.placement = p.rawValue; bill.setChoices(ch)
+        check(CapacityBilling.placement(bill.choices.value) == p && CapacityPrefsStore.load(store).placement == p, "the place \(p.rawValue) is chosen and stored")
+    }
+    ch.compared = "max"; bill.setChoices(ch)
+    check(bill.card.value.total == "80%" && bill.card.value.totalWords[0].hasPrefix("of a Max week left") && reads == 1,
+          "the compared plan changes the card's numbers at once, with no new read")
+    bill.hidden(); sub.cancel()
+    store.removePersistentDomain(forName: suite)
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

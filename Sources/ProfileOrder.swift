@@ -336,6 +336,8 @@ struct ProfileTiles: View {
 struct ProfileCards: View {
     @ObservedObject var model: LauncherModel
     let actions: LauncherActions
+    /// The capacity card in the grid's first place (On the Dashboard ▸ First card): a card of the grid that is no profile's.
+    var lead: AnyView? = nil
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
     /// The grid's width, for how many cards a row holds and so each row's slots (CardSlots): the last one measured until
@@ -356,11 +358,12 @@ struct ProfileCards: View {
         let dragged = d.flatMap { d in rows.firstIndex { $0.id == d.id } }
         // each card, its visual row's slots: the rows as the grid lays them out at this width, and while a card is dragged
         // in the order it would land in (the grid's last plan)
-        let cols = CardGrid.columns(width, count: rows.count, minWidth: Self.minWidth, spacing: Self.spacing)
+        let cols = CardGrid.columns(width, count: rows.count + (lead == nil ? 0 : 1), minWidth: Self.minWidth, spacing: Self.spacing)
         let own = Self.order(rows, dragged: dragged, landing: landing.index).map { r in var s = AccountCard.slots(r); s.header = headers[r.id] ?? 0; return s }
         let slots = width == nil ? [:]
-            : Dictionary(CardSlots.rows(own, cols: cols).map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
+            : Dictionary(CardSlots.rows(own, cols: cols, lead: lead != nil).map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
         CardGrid(minWidth: Self.minWidth, spacing: Self.spacing, dragged: dragged, offset: d?.offset ?? .zero, landing: landing) {
+            if let lead { lead.layoutValue(key: CapacityLead.self, value: true) }
             if dragged != nil {
                 DropSocket(radius: face.moduleRadius).layoutValue(key: ProfileDragSocket.self, value: true).zIndex(-1)
             }
