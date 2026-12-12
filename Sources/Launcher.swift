@@ -900,7 +900,7 @@ struct MainWindowView: View {
                         HStack(spacing: 12) {
                             brand
                             Spacer(minLength: 8)
-                            CapacityTopPanel(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared)
+                            CapacityTopPanel(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared, billing: CapacityBilling.shared.source)
                             Spacer(minLength: 8)
                             pageKeys
                         }
@@ -968,7 +968,7 @@ struct MainScreenView: View {
 
     /// The capacity card (Modules/audit_ui/CapacityCard.swift), fed by CapacityBilling: the whole card, or its short form in the first place.
     private func capacityCard(_ form: CapacityCard.Form = .full) -> some View {
-        CapacityCard(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared, form: form)
+        CapacityCard(feed: CapacityBilling.shared.card, privacy: AddressPrivacy.shared, billing: CapacityBilling.shared.source, form: form)
     }
 
     var content: some View {

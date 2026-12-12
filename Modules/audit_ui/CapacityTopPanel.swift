@@ -11,6 +11,7 @@ import SwiftUI
 public struct CapacityTopPanel: View {
     @ObservedObject var feed: Feed<CapacityCardValue>
     @ObservedObject var privacy: AddressPrivacy
+    let billing: BillingSource?
     @State private var open = false
     @Environment(\.face) private var face
 
@@ -18,7 +19,10 @@ public struct CapacityTopPanel: View {
     public static let widest: CGFloat = 560
     public static let height: CGFloat = 36
 
-    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy) { self.feed = feed; self.privacy = privacy }
+    /// `billing`: the Billing source the opened card's payments edit (nil: they are plain text).
+    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, billing: BillingSource? = nil) {
+        self.feed = feed; self.privacy = privacy; self.billing = billing
+    }
 
     public var body: some View {
         let v = feed.value
@@ -28,7 +32,7 @@ public struct CapacityTopPanel: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(v.phase == .loading ? "Capacity: reading" : v.panel.spoken)
                     .accessibilityHint("Opens the capacity card")
-                    .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, face: face) }
+                    .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, billing: billing, face: face) }
             }
         }
     }

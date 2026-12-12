@@ -17,6 +17,58 @@ struct CapacityName: View {
     }
 }
 
+private struct CapacityOpenRowKey: EnvironmentKey { static let defaultValue: String? = nil }
+extension EnvironmentValues {
+    /// The account whose fields are open from the start (`CapacityCard.inPopup(opening:)`, for the pictures); nil in the app.
+    var capacityOpenRow: String? {
+        get { self[CapacityOpenRowKey.self] }
+        set { self[CapacityOpenRowKey.self] = newValue }
+    }
+}
+
+/// An account's names as its row shows them: the first profile's, then the others on the account, a hidden address as its stand-in.
+/// (names of a shared account wrap to the next line, whole, instead of being cut; a single one longer than the row is cut at its end)
+struct CapacityNames: View {
+    let row: CapacityRow
+    @Environment(\.face) private var face
+
+    var body: some View {
+        WrapLayout(spacing: 0, lineSpacing: 1, rowHeight: 0) {
+            CapacityName(name: row.name, hides: row.nameHides)
+            ForEach(Array(row.others.enumerated()), id: \.offset) { _, o in
+                HStack(spacing: 0) { Text(verbatim: ", "); CapacityName(name: o.name, hides: o.hides) }
+            }
+        }
+        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
+    }
+}
+
+/// What a click on an account's payment opens: its name as the row shows it (a hidden address stays its stand-in), its plan, and the
+/// three billing fields of Settings ▸ General ▸ Billing (`BillingFields`: the same view, the same source, so a change shows in every
+/// place at once). A popover doesn't inherit the window's face: the row's own is handed in.
+public struct CapacityBillingPanel: View {
+    let row: CapacityRow
+    let billing: BillingSource
+    let face: FaceTheme
+
+    public init(row: CapacityRow, billing: BillingSource, face: FaceTheme) { self.row = row; self.billing = billing; self.face = face }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                CapacityNames(row: row).layoutPriority(1)
+                Spacer(minLength: 6)
+                if !row.plan.isEmpty { Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1) }
+            }
+            BillingFields(key: row.key)
+        }
+        .padding(14).frame(width: 300, alignment: .leading)
+        .billing(billing)
+        .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+        .background(ChassisBackground())
+    }
+}
+
 extension CapacityRun.Kind {
     func color(_ face: FaceTheme) -> Color? {
         switch self {
@@ -54,43 +106,81 @@ struct CapacityRuns: View {
 /// One account: its name (or names, where several profiles share it) on a line of its own, with the plan at the right; under it its own
 /// week as a bar and what it adds; under that its reset (or why it isn't counted) and its payment. The name has the row's whole width, so a
 /// long name or an address shows whole (a click on a hidden one reads it).
+///
+/// The payment ("Renews 22 Dec est. · $200", "CANCELLED ends 18 Dec") of an account with billing fields (`row.editable`, when the app hands
+/// in the Billing source) is a button: it opens the account's three fields, the same ones as Settings ▸ General ▸ Billing, in a small
+/// popover under it; `inline`: under the row instead (inside the card's own popover, where a popover of a popover isn't relied on).
+/// The row is one element for VoiceOver, read once; its action "Edit billing" does what the click does.
 struct CapacityRowView: View {
     let row: CapacityRow
     let blur: Bool
     let odd: Bool
+    var billing: BillingSource? = nil
+    var inline = false
+    @State private var open = false
+    @State private var hover = false
     @Environment(\.face) private var face
+    @Environment(\.capacityOpenRow) private var openAtStart
+
+    private var canEdit: Bool { row.editable && billing != nil && (row.tag != nil || !row.money.isEmpty) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                // (names of a shared account wrap to the next line, whole, instead of being cut; a single one longer than the row is cut at its end)
-                WrapLayout(spacing: 0, lineSpacing: 1, rowHeight: 0) {
-                    CapacityName(name: row.name, hides: row.nameHides)
-                    ForEach(Array(row.others.enumerated()), id: \.offset) { _, o in
-                        HStack(spacing: 0) { Text(verbatim: ", "); CapacityName(name: o.name, hides: o.hides) }
-                    }
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    CapacityNames(row: row).layoutPriority(1)
+                    Spacer(minLength: 6)
+                    Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1)
                 }
-                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
-                .layoutPriority(1)
-                Spacer(minLength: 6)
-                Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1)
+                HStack(spacing: 8) {
+                    bar.frame(height: 6)
+                    Text(row.adds).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(face.text)
+                        .frame(width: 44, alignment: .trailing)
+                }
+                // (the line and the payment: side by side when they fit, else one under the other; the same two views either way, so the
+                // payment's popover stays open when an edit makes its text longer or shorter)
+                WrapLayout(spacing: 8, lineSpacing: 1, lastToEnd: true, rowHeight: 0) {
+                    CapacityRuns(runs: row.line, blur: blur, size: 10.5)
+                    payment
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 8) {
-                bar.frame(height: 6)
-                Text(row.adds).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(face.text)
-                    .frame(width: 44, alignment: .trailing)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) { CapacityRuns(runs: row.line, blur: blur, size: 10.5); Spacer(minLength: 6); money }
-                VStack(alignment: .leading, spacing: 1) { CapacityRuns(runs: row.line, blur: blur, size: 10.5); money }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .accessibilityActions { if canEdit { Button("Edit billing") { open.toggle() } } }
+            // (outside the one element above: its fields are for VoiceOver and the keyboard as they are)
+            if inline, open, canEdit, let billing { BillingFields(key: row.key).billing(billing).padding(.top, 2) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 5).fill(odd ? face.text.opacity(face.light ? 0.05 : 0.04) : Color.clear))
         .opacity(row.dim ? 0.62 : 1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
+        // (an account that has no fields any more: what was open closes, and stays closed if the fields come back)
+        .onChange(of: canEdit) { if !$0 { open = false } }
+        .onAppear { if openAtStart == row.key { open = true } }
+    }
+
+    /// The payment: plain text, or, with fields to edit, a button on the text only (the pointing hand and a light ground on hover; the
+    /// text keeps its look).
+    @ViewBuilder private var payment: some View {
+        if canEdit, let billing {
+            Button { open.toggle() } label: {
+                money
+                    .background { RoundedRectangle(cornerRadius: 3).fill(face.text.opacity(hover || open ? 0.1 : 0)).padding(.horizontal, -3).padding(.vertical, -1) }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { on in
+                hover = on
+                if on { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+            }
+            .onDisappear { if hover { NSCursor.pop(); hover = false } }
+            .help("Edit billing")
+            .popover(isPresented: Binding(get: { open && !inline }, set: { open = $0 }), arrowEdge: .bottom) {
+                CapacityBillingPanel(row: row, billing: billing, face: face)
+            }
+        } else {
+            money
+        }
     }
 
     private var money: some View {
@@ -128,6 +218,10 @@ struct CapacityRows: View {
     let hint: String
     let caption: String
     let blur: Bool
+    /// The Billing source the payments' fields read and write; nil: the payments are plain text.
+    var billing: BillingSource? = nil
+    /// The fields open under their row (inside the card's own popover) and not in a popover of their own.
+    var inline = false
     @Environment(\.face) private var face
 
     var body: some View {
@@ -139,7 +233,7 @@ struct CapacityRows: View {
                     Text(hint).font(.system(size: 10.5)).foregroundStyle(face.muted).lineLimit(1)
                 }
                 .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 2)
-                ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in CapacityRowView(row: r, blur: blur, odd: i % 2 == 0) }
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in CapacityRowView(row: r, blur: blur, odd: i % 2 == 0, billing: billing, inline: inline) }
             }
             .padding(.bottom, 4)
             .faceWindow(radius: 6)
@@ -152,11 +246,13 @@ struct CapacityRows: View {
 struct CapacityPopup: View {
     @ObservedObject var feed: Feed<CapacityCardValue>
     @ObservedObject var privacy: AddressPrivacy
+    let billing: BillingSource?
     /// A popover doesn't inherit the window's face: the caller's own is handed in.
     let face: FaceTheme
 
     var body: some View {
-        CapacityCard(feed: feed, privacy: privacy)
+        // (the payments' fields open under their row here: a popover of a popover isn't relied on)
+        CapacityCard(feed: feed, privacy: privacy, billing: billing, inline: true)
             .padding(14).frame(width: 760)
             .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
             .background(ChassisBackground())
@@ -172,12 +268,27 @@ public struct CapacityCard: View {
     @ObservedObject var feed: Feed<CapacityCardValue>
     @ObservedObject var privacy: AddressPrivacy
     let form: Form
+    let billing: BillingSource?
+    /// Inside the card's own popover: the payments' fields open under their row.
+    let inline: Bool
     @State private var open = false
     @Environment(\.face) private var face
 
     /// `privacy`: the app's setting for hidden addresses (observed: a change redraws every name).
-    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, form: Form = .full) {
-        self.feed = feed; self.privacy = privacy; self.form = form
+    /// `billing`: the one Billing source (`CapacityBilling.source`): with it, an account's payment opens its billing fields in place; without
+    /// it the payments are plain text.
+    public init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, billing: BillingSource? = nil, form: Form = .full) {
+        self.init(feed: feed, privacy: privacy, billing: billing, form: form, inline: false)
+    }
+
+    init(feed: Feed<CapacityCardValue>, privacy: AddressPrivacy, billing: BillingSource?, form: Form = .full, inline: Bool) {
+        self.feed = feed; self.privacy = privacy; self.form = form; self.billing = billing; self.inline = inline
+    }
+
+    /// The whole card as its popover draws it (the payments' fields open under their row, not in a popover of their own), with the fields of
+    /// the account `key` already open: for the pictures.
+    public func inPopup(opening key: String? = nil) -> some View {
+        CapacityCard(feed: feed, privacy: privacy, billing: billing, form: .full, inline: true).environment(\.capacityOpenRow, key)
     }
 
     public var body: some View {
@@ -214,7 +325,7 @@ public struct CapacityCard: View {
         // (a button keeps its role and its press: only its label and hint are set, as the top panel does)
         .accessibilityLabel(v.phase == .loading ? "Capacity: reading" : "Capacity. " + v.spoken)
         .accessibilityHint("Opens the whole capacity card")
-        .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, face: face) }
+        .popover(isPresented: $open, arrowEdge: .bottom) { CapacityPopup(feed: feed, privacy: privacy, billing: billing, face: face) }
     }
 
     private func card(_ v: CapacityCardValue) -> some View {
@@ -240,7 +351,7 @@ public struct CapacityCard: View {
     }
 
     @ViewBuilder private func accounts(_ v: CapacityCardValue) -> some View {
-        if !v.rows.isEmpty { CapacityRows(rows: v.rows, hint: v.rowsHint, caption: v.caption, blur: privacy.blur) }
+        if !v.rows.isEmpty { CapacityRows(rows: v.rows, hint: v.rowsHint, caption: v.caption, blur: privacy.blur, billing: billing, inline: inline) }
     }
 
     /// The total with its two lines, or in its place the words for why there is none.
