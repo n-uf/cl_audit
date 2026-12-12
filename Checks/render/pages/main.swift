@@ -599,7 +599,9 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         return s
     }
     func prof(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?, history: [LimitSnapshot] = []) -> Capacity.ProfileInput {
-        Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s, history: history)
+        // (a status as the app hands it over: Store.status returns record.current(), which has dropped a week whose reset passed)
+        Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p,
+                              status: s?.current(now: utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!), history: history)
     }
     func key(_ n: Int) -> String { Capacity.key(Seat(account: acct(n), organization: nil), profile: "x") }
     /// The sketch's five accounts, relative to `now`: Work and Main (Ultra), Lab and Side (Max), Test (Pro); Side cancelled, ending in a week.
@@ -696,7 +698,9 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         ("nopace", sketch(fixed).ins.map { var i = $0; i.history = []; return i }, s5.prefs),
         // after the review: the week has reset and the next read isn't in; nothing left now; a reading with no plan facts; every account
         // without a plan (the record lagging); a whole past (readings for every account); a long address, and one account on two profiles
-        ("weekreset", [prof("p-a", "Work", 1, u, stat(92, resets: fixed.addingTimeInterval(-36), read: fixed.addingTimeInterval(-180))),
+        ("weekreset", [prof("p-a", "Work", 1, u, stat(92, resets: fixed.addingTimeInterval(-36), read: fixed.addingTimeInterval(-180)),
+                            history: [LimitSnapshot(at: fixed.addingTimeInterval(-9000), five: nil, fiveResets: nil, week: 70, weekResets: fixed.addingTimeInterval(-36), who: "w"),
+                                      LimitSnapshot(at: fixed.addingTimeInterval(-180), five: nil, fiveResets: nil, week: 92, weekResets: fixed.addingTimeInterval(-36), who: "w")]),
                        prof("p-b", "Lab", 3, mx, stat(0, resets: later, read: rd))], CapacityPrefs()),
         ("nothingleft", [prof("p-a", "Work", 1, u, stat(100, resets: later, read: rd),
                               history: [LimitSnapshot(at: fixed.addingTimeInterval(-130 * 3600), five: nil, fiveResets: nil, week: 0, weekResets: later, who: "w"),
