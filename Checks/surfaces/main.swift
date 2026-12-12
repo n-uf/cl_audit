@@ -5117,6 +5117,40 @@ MainActor.assumeIsolated {
         check(reads == r2, "in sight again with nothing changed: nothing is read")
         b.hidden()
     }
+
+    // second review: the first open reads once, the minute's timer follows the window, and a clock set back is not a reason to wait
+    do {
+        final class Count: @unchecked Sendable { let lock = NSLock(); private var n = 0; func bump() { lock.lock(); n += 1; lock.unlock() }; var value: Int { lock.lock(); defer { lock.unlock() }; return n } }
+        let reads = Count()
+        var seenNow = false
+        let held = [input("p-a", "Work", 1, week: 40, at: now)]
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: {
+            reads.bump(); Thread.sleep(forTimeInterval: 0.3)          // (a read that takes a moment: the window event comes again meanwhile)
+            return held
+        }, background: true)
+        b.seen = { seenNow }
+        b.shown()                                                      // (not in sight at first: noted)
+        seenNow = true
+        b.windowSeenChanged(); b.windowSeenChanged()                   // (the occlusion event and the show: twice, a read under way)
+        spin(until: { b.card.value.phase == .ready }, max: 5); spin(0.6)
+        check(reads.value == 1, "the first open reads once, though the window is announced twice while the read is under way (\(reads.value) reads)")
+        check(b.tickerRunning, "in sight: the minute's timer runs")
+        seenNow = false; b.windowSeenChanged()
+        check(!b.tickerRunning, "out of sight: the minute's timer stops at once")
+        seenNow = true; b.windowSeenChanged()
+        check(b.tickerRunning, "in sight again: it runs again")
+        b.hidden()
+        check(!b.tickerRunning, "no place on screen: no timer")
+    }
+    do {
+        var t = now, reads = 0
+        let b = CapacityBilling(defaults: store, calendar: utc, clock: { t }, gather: { reads += 1; return [input("p-a", "Work", 1, week: 40, at: now)] })
+        b.shown()
+        t = now.addingTimeInterval(-100)                               // (the clock set back: the last reading is "in the future")
+        b.profilesChanged(force: false)
+        check(reads == 2, "a clock set back is no age: a change is read, not held back (\(reads) reads)")
+        b.hidden()
+    }
     store.removePersistentDomain(forName: suite)
 }
 

@@ -103,7 +103,8 @@ final class CapacityBilling {
     func refresh(force: Bool = false) {
         let prefsChanged = loadPrefs()
         let now = clock()
-        if !force, let g = gathered, now.timeIntervalSince(g) < 5 {
+        // (a clock set back makes the last reading look to be in the future: that is no age at all, and not a reason to wait)
+        if !force, let g = gathered, now.timeIntervalSince(g) >= 0, now.timeIntervalSince(g) < 5 {
             if prefsChanged { push() }
             // what was asked for isn't dropped: one more reading at the end of the five seconds, however many asks came
             trailAfter(5 - now.timeIntervalSince(g))
@@ -159,16 +160,23 @@ final class CapacityBilling {
         visible += 1
         // (a window nobody can see reads nothing: it is noted, and read when it can be seen)
         if seen() { refresh(force: stale || gathered == nil) } else { stale = true }
-        if background, ticker == nil {
-            ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
-        }
+        if seen() { startTicker() }
     }
+
+    /// The minute's timer runs only while a place is on screen and the window can be seen: not for a closed or covered window.
+    private func startTicker() {
+        guard background, ticker == nil, visible > 0 else { return }
+        ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
+    }
+    private func stopTicker() { ticker?.invalidate(); ticker = nil }
+    /// Whether the minute's timer runs (a seam for the checks).
+    var tickerRunning: Bool { ticker != nil }
 
     /// The minute's tick: time has passed (a reading grew old, "now" moved), so the card is worked out again from the profiles' values held.
     /// Not for a window nobody can see: it is noted, and done when it can be seen again.
     func tick() {
         guard loaded else { return }
-        guard seen() else { tickMissed = true; return }
+        guard seen() else { tickMissed = true; stopTicker(); return }
         repush()
     }
     private var tickMissed = false
@@ -176,8 +184,12 @@ final class CapacityBilling {
     /// The Dashboard's window came in sight or went out of it (closed, minimised, covered, on another Space).
     /// What happened while it couldn't be seen is taken now: the profiles read once if they changed, the card re-worded if only time passed.
     func windowSeenChanged() {
-        guard visible > 0, seen() else { return }
-        if stale || gathered == nil { refresh(force: true) }
+        guard visible > 0 else { return }
+        // (out of sight: the timer stops now, not at its next minute; back in sight it starts again)
+        guard seen() else { if ticker != nil { tickMissed = true; stopTicker() }; return }
+        startTicker()
+        // (a reading already under way is the first one: it is not asked for twice)
+        if (stale || gathered == nil) && !gathering { refresh(force: true) }
         else if tickMissed { repush() }
     }
 
