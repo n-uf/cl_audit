@@ -1321,7 +1321,7 @@ do {
           "an account whose history has no weekly number holds the line flat: no solid line; one that has starts the line at its first weekly number")
 }
 
-// MARK: 13. in place: a row carries its account's key and whether its payment opens the billing fields
+// MARK: 13b. in place: a row carries its account's key and whether its payment opens the billing fields
 
 do {
     let gb = Locale(identifier: "en_GB")
@@ -1381,6 +1381,88 @@ do {
     let (va, _) = card([prof("p-ann", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read))], sketchPrefs(),
                        hides: { $0.contains("@") })
     check(va.rows[0].nameHides && va.rows[0].editable && va.rows[0].key == key(work), "an address as the name keeps its word that it is one, on an editable row")
+}
+
+// MARK: 14. the launcher's capacity block: the model's numbers as the block's value (Sources/CapacityLauncher.swift)
+
+do {
+    let gb = Locale(identifier: "en_GB")
+    let ann = "ann@example.com"
+    func block(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = sketchPrefs(), hides: @escaping (String) -> Bool = { _ in false },
+               compared: Capacity.ComparedPlan = .ultra, at: Date? = nil) -> (block: CapacityLauncherValue, card: CapacityCardValue) {
+        var p = p; p.compared = compared
+        let m = Capacity.model(ins, prefs: p, now: at ?? now, calendar: utc)
+        let card = CapacityCardBuilder.value(m, prefs: p, calendar: utc, locale: gb, hides: hides)
+        return (CapacityLauncherBuilder.value(m, card: card, calendar: utc, locale: gb, hides: hides), card)
+    }
+    func said(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    /// Every string the value holds that VoiceOver or a label may say: none may hold a hidden address.
+    func spokenParts(_ v: CapacityLauncherValue) -> [String] { [v.spoken, v.message] }
+
+    // the sketch's five accounts: "188% of an Ultra week · 3 of 5 full", what you use, the month and the next renewal (Test, Tue 15)
+    let (b, c) = block(sketch())
+    check(b.phase == .ready && b.total == "188%" && said(b.words) == "of an Ultra week · 3 of 5 full" && !b.caution,
+          "launcher block: the sketch's total and words: 188% of an Ultra week · 3 of 5 full (\(b.total ?? "-"), \(said(b.words)))")
+    check(said(b.use).hasPrefix("You use ") && said(b.use).hasSuffix(" a week · covered") && b.use.contains { $0.kind == .good && $0.text == "covered" }
+          && said(c.needs).hasPrefix(said(Array(b.use.prefix(3)))), "launcher block: what you use a week, and that it is covered: the card's own numbers (\(said(b.use)))")
+    let m5 = Capacity.model(sketch(), prefs: sketchPrefs(), now: now, calendar: utc)
+    check(said(b.month) == "Dec \(CapacityWords.money(m5.spend.total)) · Test renews 15 Dec est." && b.month.first?.kind == .strong
+          && b.month.contains { $0.text == "Test" && $0.kind == .name(hides: false) } && b.month.last?.text == " est." && b.month.last?.kind == .muted,
+          "launcher block: the month's total (plans and credits) and the next renewal, an estimated one saying so (\(said(b.month)))")
+    check(c.chart != nil && b.chart != nil && b.chart?.renewals.isEmpty == true && c.chart?.renewals.isEmpty == false
+          && b.chart?.past == c.chart?.past && b.chart?.future == c.chart?.future && b.chart?.ceiling == c.chart?.ceiling && b.chart?.ticks == c.chart?.ticks
+          && b.chart?.unitLabel == "100% · 1 Ultra", "launcher block: the card's timeline with its row of payments left out (the line says the next one)")
+    check(b.spoken == "Capacity: 188% of an Ultra week left, 3 of 5 full. You use \(CapacityWords.percent(m5.pace!.perWeek)) a week, covered. December \(CapacityWords.money(m5.spend.total)). Next renewal 15 Dec.",
+          "launcher block: what VoiceOver says (\(b.spoken))")
+    check(CapacityLauncherBuilder.nextRenewal(m5)?.label == "Test" && CapacityLauncherBuilder.nextRenewal(m5)?.date == D(2026, 12, 15, 8)
+          && CapacityLauncherBuilder.nextRenewal(m5)?.estimated == true, "launcher block: the next renewal is the earliest of the accounts that renew, not the cancelled one")
+
+    // not read yet, no profile
+    check(CapacityLauncherBuilder.value(Capacity.model([], now: now, calendar: utc), card: CapacityCardValue(), calendar: utc, locale: gb).phase == .loading
+          && CapacityLauncherBuilder.value(Capacity.model([], now: now, calendar: utc), card: CapacityCardValue(phase: .nothing), calendar: utc, locale: gb).phase == .nothing,
+          "launcher block: not read yet it says so; with no profile there is none")
+
+    // one account: no count of full accounts; full: said; nothing counted: the card's short words
+    let one = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read))], CapacityPrefs())
+    check(one.block.total == "40%" && said(one.block.words) == "of an Ultra week" && !said(one.block.month).contains("$") && said(one.block.month).hasPrefix("Work renews "),
+          "launcher block: one account says no count of full ones; with no price there is no month's total, but its renewal is still the next (\(said(one.block.words)) | \(said(one.block.month)))")
+    let oneFull = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(0, resets: H(30), read: read))], CapacityPrefs())
+    check(said(oneFull.block.words) == "of an Ultra week · full" && oneFull.block.spoken.hasPrefix("Capacity: 100% of an Ultra week left, full."), "launcher block: the one account that is full says so (\(said(oneFull.block.words)))")
+    let noPlans = block([prof("a", "Work", account: work, plan: nil, status: status(10, resets: H(30), read: read)), prof("b", "Main", account: main, plan: nil, status: nil)], CapacityPrefs())
+    check(noPlans.block.total == nil && !noPlans.block.message.isEmpty && noPlans.block.chart == nil && noPlans.block.use.isEmpty && noPlans.block.month.isEmpty
+          && noPlans.block.message == noPlans.card.panel.message && noPlans.block.spoken == noPlans.card.panel.spoken,
+          "launcher block: with nothing to add up it says the top panel's words, no number and no timeline (\(noPlans.block.message))")
+    let signedOut = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: status(nil, resets: nil, read: read, state: "expired"))], CapacityPrefs())
+    check(signedOut.block.total == nil && signedOut.block.message == signedOut.card.panel.message && !signedOut.block.message.isEmpty, "launcher block: signed out says its short words (\(signedOut.block.message))")
+    let unread = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra), status: nil), prof("b", "Lab", account: lab, plan: plan("Max", tier: max5), status: nil)], CapacityPrefs())
+    check(unread.block.total == nil && unread.block.message == "No reading yet", "launcher block: no reading yet says so (\(unread.block.message))")
+
+    // old numbers: the total in the caution colour and how old; an account not counted is said; no pace is not a number
+    let old = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: H(-3))),
+                     prof("b", "Lab", account: lab, plan: plan("Max", tier: max5, start: D(2026, 8, 21, 9)), status: status(0, resets: H(30), read: read)),
+                     prof("c", "Test", account: test, plan: plan("Max", tier: "default_claude_max_7x"), status: status(10, resets: H(30), read: read))], CapacityPrefs())
+    check(old.block.caution && old.block.words.last?.kind == .caution && said(old.block.words).hasSuffix(" · 1 not counted · read 3 h ago")
+          && said(old.block.words).hasPrefix("of an Ultra week · 1 of 2 full") && old.block.spoken.contains(", read 3 h ago."),
+          "launcher block: old numbers say how old, in the caution colour, and an account not counted is said (\(said(old.block.words)))")
+    check(said(old.block.use) == "Pace not known yet" && old.block.use[0].kind == .muted, "launcher block: no history, no pace: said, never a number (\(said(old.block.use)))")
+    let used = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(100, resets: H(30), read: read),
+                           history: [snap(-130, 0, resets: H(30)), snap(-60, 60, resets: H(30)), snap(-1, 100, resets: H(30))])], CapacityPrefs())
+    check(used.block.total == "0%" && said(used.block.use).hasSuffix("nothing left now") && used.block.use.last?.kind == .caution, "launcher block: nothing left now is said as it is (\(said(used.block.use)))")
+
+    // hidden emails: an address names the account that renews next; every spoken part is clean, and the name is a run the view says as "hidden address"
+    var hp = sketchPrefs(); hp.compared = .ultra
+    var ins = sketch()
+    ins[4] = prof("p-test", ann, account: test, plan: plan("Pro", tier: "default_claude_ai", start: D(2026, 9, 15, 8)), status: status(0, resets: testReset, read: read))
+    let hid = block(ins, hp, hides: { $0.contains("@") })
+    check(hid.block.month.contains { $0.text == ann && $0.kind == .name(hides: true) }, "launcher block: the account that renews next is a name that hides (\(hid.block.month))")
+    check(spokenParts(hid.block).allSatisfy { !$0.contains("example") && !$0.contains("@") && !$0.contains(ann) }
+          && CapacityLauncherValue(phase: .ready, total: "1%", month: hid.block.month, spoken: hid.block.spoken).month.map(\.text).joined().contains(ann),
+          "launcher block: nothing spoken holds the address (it is in the runs the view draws as hidden address)")
+
+    // another compared plan changes the unit the words say
+    let max = block(sketch(), compared: .max)
+    check(max.block.total != nil && max.block.total == max.card.total && max.block.total != b.total, "launcher block: the total is the card's, whatever plan is compared (\(max.block.total ?? "-"))")
+    check(said(max.block.words).hasPrefix("of a Max week"), "launcher block: and the words follow the compared plan (\(said(max.block.words)))")
 }
 
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")

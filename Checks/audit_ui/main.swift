@@ -244,6 +244,30 @@ check(vs.firstIndex { $0.spark == 60 && $0.lines }! < vs.firstIndex { !$0.lines 
       && vs.firstIndex { $0.spark == nil }! > vs.firstIndex { $0.spark == 60 && !$0.lines }!, "the line shortens (220, 120, 60) before the two lines go, and goes after them")
 check(CapacityTopPanel.widest == 560 && CapacityTopPanel.height <= 40, "the panel is no wider than the sketch's and no taller than the header's row")
 
+// ---- the launcher's capacity block (Modules/audit_ui/CapacityLauncherBlock.swift): what it says to VoiceOver and in its tooltip, never a name
+do {
+    check(CapacityLauncherValue().phase == .loading && CapacityLauncherValue().isShown && CapacityLauncherValue(phase: .ready).isShown
+          && !CapacityLauncherValue(phase: .nothing).isShown, "the launcher's block: not read yet it says so, with no profile it takes no place")
+    check(CapacityLauncherBlock.label(CapacityLauncherValue()) == "Capacity: reading", "VoiceOver: the block not read yet says 'Capacity: reading'")
+    let said = "Capacity: 188% of an Ultra week left, 3 of 5 full. You use 175% a week, covered. December $552. Next renewal 15 Dec."
+    check(CapacityLauncherBlock.label(CapacityLauncherValue(phase: .ready, total: "188%", spoken: said)) == said, "VoiceOver: a block with numbers says its spoken words, one button")
+    check(CapacityLauncherBlock.hint == "Opens the Dashboard at its capacity card" && !CapacityLauncherBlock.tip.contains("@")
+          && CapacityLauncherBlock.tip == "Open the capacity card on the Dashboard", "the hint and the tooltip are fixed words: no name of an account can be in them")
+    // the account that renews next is a name run: said as "hidden address" while emails are hidden, as itself when they are shown
+    let month = [CapacityRun("Dec $552", .strong), CapacityRun(" · "), CapacityRun(cpAnn, .name(hides: true)), CapacityRun(" renews 15 Dec")]
+    check(CapacityLabel.said(month, blur: true) == "Dec $552 · hidden address renews 15 Dec" && !CapacityLabel.said(month, blur: true).contains("example")
+          && CapacityLabel.said(month, blur: false).contains(cpAnn), "the month's line says hidden address for the account that renews next while emails are hidden")
+    var gbCal = Calendar(identifier: .gregorian); gbCal.timeZone = TimeZone(identifier: "UTC")!
+    check(CapacityWords.monthShort(cpNow, calendar: gbCal, locale: Locale(identifier: "en_GB")) == "Dec" && CapacityWords.month(cpNow, calendar: gbCal, locale: Locale(identifier: "en_GB")) == "December",
+          "the month in the block is the short name (Dec), the card's is whole")
+    let feed = Feed(CapacityLauncherValue())
+    var n = 0
+    let sub = feed.objectWillChange.sink { n += 1 }
+    feed.value = CapacityLauncherValue(); feed.value = CapacityLauncherValue(phase: .ready, total: "40%", spoken: "x"); feed.value = CapacityLauncherValue(phase: .ready, total: "40%", spoken: "x")
+    check(n == 1, "the block's feed publishes a change once and an equal value never (\(n))")
+    sub.cancel()
+}
+
 // ---- the chart's labels: where they sit is checked as geometry (no line through a label), not by eye
 do {
     let wide: (String) -> CGFloat = { CGFloat($0.count) * 6 }

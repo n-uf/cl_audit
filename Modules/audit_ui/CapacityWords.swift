@@ -47,6 +47,11 @@ public enum CapacityWords {
         OverviewFormat.formatter("MMMM", calendar: calendar, locale: locale).string(from: d)
     }
 
+    /// "Dec" (the launcher's block is short of room).
+    public static func monthShort(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+        OverviewFormat.formatter("MMM", calendar: calendar, locale: locale).string(from: d)
+    }
+
     /// How long ago: "just now", "2 min ago", "3 h ago", "2 days ago". Never in the future.
     public static func ago(_ d: Date, now: Date) -> String {
         let m = Int(max(0, now.timeIntervalSince(d)) / 60)
