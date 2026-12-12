@@ -103,6 +103,13 @@ do {
           && mult("Pro", "default_claude_max_7x") == nil, "any other _<n>x is not known: nil, never guessed (not even under a Pro name)")
     check(mult("Max", "default_claude_max_20x", user: "default_claude_max_7x", type: "claude_team") == nil,
           "a seat's own tier that isn't known is not known, whatever its organisation's tier says")
+    check(mult("Max", "default_claude_max_20x", user: "default_raven", type: "claude_team") == nil
+          && mult("Max", "default_claude_max_5x", user: "default_raven", type: "claude_team") == nil,
+          "a seat's own tier with no _<n>x decides alone: not known, never the organisation's _20x or _5x")
+    check(mult("Pro", "default_claude_max_20x", user: "default_raven", type: "individual") == 1, "...the Pro name is still the last fallback")
+    check(plan("Max", tier: "default_claude_max_7x", type: "").isShown && plan("Max", tier: nil, type: "", user: "default_claude_max_7x").isShown
+          && !plan("Max", tier: "default_raven", type: "").isShown,
+          "a tier with an unknown _<n>x still shows a plan (size unknown is not no plan); one with no _<n>x and no paid type does not")
     check(mult("Max", "default_claude_max_20x", user: "default_claude_max_5x", type: "claude_team") == 5, "a team seat's own tier wins over its organisation's")
     check(mult("Max", "default_claude_max_5x", user: "  ", type: "claude_team") == 5, "a blank own tier is none: the organisation's is taken")
     check(mult("Team", nil, user: "default_claude_max_20x", type: "claude_team") == 10, "a seat's own tier alone sizes it")
@@ -824,6 +831,11 @@ do {
     check(freeRow?.kind == .notBilled && freeRow?.since == D(2026, 5, 2, 9) && freeRow?.date == nil && freeRow?.price == nil && freeRow?.estimated == false,
           "a plan not billed here: since its start, no end, no price")
     check(bill.source.account(key(id(11)))?.plan == "Max · size unknown" && bill.source.account(key(work))?.plan == "Ultra", "an unknown plan size is said, never guessed")
+    // a plan whose tier is an unknown _7x (and no organisation type at all) is listed as "size unknown", not dropped
+    let ins7 = [prof("p-seven", "Seven", account: id(13), plan: plan("Max", tier: "default_claude_max_7x", type: ""), status: status(10, resets: H(40), read: read))]
+    let bill7 = CapacityBilling(defaults: bud, calendar: utc, clock: { now }, gather: { ins7 })
+    bill7.refresh(force: true)
+    check(bill7.source.account(key(id(13)))?.plan == "Max · size unknown", "an unknown _7x tier with an empty type is listed, as size unknown")
     let work1 = bill.source.account(key(work))
     check(work1?.kind == .renews && work1?.estimated == true && work1?.date == D(2026, 12, 22, 12) && work1?.price == nil && work1?.plan == "Ultra" && work1?.cancelled == false,
           "Work: renews 22 Dec, estimated, Ultra's price empty until typed")

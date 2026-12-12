@@ -5,7 +5,7 @@
 // The unit: a percentage of the compared plan's week (Ultra by default, CapacityPrefs.compared). An account's week counts by
 // the size of its plan: size = its weekly multiple / the compared plan's weekly multiple (Ultra 10×, Max 5×, Pro 1× of
 // Pro's week), so a full Max account is 50% of an Ultra week, and an account with 8% of its own week left adds 8% × size.
-// (The weekly multiple is not the number in the usage tier's name: see `weeklyMultiple(ofTier:)`.)
+// (The weekly multiple is not the number in the usage tier's name: see `weeklyMultiple(tierNumber:)`.)
 //
 // Accounts, not profiles: several profiles can sit on one account (a shared seat: SharedReads.key, the account id with its
 // organisation), and an account counts once, by its newest reading. A personal plan and a team seat on one address are two
@@ -55,20 +55,26 @@ enum Capacity {
         /// enterprise one: the same rule as Accounts' "Personal").
         var isTeam: Bool { type.contains("team") || type.contains("enterprise") }
 
-        /// The record still shows a paid plan: the usage tier gives a size, or the organisation's type is a paid one (Max,
-        /// Pro, team, enterprise). A free-type record, or one with a name only, shows none.
-        var isShown: Bool { weeklyMultiple != nil || ["max", "pro", "team", "enterprise"].contains { type.contains($0) } }
+        /// The record still shows a paid plan: a usage tier (the seat's or the organisation's) ends in `_<n>x`, even one whose
+        /// `<n>` we can't size ("size unknown" is not "no plan"), or the plan is Pro, or the organisation's type is a paid
+        /// one (Max, Pro, team, enterprise). A free-type record, or one with a name only, shows none.
+        var isShown: Bool {
+            [clean(userTier), clean(organizationTier)].contains { $0.flatMap { Capacity.tierNumber($0.lowercased()) } != nil }
+                || weeklyMultiple != nil || ["max", "pro", "team", "enterprise"].contains { type.contains($0) }
+        }
 
         /// The tier that sizes it: the seat's own when it has one, else the organisation's.
         var tier: String? { clean(userTier) ?? clean(organizationTier) }
 
-        /// The weekly multiple of Pro's week (Ultra 10, Max 5, Pro 1), or nil when it isn't known, never guessed: the seat's
-        /// own tier, else the organisation's, says it when it ends in `_<n>x` (an organisation tier with no `_<n>x`, such as
-        /// "default_raven", says nothing; a tier whose `<n>` isn't one we know is not known, whatever else the record says);
-        /// a Pro plan (by its name or its organisation type) is 1; anything else is not known.
+        /// The weekly multiple of Pro's week (Ultra 10, Max 5, Pro 1), or nil when it isn't known, never guessed. The seat's
+        /// own tier, when it has one, decides alone: its `_<n>x` through the mapping, and nothing else (it never falls through
+        /// to the organisation's tier, which may be another plan's: a seat tier "default_raven" under an organisation's
+        /// `_20x` is not known). With no own tier the organisation's decides the same way (a tier with no `_<n>x`, such as
+        /// "default_raven", says nothing; a number we don't know is not known). Last, a Pro plan (by its name or its
+        /// organisation type) is 1; anything else is not known.
         var weeklyMultiple: Double? {
-            for t in [clean(userTier), clean(organizationTier)] {
-                if let t, let n = Capacity.tierNumber(t.lowercased()) { return Capacity.weeklyMultiple(tierNumber: n) }
+            if let t = clean(userTier) ?? clean(organizationTier), let n = Capacity.tierNumber(t.lowercased()) {
+                return Capacity.weeklyMultiple(tierNumber: n)
             }
             return clean(name)?.lowercased() == "pro" || type == "claude_pro" ? 1 : nil
         }
@@ -88,8 +94,8 @@ enum Capacity {
 
     /// What a tier's number means in weekly usage, as a multiple of Pro's week (claude.com/pricing and support.claude.com
     /// "What is the Ultra plan" / "What is the Max plan", read 2026-12-11): "The Max 20x plan is now called the Ultra plan" and
-    /// gives 10× Pro's usage every week (so `_20x` is 10, not 20); Max gives 5× (`_5x`, also a 5× team seat). Any other number
-    /// is not known: nil, never guessed.
+    /// gives 10× Pro's usage every week (so `_20x` is 10, not 20); Max gives 5× (`_5x`). Those pages cover the personal Max and
+    /// Ultra plans only: a team seat's `_5x` is taken as 5× Pro by assumption. Any other number is not known: nil, never guessed.
     static func weeklyMultiple(tierNumber n: Int) -> Double? {
         switch n {
         case 20: return 10
