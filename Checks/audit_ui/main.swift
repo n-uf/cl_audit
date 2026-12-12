@@ -286,6 +286,21 @@ do {
         if let s = Fit.place([full, short], lineY: 40 + CGFloat((k * 5) % 80), width: 300, top: 30, base: 130, measure: wide, avoid: o), Fit.hits(s.rect, o) { clear = false }
     }
     check(clear, "in sixty layouts, a placed label never touches a line it was to avoid")
+
+    // the two rows of reset words: two full accounts' grey labels and a reset that brings capacity back within a few hours (Lab full,
+    // Test full, Work +95%): the green one is placed, and the grey ones take what is left, never the other way round
+    let lab = (x: CGFloat(100), width: CGFloat(54), full: true), test = (x: CGFloat(106), width: CGFloat(60), full: true), work = (x: CGFloat(112), width: CGFloat(78), full: false)
+    let rows = CapacityTickRows.place([lab, test, work], width: 600)
+    check(rows[2] != nil && rows[2]?.row == 0, "Lab full, Test full and Work +95% within hours: Work's label is placed, on the top row (\(rows))")
+    let placed = rows.compactMap { $0 }
+    var rowsClear = true
+    for i in placed.indices { for j in placed.indices where i < j && placed[i].row == placed[j].row {
+        let wi = [54, 60, 78][rows.firstIndex { $0 == placed[i] }!], wj = [54, 60, 78][rows.firstIndex { $0 == placed[j] }!]
+        if placed[i].left < placed[j].left + CGFloat(wj) && placed[j].left < placed[i].left + CGFloat(wi) { rowsClear = false }
+    } }
+    check(rowsClear && rows[0] != nil && rows[1] == nil, "...no two labels on a row overlap, and the grey one that has no room is dropped (\(rows))")
+    let calm = CapacityTickRows.place([(x: 100, width: 50, full: false), (x: 300, width: 50, full: true), (x: 480, width: 80, full: false)], width: 600)
+    check(calm.allSatisfy { $0 != nil } && calm[0]?.row == 0 && calm[1]?.row == 1 && calm[2]?.row == 0, "with room, every label is placed: resets on the top row, a full account's on the second")
 }
 
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")

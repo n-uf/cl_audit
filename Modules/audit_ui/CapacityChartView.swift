@@ -106,19 +106,17 @@ public struct CapacityChartView: View {
             var line = Path(); line.move(to: CGPoint(x: x, y: sc.top)); line.addLine(to: CGPoint(x: x, y: sc.base))
             ctx.stroke(line, with: .color(face.capacityTick(t.kind).opacity(0.7)), style: StrokeStyle(lineWidth: 1))
         }
-        var rowEnd: [CGFloat] = [-1000, -1000]
         var tickBoxes: [CGRect] = []
-        for t in chart.ticks.sorted(by: { $0.at < $1.at }) {
-            let label = CapacityLabel.name(t.name, hides: t.nameHides, blur: blur) + " " + t.amount
-            let wd = width(label, weight: t.kind == .full ? .regular : .semibold)
-            let x = min(max(sc.x(t.at) - wd / 2, 0), w - wd)
-            for r in (t.kind == .full ? [1, 0] : [0, 1]) where x >= rowEnd[r] + 8 {
-                text(label, CGPoint(x: x + wd / 2, y: 10 + CGFloat(r) * 12), color: t.kind == .full ? soft : face.capacityTick(t.kind),
-                     weight: t.kind == .full ? .regular : .semibold)
-                rowEnd[r] = x + wd
-                tickBoxes.append(CGRect(x: x, y: 10 + CGFloat(r) * 12 - 6, width: wd, height: 12))
-                break
-            }
+        let labels = chart.ticks.map { t in CapacityLabel.name(t.name, hides: t.nameHides, blur: blur) + " " + t.amount }
+        let spots = CapacityTickRows.place(chart.ticks.enumerated().map { i, t in
+            (x: sc.x(t.at), width: width(labels[i], weight: t.kind == .full ? .regular : .semibold), full: t.kind == .full)
+        }, width: w)
+        for (i, t) in chart.ticks.enumerated() {
+            guard let s = spots[i] else { continue }
+            let wd = width(labels[i], weight: t.kind == .full ? .regular : .semibold)
+            text(labels[i], CGPoint(x: s.left + wd / 2, y: 10 + CGFloat(s.row) * 12), color: t.kind == .full ? soft : face.capacityTick(t.kind),
+                 weight: t.kind == .full ? .regular : .semibold)
+            tickBoxes.append(CGRect(x: s.left, y: 10 + CGFloat(s.row) * 12 - 6, width: wd, height: 12))
         }
 
         // what there'd be when every account is full
@@ -248,6 +246,33 @@ public struct CapacitySpark: View {
             ctx.stroke(now, with: .color(face.text), lineWidth: 1)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The two rows of words over the chart, for the resets and ends: a reset that brings capacity back and a plan's end are placed first
+/// (oldest first), and a full account's grey one only where one of them has left room, so a grey label never pushes out a green one.
+/// Pure: checked as numbers (Checks/audit_ui).
+enum CapacityTickRows {
+    struct Spot: Equatable { var row: Int; var left: CGFloat }
+    /// Per item (its centre `x`, its text's `width`, whether it is a full account's): its row and left edge, or nil when no row has room
+    /// (a label is dropped, never printed over another). `w`: the chart's width; `gap`: the room kept between two labels on a row.
+    static func place(_ items: [(x: CGFloat, width: CGFloat, full: Bool)], width w: CGFloat, gap: CGFloat = 8) -> [Spot?] {
+        var taken: [[ClosedRange<CGFloat>]] = [[], []]
+        var out = [Spot?](repeating: nil, count: items.count)
+        let order = items.indices.sorted { a, b in
+            items[a].full != items[b].full ? !items[a].full : items[a].x < items[b].x
+        }
+        for i in order {
+            let it = items[i]
+            let left = min(max(it.x - it.width / 2, 0), max(w - it.width, 0))
+            let box = (left - gap / 2)...(left + it.width + gap / 2)
+            for r in (it.full ? [1, 0] : [0, 1]) where !taken[r].contains(where: { $0.overlaps(box) }) {
+                taken[r].append(box)
+                out[i] = Spot(row: r, left: left)
+                break
+            }
+        }
+        return out
     }
 }
 
