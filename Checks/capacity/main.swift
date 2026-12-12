@@ -1692,6 +1692,164 @@ do {
     ud.removePersistentDomain(forName: suite); try? fm.removeItem(at: wf)
 }
 
+// MARK: 16. the Capacity widget after the review
+
+do {
+    let gb = Locale(identifier: "en_GB")
+    let ann = "ann@example.com"
+    func said(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    func frames(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = sketchPrefs(), blur: Bool = true) -> CapacityWidgetFile {
+        CapacityWidgetBuilder.file(CapacityWidgetBuilder.models(ins, prefs: p, now: now, calendar: utc), prefs: p, blur: blur, calendar: utc, locale: gb, written: now)
+    }
+    let f = frames(sketch()), first = f.frames[0]
+
+    // 1. a Dock icon app's Info.plist keeps no cl-audit:// address
+    let plist: NSMutableDictionary = ["CFBundleIdentifier": "x", "CFBundleURLTypes": [["CFBundleURLSchemes": ["cl-audit"]]], "LSUIElement": true]
+    Installer.stripAppOnlyKeys(plist)
+    check(plist["CFBundleURLTypes"] == nil && plist["CFBundleIdentifier"] as? String == "x" && plist["LSUIElement"] as? Bool == true, "a Dock icon app's plist drops cl_audit's address and keeps the rest")
+
+    // 13. the address that opens the Dashboard is exactly cl-audit://dashboard
+    func opens(_ s: String) -> Bool { AppDelegate.opensDashboard([URL(string: s)!]) }
+    check(opens("cl-audit://dashboard") && opens("cl-audit://dashboard/") && !opens("cl-audit://dashboard/x") && !opens("cl-audit://dashboard?a=1") && !opens("cl-audit://dashboard#f")
+          && !opens("cl-audit://settings") && !opens("https://dashboard") && !opens("cl-audit://u@dashboard") && !opens("cl-audit://dashboard:80"),
+          "only cl-audit://dashboard opens the Dashboard: no path, no query, no fragment, no other host or scheme")
+
+    // 3. the digest: a reset's wobble of a fraction of a second changes nothing, a real change does
+    func moved(_ s: Double, edit: (inout CapacityWidgetFrame) -> Void) -> Int { var g = first; edit(&g); _ = s; return CapacityWidgetWriter.digest(g) }
+    let base = CapacityWidgetWriter.digest(first)
+    var wobbleOK = true
+    for w in [-0.3, 0.3, 0.45] {
+        let d = moved(w) { g in
+            g.changes = g.changes.map { var c = $0; c.at = c.at.addingTimeInterval(w); return c }
+            g.renewals = g.renewals.map { var r = $0; r.at = r.at.addingTimeInterval(w); return r }
+            g.shortFrom = g.shortFrom.map { $0.addingTimeInterval(w * 100) }
+        }
+        if d != base { wobbleOK = false }
+    }
+    check(wobbleOK && first.changes.first.map { Int($0.at.timeIntervalSince1970) % 3600 == 0 } == true, "a reset's time wobbling by under half a second (a whole hour, both sides) is the same digest")
+    let dLater = moved(0) { g in g.changes[0].at = g.changes[0].at.addingTimeInterval(120) }
+    let dMore = moved(0) { g in g.total += 5 }
+    let dPrice = moved(0) { g in g.spend?.unpriced = 3 }
+    let dEst = moved(0) { g in g.renewals[0].estimated.toggle() }
+    check(dLater != base && dMore != base && dPrice != base && dEst != base, "a reset two minutes later, five percent more, a plan without a price or an estimated day is another digest")
+    var near = first; near.cover = .short; near.shortFrom = D(2026, 12, 12, 8, 14)
+    var near2 = near; near2.shortFrom = D(2026, 12, 12, 8, 17)
+    var far = near; far.shortFrom = D(2026, 12, 12, 9, 40)
+    check(CapacityWidgetWriter.digest(near) == CapacityWidgetWriter.digest(near2) && CapacityWidgetWriter.digest(near) != CapacityWidgetWriter.digest(far), "the moment of 'short' counts to a quarter of an hour")
+
+    // 11. the signature leaves out what capacity doesn't read, and the history to what it uses
+    let ins = sketch(), p0 = sketchPrefs()
+    func sig(_ i: [Capacity.ProfileInput], _ p: CapacityPrefs = p0, blur: Bool = true) -> Int { CapacityWidgetWriter.signature(CapacityWidgetWriter.trimmed(i, now: now), prefs: p, blur: blur, calendar: utc, locale: gb) }
+    var other = ins
+    var st = other[0].status!; st.nextTry = H(2); st.fiveHour = 61; st.fiveHourResets = H(3); st.renewNote = "x"; st.problem = "slow"; st.renewing = true
+    other[0].status = st
+    check(sig(other) == sig(ins), "a next try, the 5-hour limit and a note are no change to the signature")
+    var changed = ins; var st2 = changed[0].status!; st2.weekly = 80; changed[0].status = st2
+    var renamed = ins; renamed[1].name = "Main 2"
+    var bl = p0; bl.update(key(work)) { $0.price = 250 }
+    var onlyMenu = p0; onlyMenu.menuBarBelow = 50; onlyMenu.placement = .off; onlyMenu.launcherBlock = false
+    check(sig(changed) != sig(ins) && sig(renamed) != sig(ins) && sig(ins, bl) != sig(ins) && sig(ins, blur: false) != sig(ins), "the weekly number, a name, a price and Show emails change it")
+    check(sig(ins, onlyMenu) == sig(ins), "where the card sits, the launcher block and the menu bar item are no change to it")
+    var longHistory = ins; longHistory[2].history = [snap(-24 * 20, 10, resets: H(15)), snap(-24 * 12, 20, resets: H(15)), snap(-5, 30, resets: H(15))]
+    let trimmed = CapacityWidgetWriter.trimmed(longHistory, now: now)[2].history
+    check(trimmed.count == 1 && trimmed[0].at == H(-5), "readings older than eight days aren't handed to the model")
+    var allOld = ins; allOld[2].history = [snap(-24 * 20, 10, resets: H(15)), snap(-24 * 12, 20, resets: H(15))]
+    check(CapacityWidgetWriter.trimmed(allOld, now: now)[2].history.map(\.at) == [H(-24 * 12)], "when every reading is older, the newest is kept (a week's end is told from it)")
+    check(CapacityWidgetFile.decode(frames(longHistory).encoded()!) == .file(frames(longHistory)), "(the file made from a long history reads back)")
+
+    // 4. the pace turns old: a frame at that moment says no pace and no 'covered'
+    let turn = now.addingTimeInterval(86400 + 1)
+    let turned = f.frame(at: turn.addingTimeInterval(1))!
+    check(f.frames.contains { $0.at == turn } && first.paceWeek != nil && turned.paceWeek == nil && turned.cover == .unknown && turned.verdict(now: turn, calendar: utc, locale: gb) == nil
+          && turned.paceWhy?.contains("more than a day old") == true, "a frame for the moment the pace turns old: no pace, nothing 'covered' (\(turned.paceWhy ?? "-"))")
+
+    // 5. an old reading says so in words (medium and small), and in what is spoken
+    check(first.staleWords(now: now) == nil && first.staleWords(now: now.addingTimeInterval(5 * 3600)) == "read 5 h ago"
+          && first.spoken(now: now.addingTimeInterval(5 * 3600), calendar: utc, locale: gb).contains("read 5 h ago") && !first.spoken(now: now, calendar: utc, locale: gb).contains("old"),
+          "an old reading: 'read 5 h ago' (not said while it is fresh), also in the spoken text")
+
+    // 7. the month: an estimated day and a plan with no price, in the launcher block's words
+    var unpriced = sketchPrefs(); unpriced.update(key(work)) { $0.price = nil }      // (Ultra has no list price)
+    let mu = Capacity.model(sketch(), prefs: unpriced, now: now, calendar: utc)
+    let cardU = CapacityCardBuilder.value(mu, prefs: unpriced, calendar: utc, locale: gb, hides: { _ in false })
+    let launcher = CapacityLauncherBuilder.value(mu, card: cardU, calendar: utc, locale: gb, hides: { _ in false })
+    let fu = frames(sketch(), unpriced).frames[0]
+    check(fu.spend?.unpriced == 1 && said(launcher.month).contains("1 not priced") && fu.spendShort(now: now, calendar: utc, locale: gb)?.contains(" · 1 not priced · ") == true
+          && fu.spendWords(calendar: utc, locale: gb)?.hasSuffix(" · 1 not priced") == true, "a plan with no price: '1 not priced', as the launcher block says it (\(fu.spendShort(now: now, calendar: utc, locale: gb) ?? "-"))")
+    check(said(launcher.month).hasSuffix(" est.") && first.renewals.first?.estimated == true && first.spendShort(now: now, calendar: utc, locale: gb)?.hasSuffix("next pay Tue 15 est.") == true,
+          "an estimated renewal day says 'est.', as the launcher block does (\(first.spendShort(now: now, calendar: utc, locale: gb) ?? "-"))")
+    var typed = sketchPrefs(); typed.update(key(test)) { $0.renewal = D(2026, 12, 15, 8) }
+    let ft = frames(sketch(), typed).frames[0]
+    check(ft.renewals.first?.estimated == false && ft.spendShort(now: now, calendar: utc, locale: gb)?.hasSuffix("next pay Tue 15") == true, "a typed renewal day says no 'est.'")
+    check(first.renewals.allSatisfy { $0.name != "Side" }, "a cancelled plan is no renewal")
+
+    // the writer, again
+    let wf = URL(fileURLWithPath: home + "/capwidget-out2")
+    try? fm.removeItem(at: wf)
+    let suite = "capwidget.check2"
+    let ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
+    var gathered = sketch(), clk = now, blurNow = true, asked = 0
+    let w = CapacityWidgetWriter(folder: wf, defaults: ud, gather: { gathered }, blur: { blurNow }, clock: { clk }, calendar: utc, locale: gb, ask: { asked += 1 }, background: false, minGap: 0, askGap: 300)
+    let url = CapacityWidgetWriter.url(in: wf)
+    w.start()
+    let f0 = CapacityWidgetFeed.load(from: wf)?.frames.first
+    // 14. the file is the owner's alone, and no temporary file is left
+    let attrs = try? fm.attributesOfItem(atPath: url.path)
+    check(w.writes == 1 && (attrs?[.posixPermissions] as? Int) == 0o600 && ((try? fm.contentsOfDirectory(atPath: wf.path)) ?? []) == ["capacity.json"], "the file is written 0600 and nothing else is left in the folder")
+    // 4. made again once an hour whatever changed (and after a wake), the digest deciding about a redraw
+    clk = now.addingTimeInterval(1800); w.beat()
+    check(w.writes == 1, "nothing changed, half an hour on: no rewrite")
+    clk = now.addingTimeInterval(3660); w.beat()
+    let again = CapacityWidgetFeed.load(from: wf)
+    check(w.writes == 2 && asked == 1 && again?.written == clk && again?.frames.first?.at == clk, "an hour on with nothing changed: the file is made again for the new moment, no redraw asked for (\(w.writes) writes, \(asked) asks; changes \(String(describing: f0?.changes.prefix(3).map(\.amount))) / \(String(describing: again?.frames.first?.changes.prefix(3).map(\.amount))); total \(f0?.total ?? -1) / \(again?.frames.first?.total ?? -1); pace \(String(describing: f0?.paceWeek)) / \(String(describing: again?.frames.first?.paceWeek)); renewals \(f0?.renewals == again?.frames.first?.renewals); spend \(f0?.spend == again?.frames.first?.spend); cells \(f0?.cells == again?.frames.first?.cells))")
+    clk = now.addingTimeInterval(3700); w.wake()
+    check(w.writes == 3 && asked == 1, "after a wake the file is made again (\(w.writes) writes, \(asked) asks)")
+    // 8. Show emails turned off while the file was being made: a file with the old setting is never written
+    var named = sketch(); named[0] = prof("p-work", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(92, resets: workReset, read: read, credits: 12),
+                                          history: [snap(-130, 0, resets: workReset), snap(0, 92, resets: workReset)])
+    gathered = named; blurNow = false; clk = now.addingTimeInterval(3800); w.privacyChanged()
+    check(((try? String(contentsOf: url, encoding: .utf8)) ?? "").contains(ann), "Show emails on: the address is in the file")
+    var flipped = false
+    let w8 = CapacityWidgetWriter(folder: wf, defaults: ud, gather: { if !flipped { flipped = true; blurNow = true }; return named }, blur: { blurNow }, clock: { clk }, calendar: utc, locale: gb,
+                                  ask: { asked += 1 }, background: false, minGap: 0, askGap: 300)
+    blurNow = false; flipped = false; clk = now.addingTimeInterval(3900)
+    w8.privacyChanged()
+    let after = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    check(w8.runs == 2 && w8.writes == 1 && !after.contains("ann@") && !after.contains("example.com"), "the setting flipped to hidden during a run: that run wrote nothing, the next one wrote a file without the address (\(w8.runs) runs, \(w8.writes) writes)")
+    // 2. a forced redraw is asked for though the digest is the same (a hidden name nowhere in what is drawn)
+    let quiet = [prof("p-q", ann, account: work, plan: plan("Pro", tier: "default_claude_ai", type: "individual", billing: "none", start: D(2026, 9, 15, 8)), status: status(0, resets: H(40), read: read))]
+    blurNow = true; gathered = quiet; var asked2 = 0
+    let w2 = CapacityWidgetWriter(folder: wf, defaults: ud, gather: { gathered }, blur: { blurNow }, clock: { clk }, calendar: utc, locale: gb, ask: { asked2 += 1 }, background: false, minGap: 0, askGap: 300)
+    w2.start()
+    let dHidden = CapacityWidgetWriter.digest(frames(quiet, CapacityPrefs(), blur: true).frames[0]), dShown = CapacityWidgetWriter.digest(frames(quiet, CapacityPrefs(), blur: false).frames[0])
+    blurNow = false; clk = now.addingTimeInterval(3910); w2.privacyChanged()
+    check(dHidden == dShown && w2.writes == 2 && asked2 == 2, "an address-named full account with no payment: the digest is the same, the forced redraw is still asked for (\(asked2) asks)")
+    // 9. a file that can't be written while addresses are hidden: the old one is taken away
+    blurNow = true; clk = now.addingTimeInterval(7600)
+    try? fm.removeItem(at: url); try? fm.createDirectory(at: url.appendingPathComponent("blocks"), withIntermediateDirectories: true)   // (a folder where the file goes: the rename fails)
+    gathered = named; w2.privacyChanged()
+    check(!fm.fileExists(atPath: url.path) && w2.writes == 2, "the file can't be written while addresses are hidden: nothing is left in its place (\(w2.writes))")
+    try? fm.createDirectory(at: url.appendingPathComponent("blocks"), withIntermediateDirectories: true)
+    blurNow = false; clk = now.addingTimeInterval(7700); w2.privacyChanged()
+    check(fm.fileExists(atPath: url.appendingPathComponent("blocks").path) && w2.writes == 2, "...and with addresses shown the old file stays (no removal)")
+    try? fm.removeItem(at: url)
+    CapacityWidgetWriter.removeFile(in: wf)
+    ud.removePersistentDomain(forName: suite); try? fm.removeItem(at: wf)
+
+    // 10. no agent: the app takes the file away itself, and asks for the redraw
+    let af = URL(fileURLWithPath: home + "/capwidget-app")
+    try? fm.removeItem(at: af); try? fm.createDirectory(at: af, withIntermediateDirectories: true)
+    try? Data("{}".utf8).write(to: CapacityWidgetWriter.url(in: af))
+    var reloads = 0
+    CapacityWidgetWriter.hideWithoutAgent(hidden: false, agentRuns: false, folder: af) { reloads += 1 }
+    CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: true, folder: af) { reloads += 1 }
+    check(fm.fileExists(atPath: CapacityWidgetWriter.url(in: af).path) && reloads == 0, "addresses shown, or an agent running: the app leaves the file (the agent makes it again)")
+    CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: false, folder: af) { reloads += 1 }
+    CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: false, folder: af) { reloads += 1 }
+    check(!fm.fileExists(atPath: CapacityWidgetWriter.url(in: af).path) && reloads == 1, "addresses hidden with no agent: the file is removed and the redraw asked for, once")
+    try? fm.removeItem(at: af)
+}
+
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
 print(failed == 0 ? "capacity: \(passed) checks passed" : "capacity: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)

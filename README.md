@@ -283,7 +283,8 @@ when they are in. With the launcher and the Dashboard's window both shut, nothin
 with each reset and what it brings back), the next changes, what you use and whether it covers that, and the month; the
 **medium** size has the number, the next three changes, covered or not and what the month costs; the **small** size has the
 number, how many are full, and "Covered" or the next reset or when it is short. Its words are the card's. A click on it
-opens the Dashboard. Settings ▸ General ▸ Capacity has a line saying it exists and where to add it.
+opens the Dashboard (only that exact address does; a Dock icon's own copy of cl_audit never claims it). Settings ▸
+General ▸ Capacity has a line saying it exists and where to add it.
 
 ### Which account is in use
 
@@ -621,8 +622,15 @@ does; a click on Claude usage opens cl_audit as before).
 - **Where the numbers come from:** the agent, which reads usage for every profile and keeps running with the windows
   closed, works the capacity out when a reading, the profiles or the Capacity and Billing choices change, and keeps one
   small file for the widget. The widget reads that file and nothing else for capacity: no profile, no sign-in, no
-  network. Nothing is written or redrawn while nothing capacity-related changed; a change that only moves the numbers
-  asks macOS to redraw at most every five minutes, and a change of Show emails at once.
+  network. Nothing is rewritten for a change capacity doesn't read (a next try, the 5-hour limit, a waiting line), but
+  the file is made again at least once an hour and after the Mac wakes, so the widget never runs on numbers made for
+  an hour that is gone. A change that only moves the numbers asks macOS to redraw at most every five minutes (a reset
+  that moves by a fraction of a second is no change), and a change of Show emails at once. The file can be read by
+  you alone. With no Capacity widget on the desktop the agent still keeps the file.
+- **Old numbers:** the large size says "oldest read 5 h ago" at the top; the medium and small sizes say "read 5 h
+  ago" in the amber colour, and VoiceOver says so too. A plan's end reads "Side ends" (medium) and "ends −50%"
+  (small). The month says "1 not priced" for a plan with no price, and "est." after a payment day that is an
+  estimate, in the same words as the launcher.
 - **Time moves without cl_audit:** the file holds the numbers for the minutes and the resets ahead, so the widget keeps
   saying "read 2 min ago", marks a reading as old once it is, and, when a reset has passed and no new reading is in,
   says the week has reset instead of making a number up, as the card does.
