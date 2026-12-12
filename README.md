@@ -213,30 +213,46 @@ with (Settings ▸ General ▸ Capacity ▸ **Compare with**; Ultra by default, 
 Several accounts on one plan, or a Pro beside an Ultra, then read as one number: "188% of an Ultra week left · 3 of 5
 full", with "of 310% when all are full" under it.
 
-- **The timeline** draws the total from the past two days to the end of the week: a solid line up to now, a dashed one
+- **The timeline** draws the total from the past two days to the next 7 days: a solid line up to now, a dashed one
   after it, a dashed ceiling for what there would be if every account were full, and at each reset a mark naming the
-  account and what it brings back ("Work +95%"). An account that is already full brings nothing back and is marked "full";
-  a plan that ends takes its share away ("Side ends −50%"). A renewal that falls in the time shown stands on the axis with
-  its price.
-- **What you use** is said once under it: the pace you use capacity at ("You use about 120% a week"), whether it covers
-  that up to every reset, and what this month's plans and credits come to (from [Billing](#billing)).
-- **Accounts** lists one row per account: its plan, a bar of its own week left, what it adds against the plan you compare
-  with, when it resets (a full account says "Full" first), when it renews and what for. An estimated renewal says "est.".
+  account and what it brings back ("Work +95%"). A reset that brings something back is marked with it, even for an
+  account that is full now (at your pace it will have used some by then); only a reset that brings nothing back is marked
+  "full". A plan that ends takes its share away ("Side ends −50%"). A renewal that falls in the time shown stands on
+  the axis with its price. The solid line is drawn only where every counted account has readings (an account with none
+  would only be a guess): it starts where they are complete, and is left out when they never are. The labels on the
+  chart's lines move to the other side of their line, or shorten, rather than sit under a line.
+- **What you use** is said once under it: the pace you use capacity at ("You use 120% a week"), whether it covers
+  that up to every reset, and what this month's plans and credits come to (from [Billing](#billing)). A priced plan
+  with no renewal day yet is said as Settings ▸ Billing says it ("Not in the total, no renewal day yet: Work.").
+- **Accounts** lists one row per account: its name (a shared account names every profile on it, "Work, Side"; the name
+  has the row's whole width), its plan, a bar of its own week left, what it adds against the plan you compare with,
+  when it resets (a full account says "Full" first), when it renews and what for. An estimated renewal says "est.".
+  An account whose Claude plan has ended shows no renewal and no price; a payment whose day already passed this month
+  still counts in the month's total, one still to come does not (Settings ▸ Billing says the same).
 - **Said plainly, never as a wrong number:** no account with a plan, one account only ("1 account"), all accounts full,
-  no reading yet, an account signed out, a plan that ended (tagged, dimmed, out of the total), a plan whose size isn't
-  known, and a pace that isn't known yet ("Pace not known yet: it needs about 3 days of readings"). Readings that are old
-  still count and say how old they are. A card with no profiles shows nothing.
-- **Hidden emails:** an account named by its address shows as the blurred stand-in everywhere on the card (a click shows
-  it, as elsewhere); names in the timeline and in the words read aloud say "hidden address".
+  no reading yet, an account signed out, an account whose week has reset and whose next read isn't in
+  ("Week has reset · waiting for the next read", and the header line says how many aren't counted), a plan that
+  ended (tagged, dimmed, out of the total), a plan whose size isn't known, and a pace that isn't known yet ("Pace not
+  known yet: it needs about 3 days of readings"). Readings that are old still count and say how old they are. A card
+  with no profiles shows nothing, and comes back by itself when the first profile is added.
+- **Hidden emails:** an account named by its address shows as the blurred stand-in in the list of accounts, on a line
+  of its own (a click shows it whole, as elsewhere); names in the timeline and in the words read aloud say "hidden
+  address".
 - **Where it sits** (Settings ▸ General ▸ Capacity ▸ **On the Dashboard**): **Top** (the default; above the profile
-  cards), **First card** (the first cell of the grid, the profile cards follow it and drag around it), **Above usage
-  history**, **Top panel** or **Off**. The **top panel** is a compact form in the header's empty space, between the title
-  and the Dashboard and Settings keys: the total, the next reset that brings capacity back, how many accounts are full
-  and a small line; at narrow widths it gives up parts in order (the line shortens, the two lines go, then the line, then
-  the label) and the total stays. A click on it opens the full card. The strip of keys below keeps its full room.
+  cards), **First card**, **Above usage history**, **Top panel** or **Off**. The **first card** is a short form in
+  the first cell of the grid, about as tall as an account's card so its neighbours barely stretch (the profile cards
+  follow it and drag around it): the header line, the total with its two lines, a lower timeline and what you use, and
+  the one note about old numbers; a click on it opens the full card in a pop-up, the same one as the top panel's. The
+  **top panel** is a compact form in the header's empty space, between the title and the Dashboard and Settings keys:
+  the total, the next reset that brings capacity back, how many accounts are full and a small line; at narrow widths it
+  gives up parts in order (the line shortens, the two lines go, then the line, then the label) and the total stays. A
+  click on it opens the full card. The strip of keys below keeps its full room.
 
-The numbers come from the same reads as everything else; the card reads no files itself and its numbers are worked
-out off the main thread, then re-worded once a minute while the Dashboard is open.
+The numbers come from the same reads as everything else; the card reads no files itself. The files are read, and the
+model worked out from them, off the main thread, and so is the model of the once-a-minute update while the Dashboard is
+open; only the card's words are put together on the main thread. A window that can't be seen (closed, minimised,
+covered) reads nothing and updates nothing; what changed meanwhile is taken once when it can be seen again. A change a
+moment after the last read is read at the end of those five seconds, so the card agrees with the profile cards.
 
 ### Which account is in use
 

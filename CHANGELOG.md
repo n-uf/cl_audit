@@ -10,15 +10,19 @@ the notes before updating.
 
 - **A Capacity card on the Dashboard adds up what is left across your accounts**: one number in one unit, a share of a
   week of the plan you compare with ("188% of an Ultra week left · 3 of 5 full", with "of 310% when all are full" under
-  it), a timeline of it up to the end of the week with each reset marked by the account and what it brings back, one line
-  on the pace you use and whether it covers that, and a row per account with its plan, its own bar, what it adds, when it
-  resets and when it renews. Where it sits is Settings ▸ General ▸ Capacity ▸ On the Dashboard, and a change shows at once:
-  on top (the default), as the first card, above usage history, in a compact **top panel** between the title and the
-  Dashboard and Settings keys (the total, the next reset and how many are full; it gives up parts in order when the
-  window is narrow, the total last), or off. A state with nothing to add up says so in words instead of a number: no
-  account with a plan, no reading yet, every account signed out, every plan ended, no plan of a known size. An account
-  signed out or without a plan, and a plan that ended, stay in the list, dimmed, with the reason. Old readings still
-  count and say how old they are. Accounts shown by their email address stay hidden until you click one.
+  it), a timeline of it over the past two days and the next 7 days with each reset marked by the account and what it
+  brings back, one line on the pace you use and whether it covers that, and a row per account with its plan, its own
+  bar, what it adds, when it resets and when it renews. Where it sits is Settings ▸ General ▸ Capacity ▸ On the
+  Dashboard, and a change shows at once: on top (the default), as a short first card (a click opens the whole card),
+  above usage history, in a compact **top panel** between the title and the Dashboard and Settings keys (the total,
+  the next reset and how many are full; it gives up parts in order when the window is narrow, the total last), or off.
+  A state with nothing to add up says so in words instead of a number: no account with a plan, no reading yet, every
+  account signed out, every plan ended, no plan of a known size. An account signed out or without a plan, one whose
+  week has reset and waits for its next read, and a plan that ended, stay in the list, dimmed, with the reason. Old
+  readings still count and say how old they are. Accounts shown by their email address stay hidden until you click
+  one, and a long name or address has a line of its own. The card keeps up with the profiles: it comes back when the
+  first profile is added, takes a change that came a moment after the last read, and does nothing while the window
+  can't be seen.
 
 - **A hidden email address shows on a click, not when the pointer is on it**: with Show emails off, the address is drawn as a
   blurred stand-in. Pointing at it used to reveal it, which made it easy to show by accident while moving the mouse across a
