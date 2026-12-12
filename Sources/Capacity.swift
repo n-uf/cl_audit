@@ -306,11 +306,17 @@ enum Capacity {
         let rawStatuses = group.compactMap(\.status)
         let allNoPlan = primary == nil && rawStatuses.count == group.count && rawStatuses.allSatisfy(\.noPlan)
         var payment = Capacity.payment(plan, prefs: accountPrefs, now: now, calendar: calendar)
-        if allNoPlan {
+        if allNoPlan, plan?.isShown == true {
             // the reader found no plan on the account, though the record still shows the old one: it has ended, so it renews nothing and
-            // shows no date; a payment day that already passed this month still counts (as for `.ended`), one still to come doesn't
-            payment.kind = .ended; payment.date = nil; payment.estimated = false
-            if let t = payment.thisMonth, t > now { payment.thisMonth = nil }
+            // shows no date (an account that never had a plan is none of this: no plan shown, nothing to end). A cancelled plan whose end
+            // already passed keeps that end (`.endPassed` says "Ended 2 Dec"). A payment is made only on a day before the plan was lost
+            // (`noPlanSince`, the first day the reader saw none; else now): the days after it never come back, not this month's nor later ones.
+            let keepsEnd = [.ends, .ended, .notBilled].contains(payment.kind) && (payment.date.map { $0 <= now } ?? false)
+            if !keepsEnd {
+                let since = rawStatuses.compactMap(\.noPlanSince).min() ?? now
+                payment.kind = .ended; payment.date = nil; payment.estimated = false
+                if let t = payment.thisMonth, t > since { payment.thisMonth = nil }
+            }
         }
 
         var line = Line(key: key, label: group.first?.name ?? "", profiles: group.map(\.id), plan: plan, weeklyMultiple: weeklyMultiple, size: size,
@@ -327,10 +333,6 @@ enum Capacity {
         if primary == nil {
             line.signedOut = rawStatuses.count == group.count && rawStatuses.allSatisfy { !$0.signedIn }
             line.noPlan = allNoPlan
-            // the week reset under a signed-in reading that carried a weekly number: waiting for the next read
-            line.weekReset = !line.signedOut && !line.noPlan && !readings.contains { $0.valid } && rawStatuses.contains {
-                $0.signedIn && !$0.noPlan && $0.weekly != nil && Freshness.passed($0.weeklyResets, now: now)
-            }
         }
         // credits: the newest reading made this month that carries them; ones from an earlier month are not this month's
         let month = calendar.dateInterval(of: .month, for: now)
@@ -340,6 +342,11 @@ enum Capacity {
             line.creditsUnknown = true
         }
         line.history = accountHistory(group.map(\.history), account: seat?.account)
+        // The week has reset and the next read isn't in. The record the app hands over (Store.status: `current()`) has already dropped a
+        // week whose reset passed, so the record can't say it: the newest weekly reading in the history does, by a reset that has passed.
+        if primary == nil, !line.signedOut, !line.noPlan, let last = line.history.last(where: { $0.week != nil }), Freshness.passed(last.weekResets, now: now) {
+            line.weekReset = true
+        }
 
         if key.hasPrefix("profile/") { line.excluded = .noAccount }
         else if [.ends, .ended, .notBilled].contains(payment.kind), let end = payment.date, end <= now { line.excluded = .endPassed(end) }

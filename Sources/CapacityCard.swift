@@ -54,7 +54,11 @@ enum CapacityCardBuilder {
             needs += [CapacityRun("You use "), CapacityRun(CapacityWords.percent(p.perWeek), .strong), CapacityRun(" a week")]
             if p.accounts < p.of { needs.append(CapacityRun(" (from \(p.accounts) of \(p.of) accounts)", .muted)) }
         } else {
-            needs.append(CapacityRun("Pace not known yet: it needs about 3 days of readings", .muted))
+            // the true reason: readings that cover three days but whose newest is over a day old, else too little history
+            let counted = m.lines.filter { $0.counted && $0.size != nil }
+            let newest = counted.compactMap { $0.history.last(where: { $0.week != nil })?.at }
+            let allOld = !newest.isEmpty && newest.allSatisfy { now.timeIntervalSince($0) > Capacity.paceStale }
+            needs.append(CapacityRun(allOld ? "Pace not known: the newest readings are more than a day old" : "Pace not known yet: it needs about 3 days of readings", .muted))
         }
         switch m.timeline.cover {
         case .covered:
@@ -217,8 +221,9 @@ enum CapacityCardBuilder {
             let pts = points(tl.past)
             if tl.pastComplete { return pts }
             let counted = m.lines.filter { $0.counted && $0.weekUsed != nil }
-            guard !counted.isEmpty, counted.allSatisfy({ !$0.history.isEmpty }),
-                  let from = counted.compactMap({ $0.history.first?.at }).max() else { return [] }
+            // (a reading with no weekly number is no reading of the week: an account whose history has none is missing, as the model counts it)
+            let firsts = counted.map { $0.history.first(where: { $0.week != nil })?.at }
+            guard !counted.isEmpty, firsts.allSatisfy({ $0 != nil }), let from = firsts.compactMap({ $0 }).max() else { return [] }
             let kept = pts.filter { $0.at >= from }
             return kept.count > 1 ? kept : []
         }()
@@ -246,10 +251,18 @@ enum CapacityCardBuilder {
             cursor = d
         }
         let ceilingTop = tl.ceiling.map(\.value).max() ?? 0
-        let cover: String = { switch tl.cover { case .covered: return "covered at your pace"; case .short: return "runs short at your pace"; case .unknown: return "pace not known" } }()
         let backs = ticks.filter { $0.kind == .back }.count
-        let summary = "Capacity over the " + (past.count > 1 ? "last two days and the " : "") + "next \(max(1, Int((tl.to.timeIntervalSince(tl.from) / 86400).rounded()))) days: "
-            + "\(total) of \(CapacityWords.week(of: unit)) left now, up to \(CapacityWords.percent(ceilingTop)) when every account is full, \(cover). "
+        // how far back the solid line really goes: "two days" only when it does, else the hours (or the day) it covers
+        let back: String = {
+            guard past.count > 1, let f = past.first else { return "" }
+            let span = tl.from.timeIntervalSince(f.at)
+            if span >= 44 * 3600 { return "last two days and the " }
+            if span >= 20 * 3600 { return "last day and the " }
+            return "last \(max(1, Int((span / 3600).rounded()))) hours and the "
+        }()
+        // (the total and whether the pace is covered are the card's words, said once there; the picture says what only it shows)
+        let summary = "Capacity over the " + back + "next \(max(1, Int((tl.to.timeIntervalSince(tl.from) / 86400).rounded()))) days: "
+            + "up to \(CapacityWords.percent(ceilingTop)) of \(CapacityWords.week(of: unit)) when every account is full. "
             + (backs == 1 ? "1 reset brings capacity back." : "\(backs) resets bring capacity back.")
         return CapacityChart(from: from, to: tl.to, now: tl.from, past: past, future: points(tl.future), ceiling: points(tl.ceiling), ticks: ticks,
                              days: days, renewals: renewals, unitLabel: "100% · 1 \(unit)", ceilingLabel: CapacityWords.percent(ceilingTop) + " all full", summary: summary)

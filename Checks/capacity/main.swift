@@ -54,7 +54,10 @@ func snap(_ h: Double, _ week: Double, resets: Date, who: String? = "w") -> Limi
 }
 func prof(_ pid: String, _ name: String, account: String?, org: String? = nil, plan: Capacity.PlanFacts?, status: StatusRecord?,
           history: [LimitSnapshot] = []) -> Capacity.ProfileInput {
-    Capacity.ProfileInput(id: pid, name: name, seat: account.map { Seat(account: $0, organization: org) }, plan: plan, status: status, history: history)
+    // (a status goes in as the app hands it over: Store.status returns record.current(), which has dropped a week whose reset has passed,
+    // numbers of an expired sign-in and the plan of an account with none. A raw record the app never gives would test a path it never takes.)
+    Capacity.ProfileInput(id: pid, name: name, seat: account.map { Seat(account: $0, organization: org) }, plan: plan, status: status?.current(now: now),
+                          history: history)
 }
 func key(_ account: String, _ org: String? = nil) -> String { Capacity.key(Seat(account: account, organization: org), profile: "x") }
 
@@ -1165,11 +1168,13 @@ do {
 
     // 5b. an account whose plan is gone: no renewal, no price, no renewal tick; a payment day already passed this month still counts, one to come doesn't
     var passedKey = ""
-    func gone(_ name: String, _ n: Int, startDay: Int) -> Capacity.ProfileInput {
-        prof("p-\(name)", name, account: id(n), plan: plan("Pro", tier: "default_claude_ai", type: "individual", start: D(2026, 10, startDay, 8)),
-             status: status(nil, resets: nil, read: read, state: "noPlan"))
+    // (the reader writes the day it first saw no plan, noPlanSince: payments after that day are not made)
+    let lostOn = D(2026, 12, 8, 12)
+    func gone(_ name: String, _ n: Int, startDay: Int, since: Date? = lostOn) -> Capacity.ProfileInput {
+        var s = status(nil, resets: nil, read: read, state: "noPlan"); s.noPlanSince = since
+        return prof("p-\(name)", name, account: id(n), plan: plan("Pro", tier: "default_claude_ai", type: "individual", start: D(2026, 10, startDay, 8)), status: s)
     }
-    let paid = gone("Past", 40, startDay: 5), due = gone("Due", 41, startDay: 15)
+    let paid = gone("Past", 40, startDay: 5), due = gone("Due", 41, startDay: 15), early = gone("Early", 42, startDay: 10)
     let good = prof("p-ok", "Work", account: work, plan: u, status: status(60, resets: H(30), read: read))
     let mGone = Capacity.model([good, paid, due], now: now, calendar: utc)
     let vGone = card([good, paid, due])
@@ -1185,6 +1190,19 @@ do {
           "this month's total counts the payment whose day already passed (Dec 5, $20), not the one to come (Dec 15): the model and Settings ▸ Billing say the same (\(mGone.spend.plans), \(totalGone?.plans ?? -1))")
     check(rowsGone.first { $0.name == "Past" }?.paysThisMonth == true && rowsGone.first { $0.name == "Due" }?.paysThisMonth == false
           && said(vGone.needs).contains("$20 plans"), "Billing's rows and the card's money line follow the model (\(said(vGone.needs)))")
+    // (second review, 2) the payment of a day after the plan was lost is not made, even when that day has passed since: and it doesn't come back
+    // when the day passes, nor in the months after
+    let nowEarly = now, nowJan = D(2027, 1, 11, 3)
+    for (when, label) in [(nowEarly, "Dec 11"), (nowJan, "Jan 11")] {
+        let m = Capacity.model([good, paid, early], now: when, calendar: utc)
+        let rows = CapacityBilling.rows(m, prefs: CapacityPrefs())
+        let total = CapacityBilling.total(m, rows: rows)
+        let v = CapacityCardBuilder.value(m, calendar: utc, locale: gb, hides: { _ in false })
+        let want: Double = when == nowEarly ? 20 : 0
+        check(m.spend.plans == want && total?.plans == want && (want > 0) == said(v.needs).contains("plans")
+              && rows.first { $0.name == "Early" }?.paysThisMonth == false,
+              "second review 2, \(label): a plan lost on Dec 8 pays Dec 5 ($20, once) and never the 10th, nor any day of the months after (\(m.spend.plans), \(total?.plans ?? -1), \(said(v.needs)))")
+    }
 
     // 5c. a live reading with no plan facts: the plan's size isn't known; never 'no account with a plan, sign one in'
     let live = card([prof("a", "Work", account: work, plan: nil, status: status(40, resets: H(30), read: read))])
@@ -1192,7 +1210,10 @@ do {
           "a reading with no plan facts says the size isn't known, never 'No plan on this account' (\(said(live.rows[0].line)), \(live.message?.title ?? "-"))")
 
     // 5d. the week reset and the next read hasn't come: said on the row and in the header line, never "nothing used yet this week"
-    let waiting = card([prof("a", "Work", account: work, plan: u, status: status(92, resets: H(-0.01), read: H(-0.05))),
+    // (the record as the app hands it over has no weekly number any more: the reset passed; what says "the week reset" is the history's
+    // newest weekly reading, whose reset has passed)
+    let resetHist = [snap(-100, 10, resets: H(-0.01)), snap(-5, 92, resets: H(-0.01))]
+    let waiting = card([prof("a", "Work", account: work, plan: u, status: status(92, resets: H(-0.01), read: H(-0.05)), history: resetHist),
                         prof("b", "Lab", account: lab, plan: mx, status: status(0, resets: H(30), read: read))])
     check(said(waiting.rows[0].line) == "Week has reset · waiting for the next read" && waiting.totalWords.last?.contains("nothing used yet this week") == false
           && waiting.totalWords[0].hasSuffix("1 not counted"),
@@ -1206,7 +1227,7 @@ do {
 
     // 5f. a shared account: signed out only when every profile of it says so
     let shared1 = card([prof("a", "Work", account: work, plan: u, status: status(40, resets: H(5), read: read, state: "expired")),
-                        prof("b", "Play", account: work, plan: u, status: status(92, resets: H(-0.01), read: H(-0.05)))])
+                        prof("b", "Play", account: work, plan: u, status: status(92, resets: H(-0.01), read: H(-0.05)), history: resetHist)])
     check(said(shared1.rows[0].line) == "Week has reset · waiting for the next read", "a shared account with one profile signed out and one waiting for its read is waiting, not signed out (\(said(shared1.rows[0].line)))")
     let shared2 = card([prof("a", "Work", account: work, plan: u, status: status(nil, resets: nil, read: read, state: "expired")),
                         prof("b", "Play", account: work, plan: u, status: status(nil, resets: nil, read: read, state: "noLogin"))])
@@ -1238,6 +1259,66 @@ do {
                      prof("b", "Lab", account: lab, plan: mx, status: status(10, resets: H(9), read: read), history: [snap(-20, 80, resets: H(9), who: "l"), snap(-5, 90, resets: H(9), who: "l")])])
     check((late.chart?.past.first.map { $0.at >= H(-20) } ?? false) && (late.chart?.past.count ?? 0) > 1,
           "an account whose readings start late: the solid line starts where they are whole (\(late.chart?.past.first?.at.timeIntervalSince(now) ?? 0) s)")
+}
+
+// MARK: 13. second review
+
+do {
+    let gb = Locale(identifier: "en_GB")
+    func card(_ ins: [Capacity.ProfileInput], _ p: CapacityPrefs = CapacityPrefs()) -> CapacityCardValue {
+        CapacityCardBuilder.value(Capacity.model(ins, prefs: p, now: now, calendar: utc), calendar: utc, locale: gb, hides: { _ in false })
+    }
+    func said(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    let u = plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), mx = plan("Max", tier: max5, start: D(2026, 7, 18, 9))
+
+    // 1. "week has reset" comes from the history: the record the app hands over has no weekly number once the reset passed
+    let past = [snap(-100, 10, resets: H(-3)), snap(-5, 92, resets: H(-3))]
+    let appRecord = status(92, resets: H(-3), read: H(-6)).current(now: now)
+    check(appRecord.weekly == nil && appRecord.weeklyResets == nil, "(the record as the app hands it over has dropped the passed week)")
+    let waits = Capacity.model([prof("a", "Work", account: work, plan: u, status: appRecord, history: past)], now: now, calendar: utc).lines[0]
+    check(waits.weekReset && !waits.signedOut && !waits.noPlan && waits.excluded == .noReading, "the week has reset under a record with no weekly number: waiting for the next read")
+    let notYet = Capacity.model([prof("a", "Work", account: work, plan: u, status: nil, history: [snap(-100, 10, resets: H(40)), snap(-5, 92, resets: H(40))])],
+                                now: now, calendar: utc).lines[0]
+    let outToo = Capacity.model([prof("a", "Work", account: work, plan: u, status: status(nil, resets: nil, read: read, state: "expired"), history: past)],
+                                now: now, calendar: utc).lines[0]
+    check(!notYet.weekReset && !outToo.weekReset && outToo.signedOut, "...not while the week is still on, and not for a signed-out account")
+
+    // 3. a plan that never was has no ended tag and no Billing row; a cancelled one whose end passed keeps its end
+    let never = prof("p-n", "Test", account: test, plan: nil, status: status(nil, resets: nil, read: read, state: "noPlan"))
+    let mNever = Capacity.model([never], now: now, calendar: utc)
+    let vNever = CapacityCardBuilder.value(mNever, calendar: utc, locale: gb, hides: { _ in false })
+    check(vNever.rows[0].tag == nil && CapacityBilling.rows(mNever, prefs: CapacityPrefs()).isEmpty,
+          "an account that never had a plan has no ENDED tag on the card and no row in Settings ▸ Billing (\(vNever.rows[0].tag ?? "-"))")
+    var cancelledPrefs = CapacityPrefs(); cancelledPrefs.update(key(side)) { $0.cancelled = true; $0.renewal = D(2026, 12, 2) }
+    let lost = prof("p-s", "Side", account: side, plan: plan("Max", tier: max5, start: D(2026, 7, 18, 9)), status: status(nil, resets: nil, read: read, state: "noPlan"))
+    let mLost = Capacity.model([lost], prefs: cancelledPrefs, now: now, calendar: utc)
+    let vLost = CapacityCardBuilder.value(mLost, calendar: utc, locale: gb, hides: { _ in false })
+    let billLost = CapacityBilling.rows(mLost, prefs: cancelledPrefs).first
+    check(said(vLost.rows[0].line) == "Ended 2 Dec" && vLost.rows[0].tag == "ended" && billLost?.kind == .ended && billLost?.date == D(2026, 12, 2),
+          "a plan cancelled with its end passed, then seen with no plan, keeps its end on the card and in Billing (\(said(vLost.rows[0].line)), \(String(describing: billLost?.date)))")
+
+    // A. the chart's words don't say the total or the cover again (they are said once, by the card)
+    let vs = card(sketch(), sketchPrefs())
+    check(vs.chart.map { !$0.summary.contains(vs.total ?? "?") && !$0.summary.contains("covered") && !$0.summary.contains("at your pace") && $0.summary.contains("310%") } == true,
+          "the chart's spoken summary leaves out the total and the cover (\(vs.chart?.summary ?? "-"))")
+
+    // G. the true reason for no pace; "the last N hours" for a short past; the solid line starts at a weekly number
+    let oldHist = [snap(-150, 0, resets: H(30)), snap(-100, 30, resets: H(30)), snap(-30, 40, resets: H(30))]
+    let stalePace = card([prof("a", "Work", account: work, plan: u, status: status(40, resets: H(30), read: read), history: oldHist)])
+    let shortPace = card([prof("a", "Work", account: work, plan: u, status: status(40, resets: H(30), read: read), history: [snap(-10, 5, resets: H(30)), snap(-3, 8, resets: H(30))])])
+    check(said(stalePace.needs).contains("more than a day old") && !said(stalePace.needs).contains("3 days") && said(shortPace.needs).contains("about 3 days of readings"),
+          "no pace for old readings says that, not '3 days' (\(said(stalePace.needs)) / \(said(shortPace.needs)))")
+    check(shortPace.chart?.summary.hasPrefix("Capacity over the last 10 hours and the next 7 days:") == true,
+          "a past of ten hours is not 'the last two days' (\(shortPace.chart?.summary ?? "-"))")
+    let noWeek = LimitSnapshot(at: H(-40), five: 10, fiveResets: nil, week: nil, weekResets: nil, who: "l")
+    let seamless = card([prof("a", "Work", account: work, plan: u, status: status(40, resets: H(5), read: read),
+                              history: [snap(-60, 20, resets: H(5)), snap(-30, 40, resets: H(5)), snap(-5, 60, resets: H(5))]),
+                         prof("b", "Lab", account: lab, plan: mx, status: status(10, resets: H(9), read: read), history: [noWeek.self, snap(-20, 80, resets: H(9), who: "l")])])
+    let weeklyless = card([prof("a", "Work", account: work, plan: u, status: status(40, resets: H(5), read: read),
+                                history: [snap(-60, 20, resets: H(5)), snap(-30, 40, resets: H(5)), snap(-5, 60, resets: H(5))]),
+                           prof("b", "Lab", account: lab, plan: mx, status: status(10, resets: H(9), read: read), history: [noWeek])])
+    check(weeklyless.chart?.past.isEmpty == true && (seamless.chart?.past.first.map { $0.at >= H(-20) } ?? false),
+          "an account whose history has no weekly number holds the line flat: no solid line; one that has starts the line at its first weekly number")
 }
 
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
