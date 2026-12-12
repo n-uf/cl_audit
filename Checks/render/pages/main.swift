@@ -1103,6 +1103,115 @@ if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capwidget-") ==
 }
 if ProcessInfo.processInfo.environment["CAPWIDGET_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== Capacity in the menu bar (RENDER_ONLY=capmenu-; CAPMENU_ONLY=1: this alone)
+// docs/design/capacity-widget-sketch.html, "The menu bar": the item on a light and a dark menu bar (quiet, lit, all full, nothing countable, an old number,
+// each next to two profile icons' stand-ins), its three menus (quiet, lit, all full), the same menu with a hidden address, and a profile's own menu with the
+// line under its limits (quiet, lit). The sketch's five accounts, as the widget's pictures have them.
+@MainActor func capmenuRenders() {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    let gb = Locale(identifier: "en_GB")
+    let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
+    func at(_ h: Double) -> Date { now.addingTimeInterval(h * 3600) }
+    func acct(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
+    let ultra = "default_claude_max_20x", max5 = "default_claude_max_5x"
+    func plan(_ name: String, _ tier: String, type: String = "claude_max") -> Capacity.PlanFacts {
+        Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: "stripe_subscription", startedAt: at(-24 * 90))
+    }
+    func stat(_ weekly: Double, resets: Date?, read: Date) -> StatusRecord {
+        var s = StatusRecord(state: "ok"); s.weekly = weekly; s.weeklyResets = resets; s.updatedAt = read; return s
+    }
+    func prof(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, _ s: StatusRecord?) -> Capacity.ProfileInput {
+        Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s?.current(now: now), history: [])
+    }
+    let read = at(-0.03), wr = at(30), mr = at(84)
+    func sketch(_ workName: String = "Work", used: Double = 92, mainUsed: Double = 30) -> [Capacity.ProfileInput] {
+        [prof("p-work", workName, 1, plan("Ultra", ultra), stat(used, resets: wr, read: read)),
+         prof("p-main", "Main", 2, plan("Ultra", ultra), stat(mainUsed, resets: mr, read: read)),
+         prof("p-lab", "Lab", 3, plan("Max", max5), stat(0, resets: at(15), read: read)),
+         prof("p-side", "Side", 4, plan("Max", max5), stat(0, resets: nil, read: read)),
+         prof("p-test", "Test", 5, plan("Pro", "default_claude_ai", type: "individual"), stat(0, resets: at(56), read: read))]
+    }
+    func value(_ ins: [Capacity.ProfileInput], below: Int = 30, hides: @escaping (String) -> Bool = { _ in false }) -> CapacityBarValue? {
+        var p = CapacityPrefs(); p.menuBarBelow = below
+        let m = Capacity.model(ins, prefs: p, now: now, calendar: utc)
+        return CapacityBarBuilder.value(m, prefs: p, detail: true, calendar: utc, locale: gb, hides: hides)
+    }
+    let quiet = value(sketch())!
+    // the sketch's lit state: every account red, 7% of an Ultra week left (one Ultra account at 93% used), less than the level (30%)
+    let lit = value([prof("p-work", "Work", 1, plan("Ultra", ultra), stat(93, resets: wr, read: read)),
+                     prof("p-main", "Main", 2, plan("Ultra", ultra), stat(100, resets: mr, read: read))], below: 30)!
+    let allFull = value(sketch(used: 0, mainUsed: 0).map { i in prof(i.id, i.name, Int(i.seat!.account.suffix(2))!, i.plan, stat(0, resets: at(40), read: read)) })!
+    let nothing = value([prof("p-a", "Work", 1, nil, nil)])!
+    var old = quiet; old.oldestRead = at(-0.8)
+
+    /// The item between two profile icons' stand-ins, on a menu bar of the given look.
+    func bar(_ v: CapacityBarValue, dark: Bool, name: String) {
+        let ns = CapacityBarGlyph.image(v, now: now, dark: dark)
+        let barColour = dark ? Color(white: 0.16) : Color(white: 0.93), ink: Color = dark ? .white : .black
+        let icon = { (s: String) in
+            Text(s).font(.system(size: 11, weight: .semibold)).foregroundStyle(ink)
+                .frame(width: 26, height: 18).background(RoundedRectangle(cornerRadius: 4).fill(ink.opacity(0.14)))
+        }
+        let row = HStack(spacing: 12) { icon("M"); icon("W"); Image(nsImage: ns).renderingMode(.original); Spacer().frame(width: 10)
+            Image(systemName: "wifi").foregroundStyle(ink); Text("Fri 11 Dec  03:00").font(.system(size: 12.5)).foregroundStyle(ink) }
+            .padding(.horizontal, 14).frame(width: 380, height: 28, alignment: .leading).background(barColour)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        snapshot(row.padding(8).background(dark ? Color(white: 0.05) : Color(white: 0.78)), name, 396, 44)
+    }
+    for (n, v) in [("quiet", quiet), ("lit", lit), ("full", allFull), ("nothing", nothing), ("old", old)] {
+        bar(v, dark: false, name: "capmenu-bar-\(n)-light"); bar(v, dark: true, name: "capmenu-bar-\(n)-dark")
+    }
+    /// A menu as macOS draws it: rounded, on a plate, the rows of the item's menu under the hosted view.
+    func menu(_ rows: some View, dark: Bool, _ name: String, _ h: CGFloat) {
+        let v = rows.padding(.vertical, 6).frame(width: 336, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(dark ? Color(white: 0.2) : Color(white: 0.97)))
+            .environment(\.colorScheme, dark ? .dark : .light).padding(12).background(dark ? Color(white: 0.06) : Color(white: 0.8))
+        snapshot(v, name, 360, h)
+    }
+    func itemMenu(_ v: CapacityBarValue, privacy: AddressPrivacy = AddressPrivacy.shared) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CapacityBarMenuView(value: v, privacy: privacy, now: now).frame(width: CapacityBarMenuView.width, alignment: .leading)
+            Divider().padding(.vertical, 5)
+            Text("Open the Dashboard").font(.system(size: 13)).padding(.horizontal, 14).padding(.vertical, 3)
+            Text("Capacity settings").font(.system(size: 13)).padding(.horizontal, 14).padding(.vertical, 3)
+        }
+    }
+    for dark in [false, true] {
+        let l = dark ? "dark" : "light"
+        menu(itemMenu(quiet), dark: dark, "capmenu-menu-quiet-\(l)", 330)
+        menu(itemMenu(lit), dark: dark, "capmenu-menu-lit-\(l)", 330)
+        menu(itemMenu(allFull), dark: dark, "capmenu-menu-full-\(l)", 150)
+        menu(itemMenu(nothing), dark: dark, "capmenu-menu-nothing-\(l)", 130)
+    }
+    // a hidden address: the stand-in, in the menu's words ("hidden" is the setting; a click on it shows the address)
+    let named = value(sketch("ann@example.com"), hides: { $0.contains("@") })!
+    AddressPrivacy.shared.apply(blur: true)          // (the stand-in reads the one setting, as the profiles' menus do; nothing is written)
+    menu(itemMenu(named), dark: false, "capmenu-menu-hidden-light", 330)
+    AddressPrivacy.shared.apply(blur: false)
+    menu(itemMenu(named, privacy: AddressPrivacy.shared), dark: false, "capmenu-menu-shown-light", 330)
+    // a profile's own menu: a few of its rows, then the capacity block, then the rest
+    func profileMenu(_ v: CapacityBarValue, dark: Bool, _ name: String) {
+        let rows = VStack(alignment: .leading, spacing: 0) {
+            Text("Work").font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).padding(.vertical, 3)
+            Text("Session 18% · Week 92%  (sample)").font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 3)
+            Divider().padding(.vertical, 5)
+            CapacityProfileLineView(value: v, privacy: AddressPrivacy.shared, now: now)
+            Divider().padding(.vertical, 5)
+            Text("Open Claude").font(.system(size: 13)).padding(.horizontal, 14).padding(.vertical, 3)
+            Text("Open the Dashboard").font(.system(size: 13)).padding(.horizontal, 14).padding(.vertical, 3)
+        }
+        menu(rows, dark: dark, name, 210)
+    }
+    for dark in [false, true] {
+        profileMenu(quiet, dark: dark, "capmenu-profile-quiet-\(dark ? "dark" : "light")")
+        profileMenu(lit, dark: dark, "capmenu-profile-lit-\(dark ? "dark" : "light")")
+    }
+}
+if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capmenu-") == true || ProcessInfo.processInfo.environment["CAPMENU_ONLY"] != nil {
+    MainActor.assumeIsolated { capmenuRenders() }
+}
+if ProcessInfo.processInfo.environment["CAPMENU_ONLY"] != nil { print("done"); exit(0) }
+
 // ==================================================================== what used my limit (RENDER_ONLY=limit-; LIMIT_ONLY=1: this alone)
 // The pace ticks on the card's bars and the line about the week's newest jump (docs/design/what-used-my-limit-sketch.html, A):
 // the 5-hour under pace (a neutral tick short of the end, "≈61% at reset"), the week over pace (the tick at the end in red,

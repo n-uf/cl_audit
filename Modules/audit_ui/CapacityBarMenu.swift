@@ -63,7 +63,8 @@ public struct CapacityBarMenuView: View {
     @ObservedObject var privacy: AddressPrivacy
     let now: Date
 
-    public static let width: CGFloat = 300
+    /// The sketch's menu: wide enough for "Work brings back 95% · then Main +55% Mon 14:00" on one line.
+    public static let width: CGFloat = 332
     static let chartHeight: CGFloat = 104
 
     public init(value: CapacityBarValue, privacy: AddressPrivacy, now: Date) { self.value = value; self.privacy = privacy; self.now = now }
