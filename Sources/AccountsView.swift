@@ -218,22 +218,33 @@ struct SwitchStripLine: View {
 
 /// The address at the top of an account box, as a pop-up: the address, then ⌃⌄. Shortened at the end ("…") rather
 /// than widening the card. `text` is the real address (never a mask): while addresses are hidden it draws as a stand-in.
+///
+/// As a pop-up Menu's label (`clickable: false`: a click there opens the menu, so a hidden address could never be shown)
+/// it is the whole title; for a hidden address the pop-up is built by audit_ui's AddressPopUp instead, which puts the
+/// address (`arrows: false`, clickable: a click shows it) outside the Menu and gives the Menu only the arrows. Without a
+/// Menu around it the address is clickable.
 struct AccountBoxTitle: View {
     let text: String
     var tint: Color? = nil
     var icon: String? = nil
+    /// false: the title without its ⌃⌄ (AddressPopUp draws them as the Menu's own label).
+    var arrows = true
+    /// false: in a pop-up Menu's label, where a click opens the menu: a hidden address takes no click.
+    var clickable = true
     @Environment(\.face) private var face
 
     var body: some View {
         HStack(spacing: 5) {
             if let icon { Image(systemName: icon).font(.system(size: 10)).foregroundStyle(tint ?? face.text) }
             // the REAL address goes in: AddressPrivacy decides what is drawn (one fixed blurred stand-in, as wide as itself
-            // whatever the address, so the chevron never moves with the address's length; the address while the pointer is
-            // on it or Show emails is on) and what is spoken ("hidden address"). A title that is no address or id is plain.
-            AccountValue(text: text, size: 13)
+            // whatever the address, so the chevron never moves with the address's length; the address after a click on it
+            // or while Show emails is on) and what is spoken ("hidden address"). A title that is no address or id is plain.
+            AccountValue(text: text, size: 13, clickable: clickable)
             .font(.system(size: 13, weight: .semibold)).foregroundStyle(tint ?? face.text)
             .lineLimit(1).truncationMode(.tail)
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(face.muted)
+            if arrows {
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(face.muted)
+            }
         }
         .contentShape(Rectangle())
     }

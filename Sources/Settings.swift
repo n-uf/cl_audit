@@ -1574,8 +1574,12 @@ struct AccountSettings: View {
     /// The in-use account's address as the pop-up it always was (the account Claude Code in the folder is signed in to,
     /// ticked; logging back in to the profile's own; Renew sign-in): the in-use box's title, and the Claude app's row's in
     /// the split's band.
+    /// While the title is a hidden address it is clickable (a click shows it) and only the ⌃⌄ open the pop-up (AddressPopUp);
+    /// otherwise the whole title opens it.
     func loginPopUp(_ shown: String, tint: Color? = nil, icon: String? = nil) -> some View {
-        Menu {
+        AddressPopUp(privacy: AddressPrivacy.shared, hides: AddressSettings.hides(shown),
+                     head: { AccountBoxTitle(text: shown, tint: tint, icon: icon, arrows: false) },
+                     whole: { AccountBoxTitle(text: shown, tint: tint, icon: icon, clickable: false) }) {
             ForEach(loginItems) { it in
                 switch it.kind {
                 case .divider: Divider()
@@ -1586,8 +1590,7 @@ struct AccountSettings: View {
                     else { Button(it.title, action: it.action).disabled(!it.enabled) }
                 }
             }
-        } label: { AccountBoxTitle(text: shown, tint: tint, icon: icon) }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: the split by hand (the Claude app and Terminal on different accounts): both rows in one amber band
@@ -1753,16 +1756,17 @@ struct AccountSettings: View {
         return AccountBox(lamp: nil, badge: "Standby", detail: s.plan.map(Account.planWords),
                           unlit: !selected, selected: selected, litBadge: "Switch account",
                           litAction: { model.showSwitch(AccountEntry.switchKey(entry.id, s.id)) },
-                          // a click anywhere on the row selects it (again: deselects); the address pop-up and the lit
-                          // key are their own controls and never select or deselect
+                          // a click anywhere on the row selects it (again: deselects); the address pop-up, a click on a
+                          // hidden address (it shows it) and the lit key are their own controls and never select or deselect
                           tap: { toggle(s) }, tapHelp: selected ? "Click to deselect" : "Click to select, then Switch account") {
-            Menu {
+            // hugs the address (a long one shortens with "…" rather than pushing the badge out)
+            AddressPopUp(privacy: AddressPrivacy.shared, hides: AddressSettings.hides(s.label),
+                         head: { AccountBoxTitle(text: s.label, arrows: false) },
+                         whole: { AccountBoxTitle(text: s.label, clickable: false) }) {
                 Button("Switch to it…") { model.showSwitch(AccountEntry.switchKey(entry.id, s.id)) }
                 Divider()
                 Button("Forget…") { forgetStandby(s) }
-            } label: { AccountBoxTitle(text: s.label) }
-            // hugs the address (a long one shortens with "…" rather than pushing the badge out)
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
+            }
         } content: {
             BoxNote(text: line + ".").fixedSize(horizontal: false, vertical: true)
         }
@@ -1920,7 +1924,7 @@ struct AccountSettings: View {
     }
 
     /// The Forget… question for a standby account. An alert's text can't blur, so while addresses are hidden it says "hidden
-    /// address" and the address itself sits in an accessory view that shows it only while the pointer is on it (AddressLabel,
+    /// address" and the address itself sits in an accessory view that shows it after a click on it (AddressLabel,
     /// which follows Show emails); with Show emails on the address is in the text. `blur`: a test override of the setting.
     static func forgetAlert(_ s: StandbyAccount, profile: String, blur: Bool? = nil) -> NSAlert {
         let a = NSAlert()
