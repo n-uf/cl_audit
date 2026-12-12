@@ -611,6 +611,8 @@ struct ReaderMachine: Equatable {
             rewriteDue = true                    // a read's answer: written, changed or not
             if state == .noPlan { noPlanSince = nil }       // (no sign-in to look at any more: not "no plan" now, whatever it is)
             state = read.failure
+            // signed out: nothing to renew, so what the last renewal said ("run Claude Code for this profile once") is no help now
+            if read == .notFound { renewNote = nil }
             // no sign-in yet (or one it can't read): look again soon, not at the next read interval
             if read.waits { nextFetch = now.addingTimeInterval(timing.signInRetry) }
             return [.save]

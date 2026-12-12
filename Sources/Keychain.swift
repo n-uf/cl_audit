@@ -17,15 +17,36 @@ import Runs
 // The item's text, parsed (cl_audit's own since cl_kit 26.11.11, as it was in the kit's Core/Login.swift; Login the type is
 // ClaudeAuth's, Auth/StoredSignIn.swift). Never logs or keeps the text.
 extension Login {
-    /// What `security -w` printed for an item that was read: the token, or `.unreadable`. Never logs or keeps the text.
+    /// What `security -w` printed for an item that was read: the token; `.notFound` when the item is there but holds no
+    /// sign-in any more (signed out, `emptied`); else `.unreadable`. Never logs or keeps the text.
     static func parse(_ out: Data) -> Login {
         guard let data = decode(out),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let oauth = json["claudeAiOauth"] as? [String: Any],
-              let token = oauth["accessToken"] as? String, !token.isEmpty
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return .unreadable }
+        guard let oauth = json["claudeAiOauth"] as? [String: Any], let token = oauth["accessToken"] as? String, !token.isEmpty
+        else { return emptied(json) ? .notFound : .unreadable }
         let expires = (oauth["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
         return .token(token, expiresAt: expires, plan: oauth["subscriptionType"] as? String)
+    }
+
+    /// What Claude Code keeps in the item beside the sign-in (its connectors' and plugins' own), which stays when it signs out.
+    private static let besideSignIn: Set<String> = ["mcpOAuth", "mcpOAuthClientConfig", "pluginSecrets", "trustedDeviceToken", "organizationUuid"]
+
+    /// What a sign-in says beside its access token.
+    private static let signInFacts: Set<String> = ["refreshToken", "expiresAt", "refreshTokenExpiresAt", "scopes", "subscriptionType", "rateLimitTier"]
+
+    /// An item Claude Code emptied (it does when Anthropic refuses to renew the sign-in): signed out, until someone signs in
+    /// again. The sign-in is gone or null with nothing unknown beside it, or it is there with both its tokens missing or
+    /// empty and nothing under a name cl_audit doesn't know. Anything else may be a sign-in in a new form: not called signed out.
+    private static func emptied(_ json: [String: Any]) -> Bool {
+        guard let held = json["claudeAiOauth"], !(held is NSNull) else {
+            return Set(json.keys).subtracting(besideSignIn).subtracting(["claudeAiOauth"]).isEmpty
+        }
+        guard let oauth = held as? [String: Any] else { return false }
+        func none(_ key: String) -> Bool { oauth[key] == nil || oauth[key] is NSNull || (oauth[key] as? String)?.isEmpty == true }
+        // (with no access token named at all, a name cl_audit doesn't know could be the renamed one)
+        let known = oauth["accessToken"] != nil || Set(oauth.keys).isSubset(of: signInFacts)
+        return known && none("accessToken") && none("refreshToken")
     }
 
     /// `security -w` prints the stored text, or hex when it isn't plain text.
@@ -69,7 +90,7 @@ enum KeychainSignIn {
     /// `security`'s exit status for "no such item".
     static let notFoundStatus: Int32 = 44
 
-    /// The folder's sign-in: a token (with its expiry and plan), no item at all (`.notFound`), an item refused or that
+    /// The folder's sign-in: a token (with its expiry and plan), no item at all or an emptied one (`.notFound`), an item refused or that
     /// timed out (`.denied`), or an item whose text isn't a sign-in in a known form (`.unreadable`). Each item name the
     /// folder may have (AuthFolder.keychainItems), first under the user's own account name, then under any.
     static func read(_ folder: AuthFolder, user: String = NSUserName(), tool: Tool = system) -> Login {

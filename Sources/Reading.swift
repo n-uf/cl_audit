@@ -17,7 +17,7 @@ enum FetchState: Equatable {
 /// is known by `key`, a short hash the app makes of it (two reads of one token have one key).
 enum SignInRead: Equatable {
     case token(key: String, expiresAt: Date?, plan: String?)
-    /// No sign-in item for the folder.
+    /// No sign-in for the folder: no item, or one Claude Code emptied.
     case notFound
     /// The read was refused or timed out.
     case denied

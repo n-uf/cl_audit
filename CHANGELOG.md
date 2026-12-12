@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+- **A profile Claude Code signed out says "Terminal is signed out", with its Sign in key**: when Anthropic refuses to renew a
+  sign-in, Claude Code empties the saved one. cl_audit took that for a sign-in it couldn't read yet, and kept the old numbers
+  with "the sign-in can't be read yet", as if it would pass. It now shows the profile as signed out on every screen, and with
+  the profile's alerts on tells you once.
 - **An account whose Claude plan has ended says so, everywhere**: a profile whose account has no Claude plan any more
   (a fixed-term plan that ran out) used to show "No numbers yet", "Usage service busy · retrying later", grey bars or "MAX ·
   READING…" for good. cl_audit now asks Anthropic which plan the account has, and when there is none it says so on every

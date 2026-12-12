@@ -267,7 +267,7 @@ extension FetchState {
 // (Login.parse) are cl_audit's own: Sources/Keychain.swift.)
 extension Login {
     /// Reads the login with Apple's `security` tool, the same way Claude Code reads it (KeychainSignIn.read): a token;
-    /// no item at all (`.notFound`); an item that was refused or timed out (`.denied`); an item whose text isn't the
+    /// no item at all, or one Claude Code emptied (`.notFound`: signed out); an item that was refused or timed out (`.denied`); an item whose text isn't the
     /// expected shape (`.unreadable`). Each with its own words.
     static func read(_ account: Account) -> Login {
         KeychainSignIn.read(account.authFolder, tool: { let r = runSecurity($0); return (r.0, r.1) })

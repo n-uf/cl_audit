@@ -863,6 +863,13 @@ do {
     check(rn.handle(.renewEnded(note: "renewed", generation: 0)) == [] && !rn.renewing && rn.renewNote == nil,
           "renewed for an account it no longer reads: its words dropped")
     check(rn.handle(.renewRefused(note: "folder gone")) == [.save] && rn.renewNote == "folder gone", "a renewal refused: its note saved")
+    // a renewal failed and Claude Code emptied the sign-in: signed out, the renewal's words gone with it
+    var emptied = machine(mo)
+    _ = tick(&emptied, t0)
+    _ = emptied.handle(.renewStarted(note: "renewing")); _ = emptied.handle(.renewEnded(note: "couldn't renew", generation: 0))
+    check(emptied.renewNote == "couldn't renew", "a failed renewal: its note")
+    _ = emptied.handle(.signInRead(.notFound, generation: 0, now: t0))
+    check(emptied.state == .noLogin && emptied.renewNote == nil, "…then no sign-in left: signed out, the note dropped")
 
     // linked to another account: read afresh, unless the folder is signed in to it already
     var link = machine(mo)
@@ -1833,8 +1840,8 @@ do {
     if case .unreadable = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, "not a sign-in")])) {} else {
         check(false, "an item in an unknown form: unreadable")
     }
-    if case .unreadable = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#)])) {} else {
-        check(false, "a sign-in without a token: unreadable")
+    if case .notFound = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#)])) {} else {
+        check(false, "an item Claude Code emptied: signed out")
     }
     // through the authenticator: its tools and user name
     var tools = fakes
@@ -1857,9 +1864,23 @@ do {
     let hex = item.utf8.map { String(format: "%02x", $0) }.joined()
     if case .token(let t, _, _) = Login.parse(Data((hex + "\n").utf8)) { check(t == "sk-test-token", "hex output (security -w prints hex for non-text)") }
     else { check(false, "hex output is read") }
-    for (what, out) in [("empty", ""), ("not JSON", "hello"), ("no token", #"{"claudeAiOauth":{}}"#), ("an empty token", #"{"claudeAiOauth":{"accessToken":""}}"#),
-                        ("odd hex", "abc")] {
+    for (what, out) in [("empty", ""), ("not JSON", "hello"), ("odd hex", "abc"), ("a list", "[]"),
+                        ("a renamed token", #"{"claudeAiOauth":{"token":"made-up"}}"#),
+                        ("an access token that isn't text", #"{"claudeAiOauth":{"accessToken":{"made":"up"}}}"#),
+                        ("only the refresh token", #"{"claudeAiOauth":{"accessToken":"","refreshToken":"made-up"}}"#),
+                        ("a sign-in that isn't an object", #"{"claudeAiOauth":"made-up"}"#),
+                        ("a sign-in under another name", #"{"claudeSignIn":{"accessToken":"made-up"}}"#),
+                        ("null beside another name", #"{"claudeAiOauth":null,"claudeSignIn":{}}"#)] {
         if case .unreadable = Login.parse(Data(out.utf8)) { check(true, what) } else { check(false, "\(what): unreadable") }
+    }
+    // an item Claude Code emptied (Anthropic refused to renew the sign-in): signed out, not "can't be read yet"
+    for (what, out) in [("no sign-in at all", "{}"), ("an empty one", #"{"claudeAiOauth":{}}"#), ("null", #"{"claudeAiOauth":null}"#),
+                        ("an empty token", #"{"claudeAiOauth":{"accessToken":""}}"#),
+                        ("both tokens empty, the plan kept", #"{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0,"subscriptionType":"max"}}"#),
+                        ("no token named, the plan kept", #"{"claudeAiOauth":{"scopes":[],"subscriptionType":"max"}}"#),
+                        ("null tokens",#"{"claudeAiOauth":{"accessToken":null,"refreshToken":null}}"#),
+                        ("only the connectors' own left", #"{"mcpOAuth":{"made-up":{"accessToken":"made-up"}}}"#)] {
+        if case .notFound = Login.parse(Data(out.utf8)) { check(true, what) } else { check(false, "emptied, \(what): signed out") }
     }
     check(Login.decode(Data("7b7d".utf8)) == Data("{}".utf8), "hex decodes")
     check(Credits.parse(["spend": ["enabled": true, "used": ["amount_minor": 420, "currency": "USD", "exponent": 2], "limit": ["amount_minor": 5000]]])
