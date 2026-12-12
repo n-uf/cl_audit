@@ -410,6 +410,8 @@ struct LauncherActions {
     var mainScreen: () -> Void
     /// The capacity block on top of the launcher was clicked: the Dashboard, at its capacity card.
     var capacityCard: () -> Void = {}
+    /// A click on the palette's clear rest (the panel is taller than its box, after a filter): outside the palette, so it closes.
+    var dismiss: () -> Void = {}
     var settings: () -> Void
     var refresh: () -> Void = {}
     var refreshAll: () -> Void = {}
@@ -777,11 +779,30 @@ enum PaletteSize {
 }
 
 extension DetailsController {
-    /// The height a panel may take: the visible part of the screen the pointer is on, less the gap kept at both edges (as `frame(for:)`).
-    static func availableHeight() -> CGFloat {
+    /// The height a panel may take: the visible part of its screen, less the gap kept at both edges (as `frame(for:)`). A panel not yet
+    /// opened has the screen the pointer is on; one that is open, its own.
+    static func availableHeight(on own: NSScreen? = nil) -> CGFloat {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        let screen = own ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
         return screen.visibleFrame.height - 16
+    }
+}
+
+/// The palette's size, measured in the one hosting view that is then the panel's content (nothing is laid out twice, nor in copies).
+enum PaletteFit {
+    /// Sets `host`'s view for `available` height and returns the size it takes: as tall as its content, or, on a screen too short for every
+    /// row, the rows' scrolling height (`cap`) and everything else (the capacity block, the search field, the Dashboard card, the footer).
+    static func apply(to host: PanelHostingView<PaletteView>, model: LauncherModel, week: WeekSummary, actions: LauncherActions,
+                                 available: CGFloat) -> (cap: CGFloat?, size: NSSize) {
+        func view(_ cap: CGFloat?) -> PaletteView { PaletteView(model: model, week: week, actions: actions, rowsCap: cap) }
+        host.rootView = view(nil)
+        let natural = host.fittingSize
+        guard natural.height > available else { return (nil, natural) }
+        host.rootView = view(0)
+        let fixed = host.fittingSize.height
+        let cap = PaletteSize.rowsCap(natural: natural.height, fixed: fixed, available: available) ?? 0
+        host.rootView = view(cap)
+        return (cap, NSSize(width: natural.width, height: fixed + cap))
     }
 }
 
@@ -796,6 +817,8 @@ struct PaletteView: View {
     @ObservedObject private var capacityChoices = CapacityBilling.shared.choices
     @ObservedObject private var capacityPresent = CapacityBilling.shared.present
     @ObservedObject private var facePrefs = FacePrefs.shared
+    /// The row the pointer chose last: the list doesn't scroll for it.
+    @State private var pointerPick: String?
 
     /// The block is there: switched on, something to say, and a profile to say it of.
     private var capacityBlock: Bool { capacityChoices.value.launcher && capacityPresent.value && !model.rows.isEmpty }
@@ -829,11 +852,22 @@ struct PaletteView: View {
         }
         .padding(10)
         .frame(width: 440)
-        // (the palette is as tall as the panel was made, with what it holds at the top: typing a filter takes rows out of the list, and the
-        // capacity block and the search field stay where they are)
-        .frame(maxHeight: .infinity, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.primary.opacity(0.12)))
+        // (a click on the box that no control takes is nothing: it doesn't fall through to what is behind it)
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .onTapGesture {}
+        // The box is as tall as what it holds, at the top of the panel: typing a filter takes rows out of the list, the capacity block and the
+        // search field stay where they are, and the panel keeps the size it was opened with (the box doesn't fill it; the rest is clear).
+        .frame(maxHeight: .infinity, alignment: .top)
+        // A click on that clear rest is a click outside the palette: it closes it, as a click anywhere else does.
+        .background(Color.clear.contentShape(Rectangle()).onTapGesture(perform: actions.dismiss))
+    }
+
+    /// The row a ↑ ↓ or a filter chose, by its id (an index moves when the list changes under it).
+    private var selectedID: String? {
+        let list = model.filtered
+        return list.indices.contains(model.selected) ? list[model.selected].id : nil
     }
 
     /// The accounts: as tall as they are, or, on a screen too short for them (`rowsCap`), in a list that scrolls, which follows the chosen row
@@ -843,9 +877,14 @@ struct PaletteView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) { rowsList }
                     .frame(maxHeight: cap)
-                    .onChange(of: model.selected) { i in
-                        let list = model.filtered
-                        if list.indices.contains(i) { proxy.scrollTo(list[i].id) }
+                    // the chosen row is in sight when the palette opens (the one with the most room may be far down), and follows ↑ ↓ and a
+                    // filter; not the pointer (a row it chose is under it already: moving the list under the pointer would choose another)
+                    .onAppear { if let id = selectedID { DispatchQueue.main.async { proxy.scrollTo(id) } } }
+                    .onChange(of: selectedID) { id in
+                        guard let id else { return }
+                        if id == pointerPick { return }
+                        pointerPick = nil
+                        proxy.scrollTo(id)
                     }
             }
         } else {
@@ -895,7 +934,7 @@ struct PaletteView: View {
                 .background(RoundedRectangle(cornerRadius: 10)
                     .fill(i == model.selected ? Color.primary.opacity(0.09) : Color.clear))
                 .contentShape(Rectangle())
-                .onHover { if $0 { model.selected = i } }
+                .onHover { if $0 { pointerPick = row.id; model.selected = i } }
                 .onTapGesture { actions.open(row) }        // one click opens that account's Claude window
                 .help("Open Claude \(row.entry.name)")
             }
@@ -1606,6 +1645,7 @@ final class ManagerUI {
         },
         mainScreen: { [weak self] in self?.closePalette(); self?.showMain() },
         capacityCard: { [weak self] in self?.closePalette(); self?.showCapacityCard() },
+        dismiss: { [weak self] in self?.closePalette() },
         settings: { [weak self] in self?.showMain(page: .settings) },
         refresh: { [weak self] in self?.model.reload(); self?.stats.reload() },
         refreshAll: { [weak self] in
@@ -1728,9 +1768,10 @@ final class ManagerUI {
         model.query = ""
         model.selectMostRoom()
         week.reload(hidden: model.hidden)
-        let fit = paletteFit()
-        let host = PanelHostingView(rootView: fit.view)
-        paletteCap = fit.view.rowsCap
+        // (one hosting view: measured here, and then the panel's content)
+        let host = PanelHostingView(rootView: PaletteView(model: model, week: week, actions: actions))
+        let fit = PaletteFit.apply(to: host, model: model, week: week, actions: actions, available: DetailsController.availableHeight())
+        paletteCap = fit.cap
         let size = fit.size
         let p = palette ?? DetailsPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered, defer: false)
@@ -1761,31 +1802,35 @@ final class ManagerUI {
                 .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refitPalette() }
             b.launcherShown()
         }
+        // The filter: typed, the box shrinks inside the panel (it keeps its size); cleared, the panel takes the height of everything again
+        // (numbers that came in meanwhile, too). The panel's shadow is the box's shape: drawn again when the box changes.
+        queryWatch = model.$query.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] q in
+            guard let self else { return }
+            if q.isEmpty { self.refitPalette() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.palette?.invalidateShadow() }
+        }
     }
 
     private var paletteWatch: AnyCancellable?
+    private var queryWatch: AnyCancellable?
     /// The rows' scrolling height the panel was made with (nil: every row shows).
     private var paletteCap: CGFloat?
 
-    /// The palette's view and the size of its panel: as tall as the view is, or, on a screen too short for every row, with the rows in a
-    /// list that scrolls and everything else (the capacity block, the search field, the Dashboard card, the footer) kept.
-    private func paletteFit() -> (view: PaletteView, size: NSSize) {
-        func view(_ cap: CGFloat? = nil) -> PaletteView { PaletteView(model: model, week: week, actions: actions, rowsCap: cap) }
-        let natural = PanelHostingView(rootView: view()).fittingSize
-        let available = DetailsController.availableHeight()
-        guard natural.height > available else { return (view(), natural) }
-        let fixed = PanelHostingView(rootView: view(0)).fittingSize.height
-        let cap = PaletteSize.rowsCap(natural: natural.height, fixed: fixed, available: available) ?? 0
-        return (view(cap), NSSize(width: natural.width, height: fixed + cap))
-    }
-
-    /// The block changed (the numbers came in, or the switch moved): the panel takes the new height, keeping its lower edge (the Dock's side)
-    /// and the screen's. Not while a filter is typed (the panel keeps the size it was opened with then).
+    /// The block changed (the numbers came in, or the switch moved), or the filter was cleared: the panel takes the height of what it holds
+    /// now, keeping its lower edge (the Dock's side) and the screen's. With a filter typed the panel only grows (the box is smaller than it,
+    /// and stays where it is), never shrinks: it is the size the person has been looking at.
     private func refitPalette() {
-        guard paletteShown, model.query.isEmpty, let p = palette, let host = p.contentView as? PanelHostingView<PaletteView> else { return }
-        let fit = paletteFit()
-        if fit.view.rowsCap != paletteCap { host.rootView = fit.view; paletteCap = fit.view.rowsCap }
+        guard paletteShown, let p = palette, let host = p.contentView as? PanelHostingView<PaletteView> else { return }
         var f = p.frame
+        let typed = !model.query.isEmpty
+        let held = host.rootView.rowsCap
+        let fit = PaletteFit.apply(to: host, model: model, week: week, actions: actions, available: DetailsController.availableHeight(on: p.screen))
+        if typed && fit.size.height <= f.height + 0.5 {
+            // (nothing to grow: the view is put back as it was)
+            host.rootView = PaletteView(model: model, week: week, actions: actions, rowsCap: held)
+            return
+        }
+        paletteCap = fit.cap
         guard abs(fit.size.height - f.height) > 0.5 else { return }
         f.size.height = fit.size.height
         if let v = (p.screen ?? NSScreen.main)?.visibleFrame {
@@ -1793,6 +1838,7 @@ final class ManagerUI {
             if f.minY < v.minY + 8 { f.origin.y = v.minY + 8 }
         }
         p.setFrame(f, display: true)
+        p.invalidateShadow()
     }
 
     /// The Dashboard at its capacity card (a click on the launcher's block): scrolled to it where the Dashboard puts it. With no card to go
@@ -1808,7 +1854,7 @@ final class ManagerUI {
     func closePalette() {
         // (before the guard: a panel ordered out some other way is no longer open all the same; nothing is read for it, no timer runs)
         CapacityBilling.shared.launcherHidden()
-        paletteWatch = nil
+        paletteWatch = nil; queryWatch = nil
         guard paletteShown else { return }
         palette?.orderOut(nil)
         closedAt = Date()
