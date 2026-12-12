@@ -11,6 +11,7 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import ClaudeAuth
 @testable import cl_ui
 import MenuRows
@@ -4160,6 +4161,44 @@ MainActor.assumeIsolated {
         check(errorWords.dropLast().allSatisfy(clean) && errorWords.dropLast().contains { $0.contains("hidden address") },
               "hidden: the Switch page's title, standby box words, what a switch affects and the window note hold nothing of any address: \(errorWords)")
         check(AddressSettings.hides(errorWords.last ?? ""), "hidden: the in-use box's title is an address, drawn by AccountValue (never as text)")
+
+        // A click shows a hidden address (BlurredAddress), so a title that is a pop-up Menu can't hold it: while the title is a
+        // hidden address (an address or an account id, with the setting hiding) the address sits outside the Menu and only the
+        // arrows open it (AddressPopUp); any other title, or Show emails on, keeps the whole title as the Menu's label.
+        func popUpHidden(_ title: String, blur: Bool? = nil) -> Bool {
+            AddressPopUp(privacy: AddressPrivacy.shared, hides: AddressSettings.hides(title), blur: blur,
+                         head: { EmptyView() }, whole: { EmptyView() }) { EmptyView() }.hidden
+        }
+        check(addrs.allSatisfy { popUpHidden($0) } && popUpHidden("account 1a2b3c4d") && popUpHidden("1a2b3c4d5e6f"),
+              "pop-up title: an address or an account id, hidden, is outside the Menu (a click shows it; only the arrows open the menu)")
+        check(["not signed in yet", "another account", "Choose an account", "expired", "account not known (record too large)"].allSatisfy { !popUpHidden($0) },
+              "pop-up title: words (\"not signed in yet\") are no address: the whole title stays the Menu's label")
+        check(addrs.allSatisfy { !popUpHidden($0, blur: false) }, "pop-up title: with Show emails on the whole title is the Menu's label")
+        check(AccountValue(text: a1).clickable && !AccountValue(text: a1, clickable: false).clickable,
+              "AccountValue: clickable by default (a click shows the address), and not in a Menu's label (clickable: false)")
+        // the sources that put an address in a pop-up Menu's label or tell the user how to see one
+        do {
+            let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            func text(_ path: String) -> String { (try? String(contentsOf: src.appendingPathComponent(path), encoding: .utf8)) ?? "" }
+            let sources = ((try? FileManager.default.contentsOfDirectory(atPath: src.appendingPathComponent("Sources").path)) ?? [])
+                .filter { $0.hasSuffix(".swift") }.sorted().map { ($0, text("Sources/" + $0).components(separatedBy: "\n")) }
+            // no Menu builds its label from the title any more (AddressPopUp does), and what it takes as `whole` is not clickable
+            let inLabel = sources.flatMap { f in f.1.enumerated().filter { $0.element.contains("label: { AccountBoxTitle(") }.map { "\(f.0):\($0.offset + 1)" } }
+            check(inLabel.isEmpty, "no Menu's label holds AccountBoxTitle by itself (a hidden address there could never be clicked): \(inLabel)")
+            let wholes = sources.flatMap { f in f.1.enumerated().filter { $0.element.contains("whole: { AccountBoxTitle(") }.map { ($0.element, "\(f.0):\($0.offset + 1)") } }
+            check(wholes.count == 2 && wholes.allSatisfy { $0.0.contains("clickable: false") }, "AddressPopUp's whole title (the Menu's label) takes no click: \(wholes.map(\.1))")
+            // a stand-in in a pop-up's label or a well takes no click (MenuWell(address:) is always a Menu's label; AddressWellField's
+            // stand-in has hit testing off and the click focuses the field)
+            let faces = text("Sources/FacesApp.swift").components(separatedBy: "BlurredAddress(").dropFirst()
+            check(faces.count == 2 && faces.allSatisfy { $0.prefix(80).contains("clickable: false") },
+                  "MenuWell(address:) and AddressWellField draw the stand-in with clickable: false")
+            // the words: a click shows it (menus keep pointing: SwitchAccountMenu, DockMenu, README's menu line)
+            let dash = text("Sources/Dashboard.swift"), readme = text("README.md")
+            check(dash.contains("(click one to see it)") && !dash.contains("point at one"), "Show emails' info says a click shows an address")
+            check(!readme.contains("the address only while the pointer is on it)") && readme.contains("a click on it shows the address"),
+                  "README says a click shows an address in Settings")
+            check(readme.contains("the address itself only with the pointer on the row"), "README keeps the menu rows pointing")
+        }
 
         // Settings: the Account pop-up's lines, the linked line, the Forget… question
         let sm = SettingsModel(); sm.accounts = [pm]

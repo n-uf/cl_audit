@@ -182,6 +182,112 @@ MainActor.assumeIsolated {
     if ma == empty { bad.append("hidden title in its Menu: the picture is blank") }
     if lit(inAddressRegion: mt1) == 0 || lit(inAddressRegion: mt1) != lit(inAddressRegion: mt3) { bad.append("hidden title in its Menu: the address's region is blank, or differs with the address") }
 
+    // (2c) the pop-up as Settings builds it (AddressPopUp: Settings ▸ Accounts' in-use and standby boxes). While the title is a
+    // hidden address the address is OUTSIDE the Menu (a click shows it) and only the arrows are the Menu's label; shown, or no
+    // address at all, the whole title is the Menu's label as before. Hidden: the stand-in plus an arrows-only menu, two addresses
+    // of different length draw identical pictures, and it looks and measures as the title with the whole of it as the label did
+    // (the chevron in the same place, the same size, so a row never grows). Shown: the whole title is the menu.
+    func popUp(_ a: String) -> some View {
+        AddressPopUp(privacy: AddressPrivacy.shared, hides: AddressSettings.hides(a),
+                     head: { AccountBoxTitle(text: a, arrows: false) },
+                     whole: { AccountBoxTitle(text: a, clickable: false) }) { Button("Switch to it…") {} }
+    }
+    /// The size a title takes on its own (the row height and width it asks for).
+    func asks(_ v: some View) -> CGSize {
+        _ = NSApplication.shared
+        let h = NSHostingView(rootView: AnyView(v.environment(\.colorScheme, .dark)))
+        h.layoutSubtreeIfNeeded()
+        return h.fittingSize
+    }
+    /// The box (in points, from the host's top left) of the lit pixels (brighter than the dark background) from x = `from`: the
+    /// chevron when `from` is past the stand-in's start. nil when nothing is lit there.
+    func litBox(_ h: NSView, from: CGFloat = 0) -> CGRect? {
+        guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return nil }
+        h.cacheDisplay(in: h.bounds, to: rep)
+        let k = CGFloat(rep.pixelsWide) / h.bounds.width
+        var minX = Int.max, maxX = -1, minY = Int.max, maxY = -1
+        for y in 0..<rep.pixelsHigh { for x in Int(from * k)..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 0) > 0.4 {
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+        } }
+        return maxX < 0 ? nil : CGRect(x: CGFloat(minX) / k, y: CGFloat(minY) / k, width: CGFloat(maxX - minX + 1) / k, height: CGFloat(maxY - minY + 1) / k)
+    }
+    func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    /// A view in a real window (borderless, far off screen, nearly transparent) that takes real mouse events.
+    func stage(_ v: some View, width: CGFloat = 420) -> (NSWindow, NSHostingView<AnyView>) {
+        _ = NSApplication.shared
+        let h = NSHostingView(rootView: AnyView(v.padding(16).frame(width: width, alignment: .topLeading).background(Color(white: 0.1))
+            .environment(\.colorScheme, .dark)))
+        let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: h.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView = h; w.alphaValue = 0.01; w.orderFrontRegardless()
+        spin(0.4)
+        return (w, h)
+    }
+    /// A click at `p` (points from the content's top left).
+    func click(_ w: NSWindow, _ p: CGPoint) {
+        let at = NSPoint(x: p.x, y: (w.contentView?.bounds.height ?? 0) - p.y)
+        func ev(_ t: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        w.sendEvent(ev(.leftMouseDown)); spin(0.05); w.sendEvent(ev(.leftMouseUp)); spin(0.25)
+    }
+    func picture(_ h: NSView) -> Data? {
+        guard let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) else { return nil }
+        h.cacheDisplay(in: h.bounds, to: rep)
+        return rep.tiffRepresentation
+    }
+    AddressPrivacy.shared.apply(blur: true)
+    let pp1 = host(popUp(short)), pp2 = host(popUp(usual)), pp3 = host(popUp(long))
+    let pa = png(pp1, "pa-popup-hidden-short"), pb = png(pp2, "pa-popup-hidden-usual"), pc = png(pp3, "pa-popup-hidden-long")
+    if pa == nil || pa != pb || pa != pc { bad.append("hidden pop-up: a short, a usual and a much longer address draw different pixels") }
+    if pa == empty { bad.append("hidden pop-up: the picture is blank") }
+    if lit(inAddressRegion: pp1) == 0 || lit(inAddressRegion: pp1) != lit(inAddressRegion: pp3) { bad.append("hidden pop-up: the address's region is blank, or differs with the address") }
+    // what the pop-up asks for is what the old one asked for: the title's height and width, address hidden, whatever its length
+    let askOld = asks(menuTitle(short)), askNew = asks(popUp(short))
+    if askNew != askOld || askNew != asks(popUp(long)) || askNew.height <= 0 { bad.append("hidden pop-up: it asks for \(askNew), the title with the whole of it as the Menu's label asked for \(askOld)") }
+    // the title's lit box (the chevron is its right edge): the same as the old title's, and the same wherever the address is
+    // long or short
+    let chOld = litBox(mt1), chNew = litBox(pp1)
+    if chOld == nil || chNew == nil || chOld!.maxX != chNew!.maxX || chOld!.minY != chNew!.minY || chOld!.maxY != chNew!.maxY {
+        bad.append("hidden pop-up: the title's lit box \(String(describing: chNew)) is not the old one's \(String(describing: chOld)) (the chevron or the address moved)")
+    }
+    if litBox(pp2) != chNew || litBox(pp3) != chNew { bad.append("hidden pop-up: a longer address moves the chevron or the address") }
+    print("privacy: hidden pop-up pictures identical to the old title: \(pa == ma)")
+    // the address is OUTSIDE the Menu: a real click on it shows it (a Menu's label would open the menu instead), a second click
+    // hides it; and in a clickable row (a standby box, whose click selects it) the click on the address does not select, a
+    // click elsewhere on the row does. (A click on the arrows opens the Menu, which tracks modally: not driven here.)
+    if let cb = chNew {
+        let (cw, ch) = stage(popUp(short))
+        let rest = picture(ch)
+        let at = CGPoint(x: 56, y: cb.midY)                       // inside the stand-in, on the title's line
+        click(cw, at)
+        if rest == nil || picture(ch) == rest { bad.append("hidden pop-up: a click on the address does not show it (it opened nothing, or the click is the Menu's)") }
+        click(cw, at)
+        if picture(ch) != rest { bad.append("hidden pop-up: a second click on the address does not hide it again") }
+        cw.orderOut(nil)
+        var taps = 0
+        let (bw, bh) = stage(AccountBox(lamp: nil, badge: "Standby", detail: nil, tap: { taps += 1 }) { popUp(short) } content: { EmptyView() })
+        let boxRest = picture(bh)
+        click(bw, CGPoint(x: 100, y: 33))                          // the stand-in, on the title's line
+        if taps != 0 { bad.append("standby box: a click on the hidden address selected the row (\(taps))") }
+        if picture(bh) == boxRest { bad.append("standby box: a click on the hidden address did not show it") }
+        click(bw, CGPoint(x: 100, y: 33))
+        click(bw, CGPoint(x: 399, y: 33))                          // the row's own padding, beside everything
+        if taps != 1 { bad.append("standby box: a click beside the address did not select the row (\(taps))") }
+        bw.orderOut(nil)
+    }
+    // shown: the whole title is the one menu, as before (the old form's picture), and the addresses read as themselves
+    AddressPrivacy.shared.apply(blur: false)
+    let ps1 = host(popUp(short)), ps2 = host(popUp(usual)), po1 = host(menuTitle(short))
+    let psa = png(ps1, "pa-popup-shown-short"), psb = png(ps2, "pa-popup-shown-usual"), poa = png(po1, "pa-popup-shown-old-short")
+    if psa == nil || psa == psb { bad.append("shown pop-up: two addresses draw alike") }
+    if psa != poa { bad.append("shown pop-up: it does not draw as the title with the whole of it as the Menu's label") }
+    // words, not addresses ("not signed in yet"): the whole title is the menu with the setting hiding too
+    AddressPrivacy.shared.apply(blur: true)
+    let pw = host(popUp("not signed in yet"))
+    let pwOld = host(menuTitle("not signed in yet"))
+    if png(pw, "pa-popup-words") != png(pwOld, "pa-popup-words-old") { bad.append("pop-up with words in the title: it does not draw as before") }
+
     // (3) the dashboard card's Switch account menu (an NSMenu, SwitchAccountMenu): hidden, every account row draws the identical
     // stand-in and a highlighted row shows its address; shown, the rows draw the addresses. Pictures pa-switch-menu-<case>.
     func switchMenu() -> NSMenu {
