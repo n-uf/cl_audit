@@ -201,6 +201,10 @@ public enum BillingTyped<Value: Equatable>: Equatable {
 
 /// The words of Billing, in one place so the checks can read them.
 enum BillingText {
+    /// What a date field says when it can't read the text. It stays under the field after the field loses the focus, so it must end before
+    /// the price field's hint (which starts at the price field, in a wide row): about 98 of the 117 pt between the two fields.
+    static let dateProblem = "Try 22 Dec or 22.12"
+
     /// "$200", "$12.50": whole amounts have no cents.
     static func money(_ v: Double) -> String { "$" + amount(v) }
 

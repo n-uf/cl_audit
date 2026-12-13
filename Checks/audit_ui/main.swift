@@ -255,6 +255,12 @@ do {
           "the price stays by the date when its hint fits to its right: the hint's room is counted, the switches then go under")
     check(w.lines(sizes, spills: spills, width: 272).allSatisfy { $0.reach <= 272 } && w.lines(sizes, width: 272).map(\.items) == [[0, 1], [2]],
           "no line's reach (the hint's room included) is past the width; without spills the price would stay by the date, its hint cut off")
+    // the date's problem line stays after the field loses the focus; in a wide row the price field's hint starts under the price field, so
+    // the date's words must end before it (a price typed then must not draw over them)
+    let room = BillingColumns.date + BillingColumns.gap + BillingColumns.dollar + 3 - (BillingColumns.verb + 6)
+    let problemWidth = (BillingText.dateProblem as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10.5)]).width
+    check(problemWidth < room, "the date's problem line (\(Int(problemWidth)) pt) ends before the price field's hint, \(Int(room)) pt from the date field")
+    check(BillingText.parseDay("22 Dec", now: Date()) != .invalid && BillingText.parseDay("22.12", now: Date()) != .invalid, "both formats the problem line names are read")
     // the lines are the same when the layout is given what it reported (a parent that asked for the width first)
     let first = w.lines(sizes, spills: spills, width: 330)
     let reach = first.map(\.reach).max() ?? 0

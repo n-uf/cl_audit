@@ -164,7 +164,7 @@ private struct BillingFieldsBody: View {
             SField(placeholder: a.kind == .notBilled ? "end date" : "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: BillingColumns.dateField,
                    commit: { text in
                        switch BillingText.parseDay(text, now: now) {
-                       case .invalid: return "Try 22 Dec or 2026-12-22"
+                       case .invalid: return BillingText.dateProblem
                        case .clear: source.edit(key, .date(nil)); return nil
                        case .set(let d): source.edit(key, .date(d)); return nil
                        }
