@@ -577,14 +577,27 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
             snapshot(framed(AccountBilling(profile: "p-org", source: bill.source), w), "capacity-account-seat-\(f.rawValue)-w\(Int(w))", w + 32, 120)
             snapshot(framed(AccountBilling(profile: "p-lab", source: bill.source), w), "capacity-account-off-\(f.rawValue)-w\(Int(w))", w + 32, 120)
         }
-        // a price being typed (Work's, the second field) and a day being typed (Main's, the third): the hint "Return saves · Esc undoes"
-        // sits under its field and runs to the right, under the switches, without moving them
-        // (leaving a field saves what is in it, as in the app: the two edits are put back after each picture)
+        // a price being typed (Work's, the second field), a day on an estimated row (Work's, the first: "est." is there) and a day on a
+        // row whose date is the person's (Main's, the third): the hint "Return saves · Esc undoes" sits under its field and runs to the
+        // right without moving anything (snapshotTyping measures that); where it can't fit beside the date, the price goes under it
+        // (leaving a field saves what is in it, as in the app: the edits are put back after each picture)
         for w in [CGFloat(460), 340] {
-            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-price-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 1, text: "250")
+            // (the card's inner right edge: its padding is 14 on each side)
+            let edge = 16 + w - 14
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-price-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 1, text: "250", limit: edge)
             bill.source.edit(k(1), .price(200))
-            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 2, text: "30 Dec")
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-est-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 0, text: "30 Dec", limit: edge)
+            bill.source.edit(k(1), .date(nil))
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 2, text: "30 Dec", limit: edge)
             bill.source.edit(k(2), .date(day(2027, 1, 3, 10)))
+        }
+        // the same fields in the Dashboard's popover (a click on an account's payment in the Capacity card): 300 pt, 272 inside
+        let workRow = CapacityRow(id: "p-work", name: "Work", nameHides: false, plan: "Ultra", level: 0.8, adds: "80%", line: [], money: [], dim: false, key: k(1), editable: true)
+        for (what, field, text) in [("price", 1, "250"), ("date-est", 0, "30 Dec")] {
+            snapshotTyping(CapacityBillingPanel(row: workRow, billing: bill.source, face: face).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading),
+                           "capacity-popover-typing-\(what)-\(f.rawValue)", 332, 400, field: field, text: text, limit: 16 + 300 - 14)
+            bill.source.edit(k(1), .price(200)); bill.source.edit(k(1), .date(nil))
         }
     }
 }
@@ -592,9 +605,17 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
 /// A borderless window that can take the keyboard focus (a text field needs it to be edited).
 final class TypingWindow: NSWindow { override var canBecomeKey: Bool { true } }
 
+/// What typing's measurements found wrong (the pictures' checks): printed at the end of the capacity- pictures, which then fail.
+nonisolated(unsafe) var typingBad: [String] = []
+
 /// A picture of `v` with text typed into its `field`-th text field (in tree order), unsaved: the field's own hint shows. The
 /// field is made the window's first responder and the text goes in through its editor, as a key press would.
-@MainActor func snapshotTyping(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat, field: Int, text: String) {
+/// It also measures, on the same two states (before and after the typing):
+///  - no text field moves sideways, and none above or beside the typed one moves at all (the hint takes room below, never beside);
+///  - the hint (the ink under the field) is whole (as wide as its words), starts at the field, is no wider than what the layout keeps for
+///    it (BillingColumns.hint) and ends inside `limit` (the card's inner right edge, in points of the picture);
+///  - what is under the hint starts below it.
+@MainActor func snapshotTyping(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat, field: Int, text: String, limit: CGFloat = .infinity) {
     if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"], !only.split(separator: ",").contains(where: { name.hasPrefix($0) }) { return }
     _ = NSApplication.shared
     let host = NSHostingView(rootView: v)
@@ -607,6 +628,8 @@ final class TypingWindow: NSWindow { override var canBecomeKey: Bool { true } }
     func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { [$0] } ?? v.subviews.flatMap(fields) }
     let all = fields(host).filter { $0.isEditable }
     guard field < all.count else { print("\(name): no field \(field) of \(all.count)"); return }
+    func frames() -> [NSRect] { all.map { host.convert($0.bounds, from: $0) } }     // (the hosting view is flipped: y grows downwards, as the bitmap's rows)
+    let before = frames()
     win.makeFirstResponder(all[field])
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
     if let ed = all[field].currentEditor() as? NSTextView { ed.insertText(text, replacementRange: ed.selectedRange) } else { print("\(name): no editor") }
@@ -616,11 +639,50 @@ final class TypingWindow: NSWindow { override var canBecomeKey: Bool { true } }
     host.cacheDisplay(in: host.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
     print(name)
+    // ---- the measurements
+    let after = frames()
+    var bad: [String] = []
+    for i in all.indices {
+        if abs(after[i].minX - before[i].minX) > 0.5 { bad.append("field \(i) moved sideways (\(before[i].minX) to \(after[i].minX))") }
+        if before[i].minY <= before[field].minY + 1, abs(after[i].minY - before[i].minY) > 0.5 { bad.append("field \(i), above or beside the typed one, moved down (\(before[i].minY) to \(after[i].minY))") }
+        if abs(after[i].width - before[i].width) > 0.5 { bad.append("field \(i) changed its width") }
+    }
+    // the hint: the ink in a band under the typed field (the field's underline is above it, the next line well below)
+    let s = CGFloat(rep.pixelsWide) / host.bounds.width
+    let f = after[field]
+    let top = Int((f.maxY + 11) * s), bottom = Int((f.maxY + 20) * s)
+    let leftEdge = max(Int((f.minX - 8) * s), 0)
+    if let ref = rep.colorAt(x: leftEdge, y: (top + bottom) / 2)?.usingColorSpace(.sRGB) {
+        var minX = Int.max, maxX = -1
+        for py in top...bottom where py < rep.pixelsHigh {
+            // (to the card's own edge, 14 pt past `limit`: past it is the card's border and the window, which are not the hint)
+            for px in leftEdge..<(limit.isFinite ? min(Int((limit + 11) * s), rep.pixelsWide) : rep.pixelsWide) {
+                guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
+                if abs(c.redComponent - ref.redComponent) + abs(c.greenComponent - ref.greenComponent) + abs(c.blueComponent - ref.blueComponent) > 0.25 {
+                    minX = min(minX, px); maxX = max(maxX, px)
+                }
+            }
+        }
+        if maxX < 0 { bad.append("no hint under the field") }
+        else {
+            let from = CGFloat(minX) / s, to = CGFloat(maxX + 1) / s
+            print("  \(name): the hint runs \(Int(from)) to \(Int(to)) (field at \(Int(f.minX)), \(Int(to - f.minX)) pt from it; the card's edge \(limit))")
+            if to - from < 120 { bad.append("the hint is \(Int(to - from)) pt wide: cut short") }
+            if from < f.minX - 12 { bad.append("the hint starts at \(from), left of its field (\(f.minX))") }
+            if to - f.minX > BillingColumns.hint { bad.append("the hint runs \(to - f.minX) pt from its field: more than the \(BillingColumns.hint) the layout keeps for it") }
+            if to > limit { bad.append("the hint ends at \(to), past the card's edge (\(limit))") }
+            // what is below the typed field's line starts under the hint (which ends 24 pt under the field)
+            for i in all.indices where after[i].minY > f.maxY && after[i].minY < f.maxY + 24 { bad.append("field \(i) starts at \(after[i].minY), where the hint is") }
+        }
+    } else { bad.append("no picture to measure") }
+    for b in bad { typingBad.append("\(name): \(b)") }
     win.contentView = nil                       // the page goes: the field saves what is in it (as the app does), before the caller puts it back
     RunLoop.main.run(until: Date().addingTimeInterval(0.4))
 }
 if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capacity-") == true || ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil {
     MainActor.assumeIsolated { capacityRenders() }
+    for b in typingBad { print("capacity-typing: FAIL \(b)") }
+    if !typingBad.isEmpty { exit(1) }
 }
 if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); exit(0) }
 

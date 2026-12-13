@@ -15,7 +15,11 @@ the notes before updating.
   widget, the menu bar item and the launcher block. Its row in the Capacity card stays, dimmed, saying "Not counted:
   switched off in Billing". Billing's month total is not changed by it. A team seat has the capacity switch too. The
   dates, prices and switches now line up from row to row ("Renews" and "Ends" rows no longer sit differently), and
-  typing a price or a day no longer pushes the switches onto a line of their own.
+  typing a price or a day no longer pushes anything: the "$" and "est." stay where they are and the hint ("Return saves ·
+  Esc undoes") is always whole, in Settings and in the Dashboard's popover (where the price goes under the date to give
+  it room). With every account switched off, Capacity says "Every account is switched off" and still shows the month's
+  money in the card, the launcher block and the widget; the menu bar item stays quiet, and a switched-off account's reset
+  week no longer holds the item's state for up to 30 minutes. An ended plan has no switch.
 
 - **The menu bar says when a profile is signed out**: its icon reads "WORK sign in" in amber instead of two empty bars, and
   its menu says why instead of "No numbers yet": "Terminal is signed out", "Terminal's sign-in has expired" or "Terminal is
