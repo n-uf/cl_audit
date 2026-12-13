@@ -233,7 +233,7 @@ final class CapacityWidgetWriter {
         }
         guard let (sig, models, prefs) = out else { return }
         // (the models hold names as they are; whoever draws them says a name by the setting it sees then)
-        share?.publish(models, prefs: prefs)
+        share?.publish(models)
         // Show emails turned off (or on) while this was made: a file made with the old setting is never written; it is made again
         if blur != self.blur() { again = true; againForced = true; return }
         let file = CapacityWidgetBuilder.file(models, prefs: prefs, blur: blur, calendar: calendar, locale: locale, written: now)
