@@ -11,6 +11,37 @@ import AddressPrivacy
 import AppKit
 import SwiftUI
 
+/// An account's name in the menu: one line at a fixed height and never wider than the stand-in's room, whatever the name is and whether
+/// it is shown or hidden or the setting changes under an open menu. A longer name (a revealed address) is cut in the middle; the
+/// stand-in's room is what BlurredAddress reserves, so the pointer stays on what it clicked and no neighbour moves. A name that is an
+/// address is a BlurredAddress whatever the item was told (the setting may have changed since): it hides and reveals as the profiles' menus do.
+struct CapacityMenuName: View {
+    let name: String
+    let hides: Bool
+    var size: CGFloat = 11
+
+    /// How many characters fit the room (the stand-in's own length).
+    static let room = AddressText.standIn.count
+
+    /// `s` cut in the middle to at most `n` characters ("verylongname…@example.com").
+    static func fit(_ s: String, to n: Int = room) -> String {
+        guard s.count > n, n > 2 else { return s }
+        let keep = n - 1, head = (keep + 1) / 2, tail = keep - head
+        return String(s.prefix(head)) + "…" + String(s.suffix(tail))
+    }
+
+    var body: some View {
+        Group {
+            if hides || AddressText.needsHiding(name) {
+                BlurredAddress(address: Self.fit(name), size: size, reserve: true)
+            } else {
+                Text(verbatim: Self.fit(name)).lineLimit(1).fixedSize()
+            }
+        }
+        .frame(height: ceil(size * 1.3), alignment: .leading)
+    }
+}
+
 /// The words of a line made of plain pieces and names, laid out in lines: a name is drawn as its stand-in while it is a hidden address.
 struct CapacityInlineRuns: View {
     let runs: [CapacityRun]
@@ -43,7 +74,7 @@ struct CapacityInlineRuns: View {
         WrapLayout(spacing: size * 0.28, lineSpacing: 1, rowHeight: 0) {
             ForEach(pieces) { p in
                 if p.name {
-                    CapacityName(name: p.text, hides: p.hides, size: size).fontWeight(.medium)
+                    CapacityMenuName(name: p.text, hides: p.hides, size: size).fontWeight(.medium)
                 } else {
                     Text(verbatim: p.text).fontWeight(p.strong ? .semibold : .regular)
                 }
@@ -112,7 +143,7 @@ public struct CapacityBarMenuView: View {
         .frame(width: Self.width, alignment: .leading)
         // (one sentence for VoiceOver, with no name in it; the timeline says its own in the same words as the Dashboard's)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(value.spoken(now: now) + (value.chart.map { " " + $0.summary } ?? ""))
+        .accessibilityLabel(CapacityBarSpoken.menu(value, privacy: privacy, now: now) + (value.chart.map { " " + $0.summary } ?? ""))
     }
 
     /// "Next reset  Sat 09:00  in 1 d 6 h": the moment first and the countdown after it, or, lit, the countdown first.
@@ -170,7 +201,17 @@ public struct CapacityProfileLineView: View {
         .padding(.horizontal, 14).padding(.vertical, 4)
         .frame(width: Self.width, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(value.spoken(now: now))
+        .accessibilityLabel(CapacityBarSpoken.menu(value, privacy: privacy, now: now))
+    }
+}
+
+/// What a menu row says to VoiceOver: the bar's sentence, and who brings the reset back. A name is said as its words ("hidden address") while
+/// the setting hides addresses, now (the menu may stay open while it changes), and as itself otherwise; the bar's own sentence never names one.
+public enum CapacityBarSpoken {
+    public static func menu(_ v: CapacityBarValue, privacy: AddressPrivacy, now: Date) -> String {
+        v.menuSpoken(now: now) { r in
+            r.nameHides || AddressText.needsHiding(r.name) ? AddressText.sentence(address: r.name, blur: privacy.blur) : r.name
+        }
     }
 }
 

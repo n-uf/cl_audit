@@ -96,8 +96,12 @@ public enum CapacityBarGlyph {
                 NSGraphicsContext.restoreGraphicsState()
             }
             if let t = d.tick {
+                // (a halo in the bar's own colour round the blue: on a light bar the fill is dark ink, and a blue line on it alone is lost)
+                let tx = g.minX + gaugeWidth * CGFloat(min(max(t, 0), 1))
+                pick(dark, dark: .black, light: .white).setFill()
+                NSRect(x: tx - 1.75, y: g.minY - 2, width: 3.5, height: g.height + 4).fill()
                 blue(dark).setFill()
-                NSRect(x: g.minX + gaugeWidth * CGFloat(min(max(t, 0), 1)) - 0.75, y: g.minY - 1.5, width: 1.5, height: g.height + 3).fill()
+                NSRect(x: tx - 0.75, y: g.minY - 1.5, width: 1.5, height: g.height + 3).fill()
             }
         }
         x += gaugeWidth + 6
