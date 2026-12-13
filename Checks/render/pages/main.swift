@@ -586,7 +586,7 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
             let edge = 16 + w - 14
             snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-price-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 1, text: "250", limit: edge)
             bill.source.edit(k(1), .price(200))
-            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-est-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 0, text: "30 Dec", limit: edge)
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-est-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 0, text: "30 Dec", limit: edge, est: true)
             bill.source.edit(k(1), .date(nil))
             snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 2, text: "30 Dec", limit: edge)
             bill.source.edit(k(2), .date(day(2027, 1, 3, 10)))
@@ -596,7 +596,7 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
         for (what, field, text) in [("price", 1, "250"), ("date-est", 0, "30 Dec")] {
             snapshotTyping(CapacityBillingPanel(row: workRow, billing: bill.source, face: face).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading),
-                           "capacity-popover-typing-\(what)-\(f.rawValue)", 332, 400, field: field, text: text, limit: 16 + 300 - 14)
+                           "capacity-popover-typing-\(what)-\(f.rawValue)", 332, 400, field: field, text: text, limit: 16 + 300 - 14, est: what == "date-est")
             bill.source.edit(k(1), .price(200)); bill.source.edit(k(1), .date(nil))
         }
     }
@@ -607,6 +607,8 @@ final class TypingWindow: NSWindow { override var canBecomeKey: Bool { true } }
 
 /// What typing's measurements found wrong (the pictures' checks): printed at the end of the capacity- pictures, which then fail.
 nonisolated(unsafe) var typingBad: [String] = []
+/// A default render run (no RENDER_ONLY, no CAPACITY_ONLY) measures typing too, but only the cheap part of it.
+nonisolated(unsafe) var typingLean = false
 
 /// A picture of `v` with text typed into its `field`-th text field (in tree order), unsaved: the field's own hint shows. The
 /// field is made the window's first responder and the text goes in through its editor, as a key press would.
@@ -615,8 +617,10 @@ nonisolated(unsafe) var typingBad: [String] = []
 ///  - the hint (the ink under the field) is whole (as wide as its words), starts at the field, is no wider than what the layout keeps for
 ///    it (BillingColumns.hint) and ends inside `limit` (the card's inner right edge, in points of the picture);
 ///  - what is under the hint starts below it.
-@MainActor func snapshotTyping(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat, field: Int, text: String, limit: CGFloat = .infinity) {
+@MainActor func snapshotTyping(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat, field: Int, text: String, limit: CGFloat = .infinity, est: Bool = false) {
     if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"], !only.split(separator: ",").contains(where: { name.hasPrefix($0) }) { return }
+    // a default run (no RENDER_ONLY) measures a few of them, each takes about 4 s: Std at 460 and the popovers (Silver's is the light chassis)
+    if typingLean, !(name.hasSuffix("-std-w460") || name.contains("-popover-")) { return }
     _ = NSApplication.shared
     let host = NSHostingView(rootView: v)
     host.frame = NSRect(x: 0, y: 0, width: w, height: h)
@@ -627,15 +631,17 @@ nonisolated(unsafe) var typingBad: [String] = []
     RunLoop.main.run(until: Date().addingTimeInterval(1.5))
     func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { [$0] } ?? v.subviews.flatMap(fields) }
     let all = fields(host).filter { $0.isEditable }
-    guard field < all.count else { print("\(name): no field \(field) of \(all.count)"); return }
+    // (a field or an editor that isn't there is a failure: nothing was measured)
+    guard field < all.count else { print("\(name): no field \(field) of \(all.count)"); typingBad.append("\(name): no field \(field) of \(all.count)"); return }
     func frames() -> [NSRect] { all.map { host.convert($0.bounds, from: $0) } }     // (the hosting view is flipped: y grows downwards, as the bitmap's rows)
     let before = frames()
     win.makeFirstResponder(all[field])
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-    if let ed = all[field].currentEditor() as? NSTextView { ed.insertText(text, replacementRange: ed.selectedRange) } else { print("\(name): no editor") }
+    if let ed = all[field].currentEditor() as? NSTextView { ed.insertText(text, replacementRange: ed.selectedRange) }
+    else { print("\(name): no editor"); typingBad.append("\(name): no editor in field \(field)"); return }
     RunLoop.main.run(until: Date().addingTimeInterval(1.5))
     host.layoutSubtreeIfNeeded()
-    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { typingBad.append("\(name): no picture"); return }
     host.cacheDisplay(in: host.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
     print(name)
@@ -674,12 +680,30 @@ nonisolated(unsafe) var typingBad: [String] = []
             // what is below the typed field's line starts under the hint (which ends 24 pt under the field)
             for i in all.indices where after[i].minY > f.maxY && after[i].minY < f.maxY + 24 { bad.append("field \(i) starts at \(after[i].minY), where the hint is") }
         }
+        // "est." stays in its own column, just right of the date field (the field's frame holds its width whatever its hint: with the frame
+        // gone the hint's width pushes "est." towards the price): ink in the 20 pt column, from 4 pt past the field's edge, at the field's height
+        if est {
+            let estWidth: CGFloat = BillingColumns.est
+            let x0 = Int((f.maxX + 4) * s), x1 = Int((f.maxX + 6 + estWidth) * s)
+            let y0 = Int((f.midY - 4) * s), y1 = Int((f.midY + 4) * s)
+            var found = false
+            for py in y0...y1 where py < rep.pixelsHigh {
+                for px in x0...x1 where px < rep.pixelsWide {
+                    guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
+                    let d = abs(c.redComponent - ref.redComponent) + abs(c.greenComponent - ref.greenComponent) + abs(c.blueComponent - ref.blueComponent)
+                    if d > 0.25 { found = true }
+                }
+            }
+            if !found { bad.append("no \"est.\" in its column, \(Int(f.maxX + 4)) to \(Int(x1) / Int(s)) (it was pushed towards the price)") }
+        }
     } else { bad.append("no picture to measure") }
     for b in bad { typingBad.append("\(name): \(b)") }
     win.contentView = nil                       // the page goes: the field saves what is in it (as the app does), before the caller puts it back
     RunLoop.main.run(until: Date().addingTimeInterval(0.4))
 }
-if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capacity-") == true || ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil {
+// (a default run, with no RENDER_ONLY, takes this too: the typing measurements are checks, and a green run must have made them; lean there)
+if ProcessInfo.processInfo.environment["RENDER_ONLY"] == nil || ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capacity-") == true || ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil {
+    typingLean = ProcessInfo.processInfo.environment["RENDER_ONLY"] == nil && ProcessInfo.processInfo.environment["CAPACITY_ONLY"] == nil
     MainActor.assumeIsolated { capacityRenders() }
     for b in typingBad { print("capacity-typing: FAIL \(b)") }
     if !typingBad.isEmpty { exit(1) }

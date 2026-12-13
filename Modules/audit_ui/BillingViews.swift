@@ -234,7 +234,7 @@ public enum BillingColumns {
     static let gap: CGFloat = 8
     /// "Renews" is the longest verb (Renews, Ends, Ended) at 11.5 pt.
     static let verb: CGFloat = 44
-    static let est: CGFloat = 20
+    public static let est: CGFloat = 20
     static let dateField: CGFloat = 72
     /// verb, 6, the date field, 6, "est."
     static let date: CGFloat = verb + 6 + dateField + 6 + est
