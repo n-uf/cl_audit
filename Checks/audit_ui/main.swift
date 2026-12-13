@@ -2,8 +2,11 @@
 // takes only values is checked and rendered here, which is the quick loop for screens as they move into the module; for now
 // the module holds Feed, so this checks its rule (assigning an equal value publishes nothing).
 //   Checks/run.sh audit_ui
+import AddressPrivacy
+import AppKit
 import Combine
 import Foundation
+import SwiftUI
 @testable import audit_ui
 
 var failures = 0
@@ -325,6 +328,64 @@ do {
     check(rowsClear && rows[0] != nil && rows[1] == nil, "...no two labels on a row overlap, and the grey one that has no room is dropped (\(rows))")
     let calm = CapacityTickRows.place([(x: 100, width: 50, full: false), (x: 300, width: 50, full: true), (x: 480, width: 80, full: false)], width: 600)
     check(calm.allSatisfy { $0 != nil } && calm[0]?.row == 0 && calm[1]?.row == 1 && calm[2]?.row == 0, "with room, every label is placed: resets on the top row, a full account's on the second")
+}
+
+// ---- Capacity in the menu bar (Modules/audit_ui/CapacityBar*.swift): a name in the menu, and what the menu row says to VoiceOver
+do {
+    _ = NSApplication.shared
+    // a long name is cut in the middle to the stand-in's room; a shorter one is left as it is
+    let room = CapacityMenuName.room, longAddress = String(repeating: "verylongname", count: 6) + "@example.com"
+    let cut = CapacityMenuName.fit(longAddress)
+    check(room == AddressText.standIn.count && CapacityMenuName.fit("ann@example.com") == "ann@example.com" && CapacityMenuName.fit("Work") == "Work",
+          "a name that fits is left as it is (\(room) characters is the room)")
+    check(cut.count == room && cut.contains("…") && cut.hasPrefix("verylongname") && cut.hasSuffix(".com") && !cut.contains(String(repeating: "verylongname", count: 3)),
+          "a long address is cut in the middle to the room, its two ends kept (\(cut))")
+    check(CapacityMenuName.fit(String(repeating: "x", count: room)).count == room && CapacityMenuName.fit(String(repeating: "x", count: room + 1)).count == room, "...at the room's edge: whole, then cut by one")
+    check(CapacityLabel.drawn(longAddress, hides: true, blur: true) == "hidden address" && CapacityLabel.drawn(longAddress, hides: true, blur: false) == cut
+          && CapacityLabel.drawn("Work", hides: false, blur: true) == "Work" && CapacityLabel.name(longAddress, hides: true, blur: false) == longAddress,
+          "a chart label is cut the same way (a hidden one is still 'hidden address'); the spoken words keep the whole address")
+    // one line at a fixed height, and no wider than the stand-in's room however long the name is, with the setting on or off
+    func measured(_ name: String, hides: Bool) -> CGSize {
+        NSHostingView(rootView: CapacityMenuName(name: name, hides: hides, size: 11).font(.system(size: 11))).fittingSize
+    }
+    let saved = AddressPrivacy.shared.blur
+    var heights = Set<CGFloat>(), widthsHidden = Set<CGFloat>()
+    for blur in [true, false] {
+        AddressPrivacy.shared.apply(blur: blur)
+        for n in ["a@b.co", "ann@example.com", longAddress] {
+            let s = measured(n, hides: true); heights.insert(s.height); if blur { widthsHidden.insert(s.width) }
+        }
+        heights.insert(measured("Work", hides: false).height); heights.insert(measured(String(repeating: "W", count: 80), hides: false).height)
+    }
+    check(heights.count == 1 && widthsHidden.count == 1, "a hidden address and a revealed one, short or very long: one height (\(heights)), one width while hidden (\(widthsHidden))")
+    AddressPrivacy.shared.apply(blur: true)
+    let standInWidth = NSHostingView(rootView: Text(verbatim: AddressText.standIn).font(.system(size: 11))).fittingSize.width
+    let widest = NSHostingView(rootView: Text(verbatim: String(repeating: "W", count: CapacityMenuName.room)).font(.system(size: 11))).fittingSize.width
+    let wHidden = measured(longAddress, hides: true).width, wPlain = measured(String(repeating: "W", count: 80), hides: false).width
+    check(wHidden <= standInWidth + 8 && wPlain <= widest + 8,
+          "no name is wider than its room, so nothing clips or wraps out of its row (hidden \(Int(wHidden)) of \(Int(standInWidth)) pt, 80 wide letters \(Int(wPlain)) of \(Int(widest)) pt)")
+    AddressPrivacy.shared.apply(blur: saved)
+
+    // what the menu row says to VoiceOver: the bar's sentence and who brings the reset; a name as its words while addresses are hidden, now
+    let at = Date(timeIntervalSince1970: 1_800_000_000)
+    func reset(_ name: String, hides: Bool) -> CapacityBarReset { CapacityBarReset(at: at.addingTimeInterval(30 * 3600), moment: "Sat 09:00", amount: "+95%", back: "95%", name: name, nameHides: hides) }
+    func value(_ r: CapacityBarReset, state: CapacityBarValue.State = .quiet) -> CapacityBarValue {
+        CapacityBarValue(state: state, total: "188%", counted: 5, full: 3, accounts: 5, fill: 0.6, tick: 0.32, unit: "an Ultra week", level: 30, next: r)
+    }
+    let hiddenOn = AddressPrivacy(blur: true), hiddenOff = AddressPrivacy(blur: false)
+    let named = value(reset("Work", hides: false)), addr = value(reset("ann@example.com", hides: true))
+    check(CapacityBarSpoken.menu(named, privacy: hiddenOn, now: at).hasSuffix("brings back 95% from Work.") && !named.spoken(now: at).contains("Work"),
+          "the menu row names an account that isn't an address; the bar's own sentence never names one (\(CapacityBarSpoken.menu(named, privacy: hiddenOn, now: at)))")
+    let spokenHidden = CapacityBarSpoken.menu(addr, privacy: hiddenOn, now: at)
+    check(spokenHidden.hasSuffix("from hidden address.") && !spokenHidden.contains("ann") && !spokenHidden.contains("example") && !addr.spoken(now: at).contains("ann")
+          && CapacityBarSpoken.menu(addr, privacy: hiddenOff, now: at).contains("from ann@example.com"),
+          "an address is said as 'hidden address' while the setting hides, and as itself when it doesn't (\(spokenHidden))")
+    // (the item was told the name is no address, but it is one, and the setting turned on since: still not said)
+    let late = value(reset("bob@example.com", hides: false))
+    check(!CapacityBarSpoken.menu(late, privacy: hiddenOn, now: at).contains("bob") && CapacityBarSpoken.menu(value(reset("Work", hides: false), state: .lit), privacy: hiddenOn, now: at).contains("Next reset in 1 day 6 hours brings back 95% from Work"),
+          "an address the item thought was a name is still hidden when the setting says so; lit says the countdown")
+    check(CapacityBarValue.reading.spoken(now: at) == "Capacity: Reading usage." && CapacityBarValue.reading.state == .nothing && CapacityBarValue.reading.total == "–" && !CapacityBarValue.reading.silent,
+          "before the first model: 'Reading usage', the dash, not silent")
 }
 
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")

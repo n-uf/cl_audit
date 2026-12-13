@@ -1189,6 +1189,18 @@ if ProcessInfo.processInfo.environment["CAPWIDGET_ONLY"] != nil { print("done");
     menu(itemMenu(named), dark: false, "capmenu-menu-hidden-light", 330)
     AddressPrivacy.shared.apply(blur: false)
     menu(itemMenu(named, privacy: AddressPrivacy.shared), dark: false, "capmenu-menu-shown-light", 330)
+    // one Pro account beside the Ultra comparison: a full Pro week is 10% of an Ultra week, so 5% left is quiet, not lit (the fix of the first review)
+    let onePro = value([prof("p-test", "Test", 5, plan("Pro", "default_claude_ai", type: "individual"), stat(50, resets: at(56), read: read))])!
+    bar(onePro, dark: false, name: "capmenu-bar-onepro-light"); bar(onePro, dark: true, name: "capmenu-bar-onepro-dark")
+    menu(itemMenu(onePro), dark: false, "capmenu-menu-onepro-light", 300)
+    // a long revealed address: one line, cut in the middle, at the same height as the hidden one (the stand-in), nothing wider than its room
+    let longAddress = "averyveryverylongname@some-long-example-domain.example.com"
+    let longNamed = value(sketch(longAddress), hides: { $0.contains("@") })!
+    AddressPrivacy.shared.apply(blur: true)
+    menu(itemMenu(longNamed), dark: false, "capmenu-menu-longhidden-light", 330)
+    AddressPrivacy.shared.apply(blur: false)
+    menu(itemMenu(longNamed), dark: false, "capmenu-menu-longshown-light", 330)
+    menu(itemMenu(longNamed), dark: true, "capmenu-menu-longshown-dark", 330)
     // a profile's own menu: a few of its rows, then the capacity block, then the rest
     func profileMenu(_ v: CapacityBarValue, dark: Bool, _ name: String) {
         let rows = VStack(alignment: .leading, spacing: 0) {

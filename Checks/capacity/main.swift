@@ -1889,20 +1889,27 @@ do {
     // the three settings: Always, Only when little is left, Off (the item, and the line in the profiles' menus, which follows it)
     let lit = bar(sketch(), prefs(below: 200))!, full = bar(sketch().map { i in prof(i.id, i.name, account: i.seat?.account, plan: i.plan, status: status(0, resets: H(40), read: read)) }, prefs())!
     let noPlan = bar([prof("a", "A", account: work, plan: nil, status: nil)], prefs())!
-    check(lit.state == .lit && full.state == .allFull && noPlan.state == .nothing && q.state == .quiet, "the four states: quiet, lit, all full, nothing countable")
-    func shownBy(_ m: Capacity.MenuBarItem) -> [Bool] { [q, lit, full, noPlan].map { CapacityBarBuilder.shown(m, $0) } }
-    func lineBy(_ m: Capacity.MenuBarItem) -> [Bool] { [q, lit, full, noPlan].map { CapacityBarBuilder.lineShown(m, $0) } }
+    // (no reading yet and signed out keep the dash; no plan and plans ended say nothing in the bar at all)
+    let noRead = bar([prof("a", "A", account: work, plan: pro1, status: nil)], prefs())!
+    let signedOutV = bar([prof("a", "A", account: work, plan: pro1, status: status(10, resets: H(30), read: read, state: "expired"))], prefs())!
+    let endedV = bar([prof("a", "A", account: work, plan: plan("Max", tier: max5, start: D(2026, 7, 18, 9)), status: status(nil, resets: nil, read: read, state: "noPlan"))], prefs())!
+    check(lit.state == .lit && full.state == .allFull && noPlan.state == .nothing && q.state == .quiet && noRead.state == .nothing, "the states: quiet, lit, all full, nothing countable")
+    func shownBy(_ m: Capacity.MenuBarItem) -> [Bool] { [q, lit, full, noRead].map { CapacityBarBuilder.shown(m, $0) } }
+    func lineBy(_ m: Capacity.MenuBarItem) -> [Bool] { [q, lit, full, noRead].map { CapacityBarBuilder.lineShown(m, $0) } }
     check(shownBy(.always) == [true, true, true, true] && shownBy(.whenLow) == [false, true, false, false] && shownBy(.off) == [false, false, false, false],
           "Always: up in every state; Only when little is left: up only while lit; Off: never (\(shownBy(.always)) \(shownBy(.whenLow)) \(shownBy(.off)))")
-    check(lineBy(.always) == [true, true, true, false] && lineBy(.whenLow) == [false, true, false, false] && lineBy(.off) == [false, false, false, false]
+    check(lineBy(.always) == [true, true, true, false] && lineBy(.whenLow) == [true, true, true, false] && lineBy(.off) == [false, false, false, false]
           && !CapacityBarBuilder.shown(.always, nil) && !CapacityBarBuilder.lineShown(.always, nil),
-          "the line in a profile's menu follows the item, and says nothing when there is no number (\(lineBy(.always)) \(lineBy(.whenLow)) \(lineBy(.off)))")
+          "the line in a profile's menu is there for Always and for Only when little is left, not for Off or with no number (\(lineBy(.always)) \(lineBy(.whenLow)) \(lineBy(.off)))")
+    check(noPlan.silent && !CapacityBarBuilder.shown(.always, noPlan) && !noRead.silent && !signedOutV.silent && signedOutV.message == "Signed out"
+          && CapacityBarBuilder.shown(.always, signedOutV) && endedV.silent == CapacityBarBuilder.silentReasons.contains(endedV.message),
+          "no account with a plan: the item is not up at all; no reading yet and signed out keep the dash (\(noPlan.message) / \(noRead.message) / \(signedOutV.message) / \(endedV.message))")
     // it works at once, from the app's own preferences domain, as the writer reads it
     do {
         let suite = "capbar.check.\(getpid())", ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
         let g = CapacityGathering()
-        g.publish(CapacityWidgetBuilder.models(sketch(), prefs: prefs(), now: now, calendar: utc), prefs: prefs())
-        let item = CapacityBarItem(gathering: g, defaults: ud, clock: { now }, calendar: utc, locale: gbL, hides: { _ in false })
+        g.publish(CapacityWidgetBuilder.models(sketch(), prefs: prefs(), now: now, calendar: utc))
+        let item = CapacityBarItem(gathering: g, defaults: ud, calendar: utc, locale: gbL, hides: { _ in false })
         func lineUp(_ i: CapacityBarItem) -> Bool { let p = i.present(now: now); return CapacityBarBuilder.lineShown(p.mode, p.value) }
         check(item.mode == .always && item.present(now: now).shown && item.present(now: now).value?.state == .quiet, "no choice saved: Always, up (the default)")
         var p = prefs(.whenLow, below: 30); CapacityPrefsStore.save(p, to: ud)
@@ -1936,7 +1943,6 @@ do {
     check(noPlan.total == "–" && noPlan.counted == 0 && noPlan.next == nil && noPlan.message == "No account with a plan" && noPlan.fill == 0 && noPlan.tick == nil
           && noPlan.spoken(now: now) == "Capacity: No account with a plan." && noPlan.headline == "No account with a plan",
           "nothing countable: a dash, no gauge, the card's words (\(noPlan.spoken(now: now)))")
-    let noRead = bar([prof("a", "A", account: work, plan: pro1, status: nil)], prefs())!
     check(noRead.state == .nothing && noRead.message == "No reading yet" && !noRead.spoken(now: now).contains("%"), "no reading yet: the same quiet state, no percent said (\(noRead.spoken(now: now)))")
 
     // time passes without a new reading: the countdown, a reset that passed, a reading that turned old
@@ -1978,7 +1984,7 @@ do {
     // the order of the icons: the Capacity item after every profile's, however they are put up again; the profiles' own order is never touched
     let profs = ["main", "work", "new"]
     check(MenuBarOrder.sequence(profiles: profs, capacity: true) == profs + [CapacityBarItem.id] && MenuBarOrder.sequence(profiles: profs, capacity: false) == profs
-          && MenuBarOrder.sequence(profiles: [], capacity: true) == [CapacityBarItem.id], "the item is the last of the sequence, and not there with it Off")
+          && MenuBarOrder.sequence(profiles: [], capacity: true).isEmpty, "no profile icon, no item (an empty list is never stored); the item is the last of the sequence, and not there with it Off")
     let rounds = MenuBarOrder.plan(MenuBarOrder.sequence(profiles: profs, capacity: true), round: 4)
     check(rounds.map(\.id) == [CapacityBarItem.id, "new", "work", "main"] && rounds.map(\.name).first == "cl_audit 4.03 ~capacity",
           "put up again: made from the last (the item first, since new icons go leftmost), it ends right of every profile's (\(rounds.map(\.name)))")
@@ -2002,11 +2008,249 @@ do {
         let g = CapacityGathering(), ms = CapacityWidgetBuilder.models(sketch(), prefs: prefs(), now: now, calendar: utc)
         var told = 0; g.onMade = { told += 1 }
         check(g.model(at: now) == nil && g.made == nil, "before the first run there is no model")
-        g.publish(ms, prefs: prefs())
+        g.publish(ms)
         check(told == 1 && g.model(at: now)?.at == now && g.model(at: now.addingTimeInterval(-3600))?.at == now && g.model(at: labReset.addingTimeInterval(5))?.at == labReset.addingTimeInterval(1),
               "published once, told once; the model in force at a moment is the newest made at or before it (a clock set back: the first)")
         check(g.model(at: workReset.addingTimeInterval(5)).flatMap { CapacityBarBuilder.value($0, prefs: prefs(), calendar: utc, locale: gbL) }?.next?.name == "Main"
               && g.model(at: D(2027, 3, 1))?.at == ms.last?.at, "after Work's reset the model made for that moment says Main's is next, and after the last the last")
+    }
+
+    // M1: lit needs both the level of the compared plan's week and the same share of the person's own ceiling, so one Pro account (a full
+    // Pro week is 10% beside an Ultra comparison) is not lit all week
+    func single(_ name: String, tier: String, type: String = "claude_max", used: Double) -> [Capacity.ProfileInput] {
+        [prof("a", "A", account: work, plan: plan(name, tier: tier, type: type, start: D(2026, 9, 15, 8)), status: status(used, resets: H(40), read: read))]
+    }
+    func levelOf(_ ins: [Capacity.ProfileInput], _ level: Int = 30) -> (state: CapacityBarValue.State, total: String) { let v = bar(ins, prefs(below: level))!; return (v.state, v.total) }
+    // one Pro: ceiling 10%; 90% of its week used leaves 1%: lit; 50% used leaves 5%, which is under 30 but not under 30% of its ceiling: quiet
+    check(levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 50)).state == .quiet && levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 50)).total == "5%"
+          && levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 80)).state == .lit && levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 0)).state == .allFull,
+          "one Pro account (10% of an Ultra week): 5% left is quiet, 2% left is lit, a full week is never lit")
+    // one Max: ceiling 50%; 25% left (half its week) is quiet, 12.5% is lit
+    check(levelOf(single("Max", tier: max5, used: 50)).state == .quiet && levelOf(single("Max", tier: max5, used: 75)).state == .lit && levelOf(single("Max", tier: max5, used: 75)).total == "13%",
+          "one Max account: half its week left is quiet, a quarter left is lit")
+    // one Ultra: ceiling 100%, as it was
+    check(levelOf(single("Ultra", tier: ultra, used: 70)).state == .quiet && levelOf(single("Ultra", tier: ultra, used: 71)).state == .lit && levelOf(single("Ultra", tier: ultra, used: 71)).total == "29%",
+          "one Ultra account: 30% left is not below 30, 29% is")
+    // the sketch's 310%: 188% left is quiet at 30; lit from a level above it; two nearly spent Ultra accounts are lit
+    check(levelOf(sketch()).state == .quiet && levelOf(sketch(), 188).state == .quiet && levelOf(sketch(), 189).state == .lit
+          && levelOf([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(95, resets: H(40), read: read)),
+                  prof("b", "B", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(95, resets: H(50), read: read))]).state == .lit,
+          "the sketch's 310%: quiet at 188% left, lit from level 189; two Ultra accounts with 10% left are lit")
+    check(levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 80), 100).state == .lit && levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 50), 100).state == .lit
+          && levelOf(single("Pro", tier: "default_claude_ai", type: "individual", used: 50), 40).state == .quiet,
+          "a higher level scales with the person's own ceiling too (level 100: 5% of a 10% ceiling is lit; level 40: 5% is under 40 but not under 40% of 10)")
+
+    // F2: a week that has just reset: its reading isn't in, the model leaves it out, and the total falls by what it held; the item keeps
+    // the state it had for 30 minutes at most (and invents no number)
+    do {
+        func acct2(_ weekHist: Bool) -> [Capacity.ProfileInput] {
+            [prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: weekHist ? nil : status(0, resets: H(1), read: read),
+                  history: [snap(-10, 40, resets: H(1), who: "w")]),
+             prof("b", "B", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(95, resets: H(80), read: read))]
+        }
+        let t1 = H(2), t2 = H(2.4), t3 = H(2.6)            // (A's reset was at H(1): at t1 it is an hour old; the hold counts from the first look that sees it)
+        func model(_ reset: Bool, at t: Date) -> Capacity.Model { Capacity.model(acct2(reset), prefs: prefs(below: 30), now: t, calendar: utc) }
+        let before = model(false, at: now), after = model(true, at: t1)
+        check(!CapacityBarBuilder.resetPending(before) && CapacityBarBuilder.resetPending(after) && after.lines.first?.weekReset == true,
+              "the fixture: with A's week reset and no reading it is pending, and A is left out of the total")
+        func val(_ m: Capacity.Model) -> CapacityBarValue? { CapacityBarBuilder.value(m, prefs: prefs(below: 30), calendar: utc, locale: gbL) }
+        check(val(before)?.state == .quiet && val(after)?.state == .lit, "...the raw value goes from quiet (\(val(before)?.total ?? "-")) to lit (\(val(after)?.total ?? "-")) only for that")
+        var hold = CapacityBarBuilder.Hold()
+        let v0 = CapacityBarBuilder.settle(val(before), pending: false, hold: &hold, now: now)
+        let v1 = CapacityBarBuilder.settle(val(after), pending: true, hold: &hold, now: t1)
+        check(v0?.state == .quiet && v1?.state == .quiet && v1?.total == val(after)?.total && v1?.fill == val(after)?.fill,
+              "kept quiet while the reading is awaited, with the model's own number (\(v1?.total ?? "-"))")
+        let v2 = CapacityBarBuilder.settle(val(model(true, at: t2)), pending: true, hold: &hold, now: t1.addingTimeInterval(29 * 60))
+        let v3 = CapacityBarBuilder.settle(val(model(true, at: t3)), pending: true, hold: &hold, now: t1.addingTimeInterval(31 * 60))
+        check(v2?.state == .quiet && v3?.state == .lit, "...for 30 minutes at most: quiet at 29, the honest lit at 31")
+        let v4 = CapacityBarBuilder.settle(val(before), pending: false, hold: &hold, now: t1.addingTimeInterval(40 * 60))
+        check(v4?.state == .quiet && hold.pendingSince == nil, "a reading arrives: the model's own value again, the hold forgotten")
+        var fresh = CapacityBarBuilder.Hold()
+        check(CapacityBarBuilder.settle(val(after), pending: true, hold: &fresh, now: t1)?.state == .lit, "no state before it (the agent just started): the honest state at once")
+        // the only account has just reset: counted none, which is the dash; the last value is kept for 30 minutes, then the dash
+        let solo: (Bool) -> [Capacity.ProfileInput] = { reset in
+            [prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: reset ? nil : status(40, resets: H(1), read: read), history: [snap(-10, 40, resets: H(1), who: "w")])]
+        }
+        let sBefore = Capacity.model(solo(false), prefs: prefs(), now: now, calendar: utc), sAfter = Capacity.model(solo(true), prefs: prefs(), now: t1, calendar: utc)
+        func sv(_ m: Capacity.Model) -> CapacityBarValue? { CapacityBarBuilder.value(m, prefs: prefs(), calendar: utc, locale: gbL) }
+        var h2 = CapacityBarBuilder.Hold()
+        _ = CapacityBarBuilder.settle(sv(sBefore), pending: false, hold: &h2, now: now)
+        let kept = CapacityBarBuilder.settle(sv(sAfter), pending: true, hold: &h2, now: t1)
+        let gone = CapacityBarBuilder.settle(sv(sAfter), pending: true, hold: &h2, now: t1.addingTimeInterval(31 * 60))
+        check(sv(sAfter)?.state == .nothing && kept?.state == .quiet && kept?.total == sv(sBefore)?.total && gone?.state == .nothing && gone?.message == "No reading yet",
+              "the only account has reset: the value it had for 30 minutes (not a dash), then the honest 'No reading yet' (\(kept?.total ?? "-") / \(gone?.message ?? "-"))")
+    }
+
+    // F1: what the gathering keeps of a line's history is what the chart reads, and the same chart and value come of it
+    do {
+        let ms = CapacityWidgetBuilder.models(sketch(), prefs: prefs(), now: now, calendar: utc)
+        check(ms[0].lines.contains { $0.history.count > 2 }, "the fixture: a line with more than two readings")
+        let g = CapacityGathering(); g.publish(ms)
+        check(g.made?.count == ms.count && g.made?.allSatisfy { $0.lines.allSatisfy { $0.history.count <= 2 } } == true, "each model the gathering keeps has at most two readings a line (\(g.made?.map { $0.lines.map(\.history.count).max() ?? 0 }.max() ?? -1))")
+        let a = ms[0], b = g.made![0]
+        check(CapacityCardBuilder.chart(a, unit: "an Ultra week", total: "x", calendar: utc, locale: gbL, hides: { _ in false })
+              == CapacityCardBuilder.chart(b, unit: "an Ultra week", total: "x", calendar: utc, locale: gbL, hides: { _ in false })
+              && CapacityBarBuilder.value(a, prefs: prefs(), detail: true, calendar: utc, locale: gbL) == CapacityBarBuilder.value(b, prefs: prefs(), detail: true, calendar: utc, locale: gbL)
+              && b.lines.map { $0.history.first(where: { $0.week != nil })?.at } == a.lines.map { $0.history.first(where: { $0.week != nil })?.at }
+              && b.lines.map { $0.history.last(where: { $0.week != nil })?.at } == a.lines.map { $0.history.last(where: { $0.week != nil })?.at },
+              "the chart, the bar's value, and the first and newest weekly reading of each line are the same from the cut model")
+    }
+
+    // M2, F4, F5, F6: the real MenuBarItems logic with the Capacity item, over a menu bar of its own (a seam in place of NSStatusBar): no icon of
+    // the person's is touched. New icons go to the left end (or the right, where a Mac does); a slot is placed by macOS only after `settle()`.
+    do {
+        final class FakeSlot: MenuBarSlot {
+            let id: String
+            var minX: CGFloat
+            var placed = false
+            var toggles = 0
+            var isVisible = true { didSet { toggles += 1 } }
+            init(_ id: String, _ x: CGFloat) { self.id = id; minX = x }
+            var item: NSStatusItem? { nil }
+            var place: MenuBarOrder.Place? { isVisible && placed ? MenuBarOrder.Place(screen: 0, minX: minX) : nil }
+        }
+        final class FakeBar: MenuBarHost {
+            var live: [FakeSlot] = []
+            var made: [String] = []
+            var removed = 0
+            var rightmost = false
+            var accessory: Bool?
+            func make(name: String, id: String, delegate: NSMenuDelegate) -> MenuBarSlot {
+                let xs = live.map(\.minX)
+                let s = FakeSlot(id, rightmost ? (xs.max() ?? 900) + 40 : (xs.min() ?? 1000) - 40)
+                live.append(s); made.append(id); return s
+            }
+            func remove(_ slot: MenuBarSlot) { live.removeAll { $0 === slot }; removed += 1 }
+            func setAccessory(_ on: Bool) { accessory = on }
+            func settle() { live.forEach { $0.placed = true } }
+            func slot(_ id: String) -> FakeSlot? { live.first { $0.id == id } }
+            var leftToRight: [String] { live.sorted { $0.minX < $1.minX }.map(\.id) }
+        }
+        final class Rig {
+            let suite: String, capSuite: String, ud: UserDefaults, capUD: UserDefaults
+            let bar = FakeBar(), gathering = CapacityGathering()
+            var profileCalls = 0
+            var items: MenuBarItems!, cap: CapacityBarItem!
+            init(_ name: String, mode: Capacity.MenuBarItem, level: Int = 30, model: Bool, restartOf old: Rig? = nil) {
+                suite = "capbar.rig.\(name).\(getpid())"; capSuite = suite + ".cap"
+                ud = UserDefaults(suiteName: suite)!; capUD = UserDefaults(suiteName: capSuite)!
+                if old == nil { ud.removePersistentDomain(forName: suite) }
+                capUD.removePersistentDomain(forName: capSuite)
+                var p = CapacityPrefs(); p.menuBar = mode; p.menuBarBelow = level; CapacityPrefsStore.save(p, to: capUD)
+                if model { gathering.publish(CapacityWidgetBuilder.models(sketch(), prefs: p, now: now, calendar: utc)) }
+                make()
+            }
+            func make() {
+                cap = CapacityBarItem(gathering: gathering, defaults: capUD, calendar: utc, locale: Locale(identifier: "en_GB"), hides: { _ in false })
+                items = MenuBarItems(profiles: { [unowned self] in profileCalls += 1; return [] }, refresh: { _ in }, host: bar, defaults: ud)
+                items.capacity = cap
+            }
+            func save(_ f: (inout CapacityPrefs) -> Void) { var p = CapacityPrefsStore.load(capUD); f(&p); CapacityPrefsStore.save(p, to: capUD) }
+            var rounds: Int { MenuBarOrder.round(ud) }
+            func done() { ud.removePersistentDomain(forName: suite); capUD.removePersistentDomain(forName: capSuite) }
+        }
+        let t0 = now
+
+        // one profile icon, Always, no model yet (the agent has just started): the item is made visible, with the empty gauge; no round, ever
+        do {
+            let r = Rig("one", mode: .always, model: false)
+            r.items.arrange(["p1"], now: t0)
+            let cap = r.bar.slot(CapacityBarItem.id)
+            check(r.bar.made == [CapacityBarItem.id, "p1"] && cap?.isVisible == true && r.bar.leftToRight == ["p1", CapacityBarItem.id] && r.rounds == 0 && r.bar.accessory == true,
+                  "update with one profile icon (Always, no model yet): the item is made, visible, after the icon (\(r.bar.leftToRight)), no round")
+            let reading = r.cap.present(now: t0)
+            check(reading.value?.message == "Reading usage" && reading.value?.spoken(now: t0) == "Capacity: Reading usage." && reading.shown && reading.value?.state == .nothing,
+                  "...saying 'Reading usage' (the tooltip and the spoken sentence) until the first model")
+            r.bar.settle(); r.items.arrange(["p1"], now: t0.addingTimeInterval(30)); r.items.arrange(["p1"], now: t0.addingTimeInterval(60))
+            r.gathering.publish(CapacityWidgetBuilder.models(sketch(), prefs: CapacityPrefs(), now: now, calendar: utc))
+            r.items.capacityChanged(now: t0.addingTimeInterval(61))
+            check(r.rounds == 0 && r.bar.removed == 0 && r.bar.made.count == 2 && cap?.isVisible == true && cap?.toggles == 0 && r.profileCalls == 0,
+                  "...looks and a new model after it: still no round, nothing made or removed again, the item not toggled, no profile read for the model (\(r.rounds) rounds, \(r.bar.removed) removed, \(r.profileCalls) profile calls)")
+            r.done()
+        }
+        // three profile icons
+        var threeRounds = 0
+        do {
+            let r = Rig("three", mode: .always, model: true)
+            r.items.arrange(["p1", "p2", "p3"], now: t0)
+            check(r.bar.made == [CapacityBarItem.id, "p3", "p2", "p1"] && r.bar.leftToRight == ["p1", "p2", "p3", CapacityBarItem.id] && r.rounds == 0, "update with three profile icons: made from the last, the item first; left to right p1 p2 p3 and the item (\(r.bar.leftToRight)), no round")
+            r.bar.settle(); r.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(30)); r.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(60))
+            threeRounds = r.rounds
+            check(r.rounds == 0 && r.bar.removed == 0, "...and the looks after it: no round (\(r.rounds))")
+            // the agent starts again: the same order is kept, so no round; the icons are only made again
+            let again = Rig("three", mode: .always, model: true, restartOf: r)
+            again.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(500))
+            check(again.rounds == threeRounds && again.bar.removed == 0 && again.bar.leftToRight == ["p1", "p2", "p3", CapacityBarItem.id], "agent restart: no round, the same order (\(again.rounds) rounds)")
+            // and the item switched off, then on: one round when it comes back (the icons are put up again so it lands after them), none when it goes
+            again.bar.settle(); again.save { $0.menuBar = .off }
+            again.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(540))
+            check(again.bar.slot(CapacityBarItem.id) == nil && again.rounds == threeRounds && again.bar.removed == 1, "the choice Off: the item is taken away, no round")
+            again.save { $0.menuBar = .always }
+            again.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(580))
+            check(again.rounds == threeRounds + 1 && again.bar.leftToRight == ["p1", "p2", "p3", CapacityBarItem.id], "...and back to Always: one round, the item after the icons (\(again.rounds))")
+            again.done(); r.done()
+        }
+        // F5: no profile icon, no item; the empty list is never stored as the order
+        do {
+            let r = Rig("none", mode: .always, model: true)
+            r.items.arrange([], now: t0)
+            let stored = r.ud.stringArray(forKey: "menuBarProfileOrder") ?? []
+            check(r.bar.made.isEmpty && !stored.contains(CapacityBarItem.id) && stored.isEmpty, "no profile icon: no item made, and the item's id is not stored as the order (\(stored))")
+            r.done()
+        }
+        // Only when little is left, going lit for the first time: no round of everyone's icons
+        do {
+            let r = Rig("low", mode: .whenLow, model: true)
+            r.items.arrange(["p1", "p2"], now: t0)
+            let cap = r.bar.slot(CapacityBarItem.id)!
+            check(cap.isVisible && r.cap.present(now: t0).shown == false && r.rounds == 0, "only when little is left, not lit: the item is made up (blank) so macOS places it in its round")
+            r.bar.settle(); r.items.arrange(["p1", "p2"], now: t0.addingTimeInterval(30))
+            check(!cap.isVisible && r.rounds == 0 && r.bar.removed == 0, "...and put out of sight once it is placed (it keeps its place): no round")
+            r.items.arrange(["p1", "p2"], now: t0.addingTimeInterval(60))
+            check(!cap.isVisible && cap.toggles == 1 && r.rounds == 0, "...and stays out of sight at the next looks")
+            // an open menu: no visibility change under it; the next look does it
+            r.save { $0.menuBarBelow = 200 }
+            r.items.menuWillOpen(NSMenu())
+            r.items.capacityChanged(now: t0.addingTimeInterval(70))
+            check(!cap.isVisible && cap.toggles == 1, "lit while a menu is open: no change of visibility under it")
+            r.items.menuDidClose(NSMenu())
+            r.items.capacityChanged(now: t0.addingTimeInterval(80))
+            check(cap.isVisible && cap.toggles == 2 && r.profileCalls == 0, "...the next look shows it, with no profile read (\(cap.toggles) toggles)")
+            r.items.arrange(["p1", "p2"], now: t0.addingTimeInterval(90)); r.items.arrange(["p1", "p2"], now: t0.addingTimeInterval(120))
+            check(r.rounds == 0 && r.bar.removed == 0 && r.bar.made.count == 3 && r.bar.leftToRight == ["p1", "p2", CapacityBarItem.id],
+                  "going lit for the first time costs no round of the icons: \(r.rounds) rounds, \(r.bar.removed) removed, left to right \(r.bar.leftToRight)")
+            r.save { $0.menuBarBelow = 30 }
+            r.items.capacityChanged(now: t0.addingTimeInterval(130))
+            check(!cap.isVisible, "no longer lit: out of sight again")
+            r.done()
+        }
+        // M2 b: the side is judged only when every icon that is up has been placed
+        do {
+            let r = Rig("side", mode: .always, model: true)
+            r.items.arrange(["p1", "p2"], now: t0)
+            r.bar.settle()
+            r.bar.rightmost = true           // (a Mac that puts new icons at the right end while the memory says the left)
+            r.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(30))       // a new icon: a round, made the wrong way round
+            check(r.rounds == 1 && r.bar.leftToRight == [CapacityBarItem.id, "p3", "p2", "p1"], "a new profile icon puts the icons up again once; this Mac made them the wrong way round (\(r.bar.leftToRight))")
+            // macOS hasn't placed them yet: nothing is judged, so nothing flips and no further round
+            r.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(60))
+            check(r.rounds == 1 && !MenuBarOrder.newIconsRightmost(r.ud), "icons macOS hasn't placed yet: the side is not judged (still the left, \(r.rounds) round)")
+            r.bar.settle()
+            r.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(90))
+            check(MenuBarOrder.newIconsRightmost(r.ud) && r.rounds == 2, "every icon placed and the round came out reversed: the side flips and the icons are put up once more (\(r.rounds))")
+            r.bar.settle()
+            r.items.arrange(["p1", "p2", "p3"], now: t0.addingTimeInterval(130))
+            check(r.rounds == 2 && r.bar.leftToRight == ["p1", "p2", "p3", CapacityBarItem.id], "...and the second round stands in order: no third (\(r.bar.leftToRight))")
+            r.done()
+            // only when little is left, placed and out of sight: it doesn't hold the judgement back (it is not in the bar)
+            let s = Rig("side2", mode: .whenLow, model: true)
+            s.items.arrange(["p1", "p2"], now: t0)
+            s.bar.settle(); s.items.arrange(["p1", "p2"], now: t0.addingTimeInterval(30))
+            s.bar.slot("p1")?.minX = 2000                                              // p1 dragged to the right of p2
+            s.items.arrange(["p1", "p2"], now: t0.addingTimeInterval(70))
+            check(s.rounds == 1 && s.bar.removed == 3, "an icon out of order is put right with the Capacity item out of sight: one round (\(s.rounds) round, \(s.bar.removed) removed)")
+            s.done()
+        }
     }
 
     // Capacity settings opens Settings ▸ General at the Capacity card, with the way the agent already asks the app (a launch argument or a note); not a new address
