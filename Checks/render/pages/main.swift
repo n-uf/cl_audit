@@ -555,6 +555,7 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     prefs.update(k(4)) { $0.cancelled = true; $0.renewal = day(2026, 12, 18, 9) }
     prefs.update(k(7)) { $0.cancelled = true; $0.renewal = day(2026, 12, 2) }
     prefs.update(k(9)) { $0.renewal = day(2026, 12, 31) }   // Gift: its end typed (Spare's stays empty)
+    prefs.update(k(3)) { $0.excluded = true }               // Lab: the capacity switch off (the team seat, Org, stays lit)
     CapacityPrefsStore.save(prefs, to: store)
     let bill = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { inputs })
     bill.refresh(force: true)
@@ -566,13 +567,57 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
         }
+        // 460: the Billing card alone (Settings' other column width), with the rows' columns lined up
+        snapshot(framed(BillingCard(source: bill.source), 460), "capacity-billing-\(f.rawValue)-w460", 460 + 32, 700)
         for w in [CGFloat(420), 340] {
             snapshot(framed(CapacitySettingsCard(feed: bill.choices, options: CapacityBilling.options, change: bill.setChoices), w), "capacity-card-\(f.rawValue)-w\(Int(w))", w + 32, 380)
             snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 700)
             snapshot(framed(AccountBilling(profile: "p-work", source: bill.source), w), "capacity-account-\(f.rawValue)-w\(Int(w))", w + 32, 120)
             snapshot(framed(AccountBilling(profile: "p-side", source: bill.source), w), "capacity-account-ends-\(f.rawValue)-w\(Int(w))", w + 32, 120)
+            snapshot(framed(AccountBilling(profile: "p-org", source: bill.source), w), "capacity-account-seat-\(f.rawValue)-w\(Int(w))", w + 32, 120)
+            snapshot(framed(AccountBilling(profile: "p-lab", source: bill.source), w), "capacity-account-off-\(f.rawValue)-w\(Int(w))", w + 32, 120)
+        }
+        // a price being typed (Work's, the second field) and a day being typed (Main's, the third): the hint "Return saves · Esc undoes"
+        // sits under its field and runs to the right, under the switches, without moving them
+        // (leaving a field saves what is in it, as in the app: the two edits are put back after each picture)
+        for w in [CGFloat(460), 340] {
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-price-\(f.rawValue)-w\(Int(w))", w + 32, 700, field: 1, text: "250")
+            bill.source.edit(k(1), .price(200))
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-\(f.rawValue)-w\(Int(w))", w + 32, 700, field: 2, text: "30 Dec")
+            bill.source.edit(k(2), .date(day(2027, 1, 3, 10)))
         }
     }
+}
+
+/// A borderless window that can take the keyboard focus (a text field needs it to be edited).
+final class TypingWindow: NSWindow { override var canBecomeKey: Bool { true } }
+
+/// A picture of `v` with text typed into its `field`-th text field (in tree order), unsaved: the field's own hint shows. The
+/// field is made the window's first responder and the text goes in through its editor, as a key press would.
+@MainActor func snapshotTyping(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat, field: Int, text: String) {
+    if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"], !only.split(separator: ",").contains(where: { name.hasPrefix($0) }) { return }
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: v)
+    host.frame = NSRect(x: 0, y: 0, width: w, height: h)
+    let win = TypingWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    win.contentView = host
+    win.makeKeyAndOrderFront(nil)
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { [$0] } ?? v.subviews.flatMap(fields) }
+    let all = fields(host).filter { $0.isEditable }
+    guard field < all.count else { print("\(name): no field \(field) of \(all.count)"); return }
+    win.makeFirstResponder(all[field])
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    if let ed = all[field].currentEditor() as? NSTextView { ed.insertText(text, replacementRange: ed.selectedRange) } else { print("\(name): no editor") }
+    RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+    host.layoutSubtreeIfNeeded()
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
+    print(name)
+    win.contentView = nil                       // the page goes: the field saves what is in it (as the app does), before the caller puts it back
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
 }
 if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capacity-") == true || ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil {
     MainActor.assumeIsolated { capacityRenders() }
