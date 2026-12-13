@@ -44,7 +44,7 @@ struct CapacityNames: View {
 }
 
 /// What a click on an account's payment opens: its name as the row shows it (a hidden address stays its stand-in), its plan, and the
-/// three billing fields of Settings ▸ General ▸ Billing (`BillingFields`: the same view, the same source, so a change shows in every
+/// billing fields of Settings ▸ General ▸ Billing (`BillingFields`: the same view, the same source, so a change shows in every
 /// place at once). A popover doesn't inherit the window's face: the row's own is handed in.
 public struct CapacityBillingPanel: View {
     let row: CapacityRow

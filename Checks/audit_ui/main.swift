@@ -172,7 +172,17 @@ check(acct(.renews).showsPrice && acct(.ends).showsPrice && acct(.unknown).shows
       && !acct(.ended).showsPrice && acct(.ended, pays: true).showsPrice && !acct(.notBilled).showsPrice && acct(.notBilled, pays: true).showsPrice,
       "an ended or not-billed plan has a price field only while it pays this month (then it is in the total)")
 check(acct(.renews).showsChoice && acct(.ends).showsChoice && acct(.unknown).showsChoice && acct(.ended, cancelled: true).showsChoice && !acct(.ended).showsChoice
-      && !acct(.notBilled).showsChoice && !acct(.organisation).showsChoice, "Active | Cancelled: on a plan that renews or ends, and an ended one that was cancelled; never on one not billed")
+      && !acct(.notBilled).showsChoice && !acct(.organisation).showsChoice, "the billing switch (lit Active, off Cancelled): on a plan that renews or ends, and an ended one that was cancelled; never on one not billed")
+check(acct(.renews).showsCapacity && acct(.ends).showsCapacity && acct(.unknown).showsCapacity && acct(.notBilled).showsCapacity && acct(.organisation).showsCapacity
+      && !acct(.ended).showsCapacity && !acct(.ended, cancelled: true).showsCapacity && !acct(.ended, typed: true).showsCapacity,
+      "the capacity switch: on every plan that is an account in Capacity, a team seat and a plan not billed too; never on an ended one")
+check(acct(.organisation).hasFields == false && BillingAccount(key: "k", name: "Work", plan: "Ultra", kind: .renews).counted
+      && !BillingAccount(key: "k", name: "Work", plan: "Ultra", kind: .renews, counted: false).counted, "an account counts in Capacity unless it is switched off")
+check(BillingText.billingSwitch == "billing" && BillingText.capacitySwitch == "capacity", "the two switches' words are the same in both states")
+// the verb column is wide enough for the longest verb a row can say (Renews, Ends, Ended): measured at the row's font
+let verbs = [BillingKind.renews, .ends, .ended, .unknown, .notBilled, .organisation].flatMap { k in [BillingText.verb(acct(k)), BillingText.verb(acct(k, cancelled: true))] }
+let verbWidths = verbs.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11.5)]).width }
+check(Set(verbs) == ["Renews", "Ends", "Ended"] && verbWidths.max().map { $0 <= 44 } == true, "every verb a row can say fits the 44 pt verb column (\(verbWidths.max() ?? 0) pt)")
 check(BillingText.plainLine(BillingAccount(key: "o", name: "Org", plan: "Team", kind: .organisation), now: bNow, calendar: utc, locale: gb) == "paid by the organisation"
       && BillingText.plainLine(BillingAccount(key: "e", name: "Old", plan: "Pro", kind: .ended, date: utcDate(2026, 12, 2)), now: bNow, calendar: utc, locale: gb) == "Ended 2 Dec"
       && BillingText.plainLine(BillingAccount(key: "e", name: "Old", plan: "", kind: .ended), now: bNow, calendar: utc, locale: gb) == "Ended"
@@ -210,6 +220,8 @@ bSrc.set(accounts: [bAcc2], total: BillingTotal(month: bNow, plans: 200, credits
 check(bPub == 3 && bSrc.account("k1")?.price == 210, "a changed row publishes once")
 bSrc.edit("k1", .price(300)); bSrc.edit("k1", .cancelled(true)); bSrc.edit("k1", .date(nil))
 check(bEdits == ["k1 price(Optional(300.0))", "k1 cancelled(true)", "k1 date(nil)"], "an edit reaches the app: \(bEdits)")
+bSrc.edit("k1", .counted(false)); bSrc.edit("k1", .counted(true))
+check(bEdits.suffix(2) == ["k1 counted(false)", "k1 counted(true)"], "the capacity switch reaches the app: \(bEdits.suffix(2))")
 bSub.cancel()
 
 // ---- the capacity card (Modules/audit_ui/Capacity*.swift): names, the timeline's scale, the top panel's shrinking order

@@ -1,4 +1,4 @@
-// audit_ui · Billing's views: the one editor (`BillingFields`: renewal or end date, price, Active | Cancelled, for one account), the
+// audit_ui · Billing's views: the one editor (`BillingFields`: renewal or end date, price, the billing and capacity switches, for one account), the
 // Billing card of Settings ▸ General (one row per paid account, a total under them) and the same fields on an account's own page.
 // All read and write the one `BillingSource` (BillingValues.swift), so an edit in one place shows in the others at once.
 import AppKit
@@ -67,7 +67,8 @@ struct WrapLayout: Layout {
     }
 }
 
-/// The one editor of an account's billing: when it renews (or, cancelled, ends), what it costs a month, and Active | Cancelled.
+/// The one editor of an account's billing: when it renews (or, cancelled, ends), what it costs a month, and two switches: billing
+/// (lit: Active, off: Cancelled) and capacity (whether it counts in Capacity).
 /// Every edit is written at once, through the source the view tree carries (`.billing(_:)`); the fields follow it, so another place
 /// showing the same account changes with them. Draws nothing for an account that has no fields (a team seat, an ended plan, none).
 public struct BillingFields: View {
@@ -87,20 +88,52 @@ private struct BillingFieldsBody: View {
     @Environment(\.face) private var face
 
     var body: some View {
-        if let a = source.account(key), a.hasFields {
-            WrapLayout(spacing: 8, lineSpacing: 6) {
-                dateField(a)
-                // a plan not billed here has nothing to cancel; a price only while it pays this month (an ended one likewise)
-                if a.showsPrice { priceField(a) }
-                if a.showsChoice { choice(a) }
+        if let a = source.account(key) {
+            if a.hasFields || a.showsCapacity {
+                // Four columns of fixed widths, so dates, prices and switches line up from row to row, and a field's hint ("Return
+                // saves · Esc undoes", which is as wide as it is) may run past its column without changing the layout. A column a
+                // row doesn't have is left empty, not closed up.
+                // The columns are two groups, the date and the price, then the two switches: in a narrow card the second group goes
+                // under the first, whole, and the same columns stay under each other.
+                WrapLayout(spacing: BillingColumns.gap, lineSpacing: 6) {
+                    HStack(alignment: .rowLine, spacing: BillingColumns.gap) {
+                        if a.hasFields {
+                            dateField(a).frame(width: BillingColumns.date, alignment: .leading)
+                            if a.showsPrice { priceField(a).frame(width: BillingColumns.price, alignment: .leading) }
+                            else { gapColumn(BillingColumns.price) }
+                        } else if let line = BillingText.plainLine(a, now: Date()) {
+                            // a team seat: its one line takes the room of the date and the price
+                            Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
+                                .frame(width: BillingColumns.date + BillingColumns.gap + BillingColumns.price, alignment: .leading)
+                                .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
+                        }
+                    }
+                    if a.showsChoice || a.showsCapacity {
+                        HStack(alignment: .rowLine, spacing: BillingColumns.gap) {
+                            if a.showsChoice { choice(a).fixedSize().frame(width: BillingColumns.billing, alignment: .leading) }
+                            else { gapColumn(BillingColumns.billing) }
+                            if a.showsCapacity { capacity(a).fixedSize().frame(width: BillingColumns.capacity, alignment: .leading) }
+                            else { gapColumn(BillingColumns.capacity) }
+                        }
+                    }
+                }
+            } else if let line = BillingText.plainLine(a, now: Date()) {
+                Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
             }
         }
+    }
+
+    /// A column this row doesn't have: its room, left empty, so what follows keeps its place.
+    private func gapColumn(_ width: CGFloat) -> some View {
+        Color.clear.frame(width: width, height: 1).alignmentGuide(.rowLine) { _ in 0 }
     }
 
     private func dateField(_ a: BillingAccount) -> some View {
         let now = Date()
         return HStack(alignment: .rowLine, spacing: 6) {
+            // a column of its own, wide enough for the longest verb, so the date field starts at the same place in every row
             Text(BillingText.verb(a)).font(.system(size: 11.5)).foregroundStyle(a.kind == .ends ? face.caution : face.muted)
+                .frame(width: BillingColumns.verb, alignment: .leading)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             SField(placeholder: a.kind == .notBilled ? "end date" : "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: 72,
                    commit: { text in
@@ -113,6 +146,7 @@ private struct BillingFieldsBody: View {
             .id(a.date)                 // the saved date changed (here or in another place): the field starts from it
             // always there (hidden when the date is the person's), so the fields of the rows line up
             Text("est.").font(.system(size: 10.5)).foregroundStyle(face.muted)
+                .frame(width: BillingColumns.est, alignment: .leading)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
                 .opacity(a.estimated ? 1 : 0)
                 .help(a.estimated ? "Estimated: the same day each month as the subscription's start. Type a date to set it yourself." : "")
@@ -136,12 +170,33 @@ private struct BillingFieldsBody: View {
         .help(a.priceIsDefault ? "The plan's own price. Type another if yours is different." : "What this plan costs a month.")
     }
 
+    /// The billing switch: lit, the plan is billed (Active); off, it is Cancelled.
     private func choice(_ a: BillingAccount) -> some View {
-        PillPicker(options: [false, true], selection: Binding(get: { a.cancelled }, set: { source.edit(key, .cancelled($0)) }),
-                   compact: true) { $0 ? "Cancelled" : "Active" }
-            .fixedSize()
-            .help("Nothing on this Mac says a plan was cancelled: this is your switch. Cancelled, the date is the day it ends, and the account leaves the totals after it.")
+        SSwitch(isOn: Binding(get: { !a.cancelled }, set: { source.edit(key, .cancelled(!$0)) }), on: BillingText.billingSwitch, off: BillingText.billingSwitch)
+            .help("Nothing on this Mac says a plan was cancelled: this is your switch. Off, the plan is cancelled: the date is the day it ends, and the account leaves the totals after it.")
     }
+
+    /// The capacity switch: lit, the account counts in Capacity; off, it is left out of every total there. Money is not touched.
+    private func capacity(_ a: BillingAccount) -> some View {
+        SSwitch(isOn: Binding(get: { a.counted }, set: { source.edit(key, .counted($0)) }), on: BillingText.capacitySwitch, off: BillingText.capacitySwitch)
+            .help("Whether this account counts in Capacity: its total, the timeline, the widget, the menu bar item and the launcher block. Off, it is left out of all of them. This list's month total still counts what it pays.")
+    }
+}
+
+/// The widths of the columns of an account's fields. The same in every row, so what is in a column lines up from row to row; an item
+/// is as wide as its column, whatever it holds (a field's hint under it runs past, to the right).
+private enum BillingColumns {
+    static let gap: CGFloat = 8
+    /// "Renews" is the longest verb (Renews, Ends, Ended) at 11.5 pt.
+    static let verb: CGFloat = 44
+    static let est: CGFloat = 20
+    /// verb, 6, the date field (72), 6, "est."
+    static let date: CGFloat = verb + 6 + 72 + 6 + est
+    /// "$", 3, the price field (52)
+    static let price: CGFloat = 8 + 3 + 52
+    /// the lamp key, its gap and the word
+    static let billing: CGFloat = 72
+    static let capacity: CGFloat = 82
 }
 
 /// One account's row: its name and plan, then its fields, or, for a team seat or a plan that ended, one line and no choice.
@@ -155,12 +210,8 @@ struct BillingRow: View {
             if !first { EngravedRule() }
             WrapLayout(spacing: 12, lineSpacing: 4, lastToEnd: true) {
                 name
-                if let line = BillingText.plainLine(account, now: Date()) {
-                    Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
-                } else {
-                    if let lead = BillingText.lead(account, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
-                    BillingFields(key: account.key)
-                }
+                if let lead = BillingText.lead(account, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
+                BillingFields(key: account.key)         // (a row with no fields says its one line there)
             }
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
@@ -189,7 +240,7 @@ public struct BillingCard: View {
     }
 
     public var body: some View {
-        SCard(title: "Billing", info: "Every paid account on one list, so a renewal date, a price or a cancellation is quick to fix. A renewal date marked est. is worked out from the subscription's start, the same day each month; type a date to correct it. Max and Pro prices are filled in from the plan; Ultra's starts empty until you type it. Nothing cl_audit can read says a plan was cancelled, so that is your switch: Active until you change it. A team seat is paid by its organisation, so it has nothing to set.") {
+        SCard(title: "Billing", info: "Every paid account on one list, so a renewal date, a price or a cancellation is quick to fix. A renewal date marked est. is worked out from the subscription's start, the same day each month; type a date to correct it. Max and Pro prices are filled in from the plan; Ultra's starts empty until you type it. Nothing cl_audit can read says a plan was cancelled, so billing is your switch: lit until you switch it off. The capacity switch leaves an account out of Capacity's totals; this list's month total still counts what it pays. A team seat is paid by its organisation, so it has only the capacity switch.") {
             if source.accounts.isEmpty {
                 SRowLine(text: "No paid account yet. A plan shows here once a profile is signed in to it.")
             }
@@ -241,12 +292,8 @@ public struct AccountBilling: View {
                 let key = a.key
                 WrapLayout(spacing: 10, lineSpacing: 4) {
                     Text("Billing").font(.system(size: 12.5)).foregroundStyle(face.soft)
-                    if let line = BillingText.plainLine(a, now: Date()) {
-                        Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
-                    } else {
-                        if let lead = BillingText.lead(a, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
-                        BillingFields(key: key)
-                    }
+                    if let lead = BillingText.lead(a, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
+                    BillingFields(key: key)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
