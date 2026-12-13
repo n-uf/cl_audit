@@ -19,18 +19,25 @@ import audit_ui
 import Foundation
 
 enum CapacityBarBuilder {
+    /// The card's short reasons for which the item says nothing at all: there is nothing to wait for or to do in the bar (a plan is the
+    /// profile's own business). "No reading yet" and "Signed out" keep the dash.
+    static let silentReasons: Set<String> = ["No account with a plan", "Plans ended"]
+
     /// The item's value for a model (nil: no profile, nothing to draw). `detail`: with the compact timeline, for the item's own menu.
     static func value(_ m: Capacity.Model, prefs: CapacityPrefs, detail: Bool = false, calendar: Calendar = .autoupdatingCurrent,
                       locale: Locale = .autoupdatingCurrent, hides: (String) -> Bool = { AddressSettings.hides($0) }) -> CapacityBarValue? {
         guard !m.lines.isEmpty else { return nil }
         let t = m.totals, unit = CapacityWords.week(of: m.compared.title), level = prefs.menuBarBelow
         guard t.counted > 0 else {
+            let why = CapacityCardBuilder.empty(m.lines).short
             return CapacityBarValue(state: .nothing, total: "–", counted: 0, full: 0, accounts: t.accounts, fill: 0, tick: nil, unit: unit, level: level,
-                                    message: CapacityCardBuilder.empty(m.lines).short)
+                                    message: why, silent: silentReasons.contains(why))
         }
         let allFull = t.full == t.counted
-        // (the number as the bar shows it: 29.6 reads "30%", which is not below 30)
-        let lit = !allFull && Int(min(t.left.rounded(), 99_999)) < level
+        // Lit needs both: less than the level of the compared plan's week (the number as the bar shows it: 29.6 reads "30%", which is not
+        // below 30), and less than the same share of what there would be with every counted account full. Else one Pro account beside an
+        // Ultra comparison (a full Pro week is 10%) would be lit all week.
+        let lit = !allFull && Int(min(t.left.rounded(), 99_999)) < level && t.left < t.ceiling * Double(level) / 100
         let resets = Self.resets(m, calendar: calendar, locale: locale, hides: hides)
         let chart: CapacityChart? = detail
             ? CapacityCardBuilder.chart(m, unit: m.compared.title, total: CapacityWords.percent(t.left), calendar: calendar, locale: locale, hides: hides).map { c in
@@ -57,16 +64,49 @@ enum CapacityBarBuilder {
         guard let v else { return false }
         switch mode {
         case .off: return false
-        case .always: return true
+        case .always: return !(v.state == .nothing && v.silent)
         case .whenLow: return v.state == .lit
         }
     }
 
-    /// Whether a profile's own menu carries the capacity line: it follows the item (Settings ▸ General ▸ Capacity ▸ Menu bar item names the
-    /// total and the next reset "in the menu bar": Off takes both away, and Only when little is left shows them while it is lit), and
-    /// there must be a total to say (a state with no number has no line).
+    /// Whether a profile's own menu carries the capacity line: for Always and for Only when little is left (the line is where you look
+    /// for the total while the item is out of sight), hidden for Off and when there is no number to say (a state with none).
     static func lineShown(_ mode: Capacity.MenuBarItem, _ v: CapacityBarValue?) -> Bool {
         guard let v, v.state != .nothing else { return false }
-        return shown(mode, v)
+        return mode != .off
+    }
+
+    // MARK: a week that has just reset
+
+    /// An account's week has reset and its next reading isn't in: the model leaves it out (its numbers were dropped, not zero), and the
+    /// total falls by what it held: lit, or a dash, only for that. Such a model is "pending".
+    static func resetPending(_ m: Capacity.Model) -> Bool { m.lines.contains { $0.weekReset && !$0.counted } }
+
+    /// How long the item keeps the state it had while a reading is awaited: then it says the honest state.
+    static let holdFor: TimeInterval = 30 * 60
+
+    /// What the item remembers to hold a state across a reset: the last value made from a model with nothing pending, and when pending began.
+    struct Hold: Equatable {
+        var clean: CapacityBarValue?
+        var pendingSince: Date?
+    }
+
+    /// The value to draw for the model's own value `v` at `now`. With nothing pending it is `v` (and is remembered). While a reset
+    /// awaits its reading, for at most `holdFor`, it keeps the state it had: a total that became low only for the account that reset is not
+    /// lit (it is still the model's own number); a state with nothing to add up for the same reason is the last value made before it. After
+    /// that, or with no state before it (the agent has just started), the honest one. Nothing is made up: every number is a model's.
+    static func settle(_ v: CapacityBarValue?, pending: Bool, hold: inout Hold, now: Date) -> CapacityBarValue? {
+        guard pending else { hold = Hold(clean: v, pendingSince: nil); return v }
+        let since = hold.pendingSince ?? now
+        hold.pendingSince = since
+        guard let v, let clean = hold.clean, now.timeIntervalSince(since) <= holdFor else { return v }
+        switch (v.state, clean.state) {
+        case (.lit, .quiet), (.lit, .allFull):
+            var held = v; held.state = .quiet; held.next = v.next; return held
+        case (.nothing, .quiet), (.nothing, .lit), (.nothing, .allFull):
+            return clean
+        default:
+            return v
+        }
     }
 }

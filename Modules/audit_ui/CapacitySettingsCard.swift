@@ -111,7 +111,7 @@ public struct CapacitySettingsCard: View {
                             .id(c.menuBarBelow)
                             Text("%").font(.system(size: 12)).foregroundStyle(face.muted).alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
                         }
-                        .help("The item lights up below this much of the compared plan's week")
+                        .help("The item lights up when less than this much of the compared plan's week is left, and also less than the same share of what all your accounts hold when full. So one Pro account beside an Ultra comparison lights it up only when that account is nearly spent, not all week.")
                     }
                 }
             }

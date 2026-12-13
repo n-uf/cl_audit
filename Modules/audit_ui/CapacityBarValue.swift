@@ -52,12 +52,22 @@ public struct CapacityBarValue: Equatable {
     public var chart: CapacityChart?
     /// Why there is nothing to add up, in the card's short words.
     public var message: String
+    /// With nothing to add up: there is nothing the item could usefully say either (no account has a plan, every plan has ended), so it
+    /// is not up in the bar at all. Other reasons (no reading yet, signed out) keep the dash: something to wait for or to do.
+    public var silent: Bool
 
     public init(state: State, total: String, counted: Int, full: Int, accounts: Int, fill: Double, tick: Double?, oldestRead: Date? = nil, unit: String,
-                level: Int, next: CapacityBarReset? = nil, after: CapacityBarReset? = nil, chart: CapacityChart? = nil, message: String = "") {
+                level: Int, next: CapacityBarReset? = nil, after: CapacityBarReset? = nil, chart: CapacityChart? = nil, message: String = "",
+                silent: Bool = false) {
         self.state = state; self.total = total; self.counted = counted; self.full = full; self.accounts = accounts; self.fill = fill; self.tick = tick
         self.oldestRead = oldestRead; self.unit = unit; self.level = level; self.next = next; self.after = after; self.chart = chart; self.message = message
+        self.silent = silent
     }
+
+    /// What the item says before the first model is made (the agent has just started): the empty gauge and a dash, with the reason. It is
+    /// drawn at once, so the status item is made up and placed by macOS in its round like every profile's.
+    public static let reading = CapacityBarValue(state: .nothing, total: "–", counted: 0, full: 0, accounts: 0, fill: 0, tick: nil, unit: "",
+                                                 level: 30, message: "Reading usage")
 
     /// Some counted number is old (a reading older than the model's limit).
     public var old: Bool { oldestRead != nil }
@@ -105,7 +115,13 @@ public struct CapacityBarValue: Equatable {
     }
 
     /// What the item and its menu say to VoiceOver and as a tooltip: one plain sentence, never a name, whatever the Show emails setting.
-    public func spoken(now: Date) -> String {
+    public func spoken(now: Date) -> String { sentence(now: now, naming: nil) }
+
+    /// The same for the item's menu row, where an account may be named: `name` says how a name is said (a hidden address as its words).
+    /// The bar's own sentence never names one.
+    public func menuSpoken(now: Date, name: @escaping (CapacityBarReset) -> String) -> String { sentence(now: now, naming: name) }
+
+    private func sentence(now: Date, naming: ((CapacityBarReset) -> String)?) -> String {
         if state == .nothing { return "Capacity: " + (message.isEmpty ? "nothing to add up" : message) + "." }
         var s = "Capacity: \(total) of \(unit)"
         s += state == .allFull ? ", \(fullWords)" : " left, \(fullWords)"
@@ -116,9 +132,10 @@ public struct CapacityBarValue: Equatable {
         if state == .allFull {
             s += " Every account is full: no reset brings anything back."
         } else if let r = upcoming(now: now).first {
+            let who = naming.map { " from " + $0(r) } ?? ""
             s += state == .lit
-                ? " Next reset in \(CapacityBarWords.spokenCountdown(r.at, now: now)) brings back \(r.back)."
-                : " Next reset \(r.moment) brings back \(r.back)."
+                ? " Next reset in \(CapacityBarWords.spokenCountdown(r.at, now: now)) brings back \(r.back)\(who)."
+                : " Next reset \(r.moment) brings back \(r.back)\(who)."
         }
         return s
     }
