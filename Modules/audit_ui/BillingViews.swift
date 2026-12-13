@@ -17,15 +17,24 @@ struct WrapLayout: Layout {
     /// An item no taller than this is centred in it; a taller one (a field with its hint under it) starts at the top.
     var rowHeight: CGFloat = 26
 
-    struct Line { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+    /// `reach`: how far the line draws, spills included (what the layout has to be given again, or the line would break elsewhere).
+    struct Line { var items: [Int] = []; var width: CGFloat = 0; var reach: CGFloat = 0; var height: CGFloat = 0 }
 
-    func lines(_ sizes: [CGSize], width: CGFloat) -> [Line] {
+    /// How far an item draws past its right edge while it needs to (a field's hint, under the field): it is part of the item's place, so
+    /// the item starts a new line when it would not fit with it, but it does not widen the item or move what follows.
+    struct Spill: LayoutValueKey { static let defaultValue: CGFloat = 0 }
+
+    func spills(_ subviews: Subviews) -> [CGFloat] { subviews.map { $0[Spill.self] } }
+
+    func lines(_ sizes: [CGSize], spills: [CGFloat] = [], width: CGFloat) -> [Line] {
         var out: [Line] = []
         var cur = Line()
         for (i, s) in sizes.enumerated() {
             let add = (cur.items.isEmpty ? 0 : spacing) + s.width
-            if !cur.items.isEmpty, cur.width + add > width || (firstOwnLine && i == 1) { out.append(cur); cur = Line() }
+            let spill = i < spills.count ? spills[i] : 0
+            if !cur.items.isEmpty, cur.width + add + spill > width || (firstOwnLine && i == 1) { out.append(cur); cur = Line() }
             cur.width += (cur.items.isEmpty ? 0 : spacing) + s.width
+            cur.reach = max(cur.reach, cur.width + spill)
             cur.height = max(cur.height, s.height)
             cur.items.append(i)
         }
@@ -48,8 +57,8 @@ struct WrapLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w = proposal.width.map { $0.isFinite ? $0 : CGFloat.infinity } ?? .infinity
         let sizes = fit(subviews, width: w)
-        let ls = lines(sizes, width: w)
-        let content = ls.map(\.width).max() ?? 0
+        let ls = lines(sizes, spills: spills(subviews), width: w)
+        let content = ls.map(\.reach).max() ?? 0
         let height = ls.map(\.height).reduce(0, +) + CGFloat(max(ls.count - 1, 0)) * lineSpacing
         return CGSize(width: lastToEnd && w.isFinite ? max(content, w) : content, height: height)
     }
@@ -57,7 +66,7 @@ struct WrapLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = fit(subviews, width: bounds.width)
         var y = bounds.minY
-        for line in lines(sizes, width: bounds.width) {
+        for line in lines(sizes, spills: spills(subviews), width: bounds.width) {
             var x = bounds.minX
             for (n, i) in line.items.enumerated() {
                 let s = sizes[i]
@@ -76,7 +85,10 @@ struct WrapLayout: Layout {
 /// The one editor of an account's billing: when it renews (or, cancelled, ends), what it costs a month, and two switches: billing
 /// (lit: Active, off: Cancelled) and capacity (whether it counts in Capacity).
 /// Every edit is written at once, through the source the view tree carries (`.billing(_:)`); the fields follow it, so another place
-/// showing the same account changes with them. Draws nothing for an account that has no fields (a team seat, an ended plan, none).
+/// showing the same account changes with them. What it draws is the account's own (BillingAccount): the date and price fields where it
+/// has them (`hasFields`, `showsPrice`), the billing switch on a plan that is billed (`showsChoice`), the capacity switch on every
+/// account that is in Capacity (`showsCapacity`); a team seat has its one line and the capacity switch; an ended plan with nothing
+/// typed and an account with no plan have one line of words, and no control.
 public struct BillingFields: View {
     let key: String
     @Environment(\.billingSource) private var source
@@ -95,32 +107,31 @@ private struct BillingFieldsBody: View {
 
     var body: some View {
         if let a = source.account(key) {
-            if a.hasFields || a.showsCapacity {
-                // Four columns of fixed widths, so dates, prices and switches line up from row to row, and a field's hint ("Return
-                // saves · Esc undoes", which is as wide as it is) may run past its column without changing the layout. A column a
+            let parts = BillingParts(a)
+            if !parts.plainOnly {
+                // Columns of fixed widths, so dates, prices and switches line up from row to row. What a field's hint ("Return saves ·
+                // Esc undoes": under the field, as wide as it is) needs beyond its column is a `Spill`: the layout keeps room for it
+                // (an item that would not have it starts the next line) and draws nothing there, so typing moves nothing. A column a
                 // row doesn't have is left empty, not closed up.
-                // The columns are two groups, the date and the price, then the two switches: in a narrow card the second group goes
-                // under the first, whole, and the same columns stay under each other.
+                // Three items: the date, the price, the two switches; in a narrow card the price (with its hint) goes under the
+                // date, and the switches after it, each in its own column.
                 WrapLayout(spacing: BillingColumns.gap, lineSpacing: 6) {
-                    HStack(alignment: .rowLine, spacing: BillingColumns.gap) {
-                        if a.hasFields {
-                            dateField(a).frame(width: BillingColumns.date, alignment: .leading)
-                            if a.showsPrice { priceField(a).frame(width: BillingColumns.price, alignment: .leading) }
-                            else { gapColumn(BillingColumns.price) }
-                        } else if let line = BillingText.plainLine(a, now: Date()) {
-                            // a team seat: its one line takes the room of the date and the price
-                            Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
-                                .frame(width: BillingColumns.date + BillingColumns.gap + BillingColumns.price, alignment: .leading)
-                                .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-                        }
+                    if parts.date {
+                        column(dateField(a), BillingColumns.date, spill: BillingColumns.dateSpill)
+                        if parts.price { column(priceField(a), BillingColumns.price, spill: BillingColumns.priceSpill) }
+                        else if parts.switches { column(gapColumn(BillingColumns.price), BillingColumns.price, spill: BillingColumns.priceSpill) }
+                    } else if parts.seatLine, let line = BillingText.plainLine(a, now: Date()) {
+                        // a team seat: its one line takes the room of the date and the price
+                        Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted).lineLimit(1)
+                            .frame(width: BillingColumns.date + BillingColumns.gap + BillingColumns.price, alignment: .leading)
                     }
-                    if (a.showsChoice && a.kind != .ended) || a.showsCapacity {
+                    if parts.switches {
                         HStack(alignment: .rowLine, spacing: BillingColumns.gap) {
                             // (an ended plan says "Ended": no billing switch on it, it would only sit dimmed)
-                        if a.showsChoice && a.kind != .ended { choice(a).fixedSize().frame(width: BillingColumns.billing, alignment: .leading) }
-                            else { gapColumn(BillingColumns.billing) }
-                            if a.showsCapacity { capacity(a).fixedSize().frame(width: BillingColumns.capacity, alignment: .leading) }
-                            else { gapColumn(BillingColumns.capacity) }
+                            // (a switch is as wide as its column and no wider: while it changes it says "turning off…", which the column
+                            // cuts short, not into the next switch)
+                            if parts.billing { choice(a) } else { gapColumn(BillingColumns.billing) }
+                            if parts.capacity { capacity(a) } else { gapColumn(BillingColumns.capacity) }
                         }
                     }
                 }
@@ -128,6 +139,14 @@ private struct BillingFieldsBody: View {
                 Text(line).font(.system(size: 11.5)).foregroundStyle(face.muted)
             }
         }
+    }
+
+    /// A field's column: its width whatever the field holds (the hint under it runs on to the right: its `spill`), and at least a row's
+    /// height with the field at the same place in it, hint or none, so a field never moves when its hint comes.
+    private func column(_ v: some View, _ width: CGFloat, spill: CGFloat) -> some View {
+        v.frame(width: width, alignment: .leading)
+            .padding(.top, BillingColumns.fieldTop).frame(minHeight: BillingColumns.rowHeight, alignment: .top)
+            .layoutValue(key: WrapLayout.Spill.self, value: spill)
     }
 
     /// A column this row doesn't have: its room, left empty, so what follows keeps its place.
@@ -142,7 +161,7 @@ private struct BillingFieldsBody: View {
             Text(BillingText.verb(a)).font(.system(size: 11.5)).foregroundStyle(a.kind == .ends ? face.caution : face.muted)
                 .frame(width: BillingColumns.verb, alignment: .leading)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-            SField(placeholder: a.kind == .notBilled ? "end date" : "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: 72,
+            SField(placeholder: a.kind == .notBilled ? "end date" : "date", text: .constant(a.date.map { BillingText.day($0, now: now) } ?? ""), width: BillingColumns.dateField,
                    commit: { text in
                        switch BillingText.parseDay(text, now: now) {
                        case .invalid: return "Try 22 Dec or 2026-12-22"
@@ -151,8 +170,10 @@ private struct BillingFieldsBody: View {
                        }
                    })
             .id(a.date)                 // the saved date changed (here or in another place): the field starts from it
+            // (the field is its own width, whatever its hint under it: the hint runs on to the right, past the column)
+            .frame(width: BillingColumns.dateField, alignment: .leading)
             // always there (hidden when the date is the person's), so the fields of the rows line up
-            Text("est.").font(.system(size: 10.5)).foregroundStyle(face.muted)
+            Text("est.").font(.system(size: 10.5)).foregroundStyle(face.muted).fixedSize()
                 .frame(width: BillingColumns.est, alignment: .leading)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
                 .opacity(a.estimated ? 1 : 0)
@@ -162,8 +183,10 @@ private struct BillingFieldsBody: View {
 
     private func priceField(_ a: BillingAccount) -> some View {
         HStack(alignment: .rowLine, spacing: 3) {
-            Text("$").font(.system(size: 12)).foregroundStyle(face.muted).alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-            SField(placeholder: "price", text: .constant(a.price.map(BillingText.amount) ?? ""), width: 52,
+            Text("$").font(.system(size: 12)).foregroundStyle(face.muted).fixedSize()
+                .frame(width: BillingColumns.dollar, alignment: .leading)
+                .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
+            SField(placeholder: "price", text: .constant(a.price.map(BillingText.amount) ?? ""), width: BillingColumns.priceField,
                    transform: { String($0.prefix(9)) },
                    commit: { text in
                        switch BillingText.parseMoney(text) {
@@ -173,37 +196,64 @@ private struct BillingFieldsBody: View {
                        }
                    })
             .id(a.price)
+            .frame(width: BillingColumns.priceField, alignment: .leading)
         }
         .help(a.priceIsDefault ? "The plan's own price. Type another if yours is different." : "What this plan costs a month.")
     }
 
     /// The billing switch: lit, the plan is billed (Active); off, it is Cancelled.
     private func choice(_ a: BillingAccount) -> some View {
-        SSwitch(isOn: Binding(get: { !a.cancelled }, set: { source.edit(key, .cancelled(!$0)) }), on: BillingText.billingSwitch, off: BillingText.billingSwitch)
+        BillingSwitch(isOn: Binding(get: { !a.cancelled }, set: { source.edit(key, .cancelled(!$0)) }), word: BillingText.billingSwitch, width: BillingColumns.billing)
             .help("Nothing on this Mac says a plan was cancelled: this is your switch. Off, the plan is cancelled: the date is the day it ends, and the account leaves the totals after it.")
     }
 
     /// The capacity switch: lit, the account counts in Capacity; off, it is left out of every total there. Money is not touched.
     private func capacity(_ a: BillingAccount) -> some View {
-        SSwitch(isOn: Binding(get: { a.counted }, set: { source.edit(key, .counted($0)) }), on: BillingText.capacitySwitch, off: BillingText.capacitySwitch)
+        BillingSwitch(isOn: Binding(get: { a.counted }, set: { source.edit(key, .counted($0)) }), word: BillingText.capacitySwitch, width: BillingColumns.capacity)
             .help("Whether this account counts in Capacity: its total, the timeline, the widget, the menu bar item and the launcher block. Off, it is left out of all of them. This list's month total still counts what it pays.")
     }
 }
 
+/// A switch in its column: as wide as the column and no wider. While it changes it says "turning off…" (66 pt, more than the column
+/// holds beside the key): the column cuts that short, so it never runs onto the next switch. `moment`: a picture of a change under way.
+struct BillingSwitch: View {
+    @Binding var isOn: Bool
+    let word: String
+    let width: CGFloat
+    var moment: SSwitch.Moment? = nil
+
+    var body: some View {
+        SSwitch(isOn: $isOn, on: word, off: word, moment: moment).frame(width: width, alignment: .leading)
+    }
+}
+
 /// The widths of the columns of an account's fields. The same in every row, so what is in a column lines up from row to row; an item
-/// is as wide as its column, whatever it holds (a field's hint under it runs past, to the right).
-private enum BillingColumns {
+/// is as wide as its column, whatever it holds. What a field's hint draws past its column (to the right, under the field) is its spill:
+/// the layout keeps that room (WrapLayout.Spill), and nothing else moves for it.
+public enum BillingColumns {
     static let gap: CGFloat = 8
     /// "Renews" is the longest verb (Renews, Ends, Ended) at 11.5 pt.
     static let verb: CGFloat = 44
     static let est: CGFloat = 20
-    /// verb, 6, the date field (72), 6, "est."
-    static let date: CGFloat = verb + 6 + 72 + 6 + est
-    /// "$", 3, the price field (52)
-    static let price: CGFloat = 8 + 3 + 52
-    /// the lamp key, its gap and the word
+    static let dateField: CGFloat = 72
+    /// verb, 6, the date field, 6, "est."
+    static let date: CGFloat = verb + 6 + dateField + 6 + est
+    static let dollar: CGFloat = 8
+    static let priceField: CGFloat = 52
+    /// "$", 3, the price field
+    static let price: CGFloat = dollar + 3 + priceField
+    /// The lamp key (30), its gap (8) and the word ("billing", 33 pt).
     static let billing: CGFloat = 72
-    static let capacity: CGFloat = 82
+    /// …and "capacity" (46 pt).
+    static let capacity: CGFloat = 86
+    /// A row's height, and where a field sits in it (centred): the same with a hint under it or none.
+    static let rowHeight: CGFloat = 26
+    static let fieldTop: CGFloat = 2.5
+    /// How far a field's hint reaches from the field's left edge: "Return saves · Esc undoes" or a problem's words, whole (measured
+    /// in the pictures: Checks/render).
+    public static let hint: CGFloat = 156
+    static let dateSpill: CGFloat = verb + 6 + hint - date
+    static let priceSpill: CGFloat = dollar + 3 + hint - price
 }
 
 /// One account's row: its name and plan, then its fields, or, for a team seat or a plan that ended, one line and no choice.

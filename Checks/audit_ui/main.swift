@@ -7,6 +7,7 @@ import AppKit
 import Combine
 import Foundation
 import SwiftUI
+import cl_ui
 @testable import audit_ui
 
 var failures = 0
@@ -165,14 +166,16 @@ check(BillingText.verb(acct(.renews, cancelled: true)) == "Ends" && BillingText.
       "a cancelled row says Ends, never Renews, whatever the kind says; an ended one says Ended")
 check(acct(.renews).hasFields && acct(.ends).hasFields && acct(.unknown).hasFields && !acct(.organisation).hasFields, "a team seat has no fields")
 check(!acct(.ended).hasFields && acct(.ended, typed: true).hasFields,
-      "an ended plan whose end was worked out or read from the record is one line; one whose end was typed keeps its fields, so it can be undone")
+      "an ended plan whose end was worked out or read from the record is one line; one whose end was typed keeps its date field, so the end can be changed or cleared")
 check(BillingText.plainLine(acct(.ended, typed: true), now: bNow, calendar: utc, locale: gb) == nil && BillingText.plainLine(acct(.ended), now: bNow, calendar: utc, locale: gb) == "Ended 2 Dec",
       "a typed end has no plain line, an estimated one does")
 check(acct(.renews).showsPrice && acct(.ends).showsPrice && acct(.unknown).showsPrice && !acct(.organisation).showsPrice
       && !acct(.ended).showsPrice && acct(.ended, pays: true).showsPrice && !acct(.notBilled).showsPrice && acct(.notBilled, pays: true).showsPrice,
       "an ended or not-billed plan has a price field only while it pays this month (then it is in the total)")
-check(acct(.renews).showsChoice && acct(.ends).showsChoice && acct(.unknown).showsChoice && acct(.ended, cancelled: true).showsChoice && !acct(.ended).showsChoice
-      && !acct(.notBilled).showsChoice && !acct(.organisation).showsChoice, "the billing switch (lit Active, off Cancelled): on a plan that renews or ends, and an ended one that was cancelled; never on one not billed")
+check(acct(.renews).showsChoice && acct(.ends).showsChoice && acct(.unknown).showsChoice && acct(.renews, cancelled: true).showsChoice
+      && !acct(.ended).showsChoice && !acct(.ended, cancelled: true).showsChoice && !acct(.ended, typed: true).showsChoice
+      && !acct(.notBilled).showsChoice && !acct(.organisation).showsChoice,
+      "the billing switch (lit Active, off Cancelled): on a plan that renews or ends, cancelled or not; never on an ended plan (the row says Ended) nor on one not billed")
 check(acct(.renews).showsCapacity && acct(.ends).showsCapacity && acct(.unknown).showsCapacity && acct(.notBilled).showsCapacity && acct(.organisation).showsCapacity
       && !acct(.ended).showsCapacity && !acct(.ended, cancelled: true).showsCapacity && !acct(.ended, typed: true).showsCapacity,
       "the capacity switch: on every plan that is an account in Capacity, a team seat and a plan not billed too; never on an ended one")
@@ -223,6 +226,100 @@ check(bEdits == ["k1 price(Optional(300.0))", "k1 cancelled(true)", "k1 date(nil
 bSrc.edit("k1", .counted(false)); bSrc.edit("k1", .counted(true))
 check(bEdits.suffix(2) == ["k1 counted(false)", "k1 counted(true)"], "the capacity switch reaches the app: \(bEdits.suffix(2))")
 bSub.cancel()
+
+// ---- what the Billing fields draw, part by part: BillingFieldsBody takes its conditions from BillingParts, so these are the view's own
+do {
+    let r = BillingParts(acct(.renews)), c = BillingParts(acct(.renews, cancelled: true)), e = BillingParts(acct(.ended)), et = BillingParts(acct(.ended, typed: true))
+    let o = BillingParts(acct(.organisation)), g = BillingParts(acct(.notBilled)), u = BillingParts(acct(.unknown))
+    check(r.date && r.price && r.switches && r.billing && r.capacity && !r.seatLine && !r.plainOnly && c == r && u == r,
+          "a plan that renews, ends or is not known yet: date, price and both switches (cancelled or not)")
+    check(e.plainOnly && !e.date && !e.price && !e.switches && !e.billing && !e.capacity && !e.seatLine,
+          "an ended plan with nothing typed: one line of words, no field and no switch")
+    check(et.date && !et.switches && !et.billing && !et.capacity && !et.plainOnly && BillingParts(acct(.ended, cancelled: true, typed: true)) == et,
+          "an ended plan whose end was typed: its date field, and no switch (cancelled or not)")
+    check(o.seatLine && !o.date && o.switches && !o.billing && o.capacity && !o.plainOnly, "a team seat: its one line and the capacity switch, not the billing one")
+    check(g.date && !g.price && g.switches && !g.billing && g.capacity, "a plan not billed here: its end field and the capacity switch, not the billing one")
+}
+
+// ---- the layout: a field's hint takes room without taking width (WrapLayout.Spill), and a switch stays in its column
+do {
+    let w = WrapLayout(spacing: BillingColumns.gap, lineSpacing: 6)
+    let item = { (width: CGFloat) in CGSize(width: width, height: 26) }
+    let sizes = [item(BillingColumns.date), item(BillingColumns.price), item(BillingColumns.billing + BillingColumns.gap + BillingColumns.capacity)]
+    let spills: [CGFloat] = [BillingColumns.dateSpill, BillingColumns.priceSpill, 0]
+    func shape(_ width: CGFloat) -> [[Int]] { w.lines(sizes, spills: spills, width: width).map(\.items) }
+    check(shape(460) == [[0, 1, 2]] && shape(1000) == [[0, 1, 2]], "wide: the date, the price and the switches share a line")
+    check(shape(300) == [[0], [1, 2]] && shape(272) == [[0], [1, 2]],
+          "narrow (the popover's 272, a Settings card of 300): the price, with the room its hint needs, goes under the date, the switches after it")
+    check(shape(BillingColumns.date + BillingColumns.gap + BillingColumns.price + BillingColumns.priceSpill) == [[0, 1], [2]],
+          "the price stays by the date when its hint fits to its right: the hint's room is counted, the switches then go under")
+    check(w.lines(sizes, spills: spills, width: 272).allSatisfy { $0.reach <= 272 } && w.lines(sizes, width: 272).map(\.items) == [[0, 1], [2]],
+          "no line's reach (the hint's room included) is past the width; without spills the price would stay by the date, its hint cut off")
+    // the lines are the same when the layout is given what it reported (a parent that asked for the width first)
+    let first = w.lines(sizes, spills: spills, width: 330)
+    let reach = first.map(\.reach).max() ?? 0
+    check(w.lines(sizes, spills: spills, width: reach).map(\.items) == first.map(\.items), "given back the width it reported, the layout breaks its lines the same way")
+}
+
+// ---- what is drawn, as pixels: the switches' columns have ink exactly where the parts say, and a switch never runs past its column
+do {
+    _ = NSApplication.shared
+    let bg = NSColor(white: 0.1, alpha: 1)
+    /// A picture of `v` at `width` x `height` points over `bg`, as a bitmap.
+    func picture<V: View>(_ v: V, _ width: CGFloat, _ height: CGFloat) -> NSBitmapImageRep? {
+        let host = NSHostingView(rootView: AnyView(v.frame(width: width, height: height, alignment: .topLeading).background(Color(nsColor: bg))
+                                                    .environment(\.colorScheme, .dark)))
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        win.contentView = nil
+        return rep
+    }
+    /// Whether any pixel of `rep` in the point rectangle differs from the background.
+    func ink(_ rep: NSBitmapImageRep, _ width: CGFloat, x: ClosedRange<CGFloat>, y: ClosedRange<CGFloat> = 0...26) -> Bool {
+        let s = CGFloat(rep.pixelsWide) / width
+        let ref = bg.usingColorSpace(.sRGB)!
+        for py in Int(y.lowerBound * s)...min(Int(y.upperBound * s), rep.pixelsHigh - 1) {
+            for px in Int(x.lowerBound * s)...min(Int(x.upperBound * s), rep.pixelsWide - 1) {
+                guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
+                if abs(c.redComponent - ref.redComponent) + abs(c.greenComponent - ref.greenComponent) + abs(c.blueComponent - ref.blueComponent) > 0.12 { return true }
+            }
+        }
+        return false
+    }
+    /// The right edge (in points) of the ink in the first `y` rows, 0 for none.
+    func inkRight(_ rep: NSBitmapImageRep, _ width: CGFloat) -> CGFloat {
+        var x = Int(width * CGFloat(rep.pixelsWide) / width) - 1
+        let s = CGFloat(rep.pixelsWide) / width
+        while x > 0 { if ink(rep, width, x: CGFloat(x) / s...CGFloat(x) / s) { return CGFloat(x) / s }; x -= 1 }
+        return 0
+    }
+    let cols = BillingColumns.self
+    let billingX = cols.date + cols.gap + cols.price + cols.gap, capacityX = billingX + cols.billing + cols.gap
+    for (what, a) in [("renews", acct(.renews)), ("ends, cancelled", acct(.renews, cancelled: true)), ("ended", acct(.ended)), ("ended, end typed", acct(.ended, typed: true)),
+                      ("a team seat", acct(.organisation)), ("not billed", acct(.notBilled))] {
+        let src = BillingSource(edit: { _, _ in })
+        src.set(accounts: [a], total: nil)
+        guard let rep = picture(BillingFields(key: a.key).billing(src), 600, 60) else { check(false, "\(what): no picture"); continue }
+        let p = BillingParts(a)
+        let billingInk = ink(rep, 600, x: billingX...(billingX + cols.billing)), capacityInk = ink(rep, 600, x: capacityX...(capacityX + cols.capacity))
+        check(billingInk == p.billing && capacityInk == p.capacity, "\(what): the billing switch is drawn (\(billingInk)) as the parts say (\(p.billing)), the capacity switch (\(capacityInk)) as they say (\(p.capacity))")
+    }
+    // a switch while it changes says "turning off…" (66 pt, more than its column holds beside the key): cut short in the column, never past it
+    for (word, width) in [(BillingText.billingSwitch, cols.billing), (BillingText.capacitySwitch, cols.capacity)] {
+        func lamp(_ moment: SSwitch.Moment?, _ col: CGFloat) -> NSBitmapImageRep? {
+            picture(BillingSwitch(isOn: .constant(true), word: word, width: col, moment: moment), 240, 30)
+        }
+        guard let changing = lamp(.changing(to: false), width), let idle = lamp(nil, width), let idleWide = lamp(nil, 200) else { check(false, "\(word): no picture"); continue }
+        let right = inkRight(changing, 240), idleRight = inkRight(idle, 240), wideRight = inkRight(idleWide, 240)
+        check(right > 0 && right <= width + 1, "the \(word) switch while it changes ends at \(right) pt, inside its \(width) pt column")
+        check(abs(idleRight - wideRight) < 1 && idleRight <= width, "the \(word) switch at rest says its whole word in its \(width) pt column (ends at \(idleRight), unconstrained \(wideRight))")
+    }
+}
 
 // ---- the capacity card (Modules/audit_ui/Capacity*.swift): names, the timeline's scale, the top panel's shrinking order
 let cpAnn = "ann@example.com"

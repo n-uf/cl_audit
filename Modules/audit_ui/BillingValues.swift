@@ -93,18 +93,46 @@ public struct BillingAccount: Equatable, Identifiable {
         case .organisation: return false
         }
     }
-    /// The billing switch (lit: Active, off: Cancelled): on a plan that renews or ends, and on an ended one that was cancelled (to
-    /// undo it). Never on a plan that isn't billed (there is nothing to cancel).
+    /// The billing switch (lit: Active, off: Cancelled): on a plan that renews or ends. Never on one that isn't billed (there is nothing
+    /// to cancel), nor on one that has ended (the row says "Ended" and a switch would only sit there dimmed).
     public var showsChoice: Bool {
         switch kind {
         case .renews, .ends, .unknown: return true
-        case .ended: return cancelled
-        case .notBilled, .organisation: return false
+        case .ended, .notBilled, .organisation: return false
         }
     }
     /// The capacity switch: on every plan that is an account in Capacity, a team seat and a plan not billed here too; not on an ended
     /// plan (it has left the totals whatever is chosen).
     public var showsCapacity: Bool { kind != .ended }
+    /// Whether the row has its switches column at all: the view draws it by this and nothing else.
+    public var showsSwitches: Bool { showsChoice || showsCapacity }
+}
+
+/// What the Billing fields of one account draw, part by part: the view draws exactly these (BillingFieldsBody takes its `if`s from
+/// here), so a check of this is a check of the view's own condition.
+struct BillingParts: Equatable {
+    /// the date field (with its verb and "est.")
+    var date: Bool
+    /// the price field; with a date and no price, its column is left empty
+    var price: Bool
+    /// a team seat's one line, in the room of the date and the price
+    var seatLine: Bool
+    /// the switches' columns, and which of the two has its switch (the other is left empty)
+    var switches: Bool
+    var billing: Bool
+    var capacity: Bool
+    /// nothing to edit and nothing to switch: one line of words
+    var plainOnly: Bool
+
+    init(_ a: BillingAccount) {
+        date = a.hasFields
+        price = a.hasFields && a.showsPrice
+        seatLine = !a.hasFields && a.showsSwitches
+        switches = a.showsSwitches
+        billing = a.showsChoice
+        capacity = a.showsCapacity
+        plainOnly = !a.hasFields && !a.showsSwitches
+    }
 }
 
 /// The month's line under the list: "December $540 plans + $12 extra credits".
