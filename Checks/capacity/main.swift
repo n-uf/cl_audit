@@ -914,7 +914,7 @@ do {
     check(bill.source.account(key(test))?.kind == .ended && bill.source.account(key(test))?.date == D(2026, 12, 5, 12) && bill.source.account(key(test))?.estimated == false, "Cancelled with an end in the past: Ended")
     let testEnded = bill.source.account(key(test))
     check(testEnded?.typed == true && testEnded?.hasFields == true && testEnded?.showsChoice == true && testEnded?.showsPrice == false && testEnded?.paysThisMonth == false,
-          "an Ended row whose end was typed keeps its date field and Active | Cancelled (so it can be undone); it pays nothing more this month, so no price field")
+          "an Ended row whose end was typed keeps its date field and the billing switch (so it can be undone); it pays nothing more this month, so no price field")
     bill.source.edit(key(test), .date(nil))
     check(bill.source.account(key(test))?.typed == false && bill.source.account(key(test))?.cancelled == true, "a typed past end can be cleared (the cancellation stays)")
     bill.source.edit(key(test), .date(D(2026, 12, 5, 12)))
@@ -929,6 +929,69 @@ do {
     bill.source.edit(key(test), .cancelled(false))
     check(bill.source.account(key(test))?.cancelled == false && bill.source.account(key(test))?.kind != .ends && CapacityPrefsStore.load(bud).account(key(test)).renewal == D(2026, 12, 5, 12),
           "Active again: no longer cancelled, and the typed day stays")
+
+    // the capacity switch (Billing's second switch): per account, written and read back, and an account switched off leaves every total
+    let before = Capacity.model(ins, prefs: CapacityPrefs(), now: now, calendar: utc)
+    check(bill.source.account(key(work))?.counted == true && bill.source.account(key(orgID))?.counted == true
+          && bill.source.accounts.allSatisfy(\.counted) && before.lines.allSatisfy { $0.excluded != .byYou }, "every account counts in Capacity by default")
+    bill.source.edit(key(work), .counted(false))
+    check(CapacityPrefsStore.load(bud).account(key(work)).excluded && bill.source.account(key(work))?.counted == false,
+          "the capacity switch off is written to the prefs at once, and the row reads it back")
+    check(bill.source.account(key(work))?.cancelled == false && bill.source.account(key(work))?.kind == .renews && CapacityPrefsStore.load(bud).account(key(work)).cancelledAt == nil,
+          "...and it is no cancellation: the billing switch is its own")
+    var offPrefs = CapacityPrefs(); offPrefs.update(key(work)) { $0.excluded = true }
+    let after = Capacity.model(ins, prefs: offPrefs, now: now, calendar: utc)
+    let lineOff = after.lines.first { $0.key == key(work) }
+    check(lineOff?.excluded == .byYou && lineOff?.counted == false && Capacity.Exclusion.byYou.words == "Not counted: switched off in Billing",
+          "an account switched off is left out, with its own reason in its own words")
+    check(after.totals.counted == before.totals.counted - 1 && after.totals.accounts == before.totals.accounts
+          && near(after.totals.ceiling, before.totals.ceiling - (before.lines.first { $0.key == key(work) }?.capacity ?? 0))
+          && near(after.totals.left, before.totals.left - (before.lines.first { $0.key == key(work) }?.left ?? 0)),
+          "...it leaves the total and the ceiling (\"when all are full\") by what its week held")
+    check(after.totals.excluded.contains { $0.key == key(work) && $0.reason == .byYou }, "...and is named among the accounts not counted")
+    check(!after.counted.contains { $0.key == key(work) } && before.counted.contains { $0.key == key(work) }, "...it is not among the counted accounts")
+    check(after.spend.plans == before.spend.plans && after.spend.credits == before.spend.credits && after.spend.paying == before.spend.paying,
+          "money is money: the month's spend does not change with the capacity switch")
+    check(CapacityBilling.total(after, rows: CapacityBilling.rows(after, prefs: offPrefs))?.plans == CapacityBilling.total(before, rows: CapacityBilling.rows(before, prefs: CapacityPrefs()))?.plans,
+          "...and Billing's month total is the same with it off")
+    func saidRuns(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    let cardOff = CapacityCardBuilder.value(after, prefs: offPrefs, calendar: utc)
+    let rowOff = cardOff.rows.first { $0.key == key(work) }
+    check(rowOff.map { saidRuns($0.line) == "Not counted: switched off in Billing" && $0.line.allSatisfy { $0.kind == .muted } && $0.dim && $0.adds == "–" } == true,
+          "the Capacity card's row says it, muted, and adds nothing (\(rowOff.map { saidRuns($0.line) } ?? "-"))")
+    check(after.pace.map { $0.byAccount[key(work)] == nil } ?? true && !after.timeline.events.contains { $0.account == key(work) && $0.kind != .renewal },
+          "...and the pace and the timeline's resets and ends take no part of it")
+    // it wins over the reasons that might pass (no reading, size not known), not over a plan that has ended or no account at all
+    var offAll = CapacityPrefs()
+    for l in before.lines { offAll.update(l.key) { $0.excluded = true } }
+    let mAll = Capacity.model(ins, prefs: offAll, now: now, calendar: utc)
+    check(mAll.lines.first { $0.key == key(id(11)) }?.excluded == .byYou && mAll.lines.first { $0.key == key(bareID) }?.excluded == .byYou
+          && mAll.lines.first { $0.profiles == ["p-none"] }?.excluded == .noAccount, "switched off beats size not known; a profile with no account is still no account")
+    var offEnded = CapacityPrefs(); offEnded.update(key(test)) { $0.excluded = true; $0.cancelled = true; $0.renewal = D(2026, 12, 5, 12) }
+    check(Capacity.model(ins, prefs: offEnded, now: now, calendar: utc).lines.first { $0.key == key(test) }?.excluded == .endPassed(D(2026, 12, 5, 12))
+          && CapacityBilling.rows(Capacity.model(ins, prefs: offEnded, now: now, calendar: utc), prefs: offEnded).first { $0.key == key(test) }?.kind == .ended,
+          "a plan that has ended stays Ended, switched off or not (Billing shows no capacity switch for it)")
+    let allOff = mAll.lines.filter { $0.excluded == .byYou }
+    check(!allOff.isEmpty && CapacityCardBuilder.empty(allOff).message.title == "Every account is switched off" && CapacityCardBuilder.empty(allOff).short == "All switched off",
+          "every account switched off: the card says so, in the panel's short words too")
+    // back on: nothing stays in the prefs
+    bill.source.edit(key(work), .counted(true))
+    check(!CapacityPrefsStore.load(bud).account(key(work)).excluded && CapacityPrefsStore.load(bud).accounts[key(work)] == nil && bill.source.account(key(work))?.counted == true,
+          "the capacity switch back on: the account counts again and nothing is kept for it")
+    // the prefs: tolerant reading, and part of "says nothing"
+    check(!CapacityPrefs.AccountPrefs().excluded && CapacityPrefs.AccountPrefs().isEmpty && !CapacityPrefs.AccountPrefs(excluded: true).isEmpty,
+          "excluded is off by default, and an entry holding only it is kept")
+    let oldBytes = Data(#"{"version":2,"accounts":{"a/":{"price":50,"cancelled":false}}}"#.utf8)
+    let oldPrefs = try? JSONDecoder().decode(CapacityPrefs.self, from: oldBytes)
+    check(oldPrefs?.account("a/").price == 50 && oldPrefs?.account("a/").excluded == false, "prefs from before the switch decode with it off")
+    let oddBytes = Data(#"{"version":2,"accounts":{"a/":{"excluded":"yes","price":5},"b/":{"excluded":true}}}"#.utf8)
+    let oddPrefs = try? JSONDecoder().decode(CapacityPrefs.self, from: oddBytes)
+    check(oddPrefs?.account("a/").excluded == false && oddPrefs?.account("a/").price == 5 && oddPrefs?.account("b/").excluded == true,
+          "a garbled value reads as off; the others stay")
+    // billing on/off still maps to cancelled (inverted by the view, not here): the edit is the same
+    bill.source.edit(key(main), .cancelled(true))
+    check(bill.source.account(key(main))?.cancelled == true && bill.source.account(key(main))?.counted == true, "Cancelled alone leaves the capacity switch lit")
+    bill.source.edit(key(main), .cancelled(false))
     // credits that aren't known this month are said, never $0
     var cm = Capacity.model(ins, prefs: CapacityPrefs(), now: now, calendar: utc)
     cm.spend.creditsUnknown = [key(main)]

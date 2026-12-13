@@ -173,9 +173,14 @@ enum Capacity {
         /// moment, whatever the record still shows. (`Payment.Kind.ended` says, besides, that the record no longer shows
         /// the plan: the label.)
         case endPassed(Date)
+        /// The person switched "capacity" off for this account in Settings ▸ Billing. It wins over every reason that might pass
+        /// (size not known, no reading, another account's numbers), since it was chosen; not over the two facts that hold whatever
+        /// is chosen: no account to key it by, and a plan that has ended (Billing shows no switch for either).
+        case byYou
 
         var words: String {
             switch self {
+            case .byYou: return "Not counted: switched off in Billing"
             case .noAccount: return "No account known for this profile"
             case .unknownSize: return "Plan size not known (no usage tier in Claude Code's record)"
             case .otherAccountsNumbers: return "Its numbers were read for another account"
@@ -350,6 +355,7 @@ enum Capacity {
 
         if key.hasPrefix("profile/") { line.excluded = .noAccount }
         else if [.ends, .ended, .notBilled].contains(payment.kind), let end = payment.date, end <= now { line.excluded = .endPassed(end) }
+        else if accountPrefs.excluded { line.excluded = .byYou }
         else if size == nil { line.excluded = .unknownSize }
         else if primary == nil { line.excluded = readings.contains { $0.otherAccount } ? .otherAccountsNumbers : .noReading }
         return line

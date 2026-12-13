@@ -324,6 +324,8 @@ final class CapacityBilling {
         case .price(let v): p.update(key) { $0.price = v }
         // every editor goes through setCancelled: it records when it was cancelled, and Active again clears the typed end
         case .cancelled(let c): p.setCancelled(c, key: key, now: clock())
+        // the capacity switch: lit counts the account in Capacity (the default, kept as no entry), off leaves it out
+        case .counted(let on): p.update(key) { $0.excluded = !on }
         }
         save(p)
     }
@@ -390,7 +392,7 @@ final class CapacityBilling {
             return BillingAccount(key: l.key, name: l.label, plan: words.joined(separator: " · "), kind: kind, date: date,
                                   estimated: kind == .ended ? false : pay.estimated, price: pay.price, priceIsDefault: pay.priceIsDefault,
                                   cancelled: prefs.account(l.key).cancelled, profiles: l.profiles, since: l.plan?.startedAt,
-                                  typed: prefs.account(l.key).renewal != nil, paysThisMonth: pay.pays)
+                                  typed: prefs.account(l.key).renewal != nil, paysThisMonth: pay.pays, counted: !prefs.account(l.key).excluded)
         }
     }
 

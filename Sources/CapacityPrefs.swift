@@ -4,7 +4,7 @@
 //
 // - the compared plan (100% is one full week of it: Ultra by default);
 // - per account, keyed by the account (`Capacity.key`: account id and organisation, the deduped seat), never by profile: the
-//   price, whether it is cancelled, and a renewal date that overrides the estimate (for a cancelled account it is the date it
+//   price, whether it is cancelled, whether it counts in Capacity at all (`excluded`), and a renewal date that overrides the estimate (for a cancelled account it is the date it
 //   ends). Nothing on the Mac carries a price or a cancellation. This is the single store: Settings' Billing list, the
 //   Dashboard's panel and the account's own page all edit these fields (a price left unset shows the plan's own where it has
 //   one: Capacity.defaultPrice);
@@ -92,18 +92,22 @@ struct CapacityPrefs: Codable, Equatable {
         /// When Cancelled was switched on (set by `CapacityPrefs.setCancelled`, never typed). A cancelled plan with no typed
         /// end ends on the first renewal day after this moment, so its end stays put as time passes.
         var cancelledAt: Date?
+        /// The person switched "capacity" off for this account (Settings ▸ Billing): it is left out of every Capacity total
+        /// (`Capacity.Exclusion.byYou`). Money is untouched by it: the plan still counts in the month's total.
+        var excluded = false
 
-        init(price: Double? = nil, cancelled: Bool = false, renewal: Date? = nil, cancelledAt: Date? = nil) {
-            self.price = price; self.cancelled = cancelled; self.renewal = renewal; self.cancelledAt = cancelledAt
+        init(price: Double? = nil, cancelled: Bool = false, renewal: Date? = nil, cancelledAt: Date? = nil, excluded: Bool = false) {
+            self.price = price; self.cancelled = cancelled; self.renewal = renewal; self.cancelledAt = cancelledAt; self.excluded = excluded
         }
 
-        private enum Keys: String, CodingKey { case price, cancelled, renewal, cancelledAt }
+        private enum Keys: String, CodingKey { case price, cancelled, renewal, cancelledAt, excluded }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             price = (try? c.decodeIfPresent(Double.self, forKey: .price)).flatMap { $0 }.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             cancelled = (try? c.decodeIfPresent(Bool.self, forKey: .cancelled)).flatMap { $0 } ?? false
             renewal = (try? c.decodeIfPresent(Date.self, forKey: .renewal)).flatMap { $0 }
             cancelledAt = (try? c.decodeIfPresent(Date.self, forKey: .cancelledAt)).flatMap { $0 }
+            excluded = (try? c.decodeIfPresent(Bool.self, forKey: .excluded)).flatMap { $0 } ?? false
         }
 
         /// The billing state as the three editors (Settings' Billing list, the Dashboard's panel, the account's page) say it:
@@ -113,7 +117,7 @@ struct CapacityPrefs: Codable, Equatable {
         var state: State { cancelled ? .cancelled : .active }
 
         /// Says nothing (the defaults): such an entry isn't kept.
-        var isEmpty: Bool { price == nil && !cancelled && renewal == nil }
+        var isEmpty: Bool { price == nil && !cancelled && renewal == nil && !excluded }
     }
 
     var version = CapacityPrefs.currentVersion

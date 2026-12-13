@@ -1,5 +1,5 @@
 // audit_ui · Billing, the values and the words (docs/design/capacity-widget-sketch.html, "Billing"): what the three places that edit
-// an account's renewal date, price and Active | Cancelled (Settings ▸ General ▸ Billing, the account's own page in Settings ▸
+// an account's renewal date, price, billing switch (Active | Cancelled) and capacity switch (Settings ▸ General ▸ Billing, the account's own page in Settings ▸
 // Accounts, and the Dashboard's in-place panel) all read and write.
 //
 // The app owns the truth (CapacityPrefs, kept in the app's preferences). It hands the module one `BillingSource` holding the rows as
@@ -32,6 +32,9 @@ public enum BillingEdit: Equatable {
     case date(Date?)
     /// The monthly price; nil takes the plan's own back (where it has one), or leaves it empty.
     case price(Double?)
+    /// Whether the account counts in Capacity (the totals, the timeline, the widget, the menu bar item, the launcher block). Money is
+    /// not touched: the plan stays in the month's total.
+    case counted(Bool)
     case cancelled(Bool)
 }
 
@@ -60,14 +63,16 @@ public struct BillingAccount: Equatable, Identifiable {
     public var typed: Bool
     /// The plan pays this month: it is in the month's total, so it has a price to tell.
     public var paysThisMonth: Bool
+    /// The account counts in Capacity (the capacity switch is lit). On unless the person switched it off.
+    public var counted: Bool
     public var id: String { key }
 
     public init(key: String, name: String, plan: String, kind: BillingKind, date: Date? = nil, estimated: Bool = false, price: Double? = nil,
                 priceIsDefault: Bool = false, cancelled: Bool = false, profiles: [String] = [], since: Date? = nil, typed: Bool = false,
-                paysThisMonth: Bool = false) {
+                paysThisMonth: Bool = false, counted: Bool = true) {
         self.key = key; self.name = name; self.plan = plan; self.kind = kind; self.date = date; self.since = since; self.estimated = estimated
         self.price = price; self.priceIsDefault = priceIsDefault; self.cancelled = cancelled; self.profiles = profiles
-        self.typed = typed; self.paysThisMonth = paysThisMonth
+        self.typed = typed; self.paysThisMonth = paysThisMonth; self.counted = counted
     }
 
     /// The row has fields to edit: the date, the price and the choice, or part of them. A team seat has none; an ended plan only when
@@ -88,8 +93,8 @@ public struct BillingAccount: Equatable, Identifiable {
         case .organisation: return false
         }
     }
-    /// Active | Cancelled: on a plan that renews or ends, and on an ended one that was cancelled (to undo it). Never on a plan that
-    /// isn't billed (there is nothing to cancel).
+    /// The billing switch (lit: Active, off: Cancelled): on a plan that renews or ends, and on an ended one that was cancelled (to
+    /// undo it). Never on a plan that isn't billed (there is nothing to cancel).
     public var showsChoice: Bool {
         switch kind {
         case .renews, .ends, .unknown: return true
@@ -97,6 +102,9 @@ public struct BillingAccount: Equatable, Identifiable {
         case .notBilled, .organisation: return false
         }
     }
+    /// The capacity switch: on every plan that is an account in Capacity, a team seat and a plan not billed here too; not on an ended
+    /// plan (it has left the totals whatever is chosen).
+    public var showsCapacity: Bool { kind != .ended }
 }
 
 /// The month's line under the list: "December $540 plans + $12 extra credits".
@@ -281,6 +289,10 @@ enum BillingText {
     }
 
     // MARK: the rows
+
+    /// The words beside the two switches of a row (the same in both states: the lamp says which).
+    static let billingSwitch = "billing"
+    static let capacitySwitch = "capacity"
 
     /// "Renews" / "Ends" / "Ended" before the date field. A cancelled plan never renews: it ends.
     static func verb(_ a: BillingAccount) -> String {

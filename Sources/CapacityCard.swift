@@ -142,6 +142,10 @@ enum CapacityCardBuilder {
         if all({ if case .endPassed? = $0.excluded { return true } else { return false } }) {
             return (CapacityMessage(title: "Every plan has ended", detail: "There is nothing left to add up. An account counts again as soon as it has a plan."), "Plans ended")
         }
+        if all({ $0.excluded == .byYou }) {
+            return (CapacityMessage(title: "Every account is switched off", detail: "Each one's capacity switch is off in Settings ▸ General ▸ Billing. Switch one on and its week is added up here."),
+                    "All switched off")
+        }
         if all({ $0.excluded == .noReading }) {
             if all({ $0.signedOut }) {
                 return (CapacityMessage(title: "Every account is signed out", detail: "Sign in again and the week is added up here."), "Signed out")
@@ -185,6 +189,7 @@ enum CapacityCardBuilder {
                 line = l.signedOut ? [CapacityRun("Signed out", .caution)]
                     : [CapacityRun(l.noPlan ? "No plan on this account" : l.weekReset ? Self.weekResetWords : "No weekly reading yet", .muted)]
             case .endPassed(let d): line = [CapacityRun("Ended " + day(d), .muted)]; tag = "ended"
+            case .byYou: line = [CapacityRun(ex.words, .muted)]
             }
         } else {
             if l.isFull { line.append(CapacityRun("Full")) }
