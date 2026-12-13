@@ -21,7 +21,8 @@ import Foundation
 enum CapacityBarBuilder {
     /// The card's short reasons for which the item says nothing at all: there is nothing to wait for or to do in the bar (a plan is the
     /// profile's own business). "No reading yet" and "Signed out" keep the dash.
-    static let silentReasons: Set<String> = ["No account with a plan", "Plans ended"]
+    /// ("All switched off" is the person's own choice, made in Billing: the bar has nothing to add to it.)
+    static let silentReasons: Set<String> = ["No account with a plan", "Plans ended", "All switched off"]
 
     /// The item's value for a model (nil: no profile, nothing to draw). `detail`: with the compact timeline, for the item's own menu.
     static func value(_ m: Capacity.Model, prefs: CapacityPrefs, detail: Bool = false, calendar: Calendar = .autoupdatingCurrent,
@@ -79,8 +80,9 @@ enum CapacityBarBuilder {
     // MARK: a week that has just reset
 
     /// An account's week has reset and its next reading isn't in: the model leaves it out (its numbers were dropped, not zero), and the
-    /// total falls by what it held: lit, or a dash, only for that. Such a model is "pending".
-    static func resetPending(_ m: Capacity.Model) -> Bool { m.lines.contains { $0.weekReset && !$0.counted } }
+    /// total falls by what it held: lit, or a dash, only for that. Such a model is "pending". (An account switched off in Billing is left
+    /// out on purpose: its reset changes nothing the item says, so it is never waited for.)
+    static func resetPending(_ m: Capacity.Model) -> Bool { m.lines.contains { $0.weekReset && !$0.counted && $0.excluded != .byYou } }
 
     /// How long the item keeps the state it had while a reading is awaited: then it says the honest state.
     static let holdFor: TimeInterval = 30 * 60

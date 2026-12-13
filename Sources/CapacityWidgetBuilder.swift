@@ -97,6 +97,9 @@ enum CapacityWidgetBuilder {
         guard t.counted > 0 else {
             let e = CapacityCardBuilder.empty(m.lines)
             f.kind = .message; f.message = e.message; f.short = e.short
+            // (the month's money stays: it is the same whatever is counted)
+            let s = m.spend
+            f.spend = .init(month: s.month.start.addingTimeInterval(s.month.duration / 2), plans: s.plans, credits: s.credits, unpriced: s.unpriced.count)
             return f
         }
         func moment(_ d: Date) -> String { CapacityWords.moment(d, calendar: calendar, locale: locale) }

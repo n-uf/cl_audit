@@ -238,6 +238,10 @@ public struct CapacityWidgetView: View {
             if size != .small, let d = detail, !d.isEmpty {
                 Text(d).font(font(12)).foregroundStyle(soft).lineLimit(size == .large ? 4 : 3).fixedSize(horizontal: false, vertical: true)
             }
+            // nothing to add up, but the month's money is still said
+            if let f, f.kind == .message, size != .small, let s = f.spendWords(calendar: calendar, locale: locale) {
+                Text(s).font(font(12)).foregroundStyle(soft).lineLimit(1)
+            }
             Spacer(minLength: 0)
         }
     }

@@ -24,8 +24,15 @@ enum CapacityLauncherBuilder {
         case .ready: break
         }
         // nothing to add up: the card's short words (the top panel's), no timeline
+        // (the month's money stays: it is the same whatever is counted)
         guard let total = card.total else {
-            return CapacityLauncherValue(phase: .ready, message: card.panel.message, spoken: card.panel.spoken)
+            let s = m.spend
+            var month: [CapacityRun] = []
+            if s.total > 0 {
+                let mid = s.month.start.addingTimeInterval(s.month.duration / 2)
+                month.append(CapacityRun(CapacityWords.monthShort(mid, calendar: calendar, locale: locale) + " " + CapacityWords.money(s.total), .strong))
+            }
+            return CapacityLauncherValue(phase: .ready, message: card.panel.message, month: month, spoken: card.panel.spoken)
         }
         let now = m.at, t = m.totals, unit = CapacityWords.week(of: m.compared.title)
         func moment(_ d: Date) -> String { CapacityWords.moment(d, calendar: calendar, locale: locale) }

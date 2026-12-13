@@ -33,12 +33,14 @@ enum CapacityCardBuilder {
             + "A full week of each plan: \(Capacity.planSizesLine(compared: m.compared))."
         let hint = "what each adds, against \(unit)"
 
-        // nothing to add up: said in words, never as a number
+        // nothing to add up: said in words, never as a number (the month's money is not capacity's: it stays, as with any total)
         guard t.counted > 0 else {
             let msg = empty(m.lines)
-            return CapacityCardValue(phase: .ready, note: accounts + (t.oldestRead == nil ? "" : " · " + readNote), message: msg.message, rows: rows,
+            let money = monthMoney(m, calendar: calendar, locale: locale)
+            return CapacityCardValue(phase: .ready, note: accounts + (t.oldestRead == nil ? "" : " · " + readNote), message: msg.message,
+                                     needs: money.isEmpty ? [] : [CapacityRun(money)], rows: rows,
                                      rowsHint: hint, caption: caption, panel: CapacityPanel(message: msg.short, spoken: "Capacity: " + msg.message.title + "."),
-                                     spoken: msg.message.title + ". " + msg.message.detail)
+                                     spoken: msg.message.title + ". " + msg.message.detail + (money.isEmpty ? "" : " " + money + "."))
         }
 
         let total = CapacityWords.percent(t.left)
@@ -68,12 +70,8 @@ enum CapacityCardBuilder {
         case .unknown: break
         }
         let s = m.spend
-        if s.plans > 0 || s.credits > 0 {
-            var money = CapacityWords.month(s.month.start.addingTimeInterval(s.month.duration / 2), calendar: calendar, locale: locale)
-            if s.plans > 0 { money += " " + CapacityWords.money(s.plans) + " plans" }
-            if s.credits > 0 { money += (s.plans > 0 ? " +" : "") + " " + CapacityWords.money(s.credits) + " credits" }
-            needs += [CapacityRun(" · "), CapacityRun(money)]
-        }
+        let money = monthMoney(m, calendar: calendar, locale: locale)
+        if !money.isEmpty { needs += [CapacityRun(" · "), CapacityRun(money)] }
 
         // what the numbers leave out or hold back
         var notes: [[CapacityRun]] = []
@@ -112,6 +110,17 @@ enum CapacityCardBuilder {
         return CapacityCardValue(phase: .ready, note: accounts + " · " + readNote, total: total, totalWords: words, chart: chart, needs: needs, notes: notes,
                                  rows: rows, rowsHint: hint, caption: caption,
                                  panel: CapacityPanel(total: total, next: nextWords, second: second, caution: t.anyStale, spoken: panelSpoken), spoken: spoken)
+    }
+
+    /// "December $540 plans + $12 credits": what the month comes to; empty when nothing is spent. Money is not capacity's: it is the same
+    /// whatever is counted, so the card says it with a total and without one.
+    static func monthMoney(_ m: Capacity.Model, calendar: Calendar, locale: Locale) -> String {
+        let s = m.spend
+        guard s.plans > 0 || s.credits > 0 else { return "" }
+        var money = CapacityWords.month(s.month.start.addingTimeInterval(s.month.duration / 2), calendar: calendar, locale: locale)
+        if s.plans > 0 { money += " " + CapacityWords.money(s.plans) + " plans" }
+        if s.credits > 0 { money += (s.plans > 0 ? " +" : "") + " " + CapacityWords.money(s.credits) + " credits" }
+        return money
     }
 
     /// Why the pace isn't known: readings that cover three days but whose newest is over a day old, else too little history (the card's

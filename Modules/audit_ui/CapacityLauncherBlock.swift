@@ -97,6 +97,9 @@ public struct CapacityLauncherBlock: View {
             if v.total != nil {
                 if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur, height: Self.chartHeight) }
                 lines(v)
+            } else if v.phase == .ready, !v.month.isEmpty {
+                // nothing to add up, but the month's money is still said
+                month(v)
             } else if v.phase == .loading {
                 // (the room the numbers will take, so the panel doesn't change its height when they come in at the usual first opening)
                 // (the timeline as the block draws it: with no row of payments, which takes that much less of its height)

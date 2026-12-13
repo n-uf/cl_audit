@@ -913,8 +913,9 @@ do {
     bill.source.edit(key(test), .cancelled(true)); bill.source.edit(key(test), .date(D(2026, 12, 5, 12)))
     check(bill.source.account(key(test))?.kind == .ended && bill.source.account(key(test))?.date == D(2026, 12, 5, 12) && bill.source.account(key(test))?.estimated == false, "Cancelled with an end in the past: Ended")
     let testEnded = bill.source.account(key(test))
-    check(testEnded?.typed == true && testEnded?.hasFields == true && testEnded?.showsChoice == true && testEnded?.showsPrice == false && testEnded?.paysThisMonth == false,
-          "an Ended row whose end was typed keeps its date field and the billing switch (so it can be undone); it pays nothing more this month, so no price field")
+    check(testEnded?.typed == true && testEnded?.hasFields == true && testEnded?.showsChoice == false && testEnded?.showsCapacity == false
+          && testEnded?.showsSwitches == false && testEnded?.showsPrice == false && testEnded?.paysThisMonth == false,
+          "an Ended row whose end was typed keeps its date field (to clear or change the end), and no switch: it says Ended; it pays nothing more this month, so no price field")
     bill.source.edit(key(test), .date(nil))
     check(bill.source.account(key(test))?.typed == false && bill.source.account(key(test))?.cancelled == true, "a typed past end can be cleared (the cancellation stays)")
     bill.source.edit(key(test), .date(D(2026, 12, 5, 12)))
@@ -959,8 +960,11 @@ do {
     let rowOff = cardOff.rows.first { $0.key == key(work) }
     check(rowOff.map { saidRuns($0.line) == "Not counted: switched off in Billing" && $0.line.allSatisfy { $0.kind == .muted } && $0.dim && $0.adds == "–" } == true,
           "the Capacity card's row says it, muted, and adds nothing (\(rowOff.map { saidRuns($0.line) } ?? "-"))")
-    check(after.pace.map { $0.byAccount[key(work)] == nil } ?? true && !after.timeline.events.contains { $0.account == key(work) && $0.kind != .renewal },
-          "...and the pace and the timeline's resets and ends take no part of it")
+    // (first: before the switch the account had a part in both, or the next check would pass on nothing)
+    check(before.pace?.byAccount[key(work)] != nil && before.timeline.events.contains { $0.account == key(work) && $0.kind != .renewal },
+          "before it was switched off, Work had a part in the pace and events of its own on the timeline")
+    check(after.pace != nil && after.pace?.byAccount[key(work)] == nil && !after.timeline.events.contains { $0.account == key(work) && $0.kind != .renewal },
+          "...and with it off the pace and the timeline's resets and ends take no part of it")
     // it wins over the reasons that might pass (no reading, size not known), not over a plan that has ended or no account at all
     var offAll = CapacityPrefs()
     for l in before.lines { offAll.update(l.key) { $0.excluded = true } }
@@ -2336,6 +2340,66 @@ do {
           "Capacity settings: a cold start is launched with --settings --section=capacity-card; the profile pages' arguments are as they were")
     check(!AppDelegate.opensDashboard([URL(string: "cl-audit://settings?section=capacity-card")!]) && !AppDelegate.opensDashboard([URL(string: "cl-audit://capacity")!]),
           "the cl-audit:// address is not widened: it still opens the Dashboard only")
+}
+
+// MARK: every account switched off in Billing, and one switched off whose week has reset (round 3 of the billing switches)
+
+do {
+    let gbL = Locale(identifier: "en_GB")
+    func saidAll(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
+    let ins = sketch()
+    let on = Capacity.model(ins, prefs: sketchPrefs(), now: now, calendar: utc)
+    var off = sketchPrefs()
+    for l in on.lines { off.update(l.key) { $0.excluded = true } }
+    let m = Capacity.model(ins, prefs: off, now: now, calendar: utc)
+    check(on.totals.counted == 5 && m.totals.counted == 0 && m.totals.accounts == 5 && m.lines.allSatisfy { $0.excluded == .byYou } && m.spend.plans > 0
+          && near(m.spend.plans, on.spend.plans),
+          "the fixture: every account switched off leaves nothing to count, and the month's money (\(m.spend.plans)) is what it was with them on")
+    let money = CapacityCardBuilder.monthMoney(m, calendar: utc, locale: gbL)
+    check(money.hasPrefix("December ") && money.contains(CapacityWords.money(m.spend.plans) + " plans"), "the money line is the card's own words (\(money))")
+    // the card: no number, its message, and the money line still under it
+    let card = CapacityCardBuilder.value(m, prefs: off, calendar: utc, locale: gbL)
+    check(card.total == nil && card.message?.title == "Every account is switched off" && saidAll(card.needs) == money && card.rows.count == 5,
+          "all switched off, the card says so and keeps the month's money line (\(saidAll(card.needs)))")
+    check(card.spoken.contains(money), "...and says it aloud")
+    // the launcher block: the panel's short words, and the month's total
+    let launcher = CapacityLauncherBuilder.value(m, card: card, calendar: utc, locale: gbL, hides: { _ in false })
+    check(launcher.total == nil && launcher.message == "All switched off" && saidAll(launcher.month) == "Dec " + CapacityWords.money(m.spend.total),
+          "...the launcher block says All switched off and keeps the month's total (\(saidAll(launcher.month)))")
+    // the widget's frame: a message, with the spend the widget's own line reads
+    let frame = CapacityWidgetBuilder.frame(m, prefs: off, blur: false, calendar: utc, locale: gbL)
+    check(frame.kind == .message && frame.message?.title == "Every account is switched off" && frame.spend.map { near($0.plans, m.spend.plans) && near($0.credits, m.spend.credits) } == true
+          && frame.spendWords(calendar: utc, locale: gbL)?.contains(CapacityWords.money(m.spend.plans)) == true,
+          "...the widget's frame says so and keeps the spend (\(frame.spendWords(calendar: utc, locale: gbL) ?? "-"))")
+    // with nothing spent there is no money line to keep (and nothing made up)
+    // (one Ultra account, no price typed: Ultra's starts empty)
+    let soloOff = { () -> CapacityPrefs in var p = CapacityPrefs(); p.update(key(work)) { $0.excluded = true }; return p }()
+    let free = Capacity.model([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(40), read: read))],
+                              prefs: soloOff, now: now, calendar: utc)
+    let freeCard = CapacityCardBuilder.value(free, prefs: soloOff, calendar: utc, locale: gbL)
+    check(free.totals.counted == 0 && free.spend.plans == 0 && freeCard.message?.title == "Every account is switched off" && freeCard.needs.isEmpty
+          && CapacityLauncherBuilder.value(free, card: freeCard, calendar: utc, locale: gbL).month.isEmpty,
+          "with nothing priced there is no money line, in the card or the launcher")
+    // the menu bar item: the dash with the reason, and no dash drawn for a choice
+    let bar = CapacityBarBuilder.value(m, prefs: off, calendar: utc, locale: gbL, hides: { _ in false })
+    check(bar?.state == .nothing && bar?.message == "All switched off" && bar?.silent == true && CapacityBarBuilder.shown(.always, bar) == false
+          && CapacityBarBuilder.lineShown(.always, bar) == false,
+          "the menu bar item says nothing for a deliberate choice: silent, not shown, no line (\(bar?.message ?? "-"))")
+    // …while a reason that is not the person's own keeps its dash
+    let noRead = CapacityBarBuilder.value(Capacity.model([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: nil)], prefs: CapacityPrefs(), now: now, calendar: utc),
+                                          prefs: CapacityPrefs(), calendar: utc, locale: gbL, hides: { _ in false })
+    check(noRead?.silent == false && CapacityBarBuilder.shown(.always, noRead) == true, "...but no reading yet keeps its dash")
+
+    // a week that reset on an account switched off: nothing is waited for, so the item never holds a state for it
+    func two() -> [Capacity.ProfileInput] {
+        [prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: nil, history: [snap(-10, 40, resets: H(1), who: "w")]),
+         prof("b", "B", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(95, resets: H(80), read: read))]
+    }
+    var offA = CapacityPrefs(); offA.update(key(work)) { $0.excluded = true }
+    let pending = Capacity.model(two(), prefs: CapacityPrefs(), now: H(2), calendar: utc), left = Capacity.model(two(), prefs: offA, now: H(2), calendar: utc)
+    check(pending.lines.first?.weekReset == true && CapacityBarBuilder.resetPending(pending)
+          && left.lines.first?.weekReset == true && left.lines.first?.excluded == .byYou && !CapacityBarBuilder.resetPending(left),
+          "a reset week with no reading is waited for (up to 30 minutes), unless the account is switched off: then it is not")
 }
 
 try? fm.removeItem(atPath: home + "/cfg-plan"); try? fm.removeItem(atPath: home + "/cfg-glue")
