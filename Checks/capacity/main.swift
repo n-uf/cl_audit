@@ -2380,6 +2380,10 @@ do {
     check(free.totals.counted == 0 && free.spend.plans == 0 && freeCard.message?.title == "Every account is switched off" && freeCard.needs.isEmpty
           && CapacityLauncherBuilder.value(free, card: freeCard, calendar: utc, locale: gbL).month.isEmpty,
           "with nothing priced there is no money line, in the card or the launcher")
+    // …nor in the widget: its message form doesn't say "1 not priced" when the card and the launcher say nothing
+    let freeFrame = CapacityWidgetBuilder.frame(free, prefs: soloOff, blur: false, calendar: utc, locale: gbL)
+    check(free.spend.unpriced.count == 1 && freeFrame.kind == .message && freeFrame.spendWords(calendar: utc, locale: gbL) == nil && freeFrame.spendShort(now: now, calendar: utc, locale: gbL) == nil,
+          "...and none in the widget (\(freeFrame.spendWords(calendar: utc, locale: gbL) ?? "-"))")
     // the menu bar item: the dash with the reason, and no dash drawn for a choice
     let bar = CapacityBarBuilder.value(m, prefs: off, calendar: utc, locale: gbL, hides: { _ in false })
     check(bar?.state == .nothing && bar?.message == "All switched off" && bar?.silent == true && CapacityBarBuilder.shown(.always, bar) == false
