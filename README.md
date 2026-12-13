@@ -231,8 +231,10 @@ full", with "of 310% when all are full" under it.
   day fell before the day the plan was lost still counts in that month's total, a later one does not, this month or in
   the months after (Settings ▸ Billing says the same). An account that never had a plan has no payment at all, and a
   cancelled plan whose end has passed keeps its end date. A click on a payment ("Renews 22 Dec est. · $200") opens that
-  account's renewal or end day, price and Active | Cancelled in place, the same fields as [Billing](#billing); a team
-  seat, a plan that ended with nothing typed and an account with no plan have none, so their payment is plain text.
+  account's renewal or end day, price and its billing and capacity switches in place, the same fields as
+  [Billing](#billing); a team seat, a plan that ended with nothing typed and an account with no plan have none, so their
+  payment is plain text. An account switched off with its **capacity** switch stays in the list, dimmed, saying "Not
+  counted: switched off in Billing".
 - **Said plainly, never as a wrong number:** no account with a plan, one account only ("1 account"), all accounts full,
   no reading yet, an account signed out, an account whose week has reset and whose next read isn't in
   ("Week has reset · waiting for the next read", and the header line says how many aren't counted), a plan that
@@ -1082,13 +1084,18 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
 Settings ▸ General ▸ **Billing** lists every paid account once, one row each, so a renewal day, a price or a
 cancellation is quick to fix. The accounts come from the profiles you have signed in to.
 
-- **Each row** has when it renews ("Renews 22 Dec"), a price and **Active** or **Cancelled**. A renewal day marked
-  "est." is worked out from the day the plan started, the same day each month; type a day to set it yourself. Max and
-  Pro prices are filled in from the plan, and Ultra's starts empty until you type it. Nothing on this Mac says a plan
-  was cancelled, so that switch is yours: **Cancelled** says "Ends 18 Dec" and the account leaves the totals after that
-  day.
-- **A team seat** reads "paid by the organisation" and has nothing to set. **A plan that ended** is dimmed and reads
-  "Ended 3 Dec".
+- **Each row** has when it renews ("Renews 22 Dec"), a price and two switches, **billing** and **capacity**. The dates,
+  prices and switches line up from row to row. A renewal day marked "est." is worked out from the day the plan started,
+  the same day each month; type a day to set it yourself. Max and Pro prices are filled in from the plan, and Ultra's
+  starts empty until you type it.
+- **The billing switch** is lit while the plan is billed. Nothing on this Mac says a plan was cancelled, so that switch
+  is yours: switch it off and the row says "Ends 18 Dec" and the account leaves the totals after that day.
+- **The capacity switch** is lit while the account counts in [Capacity across accounts](#capacity-across-accounts). Switch
+  it off and the account is left out of everything there: the total, "when all are full", the timeline and the next
+  resets, the widget, the menu bar item and the launcher block. Its row in the Capacity card stays, dimmed, saying
+  "Not counted: switched off in Billing". It changes nothing here: the month's total still counts what the plan pays.
+- **A team seat** reads "paid by the organisation" and has only the capacity switch. **A plan that ended** is dimmed
+  and reads "Ended 3 Dec", with no switches.
 - **A plan that isn't billed on the account** (a gift or a promotion) reads "Not billed here · since 10 Nov", with an
   optional end day. Once that day passes it leaves the totals.
 - **The month's total** sits under the rows: "December $520 plans + $12 extra credits". A note under it names the

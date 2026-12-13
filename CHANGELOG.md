@@ -8,6 +8,15 @@ the notes before updating.
 
 ## Unreleased
 
+- **Billing: two switches in place of Active | Cancelled, and rows that line up**: each paid account's row in Settings ▸
+  General ▸ Billing (and on the account's own page in Settings ▸ the profile ▸ Accounts) now has a **billing** switch,
+  lit while the plan is billed (off is what Cancelled was), and a new **capacity** switch. Switch capacity off and the
+  account is left out of everything in Capacity: the total, "when all are full", the timeline and the next resets, the
+  widget, the menu bar item and the launcher block. Its row in the Capacity card stays, dimmed, saying "Not counted:
+  switched off in Billing". Billing's month total is not changed by it. A team seat has the capacity switch too. The
+  dates, prices and switches now line up from row to row ("Renews" and "Ends" rows no longer sit differently), and
+  typing a price or a day no longer pushes the switches onto a line of their own.
+
 - **The menu bar says when a profile is signed out**: its icon reads "WORK sign in" in amber instead of two empty bars, and
   its menu says why instead of "No numbers yet": "Terminal is signed out", "Terminal's sign-in has expired" or "Terminal is
   signed in to another account". The icon's tooltip says the same.
@@ -51,7 +60,7 @@ the notes before updating.
   one, and a long name or address has a line of its own. The card keeps up with the profiles: it comes back when the
   first profile is added, takes a change that came a moment after the last read, and does nothing while the window
   can't be seen. A click on an account's payment in the list ("Renews 22 Dec est. · $200") opens its renewal or end
-  day, price and Active | Cancelled in place, the same fields as Settings ▸ General ▸ Billing.
+  day, price and its billing and capacity switches in place, the same fields as Settings ▸ General ▸ Billing.
 
 - **The launcher shows Capacity on top**: the palette a click on cl_audit's Dock icon opens has a Capacity block above the
   search field: the total ("188% of an Ultra week · 3 of 5 full"), the timeline with the 100% line, and one line with what
