@@ -252,7 +252,9 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         var view: AccountView { show.view }
     }
 
-    private var items: [String: NSStatusItem] = [:]      // by profile id (and the Capacity item, CapacityBarItem.id)
+    private var items: [String: MenuBarSlot] = [:]       // by profile id (and the Capacity item, CapacityBarItem.id)
+    /// The icons macOS has shown at a place at some look since they were made (a hidden Capacity item keeps the place it had).
+    private var placedIds: Set<String> = []
     /// The Capacity item and the capacity line in the profiles' menus (CapacityBarItem.swift); nil where there is none (a check).
     /// Its status item stands after every profile's, in the same rounds.
     var capacity: CapacityBarItem?
@@ -272,11 +274,22 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     private var accessory = false
     private let profiles: () -> [Profile]
     private let refresh: (String) -> Void
+    /// The menu bar (a check passes its own) and the preferences the order and the rounds are kept in.
+    private let host: MenuBarHost
+    private let defaults: UserDefaults
 
-    init(profiles: @escaping () -> [Profile], refresh: @escaping (String) -> Void) {
+    init(profiles: @escaping () -> [Profile], refresh: @escaping (String) -> Void, host: MenuBarHost = StatusBarHost(),
+         defaults: UserDefaults = .standard) {
         self.profiles = profiles
         self.refresh = refresh
+        self.host = host
+        self.defaults = defaults
     }
+
+    /// When the Capacity item last went up or out of sight: macOS needs a moment to place it, so the order isn't judged before.
+    private var shownChangedAt = Date.distantPast
+    /// The open profile menu's capacity line, to bring it up to date while the menu is open.
+    private weak var lineItem: NSMenuItem?
 
     /// When the icons were last put up, and how many times since the list last changed they were put up again for
     /// standing out of order (at most 3 in a row, so a place macOS keeps insisting on doesn't make new names forever).
@@ -288,17 +301,10 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     private var menuOpen = false
 
     func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+    func menuDidClose(_ menu: NSMenu) { menuOpen = false; lineItem = nil }
 
     /// Where the icons stand now: each one's screen and left edge, for those macOS shows on a screen.
-    private var places: [String: MenuBarOrder.Place] {
-        let screens = NSScreen.screens
-        return items.compactMapValues { it in
-            guard let w = it.button?.window, w.isVisible, let s = w.screen, let i = screens.firstIndex(of: s),
-                  s.frame.intersects(w.frame) else { return nil }
-            return MenuBarOrder.Place(screen: i, minX: w.frame.minX)
-        }
-    }
+    private var places: [String: MenuBarOrder.Place] { items.compactMapValues(\.place) }
 
     /// The user is at the menu bar: a mouse button or ⌘ down (a ⌘-drag), or an icon's menu open.
     private var busy: Bool { NSEvent.pressedMouseButtons != 0 || NSEvent.modifierFlags.contains(.command) || menuOpen }
@@ -306,77 +312,101 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     /// Adds, removes and redraws the icons as the profiles say (the agent calls this every 30 s and after a change).
     func update(now: Date = Date()) {
         let list = profiles().filter { $0.entry.menuBar }
+        arrange(list.map(\.entry.id), now: now)
+        for p in list { draw(p, now: now) }
+    }
+
+    /// The Capacity item only (a new model came in): drawn again, shown or put out of sight; with no icon made or removed, and nothing of
+    /// the profiles' icons read or redrawn. An open profile menu's capacity line is brought up to date. A change of what is wanted at all
+    /// (the choice went Off or back, the first profile icon) is `update`'s.
+    func capacityChanged(now: Date = Date()) {
+        let wanted = (capacity.map { $0.mode != .off } ?? false) && items.keys.contains { $0 != CapacityBarItem.id }
+        if wanted != (items[CapacityBarItem.id] != nil) { update(now: now); return }
+        applyCapacity(now: now)
+        if let line = lineItem { capacity?.refreshLine(line, now: now) }
+    }
+
+    /// Puts the icons up for these profile ids, in rounds and in order, and the Capacity item after them (everything but drawing the profiles).
+    func arrange(_ profileIDs: [String], now: Date) {
         // the Capacity item stands after the profiles' icons, in the same order and the same rounds (MenuBarOrder.sequence); with its
-        // choice Off it has no status item at all, and with Only when little is left it keeps its place, out of sight, until it is lit
-        let order = MenuBarOrder.sequence(profiles: list.map(\.entry.id), capacity: capacity.map { $0.mode != .off } ?? false)
+        // choice Off, or with no profile icon, it has no status item at all, and with Only when little is left it is up for the moment macOS
+        // places it, then out of sight (it keeps its place) until it is lit
+        let order = MenuBarOrder.sequence(profiles: profileIDs, capacity: capacity.map { $0.mode != .off } ?? false)
         // the icons follow the profile order (cl_audit's tile bar), which wins over a ⌘-drag: a new icon or a new
         // order puts them all up again under new names, which macOS has no place for, so they line up in the order;
         // so does an icon seen out of order on a later look (ProfileOrder.swift: MenuBarOrder). Never while the user
         // is at the menu bar: the next look does it.
         var again = false
         if !busy {
-            again = MenuBarOrder.changed(order)
+            again = MenuBarOrder.changed(order, defaults: defaults)
             if again {
                 straightened = 0
-            } else if !items.isEmpty, order.allSatisfy({ items[$0] != nil }), now.timeIntervalSince(placedAt) > 20 {
+            } else if !items.isEmpty, order.allSatisfy({ items[$0] != nil }), now.timeIntervalSince(max(placedAt, shownChangedAt)) > 20 {
+                // The order and the side are judged only when every icon that is up has been placed by macOS: one that isn't placed yet
+                // stands nowhere, and what is seen of the others says nothing about where new icons go. (An icon out of sight, the Capacity
+                // item with Only when little is left, is not in the bar and is not waited for.) Else the next look does it.
                 let at = places
-                if !MenuBarOrder.outOfOrder(order, places: at) {
-                    straightened = 0
-                } else if straightened < 3 {
-                    if lookAfterRound, MenuBarOrder.reversed(order, places: at) {
-                        MenuBarOrder.flipDirection()
-                        agentLog.log("menu bar: a round came out the wrong way round, new icons are made the other way now")
+                if order.filter({ items[$0]?.isVisible == true }).allSatisfy({ at[$0] != nil }) {
+                    if !MenuBarOrder.outOfOrder(order, places: at) {
+                        straightened = 0
+                    } else if straightened < 3 {
+                        if lookAfterRound, MenuBarOrder.reversed(order, places: at) {
+                            MenuBarOrder.flipDirection(defaults)
+                            agentLog.log("menu bar: a round came out the wrong way round, new icons are made the other way now")
+                        }
+                        straightened += 1
+                        MenuBarOrder.nextRound(defaults)
+                        again = true
+                        agentLog.log("menu bar: icons out of the profile order, put up again")
                     }
-                    straightened += 1
-                    MenuBarOrder.nextRound()
-                    again = true
-                    agentLog.log("menu bar: icons out of the profile order, put up again")
+                    lookAfterRound = false
                 }
-                lookAfterRound = false
             }
         }
         if again {
-            items.values.forEach { NSStatusBar.system.removeStatusItem($0) }
+            items.values.forEach { host.remove($0) }
             items = [:]
+            placedIds = []
         }
         let ids = Set(order)
         for (id, it) in items where !ids.contains(id) {
-            NSStatusBar.system.removeStatusItem(it)
+            host.remove(it)
             items[id] = nil
+            placedIds.remove(id)
         }
         guard !order.isEmpty else {
             // no icon left: no windows either
-            if accessory { NSApp.setActivationPolicy(.prohibited) }
+            if accessory { host.setAccessory(false) }
             accessory = false
             return
         }
-        if !accessory { NSApp.setActivationPolicy(.accessory); accessory = true }   // still no Dock icon
+        if !accessory { host.setAccessory(true); accessory = true }   // still no Dock icon
         // a new icon goes left of the ones already there: added from the last profile, they read in profile order
         // (the other way round on a Mac seen to put new icons rightmost)
         let adding = order.contains { items[$0] == nil }
-        let plan = MenuBarOrder.plan(order, round: MenuBarOrder.round(), rightmost: MenuBarOrder.newIconsRightmost())
-        for p in plan where items[p.id] == nil {
-            let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-            it.autosaveName = p.name
-            let menu = NSMenu(title: p.id)
-            menu.delegate = self
-            menu.autoenablesItems = false
-            it.menu = menu
-            items[p.id] = it
-        }
-        if adding { placedAt = Date(); lookAfterRound = again }
+        let plan = MenuBarOrder.plan(order, round: MenuBarOrder.round(defaults), rightmost: MenuBarOrder.newIconsRightmost(defaults))
+        for p in plan where items[p.id] == nil { items[p.id] = host.make(name: p.name, id: p.id, delegate: self) }
+        if adding { placedAt = now; lookAfterRound = again }
         // the older rounds' and gone profiles' places macOS kept in cl_audit's defaults (before macOS 26) go
-        if again { MenuBarOrder.cleanStale(keep: plan.map(\.name)) }
-        for p in list { draw(p, now: now) }
-        if let it = items[CapacityBarItem.id] { capacity?.apply(to: it, now: now) }
+        if again { MenuBarOrder.cleanStale(keep: plan.map(\.name), defaults: defaults) }
+        applyCapacity(now: now)
         // where macOS put them, once it has (for checking a new order: log show … 'menu bar: left to right')
         if adding {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self else { return }
-                let shown = self.items.map { ($0.key, $0.value.button?.window?.frame.minX ?? -1) }.sorted { $0.1 < $1.1 }
+                let shown = self.items.map { ($0.key, $0.value.place?.minX ?? -1) }.sorted { $0.1 < $1.1 }
                 agentLog.log("menu bar: left to right \(shown.map(\.0).joined(separator: ", "), privacy: .public)")
             }
         }
+    }
+
+    /// The Capacity item's look at `now`: what it says, and whether it is up in the bar. Not shown or put out of sight under an open menu.
+    private func applyCapacity(now: Date) {
+        guard let cap = capacity, let slot = items[CapacityBarItem.id] else { return }
+        if slot.place != nil { placedIds.insert(CapacityBarItem.id) }
+        let was = slot.isVisible
+        cap.apply(to: slot, now: now, canToggle: !menuOpen, placed: placedIds.contains(CapacityBarItem.id))
+        if slot.isVisible != was { shownChangedAt = now }
     }
 
     /// What the icon draws (`now`: the countdown's clock; the value itself was made when the profile was read).
@@ -391,7 +421,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     }
 
     private func draw(_ p: Profile, now: Date) {
-        guard let button = items[p.entry.id]?.button else { return }
+        guard let button = items[p.entry.id]?.item?.button else { return }
         // the glyph as it was (a template in the System look: the menu bar inks it in every state)
         button.image = MenuBarGlyph(look: p.entry.menuBarLook, item: Self.item(p, now: now)).image()
         button.title = ""
@@ -440,6 +470,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         if let line = capacity?.profileLine(now: now) {
             menu.addItem(.separator())
             menu.addItem(line)
+            lineItem = line
         }
         menu.addItem(.separator())
         // under the row, DockTileMenu's rows without the profile row (the row says it): the accounts with the problem line,

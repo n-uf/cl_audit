@@ -275,7 +275,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         let widget = CapacityWidgetWriter(blur: { AddressPrivacy.shared.blur }, share: gathering)
         capacityWidget = widget
         menuBar?.capacity = CapacityBarItem(gathering: gathering)
-        gathering.onMade = { [weak self] in self?.menuBar?.update() }
+        // (a new model redraws the Capacity item and an open profile menu's line only: not every profile's icon, which reads files)
+        gathering.onMade = { [weak self] in self?.menuBar?.capacityChanged() }
         // The Capacity choices were saved in the app (Menu bar item: Always, Only when little is left, Off; the level): the item follows at
         // once, from the app's own preferences; a change of the compared plan or of a price is the writer's, which looks again as well.
         observers.append(dn.addObserver(forName: CapacityBarItem.changeNote, object: nil, queue: .main) { [weak self, weak widget] _ in

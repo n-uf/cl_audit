@@ -143,8 +143,9 @@ enum MenuBarOrder {
 
     /// The order the icons are put up in: the profiles with a menu bar icon, in profile order, then the Capacity item (CapacityBarItem.id)
     /// when it is on. It always stands after the last profile's icon, whenever the icons are put up again, and it takes no place among the
-    /// profiles: the order the person made by dragging profile tiles is the profiles' own and is never changed here.
-    static func sequence(profiles ids: [String], capacity: Bool) -> [String] { capacity ? ids + [CapacityBarItem.id] : ids }
+    /// profiles: the order the person made by dragging profile tiles is the profiles' own and is never changed here. With no profile icon
+    /// there is no item either (and an empty list is never stored as the order).
+    static func sequence(profiles ids: [String], capacity: Bool) -> [String] { capacity && !ids.isEmpty ? ids + [CapacityBarItem.id] : ids }
 
     /// Whether the icons need putting up again for `ids` (the profiles with a menu bar icon, in profile order), given the
     /// ones put up `before`: one added, or a new order. One only gone, or the first time (nothing kept), is not.
