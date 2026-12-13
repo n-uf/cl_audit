@@ -311,27 +311,32 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
 
     /// Adds, removes and redraws the icons as the profiles say (the agent calls this every 30 s and after a change).
     func update(now: Date = Date()) {
-        let list = profiles().filter { $0.entry.menuBar }
-        arrange(list.map(\.entry.id), now: now)
+        let all = profiles(), list = all.filter { $0.entry.menuBar }
+        arrange(list.map(\.entry.id), anyProfile: !all.isEmpty, now: now)
         for p in list { draw(p, now: now) }
     }
 
+    /// Whether there was any profile at the last look, with a menu bar icon or without (the Capacity item needs no profile's icon).
+    private var anyProfile = false
+
     /// The Capacity item only (a new model came in): drawn again, shown or put out of sight; with no icon made or removed, and nothing of
     /// the profiles' icons read or redrawn. An open profile menu's capacity line is brought up to date. A change of what is wanted at all
-    /// (the choice went Off or back, the first profile icon) is `update`'s.
+    /// (the choice went Off or back, the first profile) is `update`'s.
     func capacityChanged(now: Date = Date()) {
-        let wanted = (capacity.map { $0.mode != .off } ?? false) && items.keys.contains { $0 != CapacityBarItem.id }
+        let wanted = (capacity.map { $0.mode != .off } ?? false) && anyProfile
         if wanted != (items[CapacityBarItem.id] != nil) { update(now: now); return }
         applyCapacity(now: now)
         if let line = lineItem { capacity?.refreshLine(line, now: now) }
     }
 
     /// Puts the icons up for these profile ids, in rounds and in order, and the Capacity item after them (everything but drawing the profiles).
-    func arrange(_ profileIDs: [String], now: Date) {
-        // the Capacity item stands after the profiles' icons, in the same order and the same rounds (MenuBarOrder.sequence); with its
-        // choice Off, or with no profile icon, it has no status item at all, and with Only when little is left it is up for the moment macOS
-        // places it, then out of sight (it keeps its place) until it is lit
-        let order = MenuBarOrder.sequence(profiles: profileIDs, capacity: capacity.map { $0.mode != .off } ?? false)
+    /// `anyProfile`: there is a profile, with an icon of its own here or without (nil: there is when an icon is asked for).
+    func arrange(_ profileIDs: [String], anyProfile known: Bool? = nil, now: Date) {
+        anyProfile = known ?? !profileIDs.isEmpty
+        // the Capacity item stands after the profiles' icons, in the same order and the same rounds (MenuBarOrder.sequence), and alone when no
+        // profile has an icon here (it has its own choice in Settings); with that choice Off, or with no profile at all, it has no status item,
+        // and with Only when little is left it is up for the moment macOS places it, then out of sight (it keeps its place) until it is lit
+        let order = MenuBarOrder.sequence(profiles: profileIDs, capacity: anyProfile && (capacity.map { $0.mode != .off } ?? false))
         // the icons follow the profile order (cl_audit's tile bar), which wins over a ⌘-drag: a new icon or a new
         // order puts them all up again under new names, which macOS has no place for, so they line up in the order;
         // so does an icon seen out of order on a later look (ProfileOrder.swift: MenuBarOrder). Never while the user

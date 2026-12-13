@@ -1984,7 +1984,7 @@ do {
     // the order of the icons: the Capacity item after every profile's, however they are put up again; the profiles' own order is never touched
     let profs = ["main", "work", "new"]
     check(MenuBarOrder.sequence(profiles: profs, capacity: true) == profs + [CapacityBarItem.id] && MenuBarOrder.sequence(profiles: profs, capacity: false) == profs
-          && MenuBarOrder.sequence(profiles: [], capacity: true).isEmpty, "no profile icon, no item (an empty list is never stored); the item is the last of the sequence, and not there with it Off")
+          && MenuBarOrder.sequence(profiles: [], capacity: true) == [CapacityBarItem.id], "the item is the last of the sequence, alone with no profile icon, and not there with it Off")
     let rounds = MenuBarOrder.plan(MenuBarOrder.sequence(profiles: profs, capacity: true), round: 4)
     check(rounds.map(\.id) == [CapacityBarItem.id, "new", "work", "main"] && rounds.map(\.name).first == "cl_audit 4.03 ~capacity",
           "put up again: made from the last (the item first, since new icons go leftmost), it ends right of every profile's (\(rounds.map(\.name)))")
@@ -2190,12 +2190,26 @@ do {
             check(again.rounds == threeRounds + 1 && again.bar.leftToRight == ["p1", "p2", "p3", CapacityBarItem.id], "...and back to Always: one round, the item after the icons (\(again.rounds))")
             again.done(); r.done()
         }
-        // F5: no profile icon, no item; the empty list is never stored as the order
+        // F5: no profile at all (or the list not read yet), no item; the empty list is never stored as the order
         do {
             let r = Rig("none", mode: .always, model: true)
-            r.items.arrange([], now: t0)
+            r.items.arrange([], anyProfile: false, now: t0)
             let stored = r.ud.stringArray(forKey: "menuBarProfileOrder") ?? []
-            check(r.bar.made.isEmpty && !stored.contains(CapacityBarItem.id) && stored.isEmpty, "no profile icon: no item made, and the item's id is not stored as the order (\(stored))")
+            check(r.bar.made.isEmpty && !stored.contains(CapacityBarItem.id) && stored.isEmpty, "no profile: no item made, and the item's id is not stored as the order (\(stored))")
+            r.done()
+        }
+        // profiles, but none with an icon of its own in the menu bar: the item has its own choice in Settings, so it stands alone
+        do {
+            let r = Rig("alone", mode: .always, model: true)
+            r.items.arrange([], anyProfile: true, now: t0)
+            check(r.bar.leftToRight == [CapacityBarItem.id] && r.bar.slot(CapacityBarItem.id)?.isVisible == true && r.rounds == 0 && r.bar.accessory == true,
+                  "no profile icon, Always: the item stands alone, no round (\(r.bar.leftToRight))")
+            r.bar.settle(); r.items.capacityChanged(now: t0.addingTimeInterval(30))
+            check(r.bar.made.count == 1 && r.bar.removed == 0 && r.profileCalls == 0, "...a new model only draws it: nothing made again, no profile read")
+            r.items.arrange(["p1"], anyProfile: true, now: t0.addingTimeInterval(60))
+            check(r.bar.leftToRight == ["p1", CapacityBarItem.id] && r.rounds == 1, "...and the first profile icon stands before it, in one round (\(r.bar.leftToRight), \(r.rounds))")
+            r.bar.settle(); r.save { $0.menuBar = .off }; r.items.arrange([], anyProfile: true, now: t0.addingTimeInterval(120))
+            check(r.bar.live.isEmpty && r.bar.accessory == false, "...Off with no profile icon: nothing of ours is left in the bar")
             r.done()
         }
         // Only when little is left, going lit for the first time: no round of everyone's icons

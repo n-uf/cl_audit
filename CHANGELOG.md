@@ -9,7 +9,8 @@ the notes before updating.
 ## Unreleased
 
 - **Capacity in the menu bar**: it is on after the update (Always); turn it off, or have it show only when little is
-  left, in Settings ▸ General ▸ Capacity ▸ Menu bar item. One item after your profiles' icons says what is left across
+  left, in Settings ▸ General ▸ Capacity ▸ Menu bar item. One item after your profiles' icons (or on its own when no
+  profile has one in the menu bar) says what is left across
   all your accounts and when the next reset brings something back: "188% · Sat 09:00 +95%", with a small gauge. Only
   resets that bring something back are listed (a full account's may, at your pace). Below the level you choose it lights
   up and counts down instead ("7% · in 1 d 6 h +95%"), and only when that is also a small share of what all your accounts

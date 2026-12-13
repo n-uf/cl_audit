@@ -271,7 +271,8 @@ full", with "of 310% when all are full" under it.
 
 - **In the menu bar** (Settings ▸ General ▸ Capacity ▸ **Menu bar item**: Always, Only when little is left, or Off; on
   by default, Always; the choice and the level work at once, with no restart; a change of **Compare with**, a price or a
-  plan's end reaches the item within 20 seconds, as the widget's file does): one item after your profiles' icons, with a
+  plan's end reaches the item within 20 seconds, as the widget's file does): one item after your profiles' icons (or on
+  its own when no profile has one in the menu bar), with a
   small gauge (what is left of everything there would be with every account full, with a tick at one full week of the
   plan you compare with, drawn so it shows on a light bar too), the total, and the next weekly reset that brings
   something back with how much: "188% · Sat 09:00 +95%". The resets listed are those that bring something back: a full
