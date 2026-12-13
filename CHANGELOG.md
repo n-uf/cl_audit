@@ -8,10 +8,14 @@ the notes before updating.
 
 ## Unreleased
 
-- **Capacity in the menu bar**: one item after your profiles' icons says what is left across all your accounts and when
-  the next reset brings something back: "188% · Sat 09:00 +95%", with a small gauge. A full account's reset brings
-  nothing, so it is skipped. Below the level you choose it lights up and counts down instead ("7% · in 1 d 6 h +95%");
-  with every account full it shows the total alone. Its menu has the numbers, who brings the next reset back, the
+- **Capacity in the menu bar**: it is on after the update (Always); turn it off, or have it show only when little is
+  left, in Settings ▸ General ▸ Capacity ▸ Menu bar item. One item after your profiles' icons says what is left across
+  all your accounts and when the next reset brings something back: "188% · Sat 09:00 +95%", with a small gauge. Only
+  resets that bring something back are listed (a full account's may, at your pace). Below the level you choose it lights
+  up and counts down instead ("7% · in 1 d 6 h +95%"), and only when that is also a small share of what all your accounts
+  hold when full, so a single Pro account is not lit all week; a week that has just reset does not light it before its
+  new reading is in. With every account full it shows the total alone. With no account with a plan, or every plan ended,
+  it is not in the bar. Its menu has the numbers, who brings the next reset back, the
   timeline, Open the Dashboard and Capacity settings, which opens Settings ▸ General at the Capacity card even when
   cl_audit isn't running. Each profile's own menu has "All accounts … · 3 of 5 full" and "Next reset …" under its
   limits. Settings ▸ General ▸ Capacity ▸ Menu bar item chooses Always, Only when little is left, or Off, and the level;

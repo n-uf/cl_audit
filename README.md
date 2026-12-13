@@ -269,24 +269,35 @@ full", with "of 310% when all are full" under it.
   stay. With the switch off, or no profile, there is no block and no gap. With **Show emails** off, the account that
   renews next is said as "hidden address".
 
-- **In the menu bar** (Settings ▸ General ▸ Capacity ▸ **Menu bar item**: Always, Only when little is left, or Off; a
-  change works at once, with no restart): one item after your profiles' icons, with a small gauge (what is left of
-  everything there would be with every account full, with a tick at one full week of the plan you compare with), the
-  total, and the next weekly reset that brings something back with how much: "188% · Sat 09:00 +95%". A full account's
-  reset brings nothing, so it is skipped. Below the level you set (30% by default) the item lights up and counts down
-  instead: "7% · in 1 d 6 h +95%". With every account full it says the total alone. With nothing to add up (no plan, no
-  reading yet) it shows an empty gauge and a dash, and says why when you hover it. A number that is old shows a "~"
-  before it. Its menu has the total and how many are full, the next reset (the moment and the countdown), who brings it
-  and the one after, the compact timeline, **Open the Dashboard** and **Capacity settings** (which opens Settings ▸
-  General at the Capacity card, whether cl_audit is running or not). Each profile's own menu has the same two things
-  under its limits, in two lines: "All accounts 188% · 3 of 5 full" and "Next reset Sat 09:00 · Work +95%"; they are
-  there while the item is, and gone with it (Off, or Only when little is left while it is not lit). The item sits
-  after the profiles' icons, also after they are put up again to follow the profile order; it never changes the
-  order you made by dragging profile tiles. Its numbers are the card's: the same sum, worked out once for it and for the
-  widget, and a countdown, a reset that has passed or a reading that turned old needs no new reading. The bar names
-  no account, with or without **Show emails**; in its menu an address you hide is the blurred stand-in, a click shows
-  it, as in the profiles' menus; what VoiceOver reads and the tooltip say it in one plain sentence ("Capacity: 188% of
-  an Ultra week left, 3 of 5 full. Next reset Sat 09:00 brings back 95%.").
+- **In the menu bar** (Settings ▸ General ▸ Capacity ▸ **Menu bar item**: Always, Only when little is left, or Off; on
+  by default, Always; the choice and the level work at once, with no restart; a change of **Compare with**, a price or a
+  plan's end reaches the item within 20 seconds, as the widget's file does): one item after your profiles' icons, with a
+  small gauge (what is left of everything there would be with every account full, with a tick at one full week of the
+  plan you compare with, drawn so it shows on a light bar too), the total, and the next weekly reset that brings
+  something back with how much: "188% · Sat 09:00 +95%". The resets listed are those that bring something back: a full
+  account's reset is skipped only when it brings nothing back, and an account that is full now can still bring
+  something back at your pace (the pace has used some by then), so it is listed then. Below the level you set (30% by
+  default) the item lights up and counts down instead: "7% · in 1 d 6 h +95%". It lights up only when the total is
+  below the level of the plan you compare with and also below the same share of what all your accounts hold when full,
+  so one Pro account beside an Ultra comparison is lit only when it is nearly spent, not all week. A week that has just
+  reset and whose new reading isn't in yet does not light the item or empty it for up to 30 minutes: it keeps the state
+  it had (the number shown is still the model's own), then says what is true. With every account full it says the
+  total alone. Until the first numbers are in it shows an empty gauge and a dash ("Reading usage" on hover). With no
+  reading yet or every account signed out it keeps the empty gauge and a dash and says why when you hover it; with no
+  account with a plan, or every plan ended, it is not in the bar at all. A number that is old shows a "~" before it.
+  Its menu has the total and how many are full, the next reset (the moment and the countdown), who brings it and the
+  one after, the compact timeline, **Open the Dashboard** and **Capacity settings** (which opens Settings ▸ General at
+  the Capacity card, whether cl_audit is running or not). Each profile's own menu has the same two things under its
+  limits, in two lines: "All accounts 188% · 3 of 5 full" and "Next reset Sat 09:00 · Work +95%"; they are there for
+  Always and for Only when little is left, and gone for Off or when there is nothing to add up. The item sits after
+  the profiles' icons, also after they are put up again to follow the profile order; it never changes the order you
+  made by dragging profile tiles. Its numbers are the card's: the same sum, worked out once for it and for the widget,
+  and a countdown, a reset that has passed or a reading that turned old needs no new reading. The bar names no
+  account, with or without **Show emails**; in its menu an address you hide is the blurred stand-in, a click shows it
+  (one line, cut in the middle if it is very long, so nothing moves), as in the profiles' menus; what VoiceOver reads
+  and the tooltip of the bar say it in one plain sentence ("Capacity: 188% of an Ultra week left, 3 of 5 full. Next
+  reset Sat 09:00 brings back 95%."), and the menu's own row also says who brings it back, unless that is a hidden
+  address.
 
 The numbers come from the same reads as everything else; the card reads no files itself. The files are read, and the
 model worked out from them, off the main thread, and so is the model of the once-a-minute update while the Dashboard is
