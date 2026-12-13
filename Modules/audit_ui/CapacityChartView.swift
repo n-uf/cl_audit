@@ -14,6 +14,10 @@ import SwiftUI
 enum CapacityLabel {
     static func name(_ text: String, hides: Bool, blur: Bool) -> String { hides ? AddressText.sentence(address: text, blur: blur) : text }
 
+    /// A name as a chart label draws it: the same words, a long one cut in the middle so a label never runs off the chart's edge
+    /// (VoiceOver keeps `name`'s whole words).
+    static func drawn(_ text: String, hides: Bool, blur: Bool) -> String { CapacityMenuName.fit(name(text, hides: hides, blur: blur)) }
+
     /// A sentence made of runs, as VoiceOver and the chart's labels say it.
     static func said(_ runs: [CapacityRun], blur: Bool) -> String {
         runs.map { r in if case .name(let hides) = r.kind { return name(r.text, hides: hides, blur: blur) } else { return r.text } }.joined()
@@ -130,7 +134,7 @@ public struct CapacityChartView: View {
             ctx.stroke(line, with: .color(colours.tick(t.kind).opacity(0.7)), style: StrokeStyle(lineWidth: 1))
         }
         var tickBoxes: [CGRect] = []
-        let labels = chart.ticks.map { t in CapacityLabel.name(t.name, hides: t.nameHides, blur: blur) + " " + t.amount }
+        let labels = chart.ticks.map { t in CapacityLabel.drawn(t.name, hides: t.nameHides, blur: blur) + " " + t.amount }
         let spots = CapacityTickRows.place(chart.ticks.enumerated().map { i, t in
             (x: sc.x(t.at), width: width(labels[i], weight: t.kind == .full ? .regular : .semibold), full: t.kind == .full)
         }, width: w)
@@ -233,7 +237,7 @@ public struct CapacityChartView: View {
             text("Renews", CGPoint(x: 0, y: sc.base + 25), color: soft, anchor: .leading)
             var end = width("Renews") + 10
             for r in chart.renewals {
-                let label = r.text + (r.name.map { " " + CapacityLabel.name($0, hides: r.nameHides, blur: blur) } ?? "")
+                let label = r.text + (r.name.map { " " + CapacityLabel.drawn($0, hides: r.nameHides, blur: blur) } ?? "")
                 let wd = width(label), x = sc.x(r.at)
                 var tick = Path(); tick.move(to: CGPoint(x: x, y: sc.base)); tick.addLine(to: CGPoint(x: x, y: sc.base + 4))
                 ctx.stroke(tick, with: .color(ink.opacity(0.5)), lineWidth: 1)
