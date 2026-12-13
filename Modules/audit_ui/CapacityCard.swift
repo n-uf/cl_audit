@@ -64,8 +64,8 @@ public struct CapacityBillingPanel: View {
         }
         .padding(14).frame(width: 300, alignment: .leading)
         .billing(billing)
-        .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
         .background(ChassisBackground())
+        .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
     }
 }
 
@@ -255,8 +255,9 @@ struct CapacityPopup: View {
         // (the payments' fields open under their row here: a popover of a popover isn't relied on)
         CapacityCard(feed: feed, privacy: privacy, billing: billing, inline: true)
             .padding(14).frame(width: 760)
-            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+            // (the chassis goes before the environment: a background modifier outside it would draw in the default dark face)
             .background(ChassisBackground())
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
     }
 }
 
