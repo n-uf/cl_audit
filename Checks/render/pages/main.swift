@@ -568,10 +568,10 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
                 .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
         }
         // 460: the Billing card alone (Settings' other column width), with the rows' columns lined up
-        snapshot(framed(BillingCard(source: bill.source), 460), "capacity-billing-\(f.rawValue)-w460", 460 + 32, 700)
+        snapshot(framed(BillingCard(source: bill.source), 460), "capacity-billing-\(f.rawValue)-w460", 460 + 32, 1000)
         for w in [CGFloat(420), 340] {
             snapshot(framed(CapacitySettingsCard(feed: bill.choices, options: CapacityBilling.options, change: bill.setChoices), w), "capacity-card-\(f.rawValue)-w\(Int(w))", w + 32, 380)
-            snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+            snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 1000)
             snapshot(framed(AccountBilling(profile: "p-work", source: bill.source), w), "capacity-account-\(f.rawValue)-w\(Int(w))", w + 32, 120)
             snapshot(framed(AccountBilling(profile: "p-side", source: bill.source), w), "capacity-account-ends-\(f.rawValue)-w\(Int(w))", w + 32, 120)
             snapshot(framed(AccountBilling(profile: "p-org", source: bill.source), w), "capacity-account-seat-\(f.rawValue)-w\(Int(w))", w + 32, 120)
@@ -581,9 +581,9 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
         // sits under its field and runs to the right, under the switches, without moving them
         // (leaving a field saves what is in it, as in the app: the two edits are put back after each picture)
         for w in [CGFloat(460), 340] {
-            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-price-\(f.rawValue)-w\(Int(w))", w + 32, 700, field: 1, text: "250")
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-price-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 1, text: "250")
             bill.source.edit(k(1), .price(200))
-            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-\(f.rawValue)-w\(Int(w))", w + 32, 700, field: 2, text: "30 Dec")
+            snapshotTyping(framed(BillingCard(source: bill.source), w), "capacity-typing-date-\(f.rawValue)-w\(Int(w))", w + 32, 1000, field: 2, text: "30 Dec")
             bill.source.edit(k(2), .date(day(2027, 1, 3, 10)))
         }
     }

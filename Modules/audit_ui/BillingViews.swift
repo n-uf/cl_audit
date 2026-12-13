@@ -12,6 +12,8 @@ struct WrapLayout: Layout {
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 6
     var lastToEnd = false
+    /// The first item has the line to itself, the whole width (what is in it can sit at the far end), and the rest start under it.
+    var firstOwnLine = false
     /// An item no taller than this is centred in it; a taller one (a field with its hint under it) starts at the top.
     var rowHeight: CGFloat = 26
 
@@ -22,7 +24,7 @@ struct WrapLayout: Layout {
         var cur = Line()
         for (i, s) in sizes.enumerated() {
             let add = (cur.items.isEmpty ? 0 : spacing) + s.width
-            if !cur.items.isEmpty, cur.width + add > width { out.append(cur); cur = Line() }
+            if !cur.items.isEmpty, cur.width + add > width || (firstOwnLine && i == 1) { out.append(cur); cur = Line() }
             cur.width += (cur.items.isEmpty ? 0 : spacing) + s.width
             cur.height = max(cur.height, s.height)
             cur.items.append(i)
@@ -33,8 +35,12 @@ struct WrapLayout: Layout {
 
     /// Each item's size: its own, or, when it is wider than the width, what it takes at that width (an item that wraps itself).
     func fit(_ subviews: Subviews, width: CGFloat) -> [CGSize] {
-        subviews.map { v in
+        subviews.indices.map { i in
+            let v = subviews[i]
             let ideal = v.sizeThatFits(.unspecified)
+            if firstOwnLine, i == 0, width.isFinite {
+                return CGSize(width: width, height: v.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+            }
             return ideal.width > width ? v.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
         }
     }
@@ -108,9 +114,10 @@ private struct BillingFieldsBody: View {
                                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
                         }
                     }
-                    if a.showsChoice || a.showsCapacity {
+                    if (a.showsChoice && a.kind != .ended) || a.showsCapacity {
                         HStack(alignment: .rowLine, spacing: BillingColumns.gap) {
-                            if a.showsChoice { choice(a).fixedSize().frame(width: BillingColumns.billing, alignment: .leading) }
+                            // (an ended plan says "Ended": no billing switch on it, it would only sit dimmed)
+                        if a.showsChoice && a.kind != .ended { choice(a).fixedSize().frame(width: BillingColumns.billing, alignment: .leading) }
                             else { gapColumn(BillingColumns.billing) }
                             if a.showsCapacity { capacity(a).fixedSize().frame(width: BillingColumns.capacity, alignment: .leading) }
                             else { gapColumn(BillingColumns.capacity) }
@@ -208,9 +215,14 @@ struct BillingRow: View {
     var body: some View {
         VStack(spacing: 0) {
             if !first { EngravedRule() }
-            WrapLayout(spacing: 12, lineSpacing: 4, lastToEnd: true) {
-                name
-                if let lead = BillingText.lead(account, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
+            // the name on its own line at every width (its lead at the line's far end), the fields under it from the left edge: in
+            // a narrow card too, so a field's hint has the whole width to run in
+            WrapLayout(spacing: 12, lineSpacing: 4, firstOwnLine: true) {
+                HStack(spacing: 12) {
+                    name
+                    Spacer(minLength: 0)
+                    if let lead = BillingText.lead(account, now: Date()) { Text(lead).font(.system(size: 11.5)).foregroundStyle(face.muted) }
+                }
                 BillingFields(key: account.key)         // (a row with no fields says its one line there)
             }
             .padding(.vertical, 6)
