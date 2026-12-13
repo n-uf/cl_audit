@@ -25,6 +25,19 @@ struct UsageNotice: Equatable {
     /// The split by hand: the window key amber (the card's, the Dock panel's).
     var windowAmber: Bool { link != nil }
 
+    /// What is wrong with Terminal's sign-in, in one line with no address: on another account, expired, signed out, or (while
+    /// there are no numbers) not readable; nil when it is fine. The card's heading, and the menu bar's words (MenuBarRow.signInWords).
+    static func signInHeading(_ show: ProfileShow) -> String? {
+        let d = show.display
+        if d.otherAccount { return "Terminal is signed in to another account" }
+        switch d.sign {
+        case .expired: return "Terminal's sign-in has expired"
+        case .signedOut: return "Terminal is signed out"
+        case .unreadable where d.usage == nil: return show.record?.state == "denied" ? "Can't read Terminal's sign-in yet" : "Can't read Terminal's sign-in"
+        default: return nil
+        }
+    }
+
     /// The notice for the card's profile, from its one value (ProfileShow): the split, the sign-in on another account than
     /// the folder's, another profile's account, expired, signed out, or not readable while there are no numbers. The key is
     /// the value's (Sign in… whenever it has one), to the value's address (ProfileShow.loginAddress).
@@ -53,26 +66,25 @@ struct UsageNotice: Equatable {
             return UsageNotice(tone: .amber, heading: SplitUsage.windowLine, line: "", key: .none,
                               link: SettingsLink.split(row.entry.id))
         }
+        let heading = signInHeading(show) ?? ""
         if d.otherAccount {
-            return UsageNotice(tone: .red, heading: "Terminal is signed in to another account", line: signIn(address), key: key)
+            return UsageNotice(tone: .red, heading: heading, line: signIn(address), key: key)
         }
         // the plan ended (the sign-in itself is fine): nothing to read, so no bars; one muted line says why and when it ended
         if show.planEnded, d.sign == .ok {
             return UsageNotice(tone: .muted, heading: "", line: NoPlanWords.limitsLine(show.planEndedSince), key: .none)
         }
         switch d.sign {
-        case .expired:
-            return UsageNotice(tone: .red, heading: "Terminal's sign-in has expired", line: signIn(address), key: key, signedOut: true)
-        case .signedOut:
-            return UsageNotice(tone: .red, heading: "Terminal is signed out", line: signIn(address), key: key, signedOut: true)
+        case .expired, .signedOut:
+            return UsageNotice(tone: .red, heading: heading, line: signIn(address), key: key, signedOut: true)
         // the sign-in fine but not readable now: the last numbers stay while there are any; the notice only without them
         case .unreadable where d.usage == nil:
             if row.status?.state == "denied" {
-                return UsageNotice(tone: .amber, heading: "Can't read Terminal's sign-in yet",
+                return UsageNotice(tone: .amber, heading: heading,
                                   // `security` refused or timed out (Login.read): no prompt is shown, a locked Keychain is the usual cause
                                   line: "The Keychain didn't hand it over: unlock it, then Refresh now.", key: .refresh)
             }
-            return UsageNotice(tone: .amber, heading: "Can't read Terminal's sign-in",
+            return UsageNotice(tone: .amber, heading: heading,
                               line: "Claude Code saved it in a form cl_audit doesn't know.", key: .refresh)
         default:
             return nil

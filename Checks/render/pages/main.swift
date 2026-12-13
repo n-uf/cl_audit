@@ -2187,6 +2187,41 @@ if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exi
 MainActor.assumeIsolated { endedRenders() }
 if ProcessInfo.processInfo.environment["ENDED_ONLY"] != nil { print("done"); exit(0) }
 
+// ==================================================================== the menu bar while signed out (RENDER_ONLY=signedout-)
+// Terminal signed out and its sign-in expired: the menu bar icon (every style, the label off; the system's colours; beside
+// waiting sessions) and the menu's row, dark and light. Files signedout-menubar-<case>.png. Sample names and addresses only.
+@MainActor func signedOutRenders() {
+    let ann = Seat(account: uuid(46), organization: uuid(86), email: "ann@example.com")
+    var e = AccountEntry(id: "signedout", name: "Side", label: "SIDE", configDir: "~/.claude-signedout"); e.seat = ann
+    sign(e.configDir, ann)
+    let before = Store.load()
+    defer { try? Store.save(before); Store.removeStatus(e.id) }
+    try! Store.save([e])
+    let now = Date()
+    for state in ["noLogin", "expired"] {
+        var rec = StatusRecord(state: state); rec.loginEmail = ann.email; rec.numbersOwner = ann.email; rec.expectedEmail = ann.email
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: ann, loginEmail: ann.email, names: [:], now: now)
+        _ = Store.writeStatus(e.id, rec)
+        let p = MenuBarItems.Profile(show: ProfileShow.load(e, now: now))
+        print("signed out:", state, "| item:", MenuBarItems.item(p, now: now).signIn, "| menu:", MenuBarRow.signInWords(p) ?? "none")
+        for dark in [true, false] {
+            let mode = dark ? "dark" : "light", ground = dark ? Color(white: 0.12) : Color(white: 0.93)
+            snapshot(MenuBarRow(profile: p, now: now).frame(width: 330).padding(16).background(dark ? Color(white: 0.17) : Color(white: 0.93))
+                        .environment(\.colorScheme, dark ? .dark : .light), "signedout-menubar-row-\(state)-\(mode)", 362, 110)
+            guard state == "noLogin" else { continue }
+            func icon(_ look: MenuBarLook, _ item: MenuBarGlyph.Item, _ name: String) {
+                let img = MenuBarGlyph(look: look, item: item).image(dark: dark)
+                snapshot(Image(nsImage: img).padding(8).background(ground), "signedout-menubar-icon-\(name)-\(mode)", img.size.width + 16, 34)
+            }
+            let item = MenuBarItems.item(p, now: now)
+            for style in MenuBarStyle.allCases { var l = MenuBarLook(); l.style = style; l.label = false; icon(l, item, style.rawValue) }
+            var system = MenuBarLook(); system.colours = .system; icon(system, item, "system")
+            var busy = item; busy.waiting = 2; icon(MenuBarLook(), busy, "waiting")
+        }
+    }
+}
+MainActor.assumeIsolated { signedOutRenders() }
+
 // ==================================================================== Claude's status (RENDER_ONLY=cstatus-)
 // docs/design/claude-status-sketch.html, option A: Claude reports a problem. The card (Segmented, Std dark and Silver light) with
 // the dot after the name and the line under the bars: an incident, an outage (red), a failed read during an incident (one line),

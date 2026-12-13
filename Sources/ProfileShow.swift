@@ -90,6 +90,10 @@ struct ProfileShow {
     }
     var needsLogin: Bool { display.needsLogin }
 
+    /// No numbers, and Terminal's sign-in is what brings them back (signed out, expired, on another account): the menu bar icon
+    /// says "sign in" in place of empty bars. Not a plan that ended (signing in changes nothing there).
+    var waitsForSignIn: Bool { usage == nil && needsLogin && !planEnded }
+
     /// The account's Claude plan ended (the record's state "noPlan"): every surface says so in place of numbers, "reading" and
     /// the busy words (NoPlanWords), with the day it was first seen.
     var planEnded: Bool { record?.noPlan == true }

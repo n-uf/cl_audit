@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+- **The menu bar says when a profile is signed out**: its icon reads "WORK sign in" in amber instead of two empty bars, and
+  its menu says why instead of "No numbers yet": "Terminal is signed out", "Terminal's sign-in has expired" or "Terminal is
+  signed in to another account". The icon's tooltip says the same.
+
 - **Capacity in the menu bar**: it is on after the update (Always); turn it off, or have it show only when little is
   left, in Settings ▸ General ▸ Capacity ▸ Menu bar item. One item after your profiles' icons (or on its own when no
   profile has one in the menu bar) says what is left across

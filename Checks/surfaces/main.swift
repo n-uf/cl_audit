@@ -1738,6 +1738,16 @@ do {
               && ProfileShow.load(e, now: now).display.usage == nil && dockPanelOf(e, ProfileShow.load(e, now: now)).weekly == nil
               && Store.status(for: e, headline: false)?.weekly == 100,
               "a switch to mo waiting for the app (\(what)): the switched line, no key, no numbers for pat, mo's in its own record: \(s?.line ?? "-")")
+        // the same with Terminal's sign-in gone: the icon asks for the sign-in, and the menu and the tooltip say why, with no address
+        guard var gone = Store.status(e.id) else { check(false, "the switch's record is there"); continue }
+        check(!MenuBarItems.item(MenuBarItems.Profile(show: ProfileShow.load(e, now: now)), now: now).signIn,
+              "a switch waiting (\(what)), Terminal signed in: the menu bar icon asks for no sign-in")
+        for (state, words) in [("expired", "Terminal's sign-in has expired"), ("noLogin", "Terminal is signed out")] {
+            gone.state = state; _ = Store.writeStatus(e.id, gone)
+            let p = MenuBarItems.Profile(show: ProfileShow.load(e, now: now))
+            check(MenuBarItems.item(p, now: now).signIn && MenuBarRow.signInWords(p) == words,
+                  "a switch waiting (\(what)), \(state): the icon's word and the menu's line agree: \(MenuBarRow.signInWords(p) ?? "nil")")
+        }
     }
     let zed = Seat(account: uuid(33), organization: uuid(73), email: "zed@example.com")
     let appZed = AppSignIn.Login(account: zed.account, org: zed.organization, state: .known, source: "log", at: now)
@@ -3005,6 +3015,40 @@ MainActor.assumeIsolated {
     _ = Store.writeStatus(e.id, widgetEnded)
     check(AgentFiles.load(from: Store.folder, now: now).first { $0.id == e.id }.map { $0.ended && $0.week == nil && $0.five == nil && $0.plan == nil } == true,
           "the plan ended: the widget's profile is the ended one, with no numbers")
+    // Terminal signed out, its sign-in expired or on another account, with no numbers: the menu bar icon says "sign in" (never
+    // empty bars) and the menu's row the card's own heading, never "No numbers yet"
+    func bar(_ s: ProfileShow) -> MenuBarItems.Profile { MenuBarItems.Profile(show: s) }
+    // (each value read right after its record is written: `settings.inUseRow` reads the file again every time)
+    func shown(_ r: StatusRecord) -> ProfileShow { _ = Store.writeStatus(e.id, r); return ProfileShow.load(e, now: now) }
+    let elsewhere = rec("ok", week: nil, five: nil, login: u2.email)       // (Terminal on u2, the folder's account u1)
+    let waits: [(String, ProfileShow, String)] = [
+        ("signed out", shown(rec("noLogin")), "Terminal is signed out"),
+        ("expired", shown(rec("expired")), "Terminal's sign-in has expired"),
+        ("on another account", shown(elsewhere), "Terminal is signed in to another account")]
+    for (what, show, heading) in waits {
+        let item = MenuBarItems.item(bar(show), now: now)
+        check(item.signIn && !item.ended && item.five == nil && item.week == nil && item.countdown == nil,
+              "\(what): the menu bar icon's item asks for the sign-in, no numbers, no countdown")
+        check(MenuBarRow.signInWords(bar(show)) == heading && heading == UsageNotice.of(AccountRow(entry: show.entry, show: show))?.heading,
+              "\(what): the menu's row says the card's heading: \(MenuBarRow.signInWords(bar(show)) ?? "nil")")
+        var widths: Set<CGFloat> = []
+        for s in MenuBarStyle.allCases {
+            for (label, colours) in [(true, MenuBarColours.levels), (false, MenuBarColours.system)] {
+                var l = MenuBarLook(); l.style = s; l.label = label; l.colours = colours
+                widths.insert(MenuBarGlyph(look: l, item: item).image(dark: true).size.width)
+            }
+        }
+        check(widths.count == 1, "\(what): every menu bar style draws the same picture, with its label, in any colours (\(widths))")
+    }
+    let quiet: [(String, ProfileShow)] = [
+        ("fresh", shown(rec())), ("old numbers", shown(rec(age: 40 * 60))),
+        ("a sign-in that can't be read, with numbers", shown(rec("denied"))), ("the plan ended", shown(endedRec))]
+    for (what, show) in quiet {
+        check(!MenuBarItems.item(bar(show), now: now).signIn && MenuBarRow.signInWords(bar(show)) == nil, "\(what): no \"sign in\" in the menu bar")
+    }
+    let unreadNow = shown(rec("denied", week: nil, five: nil))
+    check(!MenuBarItems.item(bar(unreadNow), now: now).signIn && MenuBarRow.signInWords(bar(unreadNow)) == "Can't read Terminal's sign-in yet",
+          "a sign-in that can't be read, no numbers: the menu says so, and the icon never says signed out or asks for a sign-in")
     // a plan seen again: the same surfaces as before
     let back = surfaces(rec())
     check(UsageNotice.of(back.settings.inUseRow) == nil && !back.settings.inUseRow.show.planEnded && back.panel.planEndedLine == nil

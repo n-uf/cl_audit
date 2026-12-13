@@ -501,6 +501,11 @@ points or more within an hour also sends an alert (see Alerts under [Profile set
   looks at the profile about every hour and the moment a plan shows again reads as usual. The agent's log has one line
   per profile lookup, `plan from profile: org_type=… tier=… billing=… max=… pro=…` and the key names the reply has (never an
   id, address or name).
+- **Signed out in the menu bar.** While Terminal is signed out, its sign-in has expired or it is on another account, a
+  profile has no numbers, and its menu bar icon says so: the label and "sign in" in amber ("WORK sign in") in place of
+  empty bars, in every icon style, whatever the Label setting, and in the menu bar's ink in the system's colours. The
+  menu says which it is in the card's words ("Terminal is signed out", "Terminal's sign-in has expired"), above the row
+  that signs Terminal in.
 - **A warning sign in the menu bar.** While a profile's numbers are old, its menu bar icon draws no hatched bars (they
   read like a level). An amber warning triangle and the age take their place: "WORK ⚠ 48m", then "3h", "2d", in every
   icon style (bars, ring, numbers) and in the system's colours, the menu bar's ink. A full limit's countdown still shows

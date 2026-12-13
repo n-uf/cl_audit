@@ -60,7 +60,11 @@ struct MenuBarGlyph {
         var waiting = 0                 // sessions that need you (Waiting on you; finished doesn't count): a count after the icon
         var oldAge: String?             // old numbers' age ("48m", OldNumbers.tiny): after the warning sign that replaces the icon
         var ended = false               // the account's plan ended: the label and "ended" in muted ink, whatever the style
+        var signIn = false              // no numbers until Terminal signs in (ProfileShow.waitsForSignIn): the label and "sign in" in amber
     }
+
+    /// After the label, in place of the icon, while the profile's numbers wait for a sign-in: "SIDE sign in".
+    static let signInWord = "sign in"
 
     let look: MenuBarLook
     let item: Item
@@ -116,8 +120,9 @@ struct MenuBarGlyph {
             if !measure { s.draw(at: NSPoint(x: x, y: mid - size.height / 2)) }
             x += ceil(size.width) + gapAfter
         }
-        // (a plan that ended says whose it is whatever the Label setting: "SIDE ended")
-        if (look.label || item.ended) && !item.label.isEmpty { put(text(item.label, size: 9, weight: .bold, colour: ink(dark), tracking: 0.6), gapAfter: 4) }
+        // (a plan that ended and a sign-in that's gone say whose they are whatever the Label setting: "SIDE ended", "SIDE sign in")
+        let word = item.ended || item.signIn
+        if (look.label || word) && !item.label.isEmpty { put(text(item.label, size: 9, weight: .bold, colour: ink(dark), tracking: 0.6), gapAfter: 4) }
 
         // the system's colours can't turn crimson, so a full limit always shows its countdown there
         let showCount = item.countdown != nil && (look.whenFull == .countdown || template)
@@ -179,6 +184,10 @@ struct MenuBarGlyph {
         if item.ended {
             // no plan: no bars, ring, numbers or warning, in every style; the word in the menu bar's muted ink
             put(text(NoPlanWords.ended, size: 11.5, weight: .semibold, colour: ink(dark).withAlphaComponent(template ? 0.6 : 0.5)))
+        } else if item.signIn {
+            // signed out, expired or on another account: empty bars would read as nothing used; the word asks for the one step
+            // that brings the numbers back, in old numbers' amber (the menu bar's ink in the system's colours)
+            put(text(Self.signInWord, size: 11.5, weight: .semibold, colour: template ? ink(dark) : Painter.amber))
         } else if item.stale && !showCount {
             warning()
             if let age = item.oldAge {
@@ -207,7 +216,7 @@ struct MenuBarGlyph {
             }
         }
         }
-        if showCount, !item.ended, let cd = item.countdown {
+        if showCount, !word, let cd = item.countdown {
             if item.stale || (look.style != .number && look.style != .twoNumbers) { x += 4 }
             put(text(cd, size: 11.5, weight: .semibold, colour: template ? ink(dark) : Painter.crimson))
         }
@@ -422,7 +431,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
                                  noFive: u?.noFiveHour ?? false, stale: d.tier == .stale,
                                  waiting: p.show.record?.waiting?.needsYou ?? 0,
                                  oldAge: d.tier == .stale ? p.show.record?.updatedAt.map { OldNumbers.tiny($0, now: now) } : nil,
-                                 ended: p.show.planEnded)
+                                 ended: p.show.planEnded, signIn: p.show.waitsForSignIn)
     }
 
     private func draw(_ p: Profile, now: Date) {
@@ -439,6 +448,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         var words: String
         if p.show.planEnded {
             words = "Claude \(p.entry.name): " + NoPlanWords.menuLine(p.show.planEndedSince)
+        } else if let why = MenuBarRow.signInWords(p) {
+            words = "Claude \(p.entry.name): " + why
         } else if let full = p.display.full(now: now) {
             words = "Claude \(p.entry.name): \(full.title) · \(full.both(now))"
         } else {
@@ -535,6 +546,14 @@ struct MenuBarRow: View {
     /// profile's Settings ▸ Accounts at the amber band. nil otherwise.
     static func splitLink(_ p: MenuBarItems.Profile) -> SettingsLink? { UsageNotice.of(AccountRow(entry: p.entry, show: p.show))?.link }
 
+    /// Why there are no numbers when Terminal's sign-in is the reason: the card's own heading ("Terminal is signed out",
+    /// "Terminal's sign-in has expired", "Terminal is signed in to another account", "Can't read Terminal's sign-in"), in place
+    /// of "No numbers yet", and in the icon's tooltip. Never nil while the icon says "sign in" (ProfileShow.waitsForSignIn), also
+    /// while a switch waits for the app (its own line says that); nil with numbers and for a plan that ended.
+    static func signInWords(_ p: MenuBarItems.Profile) -> String? {
+        p.usage == nil && !p.show.planEnded ? UsageNotice.signInHeading(p.show) : nil
+    }
+
     private var limits: [Limit] {
         let u = profile.usage
         return (u?.noFiveHour == true ? []
@@ -568,10 +587,15 @@ struct MenuBarRow: View {
                 }
             }
             let link = Self.splitLink(profile)
-            if link == nil, let n = Self.lineWords(profile) {
+            let why = Self.signInWords(profile)
+            // (with no numbers and the sign-in's own words below, "Numbers for another account…" would say it twice)
+            if link == nil, let n = Self.lineWords(profile), why == nil || n != AccountResolver.staleWords {
                 Text(n).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(2)
             }
-            if u == nil {
+            if let why {
+                // (in old numbers' amber, the icon's; the menu's first row under it signs Terminal in, or Refresh now reads it again)
+                Text(why).font(.system(size: 11, weight: .semibold)).foregroundStyle(OldLook.amber(face, scheme))
+            } else if u == nil {
                 // (a switch waiting says what gives the numbers; the split by hand's numbers are Terminal's account's)
                 Text(profile.show.planEnded ? NoPlanWords.menuLine(profile.show.planEndedSince)
                      : link == nil ? profile.show.numbersHint ?? "No numbers yet" : "No numbers yet")
