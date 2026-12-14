@@ -92,9 +92,10 @@ public struct CapacityChartView: View {
     var height: CGFloat = 176
     /// The colours of its own (the widget's plate); nil: the face's.
     var ink: CapacityInk? = nil
-    /// `height` is the least it takes, and it takes all the height it is given beyond that (the wide card's left column, which grows to the
-    /// right column's height); false: exactly `height`.
+    /// `height` is the least it takes, and it takes the height it is given beyond that, up to `growthLimit` times it (the wide card's left
+    /// column, which grows towards the right column's height; a tall list leaves the rest empty under the notes); false: exactly `height`.
     var grows = false
+    static let growthLimit: CGFloat = 1.6
     @Environment(\.face) private var face
 
     public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176, ink: CapacityInk? = nil, grows: Bool = false) {
@@ -112,7 +113,7 @@ public struct CapacityChartView: View {
         let colours = ink ?? face.capacityInk
         let least = height - (chart.renewals.isEmpty ? Self.axisAndRenewals - Self.axisOnly : 0)
         Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, colours: colours) }
-            .frame(minHeight: least, maxHeight: grows ? .infinity : least)
+            .frame(minHeight: least, maxHeight: grows ? least * Self.growthLimit : least)
             .accessibilityElement()
             .accessibilityLabel(chart.summary)
     }
