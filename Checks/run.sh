@@ -397,7 +397,9 @@ run_render() {
   rm -rf "$dir/raw" "$dir/out"; mkdir -p "$dir/raw" "$dir/out"
   # (-D CL_AUDIT_TESTING: the render opens the setup row's list from the start, a seam only a test build has)
   if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" -D CL_AUDIT_TESTING; then
-    run_binary "$dir" "$dir/cl_audit-checks-render-pages" "$dir/raw" || status=$?
+    # (-AppleLocale/-AppleLanguages: the pictures read the same whatever the Mac's region is, "21 Dec" and not "21. Dec" on an en_DE Mac;
+    #  the capacity card and the billing pages format with the process's locale, and only a launch argument sets it, not a default set at run time)
+    run_binary "$dir" "$dir/cl_audit-checks-render-pages" "$dir/raw" -AppleLocale en_GB -AppleLanguages "(en-GB)" || status=$?
     # the pages are drawn in tall windows: crop the empty bottom (needs Pillow; without it the raw pictures stay)
     python3 -I -B "$HERE/render/trim.py" "$dir/raw" "$dir/out" >/dev/null 2>&1 || true
   else status=1; fi
