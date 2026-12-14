@@ -501,6 +501,19 @@ do {
           "an address the item thought was a name is still hidden when the setting says so; lit says the countdown")
     check(CapacityBarValue.reading.spoken(now: at) == "Capacity: Reading usage." && CapacityBarValue.reading.state == .nothing && CapacityBarValue.reading.total == "–" && !CapacityBarValue.reading.silent,
           "before the first model: 'Reading usage', the dash, not silent")
+    // the account rows (two lines: name, bar, number; plan, reset, payment): VoiceOver reads one sentence per row, as the three-line row did,
+    // and a name is cut only past the column (110 pt, or two fifths of a wider list)
+    func sampleRow(_ name: String, hides: Bool = false, plan: String = "Max", tag: String? = nil) -> CapacityRow {
+        CapacityRow(id: name, name: name, nameHides: hides, plan: plan, level: 0.28, adds: "28%", line: [CapacityRun("Resets Wed 03:00")], tag: tag,
+                    money: [CapacityRun("ends 18 Dec")], dim: false)
+    }
+    let privacyOff = false
+    check(CapacityRowView(row: sampleRow("Side", tag: "cancelled"), blur: privacyOff, odd: false).spoken == "Side, Max, adds 28%, Resets Wed 03:00, cancelled, ends 18 Dec",
+          "a row says its name, plan, what it adds, its reset, its tag and its payment, in one sentence (\(CapacityRowView(row: sampleRow("Side", tag: "cancelled"), blur: privacyOff, odd: false).spoken))")
+    check(!CapacityRowView(row: sampleRow("ann@example.com", hides: true), blur: true, odd: false).spoken.contains("ann"),
+          "a row with a hidden address says 'hidden address', never the address")
+    check(CapacityRows.nameCap(listWidth: 340) == 136 && CapacityRows.nameCap(listWidth: 200) == 110 && CapacityRows.nameCap(listWidth: 0) == 110 && CapacityRows.nameCap(listWidth: 700) == 280,
+          "the names' column takes 110 pt at the least and two fifths of a wide list at the most (\(CapacityRows.nameCap(listWidth: 340)), \(CapacityRows.nameCap(listWidth: 700)))")
 }
 
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")

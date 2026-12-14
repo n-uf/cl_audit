@@ -422,7 +422,11 @@ extension DetailsInfo {
 /// The dashboard card's row of a profile, as the dashboard builds it (LauncherModel.reload): the one value of its saved record.
 func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(entry: e, show: ProfileShow.load(e, now: now)) }
 
+/// The bitmap of the picture `snapshot` made last (nil when it made none: a RENDER_ONLY that leaves it out), for a check that measures it.
+nonisolated(unsafe) var lastSnapshot: NSBitmapImageRep?
+
 @MainActor func snapshot(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat = 3600) {
+    lastSnapshot = nil
     // RENDER_ONLY=<name prefix>,<name prefix>…: only the pictures whose name starts with one of them (a few pictures of a changed page)
     if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"], !only.split(separator: ",").contains(where: { name.hasPrefix($0) }) { return }
     if ProcessInfo.processInfo.environment["ONEFOLDER_ONLY"] != nil, !name.hasPrefix("o") { return }  // the one-folder renders only
@@ -449,6 +453,7 @@ func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(e
     host.cacheDisplay(in: host.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
     print(name)
+    lastSnapshot = rep
 }
 
 // CHIPWELL_ONLY=1: the chips' well check below (chipWellCheck) alone, before every other picture
@@ -520,6 +525,42 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
 // docs/design/capacity-widget-sketch.html, "Settings · display only" and "Billing": the Capacity card, the Billing card (the sketch's
 // five accounts, a team seat, an ended plan) and the account page's billing line, on Std and Silver, in a 420 pt and a 340 pt column.
 // Sample accounts only (Work, Main, Lab, Side, Test, Org, Old). Files capacity-<what>-<face>-w<width>.png.
+/// The wide capacity card's two columns end together (the picture `snapshot` made last, measured: nothing in the card is asked). The card's
+/// bottom edge is found down the gap between the columns, where nothing is drawn; from there up, the last row with ink in each column is
+/// where it ends. `leftEdge` and `rightEdge`: the columns' outer edges in points of the picture, the right column `rightWidth` wide.
+/// Failures go to `typingBad` (printed at the end of the capacity- pictures, which then fail).
+@MainActor func checkWideColumns(_ name: String, pictureWidth: CGFloat, leftEdge: CGFloat, rightEdge: CGFloat, rightWidth: CGFloat = 340, gap: CGFloat = 18,
+                                 tolerance: CGFloat = 6) {
+    guard let rep = lastSnapshot else { return }
+    let s = CGFloat(rep.pixelsWide) / pictureWidth
+    let gapX = Int((rightEdge - rightWidth - gap / 2) * s)
+    func at(_ x: Int, _ y: Int) -> NSColor? { rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+    func differs(_ a: NSColor, _ b: NSColor) -> Bool {
+        abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) > 0.15
+    }
+    let top = Int(70 * s)
+    // (the picture's own ground is flat: up from the foot, down the gap, to where the card's edge begins)
+    guard let ground = at(gapX, rep.pixelsHigh - 1) else { typingBad.append("\(name): no picture to measure"); return }
+    var bottom = rep.pixelsHigh - 1
+    while bottom > top, let c = at(gapX, bottom), !differs(c, ground) { bottom -= 1 }
+    let limit = bottom
+    // (each row is compared with the gap's pixel in that row, so the card's ruled or shaded ground, and its edge, are not ink)
+    func end(_ x0: CGFloat, _ x1: CGFloat) -> CGFloat? {
+        var y = limit
+        while y > top {
+            guard let bg = at(gapX, y) else { return nil }
+            for x in Int(x0 * s)..<Int(x1 * s) { if let c = at(x, y), differs(c, bg) { return CGFloat(y + 1) / s } }
+            y -= 1
+        }
+        return nil
+    }
+    guard let l = end(leftEdge, rightEdge - rightWidth - gap), let r = end(rightEdge - rightWidth, rightEdge) else {
+        typingBad.append("\(name): a column has nothing drawn"); return
+    }
+    print("  \(name): the columns end at \(Int(l)) and \(Int(r)) (the card's edge at \(Int(CGFloat(bottom) / s)))")
+    if abs(l - r) > tolerance { typingBad.append("\(name): the columns end \(Int(abs(l - r))) pt apart (left \(Int(l)), right \(Int(r)); \(Int(tolerance)) allowed)") }
+}
+
 @MainActor func capacityRenders() {
     var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
     let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
@@ -528,8 +569,8 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     func plan(_ name: String, _ tier: String, type: String = "claude_max", billing: String = "stripe_subscription", start: Date?) -> Capacity.PlanFacts {
         Capacity.PlanFacts(name: name, organizationType: type, organizationTier: tier, billingType: billing, startedAt: start)
     }
-    func input(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, credits: Double? = nil) -> Capacity.ProfileInput {
-        var s = StatusRecord(state: "ok"); s.weekly = 20; s.weeklyResets = now.addingTimeInterval(86400 * 3); s.updatedAt = now.addingTimeInterval(-120)
+    func input(_ id: String, _ name: String, _ n: Int, _ p: Capacity.PlanFacts?, credits: Double? = nil, weekly: Double = 20, days: Double = 3) -> Capacity.ProfileInput {
+        var s = StatusRecord(state: "ok"); s.weekly = weekly; s.weeklyResets = now.addingTimeInterval(86400 * days); s.updatedAt = now.addingTimeInterval(-120)
         if let credits { s.credits = Credits(enabled: true, used: credits, cap: nil, currency: "USD", out: false) }
         return Capacity.ProfileInput(id: id, name: name, seat: Seat(account: acct(n), organization: nil), plan: p, status: s)
     }
@@ -560,6 +601,39 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     let bill = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { inputs })
     bill.refresh(force: true)
     defer { store.removePersistentDomain(forName: suite) }
+    // the Dashboard's capacity card with seven accounts (docs/design/capacity-widget-sketch.html, "The Dashboard"): Work and Main (Ultra),
+    // Lab (Max, its capacity switch off in Billing), Side (Max, cancelled, ends 18 Dec), Test (Pro, full), Org (a team seat, paid by its
+    // organisation) and Old (an ended plan, no plan any more); at 1000 (the wide card), 760 (the card's popover) and the narrow 460 and 340
+    // (the rows under the timeline), Std and Silver; the wide ones are measured: the columns end where each other does
+    do {
+        let wideInputs = [input("p-work", "Work", 1, plan("Ultra", "default_claude_max_20x", start: day(2026, 11, 22)), weekly: 60, days: 1.5),
+                          input("p-main", "Main", 2, plan("Ultra", "default_claude_max_20x", start: day(2026, 6, 3, 10)), weekly: 35, days: 2),
+                          input("p-lab", "Lab", 3, plan("Max", "default_claude_max_5x", start: day(2026, 8, 21, 9)), credits: 12, days: 4),
+                          input("p-side", "Side", 4, plan("Max", "default_claude_max_5x", start: day(2026, 7, 18, 9)), weekly: 45, days: 5),
+                          input("p-test", "Test", 5, plan("Pro", "default_claude_ai", start: day(2026, 9, 15, 8)), weekly: 0, days: 6),
+                          input("p-org", "Org", 6, plan("Team", "default_claude_max_5x", type: "claude_team", start: day(2026, 5, 2)), weekly: 12, days: 2.5),
+                          input("p-old", "Old", 7, nil)]
+        let wide = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { wideInputs })
+        wide.refresh(force: true)
+        AddressPrivacy.shared.apply(blur: false)
+        for f in [Face.std, .silver] {
+            let face = FaceTheme.of(f)
+            func framed(_ v: some View, _ w: CGFloat) -> some View {
+                v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+            }
+            snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source), 1000), "capacity-wide-\(f.rawValue)-w1000", 1032, 520)
+            checkWideColumns("capacity-wide-\(f.rawValue)-w1000", pictureWidth: 1032, leftEdge: 16 + 14, rightEdge: 16 + 1000 - 14)
+            // (the popover's card: its own 14 pt round it, as the Dashboard's popover draws it)
+            snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source).inPopup().padding(14).background(ChassisBackground()), 760),
+                     "capacity-wide-popup-\(f.rawValue)-w760", 792, 520)
+            checkWideColumns("capacity-wide-popup-\(f.rawValue)-w760", pictureWidth: 792, leftEdge: 16 + 14 + 14, rightEdge: 16 + 760 - 14 - 14)
+            for w in [CGFloat(460), 340] {
+                snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source), w), "capacity-wide-\(f.rawValue)-w\(Int(w))", w + 32, 1000)
+            }
+        }
+    }
     for f in [Face.std, .silver] {
         let face = FaceTheme.of(f)
         func framed(_ v: some View, _ w: CGFloat) -> some View {
