@@ -18,6 +18,9 @@ the notes before updating.
 - **Cards in a row of the Dashboard line up**: the Capacity card in the first place now ends where the profile cards beside it
   do, top and bottom, whatever their heights (its chart grows into the room, and any rest is empty space inside the card);
   there is no setting for it, and nothing to change.
+- **A settings label is never cut**: "Show Claude's status problems" (Settings ▸ General ▸ Privacy) read "Show Claude's stat…". A row's label column now
+  grows to the card's longest label and a longer one wraps onto a second line, in every Settings page and card; the Render
+  check fails when a picture of one shows a label cut.
 
 - **Billing: two switches in place of Active | Cancelled, and rows that line up**: each paid account's row in Settings ▸
   General ▸ Billing (and on the account's own page in Settings ▸ the profile ▸ Accounts) now has a **billing** switch,
