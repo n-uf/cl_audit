@@ -505,6 +505,7 @@ final class SwitchRunner: ObservableObject {
         guard phase != .moving else { return }               // the move finishes or stops by itself
         timer?.invalidate(); timer = nil
         clearMarker()
+        if phase == .waiting, let dir = entry?.configDir { AuthReturn.clear(folder: dir) }   // the person stopped waiting: nothing to come back to
         if phase == .closing, let h = hold {
             hold = nil
             if h.cancelClosing(busy: { [weak self] in self?.isRunning ?? true }, watched: { [weak self] in
@@ -604,6 +605,7 @@ final class SwitchRunner: ObservableObject {
     private func end(_ o: Outcome) {
         timer?.invalidate(); timer = nil
         clearMarker()
+        if let dir = entry?.configDir { AuthReturn.ended(folder: dir) }       // the result shows on this page for the grace (AuthReturn)
         // Claude Code on the account the sessions went to: the move is linked (the way back is a switch the other way)
         // (never a finish line's half-done move: nothing a sign-in did finished it)
         if o == .reached, let r = receipt, !Self.halfDoneFinishLine(r) { SwitchEngine.markLinked(r.id); receipt = SwitchEngine.store.load(r.id) ?? r }

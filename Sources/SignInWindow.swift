@@ -159,9 +159,17 @@ enum SignInWindow {
                                locks: locks, poll: t.poll, processTable: guardTable)
         let mine = Active(profile: profile.id, folder: dir, run: run)
         lock.lock(); active = mine; lock.unlock()
+        // the person leaves for the browser: the page this was started from is where cl_audit lands on their way back (AuthReturn)
+        AuthReturn.begin(AuthReturn.start(folder: account.configDir, origin: .window))
         run.start(onState: onState) { outcome in
             lock.lock(); if active === mine { active = nil }; let cancelled = mine.cancelled; lock.unlock()
-            onEnd(End(outcome, cancelled: cancelled))
+            let end = End(outcome, cancelled: cancelled)
+            switch end {
+            case .replaced: break                                      // another sign-in started: its pending return is the one kept
+            case .cancelled, .refused: AuthReturn.clear(folder: account.configDir)      // nothing to come back to
+            default: AuthReturn.ended(folder: account.configDir)       // the result shows on its page for the grace
+            }
+            onEnd(end)
         }
     }
 

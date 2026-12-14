@@ -18,8 +18,11 @@ final class SettingsModel: ObservableObject {
             guard oldValue != selection else { return }
             if note != nil { hideNote() }
             unsaved = nil            // why another profile's name or label wasn't saved
+            leftSignInPage()
         }
     }
+    /// A place is being shown (AuthReturn): the selection changing is the return, not the person going elsewhere.
+    var landing = false
     static let dashboardID = "__dashboard__"
     /// A section of the selected profile's page to scroll to once it is drawn (a link's: SettingsLink.section, the view's
     /// id); cleared once scrolled.
@@ -1353,6 +1356,7 @@ struct AccountSettings: View {
                 top: splitBand ? view.codeRow.map { AnyView(splitBandRows($0)) } : nil) {
             accountRows
           }
+          .id(AuthReturn.accountsCard)           // where a sign-in's way back lands (AuthReturn.Place.section)
           // FOLDER, a card of its own: its header's hairline is the one line, so its first row has no separator of its own
           SCard(title: "Folder", info: "The Claude Code folder for this profile, like ~/.claude: its sign-in, settings and history live there. One profile per folder; folders are used where they are (Claude Code names a folder's Keychain sign-in after its path). Its Claude window comes with it: the usual Claude app for the profile using ~/.claude, its own Claude window (own sign-in, chats and settings) for any other.") {
             SRow(label: "Folder", first: true, stacked: stacked) {

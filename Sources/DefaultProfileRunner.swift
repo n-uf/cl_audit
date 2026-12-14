@@ -116,6 +116,7 @@ final class DefaultProfileRunner: ObservableObject {
                 self.phase = .ready; self.note = "The sign-in didn't finish in an hour; start again."; return true
             }
             guard Account.signedInSeat(configDir: "~/.claude") != nil else { return false }
+            AuthReturn.ended(folder: "~/.claude")          // the account is there: the page shows it for the grace (AuthReturn)
             self.prepareTarget()
             return true
         }
@@ -126,6 +127,7 @@ final class DefaultProfileRunner: ObservableObject {
     func cancel() {
         timer?.invalidate(); timer = nil
         guard phase == .signingIn || phase == .closing else { return }
+        if phase == .signingIn { AuthReturn.clear(folder: "~/.claude") }          // nothing to come back to
         endHolds()
         rollbackPrepared()
         phase = .ready

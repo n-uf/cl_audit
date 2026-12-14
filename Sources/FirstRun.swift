@@ -150,7 +150,10 @@ extension SettingsModel {
         firstRun.problem = nil
     }
 
-    func firstRunCancelSignIn() { firstRun.signInAsked = nil; firstRun.seatAtAsk = nil; firstRun.problem = nil }
+    func firstRunCancelSignIn() {
+        if firstRun.signInAsked != nil { AuthReturn.clear(folder: firstRun.signInDir ?? FirstRun.signInFolder) }     // nothing to come back to
+        firstRun.signInAsked = nil; firstRun.seatAtAsk = nil; firstRun.problem = nil
+    }
 
     /// Every few seconds: the sign-in started here has landed once the folder names an account other than the one it
     /// had when Sign in… was pressed; the profile then waits for its name.
@@ -159,6 +162,7 @@ extension SettingsModel {
         if Date().timeIntervalSince(asked) > 3600 { firstRunCancelSignIn(); return }
         guard let seat = Account.signedInSeat(configDir: dir) else { return }
         if let before = firstRun.seatAtAsk, seat.same(before) { return }
+        AuthReturn.ended(folder: dir)               // the account is there: the first-run page shows it for the grace (AuthReturn)
         firstRunPick(dir)
     }
 

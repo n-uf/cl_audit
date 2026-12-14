@@ -348,8 +348,9 @@ enum ClaudeCLI {
     /// `marker`: a file the script makes when `claude auth login` ends well (exit 0), for a sign-in again on the account
     /// already in use, where the folder's account doesn't change and so says nothing (SwitchRunner.swift).
     @discardableResult
-    static func openLogin(_ claude: String, account: Account, email: String?, marker: URL? = nil, creating: Bool = false) -> Bool {
-        startLogin(claude, account: account, email: email, marker: marker, creating: creating) == .opened
+    static func openLogin(_ claude: String, account: Account, email: String?, marker: URL? = nil, creating: Bool = false,
+                          returnTo start: AuthReturn.Start? = nil) -> Bool {
+        startLogin(claude, account: account, email: email, marker: marker, creating: creating, returnTo: start) == .opened
     }
 
     /// How a start of Claude Code's sign-in in Terminal went: opened, or why nothing was opened.
@@ -374,7 +375,12 @@ enum ClaudeCLI {
     }
 
     /// openLogin, saying why when nothing was opened.
-    static func startLogin(_ claude: String, account: Account, email: String?, marker: URL? = nil, creating: Bool = false) -> LoginStart {
+    /// `start`: where cl_audit lands when the person comes back (AuthReturn), made by the caller on its own thread; none: the page of
+    /// the settings window, which is where every flow that doesn't say otherwise starts from. Every sign-in goes through here or
+    /// SignInWindow.start, and both leave the pending return (AuthReturn.begin).
+    static func startLogin(_ claude: String, account: Account, email: String?, marker: URL? = nil, creating: Bool = false,
+                           returnTo start: AuthReturn.Start? = nil) -> LoginStart {
+        let from = start ?? AuthReturn.start(folder: account.configDir, origin: .window)
         // one sign-in at a time on a folder: refused while this app's sign-in window (SignInWindow) runs there, or the
         // kernel shows a `claude auth login` on it (any starter's), or the processes can't be read: nothing opened
         switch loginState(on: account.configDir) {
@@ -389,9 +395,11 @@ enum ClaudeCLI {
         var tools = authTools
         tools.mayLaunch = { _, _ in true }
         tools.openTerminal = { openTerminal($0) }
-        return Authenticator(account.authFolder, tools: tools)
+        let opened = Authenticator(account.authFolder, tools: tools)
             .startSignIn(claude: claude, email: email, script: loginScript(account.configDir), marker: marker,
-                         shown: tilde(account.configDir), done: doneWords, failed: failedWords) == .done ? .opened : .terminalFailed
+                         shown: tilde(account.configDir), done: doneWords, failed: failedWords) == .done
+        if opened { AuthReturn.begin(from) }          // the person leaves for the browser: where they come back to
+        return opened ? .opened : .terminalFailed
     }
 
     /// A sign-in is already open on this folder: this app's sign-in window (SignInWindow) or a `claude auth login` the kernel
@@ -442,12 +450,15 @@ enum ClaudeCLI {
     }
 
     /// Log in… in the agent's surfaces (the menu bar, the Dock icon's menu, the launcher): an alert when the folder is gone,
-    /// else Claude Code's sign-in in Terminal.
-    static func logIn(_ account: Account, email: String?) {
+    /// else Claude Code's sign-in in Terminal. `origin`: where the key was (AuthReturn.Origin): the profile's Accounts card by
+    /// default, the Dashboard for a key on a Dashboard card.
+    static func logIn(_ account: Account, email: String?, from origin: AuthReturn.Origin = .outside) {
         if let why = goneLine(account.configDir) { tellGone(why); return }
+        // (made here, on the caller's thread: the window's state is the main thread's)
+        let start = AuthReturn.start(folder: account.configDir, origin: origin)
         DispatchQueue.global(qos: .userInitiated).async {           // the look for claude can take a few seconds
             guard let claude = find() else { DispatchQueue.main.async { ClaudeInstall.showAlert() }; return }
-            openLogin(claude, account: account, email: email)
+            openLogin(claude, account: account, email: email, returnTo: start)
         }
     }
 
@@ -1242,6 +1253,24 @@ enum Installer {
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.arguments = settingsArguments(account: account, section: section)
             NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in }
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    /// A profile's Dock icon was clicked while its sign-in is pending (AuthReturn): cl_audit lands on the page and card the sign-in
+    /// was started from (object: the profile's id).
+    static let authReturnNote = Notification.Name("local.usage-n-uf.auth-return")
+
+    /// Opens cl_audit on the place a pending sign-in of this profile left (a cl_audit that isn't running starts and finds the
+    /// pending return itself: AuthReturn.Event.launch).
+    static func openAuthReturn(profile: String) {
+        if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: managerID) }
+        if !NSRunningApplication.runningApplications(withBundleIdentifier: managerID).isEmpty {
+            DistributedNotificationCenter.default().postNotificationName(authReturnNote, object: profile, userInfo: nil, deliverImmediately: true)
+            NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == managerID }?.activate(options: [])
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: managerID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
         } else {
             NSSound.beep()
         }
