@@ -950,6 +950,9 @@ final class WindowNav: ObservableObject {
     @Published var page: MainPage = .dashboard
     /// Set when code (not the Dashboard/Settings switch) opened Settings and already chose its page.
     var keepSettingsSelection = false
+    /// The page code just set (ManagerUI.showMain): the page keys' own change is the person's choice, which is the one that
+    /// goes elsewhere for a pending sign-in return (AuthReturn).
+    var setByCode: MainPage?
     /// The launcher's capacity block was clicked: the Dashboard scrolls to its capacity card as soon as it is on screen, and takes this back.
     @Published var jumpToCapacity = false
 }
@@ -1042,8 +1045,13 @@ struct MainWindowView: View {
         .face(facePrefs.face)
         .frame(minWidth: 940, minHeight: 600)
         .onChange(of: nav.page) { p in
+            // the person's own page key (not showMain's): another page than the one a sign-in left is the person going elsewhere
+            if nav.setByCode == p { nav.setByCode = nil }
+            else if let pending = AuthReturn.pending, pending.place.page != (p == .dashboard ? .dashboard : .settings) { AuthReturn.clear() }
             if p == .dashboard { actions.refresh() }
             else if nav.keepSettingsSelection { nav.keepSettingsSelection = false }
+            // the Settings key with a sign-in pending: the page it left, not Settings ▸ General
+            else if let place = AuthReturn.decide(.menuSettings(profile: nil, section: nil)).place, place.page == .settings { settings.landOn(place) }
             else { settings.openDefault() }
         }
     }
@@ -1638,10 +1646,12 @@ final class ManagerUI {
         },
         terminal: { [weak self] r in self?.closePalette(); Launcher.openTerminal(r.account) },
         logIn: { [weak self] r in
+            // the launcher's key returns to the profile's Accounts card; a key on a Dashboard card, to the Dashboard (AuthReturn)
+            let fromPalette = self?.paletteShown ?? false
             self?.closePalette()
             // the profile's one folder; a folder that is gone is said, never made again (ClaudeCLI.logIn)
             // (in the split, the Claude app's account: Claude Code logs in to it, and the numbers line up)
-            ClaudeCLI.logIn(Account(r.entry), email: r.show.loginAddress)
+            ClaudeCLI.logIn(Account(r.entry), email: r.show.loginAddress, from: fromPalette ? .outside : .dashboard)
         },
         mainScreen: { [weak self] in self?.closePalette(); self?.showMain() },
         capacityCard: { [weak self] in self?.closePalette(); self?.showCapacityCard() },
@@ -1683,9 +1693,10 @@ final class ManagerUI {
         },
         switchAccount: { [weak self] key in self?.showSwitch(key) },
         newAccount: { [weak self] r in
+            let fromPalette = self?.paletteShown ?? false
             self?.closePalette()
             // as Settings ▸ Accounts' Sign in with another account…: the profile's one folder, no address filled in
-            ClaudeCLI.logIn(Account(r.entry), email: nil)
+            ClaudeCLI.logIn(Account(r.entry), email: nil, from: fromPalette ? .outside : .dashboard)
         },
         weekReset: { [weak self] r in self?.closePalette(); WeekReset.open(r.entry) })
 
@@ -1755,7 +1766,10 @@ final class ManagerUI {
     /// behind other windows brings it to the front as it is (Dashboard or Settings, whatever was showing); a
     /// click while it's already in front goes to the Dashboard. Without a window: the launcher palette (the
     /// palette and the window show the same profiles, so they never appear together).
+    /// With a sign-in pending or just over (AuthReturn), a click and a double-click alike land on the page and card it was started
+    /// from: neither the palette nor the Dashboard. The launcher's own menu item asks for the palette (`openLauncher`).
     func togglePalette(wasInFront: Bool = false) {
+        if arrive(.reopen(wasInFront: wasInFront)) { return }
         if paletteShown { closePalette(); return }
         if let w = mainWindow, w.isVisible || w.isMiniaturized {
             if wasInFront && !w.isMiniaturized { showMain(page: .dashboard) }
@@ -1932,7 +1946,93 @@ final class ManagerUI {
         settings.showSwitch(key)
     }
 
-    func showMain(page: MainPage = .dashboard, account: String? = nil, section: String? = nil) {
+    // MARK: coming back from a sign-in (AuthReturn.swift, docs/auth-return.md)
+
+    /// The launcher from its own menu item: the person asks for it, so a sign-in's way back is over.
+    func openLauncher() {
+        AuthReturn.clear()
+        togglePalette()
+    }
+
+    /// Wires the settings window's page to AuthReturn (a sign-in remembers it when it starts), the in-process notices (the end of
+    /// a sign-in, the agent's record) and the look at a sign-in that ends without saying so (its login no longer runs).
+    func watchAuthReturn() {
+        AuthReturn.windowState = { [weak self] in
+            guard let self else { return nil }
+            let open = self.mainWindow.map { $0.isVisible || $0.isMiniaturized } ?? false
+            let shown = self.settings.shownPage()
+            return AuthReturn.WindowState(page: open ? (self.nav.page == .dashboard ? .dashboard : .settings) : nil,
+                                          selection: shown.selection, switching: shown.switching, selectionIsProfile: shown.isProfile)
+        }
+        let nc = NotificationCenter.default
+        appObservers.append(nc.addObserver(forName: AuthReturn.beganNote, object: nil, queue: .main) { [weak self] _ in self?.lookAtPendingReturn() })
+        // the sign-in ended (its window, the first-run or Switch page seeing the account, the login no longer running): the result is
+        // shown on the page it left, without taking the front from what the person is doing
+        appObservers.append(nc.addObserver(forName: AuthReturn.endedNote, object: nil, queue: .main) { [weak self] _ in self?.arrive(.completion) })
+        // the agent saved a record: the account the sign-in gave is on the page
+        appObservers.append(DistributedNotificationCenter.default().addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] n in
+            guard let self, let p = AuthReturn.pending, p.profile == nil || p.profile == (n.object as? String) else { return }
+            self.arrive(.completion)
+        })
+        // a profile's Dock icon was clicked while its sign-in is pending (it asks cl_audit to land on the sign-in's page)
+        appObservers.append(DistributedNotificationCenter.default().addObserver(forName: Installer.authReturnNote, object: nil, queue: .main) { [weak self] n in
+            self?.arrive(.profileIcon(profile: n.object as? String ?? ""))
+        })
+        lookAtPendingReturn()
+    }
+
+    private var pendingTimer: Timer?
+
+    /// While a return is pending, every 3 seconds: whether its login ended (a Terminal sign-in no flow follows), then the grace.
+    private func lookAtPendingReturn() {
+        guard pendingTimer == nil, AuthReturn.pending != nil else { return }
+        let t = Timer(timeInterval: 3, repeats: true) { [weak self] timer in
+            if AuthReturn.observe() == .none { timer.invalidate(); self?.pendingTimer = nil }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        pendingTimer = t
+    }
+
+    /// Someone comes back to cl_audit (or the sign-in ends): the one place the answer is made. True when it landed on the page a
+    /// sign-in left (the caller then does nothing else); false: the caller does what it always did.
+    /// `.completion` shows the result on that page but never takes the front.
+    @discardableResult
+    func arrive(_ event: AuthReturn.Event) -> Bool {
+        let d = AuthReturn.decide(event)
+        guard let place = d.place else { return false }
+        // (the window is on that page already: an end or an activation changes nothing on screen, the page shows the result itself,
+        // and a click brings it forward as it is; the card is scrolled to once, on the way back, never again under the person's hand)
+        if showsPlace(place) {
+            switch event {
+            case .completion, .activation: break
+            default: bringForward()
+            }
+            return true
+        }
+        showPlace(place, activate: !(event == .completion && !NSApp.isActive))
+        return true
+    }
+
+    /// The window is open on this page, with the card's page selected.
+    func showsPlace(_ place: AuthReturn.Place) -> Bool {
+        guard let w = mainWindow, w.isVisible, !w.isMiniaturized, nav.page == (place.page == .dashboard ? .dashboard : .settings) else { return false }
+        return place.page == .dashboard || (settings.selection == (place.selection ?? settings.homeSelection) && (place.switching == nil || settings.switching == place.switching))
+    }
+
+    /// The window on the page and card of `place`, with the result of the sign-in there. A page that is gone (the profile was
+    /// removed) is no place to return to: Settings ▸ General shows and the pending return is over.
+    func showPlace(_ place: AuthReturn.Place, activate: Bool = true) {
+        if !activate && mainWindow == nil { return }            // nothing is open: the next return opens it there
+        if place.page == .dashboard { showMain(page: .dashboard, returning: true, activate: activate); return }
+        let there = settings.landOn(place)
+        showMain(page: .settings, returning: true, activate: activate)
+        if !there { AuthReturn.clear() }
+    }
+
+    /// `returning`: the way back from a sign-in (showPlace), not the person's choice: a pending return is kept, and the page was
+    /// chosen already. Any other call is a choice of a page and ends a pending return. `activate`: false leaves the front alone.
+    func showMain(page: MainPage = .dashboard, account: String? = nil, section: String? = nil, returning: Bool = false, activate: Bool = true) {
+        if !returning { AuthReturn.clear() }
         var page = page
         if page == .dashboard && settings.isFirstRun { page = .settings }       // nothing to show yet: "Set up cl_audit" first
         // the periodic look for Claude Code runs only while Settings is on screen (SettingsModel.watchClaude)
@@ -1946,8 +2046,11 @@ final class ManagerUI {
         wireFilter()
         // The switch's own handler would pick the Dashboard tile; skip it once (only an open window runs it).
         if page == .settings && nav.page != .settings && mainWindow != nil { nav.keepSettingsSelection = true }
+        if nav.page != page { nav.setByCode = page }
         nav.page = page
-        if page == .settings {
+        if page == .settings && returning {
+            // the way back from a sign-in: the page and card were chosen (SettingsModel.show), nothing is reset to General
+        } else if page == .settings {
             // From an icon: that account's page. From inside the app: the Dashboard tile.
             if let account, settings.accounts.contains(where: { $0.id == account }) {
                 settings.reloadIfClean(); settings.selection = account
@@ -1983,8 +2086,10 @@ final class ManagerUI {
             CapacityBilling.shared.seen = { [weak self] in self?.windowSeen ?? false }
         }
         if page == .dashboard { stats.reload() }          // Settings has no history; going to the Dashboard reads it
-        NSApp.activate(ignoringOtherApps: true)
-        mainWindow?.makeKeyAndOrderFront(nil)
+        if activate {
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindow?.makeKeyAndOrderFront(nil)
+        }
         CapacityBilling.shared.windowSeenChanged()               // (shown again after it was closed)
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in

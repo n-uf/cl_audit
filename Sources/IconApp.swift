@@ -171,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             launched = true
+            manager.watchAuthReturn()                      // a sign-in's page is remembered, and shown again on the way back (AuthReturn)
             let plan = LaunchPlan.decide(launchAction: (note.userInfo?[NSApplication.launchUserNotificationUserInfoKey] as? UNNotificationResponse)?.actionIdentifier,
                                          launchIsDefault: note.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool)
             if let key = CommandLine.arguments.first(where: { $0.hasPrefix("--switch=") }).map({ String($0.dropFirst("--switch=".count)) }) {
@@ -187,9 +188,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // started by an alert: its button may still be on its way (Stay and Later show nothing)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                     guard let self, !self.quietLaunch, !NSApp.windows.contains(where: \.isVisible) else { return }
-                    if let key = self.pendingSwitch { self.pendingSwitch = nil; self.manager.showSwitch(key) } else { self.manager.showMain() }
+                    if let key = self.pendingSwitch { self.pendingSwitch = nil; self.manager.showSwitch(key) }
+                    else if !self.manager.arrive(.launch) { self.manager.showMain() }
                 }
-            } else { manager.showMain() }
+            } else if !manager.arrive(.launch) { manager.showMain() }       // (a sign-in pending: the page it left, not the Dashboard)
             return
         }
         Self.forgetLoginItem()
@@ -264,7 +266,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showSettingsWindow(_ note: Any?) {
         manager.closePalette()
         let n = note as? Notification
-        manager.showMain(page: .settings, account: n?.object as? String, section: n?.userInfo?[Installer.sectionKey] as? String)
+        let account = n?.object as? String, section = n?.userInfo?[Installer.sectionKey] as? String
+        // with a sign-in pending, Settings… (the menu bar, a Dock icon's menu, ⌘,) is the way back to its page; another profile's
+        // page or another card is the person's choice
+        if manager.arrive(.menuSettings(profile: account, section: section)) { return }
+        manager.showMain(page: .settings, account: account, section: section)
     }
     @objc func showMainScreen() { manager.showMain() }
 
@@ -315,7 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.showMain(page: .settings)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { UninstallUI.shared.show = true }
     }
-    @objc func showLauncher() { manager.togglePalette() }
+    @objc func showLauncher() { manager.openLauncher() }
     @objc func openAccountFromMenu(_ item: NSMenuItem) {
         if let id = item.representedObject as? String, let e = Store.load().first(where: { $0.id == id }) {
             Launcher.openClaude(Account(e))
@@ -330,7 +336,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let leftDown = NSEvent.pressedMouseButtons & 1 != 0
         if leftDown && !NSEvent.modifierFlags.contains(.control) {
-            DispatchQueue.main.async { self.manager.closePalette(); self.manager.showMain() }
+            // (press-and-hold is a click of the Dock icon: with a sign-in pending, the page it left, not the Dashboard)
+            DispatchQueue.main.async { self.manager.closePalette(); if !self.manager.arrive(.longPress) { self.manager.showMain() } }
             add("Settings…", #selector(showSettingsWindow))
             return m
         }
@@ -351,7 +358,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ note: Notification) {
         activatedAt = Date()
         // back in front: Claude Code may have been installed meanwhile (throttled, off the main thread)
-        if isSettingsApp { manager.settings.detectClaude() }
+        if isSettingsApp {
+            manager.settings.detectClaude()
+            // ⌘-Tab, the browser or Terminal handing control back: with a sign-in pending, the page it left (a Dock click comes
+            // here too, and again through the reopen: showing the same place twice changes nothing)
+            if launched { manager.arrive(.activation) }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -363,6 +375,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Click: the usage panel for Usage shows for, then with Open Claude on the Claude window. Double-click or ⌥-click:
         // the full details panel. (Press-and-hold and right-click open the Dock menu; macOS doesn't pass those on.)
+        // A sign-in started from this profile's Dock icon (or the menu bar, the Dock menu) is pending: the click lands on its
+        // Settings ▸ Accounts card (cl_audit's window), not on the usage panel or the details (AuthReturn).
+        if let id = accountID, AuthReturn.decide(.profileIcon(profile: id)).place != nil {
+            details.endPeek()
+            Installer.openAuthReturn(profile: id)
+            return false
+        }
         let now = Date()
         let doubleClick = now.timeIntervalSince(lastClick) < 0.45
         lastClick = now
