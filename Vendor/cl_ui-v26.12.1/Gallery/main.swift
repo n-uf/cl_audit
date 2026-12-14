@@ -310,8 +310,18 @@ final class CutBox { var found: [CutLabel] = [] }
         let broken = cutLabels(Text("Notifications").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true).frame(width: 40, alignment: .leading)
             .cutLabelWatch("Notifications", font: .system(size: 12.5)), width: 200, face: face)
         expect(!broken.isEmpty, "a word wider than its column is reported, \(face.rawValue)")
-        let whole = cutLabels(Text("Whole label").font(.system(size: 12.5)).cutLabelWatch("Whole label", font: .system(size: 12.5)), width: 200, face: face)
+        let whole = cutLabels(Text("Whole label").font(.system(size: 12.5)).frame(width: 200, alignment: .leading)
+            .cutLabelWatch("Whole label", font: .system(size: 12.5)), width: 200, face: face)
         expect(whole.isEmpty, "a label that shows whole is not reported, \(face.rawValue)")
+        // a cut of a point or two (the label is offered a hair less than it needs) is found too, and its twin that fits is not
+        let long = "Show Claude's status problems"
+        let need = (long as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.5)]).width
+        let hair = cutLabels(Text(long).font(.system(size: 12.5)).lineLimit(1).frame(width: need - 2, alignment: .leading)
+            .cutLabelWatch(long, font: .system(size: 12.5)), width: 300, face: face)
+        expect(!hair.isEmpty, "a label cut by two points is reported, \(face.rawValue)")
+        let fits = cutLabels(Text(long).font(.system(size: 12.5)).lineLimit(1).frame(width: need + 2, alignment: .leading)
+            .cutLabelWatch(long, font: .system(size: 12.5)), width: 300, face: face)
+        expect(fits.isEmpty, "a label offered two points more than it needs is not reported, \(face.rawValue)")
     }
     return ok
 }

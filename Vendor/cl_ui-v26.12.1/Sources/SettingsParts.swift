@@ -78,6 +78,7 @@ public struct SCard<Content: View>: View {
         VStack(spacing: 0) { content }
             .environment(\.labelColumnNeed, labelNeed)
             .onPreferenceChange(LabelNeedKey.self) { if $0 != labelNeed { labelNeed = $0 } }
+            .transformPreference(LabelNeedKey.self) { $0 = 0 }       // an outer card never sees this card's widest label
     }
 
     public var body: some View {
@@ -180,12 +181,12 @@ public struct SRow<Control: View>: View {
         VStack(spacing: 0) {
             if !first { EngravedRule() }
             if stacked {
-                VStack(alignment: .leading, spacing: 6) { title; control }
+                VStack(alignment: .leading, spacing: 6) { watchedTitle; control }
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 LabelRowLayout(need: need) {
-                    title
+                    watchedTitle
                     control
                 }
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
@@ -200,18 +201,26 @@ public struct SRow<Control: View>: View {
         HStack(spacing: 5) {
             Text(label).font(Self.labelFont).foregroundStyle(face.soft)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                .cutLabelWatch(label, font: Self.labelFont)
             if let info { InfoDot(text: info, picture: picture) }
         }
     }
 
-    /// What the label needs on one line, with its (i): measured by a hidden copy and handed to the card (LabelNeedKey).
+    /// The label and its (i), as wide as the column it is offered (so the watch measures the width the label was given, not its
+    /// own); the (i) still follows the words.
+    private var watchedTitle: some View {
+        title.frame(maxWidth: .infinity, alignment: .leading)
+            .cutLabelWatch(label, font: Self.labelFont, reserve: info == nil ? 0 : Self.infoWidth)
+    }
+    private static var infoWidth: CGFloat { 5 + 16 }
+
+    /// What the label needs on one line, with its (i): measured by a hidden copy and handed to the card (LabelNeedKey), rounded
+    /// up a point so a 1x display can't wrap the last word.
     private var natural: some View {
         HStack(spacing: 5) {
             Text(label).font(Self.labelFont).fixedSize()
             if info != nil { Color.clear.frame(width: 16, height: 16) }
         }
-        .background(GeometryReader { g in Color.clear.preference(key: LabelNeedKey.self, value: g.size.width) })
+        .background(GeometryReader { g in Color.clear.preference(key: LabelNeedKey.self, value: g.size.width.rounded(.up) + 1) })
         .hidden()
     }
 }
@@ -247,14 +256,32 @@ struct LabelRowLayout: Layout {
         min(max(RowMetrics.minColumn, need), max(RowMetrics.minColumn, width * RowMetrics.share))
     }
 
-    private struct Plan { var label: CGSize; var control: CGSize; var labelY: CGFloat; var controlY: CGFloat; var height: CGFloat }
+    /// Where everything goes for one width: measured once, kept in the layout's cache for the pass's other calls.
+    struct Plan {
+        var label: CGSize; var control: CGSize; var labelY: CGFloat; var controlY: CGFloat; var height: CGFloat
+        var column: CGFloat; var controlWidth: CGFloat?; var stacked: Bool
+    }
+    struct Cache { var width: CGFloat?; var plan: Plan? }
+    func makeCache(subviews: Subviews) -> Cache { Cache(width: nil, plan: nil) }
 
-    private func plan(width w: CGFloat?, _ subviews: Subviews) -> (plan: Plan, column: CGFloat, controlWidth: CGFloat?, stacked: Bool) {
+    /// An unspecified or infinite offer is the same thing: the row at its natural width.
+    private func finite(_ w: CGFloat?) -> CGFloat? { w.flatMap { $0.isFinite ? $0 : nil } }
+
+    private func plan(width offered: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> Plan {
+        let w = finite(offered)
+        if let p = cache.plan, cache.width == w { return p }
+        let p = measure(width: w, subviews)
+        cache.width = w; cache.plan = p
+        return p
+    }
+
+    private func measure(width w: CGFloat?, _ subviews: Subviews) -> Plan {
         if let w, w < RowMetrics.narrow {
-            let l = subviews[0].sizeThatFits(ProposedViewSize(width: w, height: nil))
-            let c = subviews[1].sizeThatFits(ProposedViewSize(width: w, height: nil))
+            let proposal = ProposedViewSize(width: w, height: nil)
+            let l = subviews[0].sizeThatFits(proposal), c = subviews[1].sizeThatFits(proposal)
             let g = RowMetrics.stackedGap
-            return (Plan(label: l, control: c, labelY: g, controlY: g + l.height + g, height: g + l.height + g + c.height + g), w, w, true)
+            return Plan(label: l, control: c, labelY: g, controlY: g + l.height + g, height: g + l.height + g + c.height + g,
+                        column: w, controlWidth: w, stacked: true)
         }
         let col = column(w ?? .infinity)
         let cw = w.map { max(0, $0 - col - RowMetrics.gap) }
@@ -265,24 +292,25 @@ struct LabelRowLayout: Layout {
         let labelTop = line - l.height / 2
         let top = min(0, labelTop)
         let bottom = max(c.height, labelTop + l.height)
-        return (Plan(label: l, control: c, labelY: labelTop - top, controlY: -top, height: bottom - top), col, cw, false)
+        return Plan(label: l, control: c, labelY: labelTop - top, controlY: -top, height: bottom - top,
+                    column: col, controlWidth: cw, stacked: false)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         guard subviews.count == 2 else { return .zero }
-        let p = plan(width: proposal.width, subviews)
-        if let w = proposal.width { return CGSize(width: w, height: p.plan.height) }
-        return CGSize(width: p.column + RowMetrics.gap + p.plan.control.width, height: p.plan.height)
+        let p = plan(width: proposal.width, subviews, &cache)
+        if let w = finite(proposal.width) { return CGSize(width: w, height: p.height) }
+        return CGSize(width: p.column + RowMetrics.gap + p.control.width, height: p.height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count == 2 else { return }
-        let p = plan(width: bounds.width, subviews)
-        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + p.plan.labelY), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: p.column, height: p.plan.label.height))
+        let p = plan(width: bounds.width, subviews, &cache)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY + p.labelY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: p.column, height: p.label.height))
         let x = p.stacked ? bounds.minX : bounds.minX + p.column + RowMetrics.gap
-        subviews[1].place(at: CGPoint(x: x, y: bounds.minY + p.plan.controlY), anchor: .topLeading,
-                          proposal: ProposedViewSize(width: p.controlWidth, height: p.plan.control.height))
+        subviews[1].place(at: CGPoint(x: x, y: bounds.minY + p.controlY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: p.controlWidth, height: p.control.height))
     }
 }
 
@@ -316,29 +344,32 @@ extension EnvironmentValues {
 private struct CutLabelWatch: ViewModifier {
     let text: String
     let font: Font
+    let reserve: CGFloat
     @Environment(\.reportsCutLabels) private var on
-    /// A text that fits its width to the pixel is measured a hair wider by its copy: a cut is a point or more.
-    private static var slack: CGFloat { 2 }
+    /// Only floating-point noise: the hidden copies are laid out in exactly the width the label was offered.
+    private static var noise: CGFloat { 0.01 }
 
     func body(content: Content) -> some View {
         if on { content.background(probe) } else { content }
     }
 
-    /// Two hidden copies of the label, measured against the view they sit behind: the label in the width that view was given,
-    /// with no line limit (taller than the view: a line is lost), and each word on one line (wider than the view: a word is broken).
+    /// Hidden copies of the label, measured against the view they sit behind, which is as wide as the label was offered (less
+    /// `reserve`, what shares the width: an (i)): the label in that width with no line limit (taller than the view: a line is lost)
+    /// and each word on one line (wider than that width: a word is broken).
     private var probe: some View {
         GeometryReader { g in
+            let offered = max(1, g.size.width - reserve)
             ZStack(alignment: .topLeading) {
-                Text(text).font(font).frame(width: g.size.width + Self.slack, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                Text(text).font(font).frame(width: offered, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { h in
                         Color.clear.preference(key: CutLabelsKey.self, value: h.size.height > g.size.height + 0.5
-                            ? [CutLabel(label: text, width: g.size.width, reason: "a line is lost")] : [])
+                            ? [CutLabel(label: text, width: offered, reason: "a line is lost")] : [])
                     })
                 ForEach(Array(Set(text.split(separator: " ").map(String.init))), id: \.self) { word in
                     Text(word).font(font).fixedSize()
                         .background(GeometryReader { w in
-                            Color.clear.preference(key: CutLabelsKey.self, value: w.size.width > g.size.width + Self.slack
-                                ? [CutLabel(label: text, width: g.size.width, reason: "the word \"\(word)\" is broken")] : [])
+                            Color.clear.preference(key: CutLabelsKey.self, value: w.size.width > offered + Self.noise
+                                ? [CutLabel(label: text, width: offered, reason: "the word \"\(word)\" is broken")] : [])
                         })
                 }
             }
@@ -349,9 +380,11 @@ private struct CutLabelWatch: ViewModifier {
 
 extension View {
     /// Reports (through `CutLabelsKey`, only while `reportsCutLabels` is on) when this view, a label of `text` in `font`, is
-    /// drawn so that part of the text can't be read. Put it on the label itself, after its width and line limit.
-    public func cutLabelWatch(_ text: String, font: Font) -> some View {
-        modifier(CutLabelWatch(text: text, font: font))
+    /// drawn so that part of the text can't be read. Put it on a view as wide as the label was offered (the label's frame, or a
+    /// `frame(maxWidth: .infinity, alignment: .leading)` round it), not on the text alone, whose own width is already tight;
+    /// `reserve` is the width of what shares that view with the text (an (i) and its gap).
+    public func cutLabelWatch(_ text: String, font: Font, reserve: CGFloat = 0) -> some View {
+        modifier(CutLabelWatch(text: text, font: font, reserve: reserve))
     }
 
     /// For a check: turns `reportsCutLabels` on below this view and hands `report` every cut label drawn in it, each time they change.
