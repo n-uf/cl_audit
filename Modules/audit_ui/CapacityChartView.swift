@@ -247,7 +247,7 @@ public struct CapacityChartView: View {
                 CapacityPaymentRow.Item(x: sc.x(r.at), name: r.name.map { CapacityLabel.drawn($0, hides: r.nameHides, blur: blur) }, amount: r.cost)
             }
             for it in items {
-                var tick = Path(); tick.move(to: CGPoint(x: it.x, y: sc.base - 1)); tick.addLine(to: CGPoint(x: it.x, y: sc.base + 6))
+                var tick = Path(); tick.move(to: CGPoint(x: it.x, y: sc.base - 1)); tick.addLine(to: CGPoint(x: it.x, y: sc.base + 3))      // (the day names' tops are at base + 6: 3 pt stay clear)
                 ctx.stroke(tick, with: .color(ink.opacity(0.85)), lineWidth: 1.5)
             }
             for l in CapacityPaymentRow.place(items, reserved: width("Renews") + 10, width: w, measure: { width($0) }) {
