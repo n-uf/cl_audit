@@ -15,6 +15,9 @@ the notes before updating.
   Dashboard. Opening the Dashboard from its own key or menu item ends it, and a plain Dock click works as before. A sign-in
   that finishes never reopens a window you closed and never swaps the page you are on; the profile's own Dock icon goes
   to cl_audit only while its Terminal login is open and for the first 2 minutes, then it shows the usage peek again.
+- **Cards in a row of the Dashboard line up**: the Capacity card in the first place now ends where the profile cards beside it
+  do, top and bottom, whatever their heights (its chart grows into the room, and any rest is empty space inside the card);
+  there is no setting for it, and nothing to change.
 
 - **Billing: two switches in place of Active | Cancelled, and rows that line up**: each paid account's row in Settings ▸
   General ▸ Billing (and on the account's own page in Settings ▸ the profile ▸ Accounts) now has a **billing** switch,

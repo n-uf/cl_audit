@@ -500,20 +500,23 @@ public struct CapacityCard: View {
     /// The short form, one button: a click opens the whole card.
     private func short(_ v: CapacityCardValue) -> some View {
         Button { open = true } label: {
-            ChartCard(title: "Capacity", note: v.phase == .loading ? "reading" : v.note, screen: false) {
+            // (`fills`: the card is a card of the grid's row and ends where its neighbours do, whatever they are; the chart takes the
+            // height it is given, up to its limit, and what is left falls below the notes, inside the card)
+            ChartCard(title: "Capacity", note: v.phase == .loading ? "reading" : v.note, screen: false, fills: true) {
                 if v.phase == .loading {
                     Text("Working out what is left across your accounts.").font(.system(size: 12)).foregroundStyle(face.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         headline(v, split: true)
-                        if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur, height: 128).padding(8).faceWindow(radius: 6, chart: true) }
+                        if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur, height: 128, grows: true).padding(8).faceWindow(radius: 6, chart: true) }
                         if !v.needs.isEmpty { CapacityRuns(runs: v.needs, blur: privacy.blur, size: 11.5) }
                         // (only the note about old numbers: the rest is in the whole card)
                         ForEach(Array(v.notes.filter { $0.first?.kind == .caution }.enumerated()), id: \.offset) { _, n in
                             CapacityRuns(runs: n, blur: privacy.blur, size: 11)
                         }
                     }
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
             }
             .contentShape(Rectangle())
