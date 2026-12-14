@@ -92,10 +92,13 @@ public struct CapacityChartView: View {
     var height: CGFloat = 176
     /// The colours of its own (the widget's plate); nil: the face's.
     var ink: CapacityInk? = nil
+    /// `height` is the least it takes, and it takes all the height it is given beyond that (the wide card's left column, which grows to the
+    /// right column's height); false: exactly `height`.
+    var grows = false
     @Environment(\.face) private var face
 
-    public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176, ink: CapacityInk? = nil) {
-        self.chart = chart; self.blur = blur; self.height = height; self.ink = ink
+    public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176, ink: CapacityInk? = nil, grows: Bool = false) {
+        self.chart = chart; self.blur = blur; self.height = height; self.ink = ink; self.grows = grows
     }
 
     /// What the axis takes under the plot: its day names; and, when a payment is on the chart, the "Renews" row below them.
@@ -107,8 +110,9 @@ public struct CapacityChartView: View {
 
     public var body: some View {
         let colours = ink ?? face.capacityInk
+        let least = height - (chart.renewals.isEmpty ? Self.axisAndRenewals - Self.axisOnly : 0)
         Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, colours: colours) }
-            .frame(height: height - (chart.renewals.isEmpty ? Self.axisAndRenewals - Self.axisOnly : 0))
+            .frame(minHeight: least, maxHeight: grows ? .infinity : least)
             .accessibilityElement()
             .accessibilityLabel(chart.summary)
     }
