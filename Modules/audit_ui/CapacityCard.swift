@@ -500,9 +500,9 @@ public struct CapacityCard: View {
     /// The short form, one button: a click opens the whole card.
     private func short(_ v: CapacityCardValue) -> some View {
         Button { open = true } label: {
-            // (`fills`: the card is a card of the grid's row and ends where its neighbours do, whatever they are; the chart takes the
-            // height it is given, up to its limit, and what is left falls below the notes, inside the card)
-            ChartCard(title: "Capacity", note: v.phase == .loading ? "reading" : v.note, screen: false, fills: true) {
+            // (a card of the grid's row: it ends where its neighbours do, whatever they are. Its content takes the height it is given,
+            // from the top: the chart up to its limit, and what is left falls below the notes, inside the card)
+            ChartCard(title: "Capacity", note: v.phase == .loading ? "reading" : v.note, screen: false) {
                 if v.phase == .loading {
                     Text("Working out what is left across your accounts.").font(.system(size: 12)).foregroundStyle(face.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
