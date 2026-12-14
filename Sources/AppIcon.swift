@@ -3,6 +3,7 @@
 // (plain Front panel, build.sh); the chosen icon is set while the app runs.
 
 import AppKit
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -473,10 +474,7 @@ struct AppIconPicker: View {
         let on = prefs.style == s
         return VStack(spacing: 3) {
             Image(nsImage: AppIcon.image(s, look: prefs.look, pixels: 96)).resizable().frame(width: 36, height: 36)
-            Text(s.title).font(.system(size: 9, weight: on ? .semibold : .regular)).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)            // whole, on two lines if it must: never shrunk or cut
-                .foregroundStyle(on ? face.text : face.muted)
-                .cutLabelWatch(s.title, font: .system(size: 9, weight: on ? .semibold : .regular))
+            TileName(title: s.title, chosen: on, size: 9)       // whole, on two lines if it must, the same height chosen or not
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.vertical, 5).padding(.horizontal, 1)

@@ -1413,7 +1413,8 @@ struct AccountSettings: View {
                 Text(sources.isEmpty ? "nothing: every item is its own" : sources.joined(separator: ", "))
                     .font(sources.isEmpty ? .system(size: 12) : .system(size: 11.5, design: .monospaced))
                     .foregroundStyle(sources.isEmpty ? face.muted : face.soft)
-                    .lineLimit(1).truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)       // wraps (a long path, a list of folders), never cut
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             }
             if !linked.isEmpty {
@@ -1722,7 +1723,8 @@ struct AccountSettings: View {
             // this profile's sign-in window is open (SignInWindow): its line and Cancel come first, whatever an earlier switch's
             // line (ended, or never reset) says
             HStack(spacing: 8) {
-                BoxNote(text: "Signing in: finish it in Terminal and the browser.", tone: .caution).lineLimit(1)
+                BoxNote(text: "Signing in: finish it in Terminal and the browser.", tone: .caution)
+                    .fixedSize(horizontal: false, vertical: true)       // wraps, never cut
                 Spacer(minLength: 6)
                 Button("Cancel") { model.cancelSignIn(entry.id) }
                     .buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
@@ -1731,7 +1733,8 @@ struct AccountSettings: View {
             switch r.phase {
             case .waiting:
                 HStack(spacing: 8) {
-                    BoxNote(text: "Signing in: finish it in Terminal and the browser.", tone: .caution).lineLimit(1)
+                    BoxNote(text: "Signing in: finish it in Terminal and the browser.", tone: .caution)
+                        .fixedSize(horizontal: false, vertical: true)   // wraps, never cut
                     Spacer(minLength: 6)
                     Button("Cancel") { r.cancel() }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
                 }
@@ -2060,7 +2063,7 @@ struct AccountSettings: View {
     func accountNoteRow(_ n: AccountNote) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                BoxNote(text: n.words, tone: .caution).lineLimit(1)
+                BoxNote(text: n.words, tone: .caution).fixedSize()      // one line when it fits; else the stacked form below
                 Spacer(minLength: 6)
                 Button("OK") { entry.accountNote = nil }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
             }

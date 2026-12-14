@@ -2,6 +2,7 @@
 // pickers, a card's preview strip, and the small pictures some (i) explanations carry. The shared parts (the columns, cards,
 // rows, switches and segments) are in SettingsParts.swift.
 
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -108,10 +109,7 @@ struct STiles<ID: Hashable>: View {
                 let on = t.id == selected
                 VStack(spacing: 4) {
                     t.picture.frame(height: pictureHeight)
-                    Text(t.title).font(.system(size: 10, weight: on ? .semibold : .regular)).multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)       // whole, on two lines if it must: never shrunk or cut
-                        .foregroundStyle(on ? face.text : face.muted)
-                        .cutLabelWatch(t.title, font: .system(size: 10, weight: on ? .semibold : .regular))
+                    TileName(title: t.title, chosen: on)        // whole, on two lines if it must, the same height chosen or not
                 }
                 .padding(.horizontal, 4).padding(.vertical, 7)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
