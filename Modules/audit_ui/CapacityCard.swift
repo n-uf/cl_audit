@@ -44,12 +44,17 @@ private struct CapacityHiddenName: View {
     var body: some View {
         let shown = privacy.blur && seen.isOn(at: privacy.hoverEnded)
         BlurredAddress(address: name, size: size, reserve: false)
-            .simultaneousGesture(TapGesture().onEnded { seen.click() })
+            // (a click counts only while the blur is on, as the kit's own view takes clicks only then; any change of the setting
+            // starts the gate over, as the kit's does, so a click made while addresses were shown never reveals one once hidden)
+            .simultaneousGesture(TapGesture().onEnded { if privacy.blur { seen.click() } })
             .onHover { inside in if !inside { seen.pointerLeft() } }
             .onChange(of: privacy.hoverEnded) { seen.sync($0) }
+            .onChange(of: privacy.blur) { _ in seen.reset() }
             .onChange(of: name) { _ in seen.reset() }
             .onDisappear { seen.reset() }
             .help(shown || !privacy.blur ? name : "")
+            // (on macOS the tooltip is also the accessibility help: a reveal never changes what is spoken)
+            .accessibilityHint("")
             .preference(key: CapacityNameShownKey.self, value: shown)
     }
 }
