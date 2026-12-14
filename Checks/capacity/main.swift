@@ -638,6 +638,11 @@ do {
           "nothing typed: Ultra 200, Max 100, Pro 20, every price the list price, and December is $520 all the same")
     dp.update(key(lab)) { $0.price = 90 }
     check(Capacity.model(sketch(), prefs: dp, now: now, calendar: utc).lines[2].payment.price == 90, "a typed price overrides the plan's")
+    // a typed $0 is a real price (a gift month, a free plan): it adds nothing, is not the list price, and is not "unpriced"
+    var zero = sketchPrefs(); zero.update(key(work)) { $0.price = 0 }
+    let zm = Capacity.model(sketch(), prefs: zero, now: now, calendar: utc)
+    check(zm.lines[0].payment.price == 0 && !zm.lines[0].payment.priceIsDefault && near(zm.spend.plans, 320) && zm.spend.unpriced.isEmpty
+          && !zero.account(key(work)).isEmpty, "a typed $0 overrides the list price: Work adds $0 (December $320), and it is not named as unpriced")
     check(Capacity.defaultPrice(plan("Team", tier: max5, type: "claude_team")) == nil && Capacity.defaultPrice(nil) == nil
           && Capacity.defaultPrice(plan("Max", tier: nil)) == nil
           && Capacity.payment(plan("Max", tier: max5, billing: "none"), prefs: .init(), now: now, calendar: utc).price == nil,
@@ -1140,7 +1145,8 @@ do {
     check(ch.renewals.first { $0.name == "Test" }?.amount == 20 && ch.nextPay == nil && ch.hasPayRow,
           "a payment inside the window carries its amount (to be added with the day's others), and there is no pointer then")
     // no payment inside the window: the next one beyond it is the row's pointer (Work, Dec 22; Main's Jan 3 is later and not said)
-    let far = card(Array(sketch().prefix(2)))
+    // (nothing typed: Work's $200 in the pointer is its list price)
+    let far = card(Array(sketch().prefix(2)), CapacityPrefs())
     check(far.chart?.renewals.isEmpty == true && far.chart?.nextPay?.day == "22 Dec" && far.chart?.nextPay?.at == D(2026, 12, 22, 12)
           && far.chart?.nextPay?.payments.map(\.name) == ["Work"] && far.chart?.nextPay?.payments.first?.amount == 200 && far.chart?.hasPayRow == true,
           "no payment inside the 7 days: the chart points to the next one only (\(far.chart?.nextPay.map { $0.day + " " + $0.payments.compactMap(\.name).joined(separator: ",") } ?? "-"))")
@@ -1156,6 +1162,17 @@ do {
     // an account whose plan is cancelled is not a renewal to point at
     var cancelledFar = CapacityPrefs(); cancelledFar.update(key(work)) { $0.cancelled = true; $0.renewal = D(2026, 12, 22, 12) }
     check(card(Array(sketch().prefix(1)), cancelledFar).chart?.nextPay == nil, "a cancelled plan is not pointed at as a renewal")
+    // Work cancelled (ends the 22nd), Main renewing on 3 Jan, Lab renewing on 21 Dec with its Capacity switch off, a team seat whose day would be the
+    // 19th: the pointer names Lab (paid all the same), never the cancelled Work nor the seat its organisation pays
+    var billed = CapacityPrefs()
+    billed.update(key(work)) { $0.cancelled = true; $0.renewal = D(2026, 12, 22, 12) }
+    billed.update(key(lab)) { $0.excluded = true }
+    let seatID = id(14)
+    let pointed = card([sketch()[0], sketch()[1], sketch()[2],
+                        prof("p-seat", "Team", account: seatID, org: id(91), plan: plan("Team", tier: max5, type: "claude_team", start: D(2026, 11, 19, 12)), status: status(10, resets: H(30), read: read))], billed)
+    check(pointed.chart?.renewals.isEmpty == true && pointed.chart?.nextPay?.payments.map(\.name) == ["Lab"] && pointed.chart?.nextPay?.day == "21 Dec"
+          && pointed.chart?.nextPay?.payments.contains { $0.name == "Team" || $0.name == "Work" } == false,
+          "the pointer names the next billed account: Lab (switched off in Capacity, still paid), not the cancelled Work, not a team seat (\(pointed.chart?.nextPay?.payments.compactMap(\.name) ?? []))")
     check(said(v.needs).hasPrefix("You use ") && said(v.needs).contains(" a week") && said(v.needs).contains("December")
           && said(v.needs).contains(CapacityWords.money(m.spend.plans) + " plans") && said(v.needs).contains(CapacityWords.money(m.spend.credits) + " credits")
           && (m.timeline.cover != .covered || said(v.needs).contains("covered to every reset")), "what you use, whether it covers it, and the month (\(said(v.needs)))")
@@ -1327,7 +1344,7 @@ do {
         let total = CapacityBilling.total(m, rows: rows)
         let v = CapacityCardBuilder.value(m, calendar: utc, locale: gb, hides: { _ in false })
         let want: Double = when == nowEarly ? 220 : 200       // (Work's $200 list price, and Dec 5's $20 in December only)
-        check(m.spend.plans == want && total?.plans == want && said(v.needs).contains("plans")
+        check(m.spend.plans == want && total?.plans == want && (want > 0) == said(v.needs).contains("plans")
               && rows.first { $0.name == "Early" }?.paysThisMonth == false,
               "second review 2, \(label): a plan lost on Dec 8 pays Dec 5 ($20, once) and never the 10th, nor any day of the months after (\(m.spend.plans), \(total?.plans ?? -1), \(said(v.needs)))")
     }

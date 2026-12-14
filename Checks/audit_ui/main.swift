@@ -485,6 +485,18 @@ do {
           && Pay.pointer(next, names: ["Work"], width: 40, measure: ch) == "23 Dec ›", "the pointer shortens as the room does: names, then 'renews', then the price")
     let two = CapacityNextPay(at: Date(), day: "23 Dec", payments: [CapacityMark(at: Date(), text: "$200", name: "Work", amount: 200), CapacityMark(at: Date(), text: "$100", name: "Main", amount: 100)])
     check(Pay.pointer(two, names: ["Work", "Main"], width: 400, measure: ch) == "Work, Main renews 23 Dec · $300 ›", "two payments on the next day are one pointer with the sum")
+    // a payment with no price never takes the known sum away: it is counted beside it
+    let withOdd = CapacityNextPay(at: Date(), day: "23 Dec", payments: [CapacityMark(at: Date(), text: "$200", name: "Work", amount: 200), CapacityMark(at: Date(), text: "renews", name: "Odd")])
+    check(Pay.words(names: ["Work", "Odd"], amounts: [200, nil]) == "Work, Odd $200 + 1 unpriced" && Pay.words(names: ["Work", "Odd"], amounts: [200, nil], withNames: false) == "$200 + 1 unpriced"
+          && Pay.words(names: ["Odd"], amounts: [nil]) == "Odd renews" && Pay.words(names: ["Odd", "Old"], amounts: [nil, nil], withNames: false) == "2 renewals",
+          "merged payments with one unpriced: the known sum and '+ 1 unpriced'; all unpriced: just that they renew")
+    check(Pay.pointer(withOdd, names: ["Work", "Odd"], width: 300, measure: ch) == "Work, Odd renews 23 Dec · $200 + 1 unpriced ›"
+          && Pay.pointer(withOdd, names: ["Work", "Odd"], width: 160, measure: ch) == "23 Dec · $200 + 1 unpriced ›"
+          && Pay.pointer(withOdd, names: ["Work", "Odd"], width: 120, measure: ch) == "23 Dec ›",
+          "the pointer keeps the known sum with the unpriced one counted (\(Pay.pointer(withOdd, names: ["Work", "Odd"], width: 300, measure: ch)))")
+    let mixedRow = Pay.place([.init(x: 200, name: "Work", amount: 200), .init(x: 200, name: "Odd", amount: nil)], reserved: 46, width: 340, measure: ch)
+    check(mixedRow.map(\.text) == ["Work, Odd $200 + 1 unpriced"], "two on one day, one unpriced: one label that keeps Work's $200 (\(mixedRow.map(\.text)))")
+    check(BillingText.parseMoney("0") == .set(0) && BillingText.parseMoney("$0.00") == .set(0), "a typed 0 is a price, not an empty field")
     check(CapacityMark(at: Date(), text: "$20", name: "Test").cost == 20 && CapacityMark(at: Date(), text: "renews").cost == nil, "a payment from a file with no amount reads it from its text")
     // the row has room only when it has something to say
     let bare = CapacityChart(from: Date(), to: Date(), now: Date(), past: [], future: [], ceiling: [], ticks: [], days: [], renewals: [], unitLabel: "", ceilingLabel: "", summary: "")
