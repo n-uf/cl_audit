@@ -108,12 +108,13 @@ struct STiles<ID: Hashable>: View {
                 let on = t.id == selected
                 VStack(spacing: 4) {
                     t.picture.frame(height: pictureHeight)
-                    Text(t.title).font(.system(size: 10, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(t.title).font(.system(size: 10, weight: on ? .semibold : .regular)).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)       // whole, on two lines if it must: never shrunk or cut
                         .foregroundStyle(on ? face.text : face.muted)
                         .cutLabelWatch(t.title, font: .system(size: 10, weight: on ? .semibold : .regular))
                 }
                 .padding(.horizontal, 4).padding(.vertical, 7)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background {
                     if on { RaisedShape(finish: face.key, radius: 6, pressed: false) } else { WellShape(well: face.win, radius: 6) }
                 }
