@@ -11,6 +11,16 @@ import SwiftUI
 // Sample data only (example.com), a throwaway home, fake profiles, sign-ins, sessions and transcripts.
 
 setbuf(stdout, nil)
+// A settings label is never cut (operator, 2026-12-13): every picture below is drawn with cl_ui's cut-label watch on (SRow and the
+// labels carrying cutLabelWatch report through CutLabelsKey), and a picture that shows a label cut is a failure. The list is kept
+// here, declared first so that every section may use it; the run ends red (exit 1) with the list when it isn't empty.
+nonisolated(unsafe) var cutLabelFailures: [String] = []
+atexit {
+    guard !cutLabelFailures.isEmpty else { return }
+    for f in cutLabelFailures { print("FAIL cut label: \(f)") }
+    print("FAIL: \(cutLabelFailures.count) picture(s) show a settings label cut (cl_ui's SRow wraps one; a label drawn another way must not limit its lines or width)")
+    _exit(1)
+}
 BackupPrefs.store = MemoryPrefs()          // never the real ~/Library/Preferences
 let out = CommandLine.arguments[1]
 // a throwaway home: no running cl_audit or agent is told (a distributed notice isn't home-scoped; a check build stops if unset)
@@ -422,6 +432,9 @@ extension DetailsInfo {
 /// The dashboard card's row of a profile, as the dashboard builds it (LauncherModel.reload): the one value of its saved record.
 func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(entry: e, show: ProfileShow.load(e, now: now)) }
 
+/// What a picture's cut-label watch last reported (cl_ui's CutLabelsKey).
+final class CutBox { var found: [CutLabel] = [] }
+
 /// The bitmap of the picture `snapshot` made last (nil when it made none: a RENDER_ONLY that leaves it out), for a check that measures it.
 nonisolated(unsafe) var lastSnapshot: NSBitmapImageRep?
 
@@ -443,12 +456,14 @@ nonisolated(unsafe) var lastSnapshot: NSBitmapImageRep?
           "8e-restore-setup-", "xdp-default-profile-", "xcs-consent-"].contains(where: name.hasPrefix)
          && (name.hasSuffix("-std-w460") || name.hasSuffix("-std-w708") || name.hasPrefix("xdp-") && name.hasSuffix("-std-w340"))) { return }
     _ = NSApplication.shared
-    let host = NSHostingView(rootView: v)
+    let cut = CutBox()
+    let host = NSHostingView(rootView: v.collectingCutLabels { cut.found = $0 })
     host.frame = NSRect(x: 0, y: 0, width: w, height: h)
     let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
     win.contentView = host
     host.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+    if !cut.found.isEmpty { cutLabelFailures.append("\(name): " + cut.found.map(\.description).joined(separator: "; ")) }
     guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
     host.cacheDisplay(in: host.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
@@ -520,6 +535,73 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
 }
 MainActor.assumeIsolated { timeGoneRenders() }
 if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); exit(0) }
+
+// ==================================================================== settings labels, whole (RENDER_ONLY=labels-; LABELS_ONLY=1: this alone)
+// A settings label is never cut (operator, 2026-12-13). Every Settings page and card is drawn at its usual widths and at the
+// narrowest each is built for, in Std and Silver; `snapshot` runs cl_ui's cut-label watch on each picture and the run ends red
+// (cutLabelFailures, at the top) when one shows a label cut. Sample names only. Pictures labels-<page>-<face>-w<width>.
+//   general   Settings ▸ General (every card: Privacy, Backups, Billing, Capacity settings, Widget, Dock...): three columns (1180),
+//             two (876, the narrowest window's), one (460 and 340, a column's least)
+//   profile   a profile's page (Profile, Claude Code with its Accounts, Claude window, Waiting on you, Alerts, Sessions, Dock icon,
+//             Menu bar): the same widths
+//   privacy, capacity, billing, menubar   the cards on their own at 460 and 340, for a close look
+//   newprofile  New profile at 1180 and 876
+@MainActor func labelRenders() {
+    RunsMonitor.preview = []
+    defer { RunsMonitor.preview = nil }
+    var e = AccountEntry(id: "main", name: "Work", label: "WORK", configDir: "~/.claude"); e.seat = u1
+    e.desktop = .separate; e.desktopDataDir = "~/Library/Application Support/Claude-main"; e.menuBar = true
+    e.standby = [StandbyAccount(email: u2.email!, seat: u2, id: "k2", plan: "Ultra")]
+    let model = SettingsModel(); model.accounts = [e]
+    func framed(_ v: some View, _ f: Face, _ w: CGFloat) -> some View {
+        let face = FaceTheme.of(f)
+        return v.environment(\.settingsColumnWidth, w).frame(width: w, alignment: .leading).padding(16)
+            .background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    for f in [Face.std, .silver] {
+        for w in [CGFloat(1180), 876, 460, 340] {
+            snapshot(framed(DashboardSettings(width: w, model: model), f, w), "labels-general-\(f.rawValue)-w\(Int(w))", w + 32, w < 800 ? 4600 : 1900)
+            snapshot(framed(AccountSettings(entry: .constant(e), model: model, width: w), f, w), "labels-profile-\(f.rawValue)-w\(Int(w))", w + 32, w < 800 ? 4600 : 2300)
+        }
+        for w in [CGFloat(460), 340] {
+            let g = DashboardSettings(width: w)
+            snapshot(framed(g.emailsCard, f, w), "labels-privacy-\(f.rawValue)-w\(Int(w))", w + 32, 420)
+            snapshot(framed(g.usageCard, f, w), "labels-usage-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+            snapshot(framed(g.backupsCard, f, w), "labels-backups-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+            snapshot(framed(g.faceCard, f, w), "labels-face-\(f.rawValue)-w\(Int(w))", w + 32, 500)
+            snapshot(framed(g.appIconCard, f, w), "labels-appicon-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+            snapshot(framed(g.aboutCard, f, w), "labels-about-\(f.rawValue)-w\(Int(w))", w + 32, 500)
+            let s = AccountSettings(entry: .constant(e), model: model, width: w)
+            snapshot(framed(s.accountCard, f, w), "labels-account-\(f.rawValue)-w\(Int(w))", w + 32, 500)
+            snapshot(framed(s.codeCard, f, w), "labels-code-\(f.rawValue)-w\(Int(w))", w + 32, 1100)
+            snapshot(framed(s.windowCard, f, w), "labels-window-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+            snapshot(framed(s.updatesCard, f, w), "labels-alerts-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+            snapshot(framed(s.dockIconCard, f, w), "labels-dockicon-\(f.rawValue)-w\(Int(w))", w + 32, 1600)
+            snapshot(framed(MenuBarCard(entry: .constant(e)), f, w), "labels-menubar-\(f.rawValue)-w\(Int(w))", w + 32, 1100)
+            snapshot(framed(WaitingCard(entry: .constant(e)), f, w), "labels-waiting-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+        }
+    }
+    // Capacity settings and Billing: the module's cards, fed as the Capacity renders feed them
+    let bill = CapacityBilling.shared
+    for f in [Face.std, .silver] { for w in [CGFloat(460), 340] {
+        snapshot(framed(CapacitySettingsCard(feed: bill.choices, options: CapacityBilling.options, change: bill.setChoices), f, w), "labels-capacity-\(f.rawValue)-w\(Int(w))", w + 32, 700)
+        snapshot(framed(BillingCard(source: bill.source), f, w), "labels-billing-\(f.rawValue)-w\(Int(w))", w + 32, 1000)
+    } }
+    // New profile: the page's own columns, at the window's usual and least width
+    var d = NewAccountDraft(); d.color = .teal; d.menuBar = true; d.name = "Work"
+    model.draft = d; model.tick += 1
+    for f in [Face.std, .silver] { for w in [CGFloat(1180), 876] {
+        let face = FaceTheme.of(f)
+        snapshot(NewAccountView(draft: .constant(d), model: model).frame(width: w, height: 900)
+                    .background(face.light ? Color(white: 0.86) : Color(white: 0.1)).environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark),
+                 "labels-newprofile-\(f.rawValue)-w\(Int(w))", w, 900)
+    } }
+    model.draft = nil
+}
+MainActor.assumeIsolated { labelRenders() }
+if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== capacity settings (RENDER_ONLY=capacity-; CAPACITY_ONLY=1: this alone)
 // docs/design/capacity-widget-sketch.html, "Settings · display only" and "Billing": the Capacity card, the Billing card (the sketch's
