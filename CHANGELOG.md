@@ -8,6 +8,12 @@ the notes before updating.
 
 ## Unreleased
 
+- **Back from a browser sign-in, cl_audit lands on the page you left**: while a sign-in is waiting, and for 2 minutes after
+  it ended, a click, a double-click or a press and hold on cl_audit's Dock icon, ⌘-Tab, Settings… in the menu bar and a click
+  on the profile's own Dock icon all bring the window to the Settings page and card the sign-in was started from (the
+  profile's Accounts card, the Switch page, New profile, first run), with its result there, instead of the launcher or the
+  Dashboard. Opening the Dashboard from its own key or menu item ends it, and a plain Dock click works as before.
+
 - **Billing: two switches in place of Active | Cancelled, and rows that line up**: each paid account's row in Settings ▸
   General ▸ Billing (and on the account's own page in Settings ▸ the profile ▸ Accounts) now has a **billing** switch,
   lit while the plan is billed (off is what Cancelled was), and a new **capacity** switch. Switch capacity off and the
