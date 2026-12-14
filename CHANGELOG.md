@@ -37,7 +37,7 @@ the notes before updating.
   lit while the plan is billed (off is what Cancelled was), and a new **capacity** switch. Switch capacity off and the
   account is left out of everything in Capacity: the total, "when all are full", the timeline and the next resets, the
   widget, the menu bar item and the launcher block. Its row in the Capacity card stays, dimmed, saying "Not counted:
-  switched off in Billing". Billing's month total is not changed by it. A team seat has the capacity switch too. The
+  capacity switched off in Billing". Billing's month total is not changed by it. A team seat has the capacity switch too. The
   dates, prices and switches now line up from row to row ("Renews" and "Ends" rows no longer sit differently), and
   typing a price or a day no longer pushes anything: the "$" and "est." stay where they are and the hint ("Return saves ·
   Esc undoes") is always whole, in Settings and in the Dashboard's popover (where the price goes under the date to give

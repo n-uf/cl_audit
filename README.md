@@ -238,7 +238,7 @@ full", with "of 310% when all are full" under it.
   account's renewal or end day, price and its billing and capacity switches in place, the same fields as
   [Billing](#billing); a team seat, a plan that ended with nothing typed and an account with no plan have none, so their
   payment is plain text. An account switched off with its **capacity** switch stays in the list, dimmed, saying "Not
-  counted: switched off in Billing".
+  counted: capacity switched off in Billing".
 - **Said plainly, never as a wrong number:** no account with a plan, one account only ("1 account"), all accounts full,
   no reading yet, an account signed out, an account whose week has reset and whose next read isn't in
   ("Week has reset · waiting for the next read", and the header line says how many aren't counted), a plan that
@@ -1107,7 +1107,7 @@ cancellation is quick to fix. The accounts come from the profiles you have signe
 - **The capacity switch** is lit while the account counts in [Capacity across accounts](#capacity-across-accounts). Switch
   it off and the account is left out of everything there: the total, "when all are full", the timeline and the next
   resets, the widget, the menu bar item and the launcher block. Its row in the Capacity card stays, dimmed, saying
-  "Not counted: switched off in Billing". It changes nothing here: the month's total still counts what the plan pays.
+  "Not counted: capacity switched off in Billing". It changes nothing here: the month's total still counts what the plan pays.
 - **A team seat** reads "paid by the organisation" and has only the capacity switch. **A plan that ended** is dimmed
   and reads "Ended 3 Dec", with no switches.
 - **A plan that isn't billed on the account** (a gift or a promotion) reads "Not billed here · since 10 Nov", with an

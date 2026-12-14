@@ -180,7 +180,7 @@ enum Capacity {
 
         var words: String {
             switch self {
-            case .byYou: return "Not counted: switched off in Billing"
+            case .byYou: return "Not counted: capacity switched off in Billing"
             case .noAccount: return "No account known for this profile"
             case .unknownSize: return "Plan size not known (no usage tier in Claude Code's record)"
             case .otherAccountsNumbers: return "Its numbers were read for another account"

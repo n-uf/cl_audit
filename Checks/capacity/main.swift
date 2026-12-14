@@ -969,7 +969,7 @@ do {
     var offPrefs = CapacityPrefs(); offPrefs.update(key(work)) { $0.excluded = true }
     let after = Capacity.model(ins, prefs: offPrefs, now: now, calendar: utc)
     let lineOff = after.lines.first { $0.key == key(work) }
-    check(lineOff?.excluded == .byYou && lineOff?.counted == false && Capacity.Exclusion.byYou.words == "Not counted: switched off in Billing",
+    check(lineOff?.excluded == .byYou && lineOff?.counted == false && Capacity.Exclusion.byYou.words == "Not counted: capacity switched off in Billing",
           "an account switched off is left out, with its own reason in its own words")
     check(after.totals.counted == before.totals.counted - 1 && after.totals.accounts == before.totals.accounts
           && near(after.totals.ceiling, before.totals.ceiling - (before.lines.first { $0.key == key(work) }?.capacity ?? 0))
@@ -984,7 +984,7 @@ do {
     func saidRuns(_ runs: [CapacityRun]) -> String { runs.map(\.text).joined() }
     let cardOff = CapacityCardBuilder.value(after, prefs: offPrefs, calendar: utc)
     let rowOff = cardOff.rows.first { $0.key == key(work) }
-    check(rowOff.map { saidRuns($0.line) == "Not counted: switched off in Billing" && $0.line.allSatisfy { $0.kind == .muted } && $0.dim && $0.adds == "–" } == true,
+    check(rowOff.map { saidRuns($0.line) == "Not counted: capacity switched off in Billing" && $0.line.allSatisfy { $0.kind == .muted } && $0.dim && $0.adds == "–" } == true,
           "the Capacity card's row says it, muted, and adds nothing (\(rowOff.map { saidRuns($0.line) } ?? "-"))")
     // (first: before the switch the account had a part in both, or the next check would pass on nothing)
     check(before.pace?.byAccount[key(work)] != nil && before.timeline.events.contains { $0.account == key(work) && $0.kind != .renewal },
