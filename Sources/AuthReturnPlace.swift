@@ -16,7 +16,9 @@ extension SettingsModel {
     func landOn(_ place: AuthReturn.Place) -> Bool {
         landing = true
         defer { landing = false }
-        reloadIfClean()
+        // the reload replaces the profiles with the saved ones: not while anything typed is unsaved (waiting for Apply, or typed a
+        // beat ago and not autosaved yet), which the reload would drop; only a window the person opened by choice gets here
+        if accounts == saved, !saving, !autosaving { reloadIfClean() }
         if let key = place.switching { switching = key }
         let target = place.selection ?? homeSelection
         guard isValid(target) else {

@@ -1995,22 +1995,35 @@ final class ManagerUI {
 
     /// Someone comes back to cl_audit (or the sign-in ends): the one place the answer is made. True when it landed on the page a
     /// sign-in left (the caller then does nothing else); false: the caller does what it always did.
-    /// `.completion` shows the result on that page but never takes the front.
+    /// The person's own returns (a click, press and hold, a cold start, Settings…) land on the place and bring the window forward.
+    /// The system's land quietly (`landQuietly`): `.completion` (it fires for a sign-in started from the menu bar or a Dock icon too)
+    /// and `.activation` (⌘-Tab, the browser or Terminal handing control back).
     @discardableResult
     func arrive(_ event: AuthReturn.Event) -> Bool {
         let d = AuthReturn.decide(event)
         guard let place = d.place else { return false }
-        // (the window is on that page already: an end or an activation changes nothing on screen, the page shows the result itself,
-        // and a click brings it forward as it is; the card is scrolled to once, on the way back, never again under the person's hand)
-        if showsPlace(place) {
-            switch event {
-            case .completion, .activation: break
-            default: bringForward()
-            }
-            return true
+        switch event {
+        case .completion: landQuietly(place, opensWindow: false)
+        case .activation: landQuietly(place, opensWindow: true)
+        default:
+            // (the window is on that page already: a click brings it forward as it is; the card is scrolled to once, on the way
+            // back, never again under the person's hand)
+            if showsPlace(place) { bringForward() } else { showPlace(place) }
         }
-        showPlace(place, activate: !(event == .completion && !NSApp.isActive))
         return true
+    }
+
+    /// A return the person didn't ask for on screen. It changes nothing a window shows: a window on the place already shows the
+    /// result itself, and a window on any other page (another profile, the Dashboard, a page with edits being typed) is left as it
+    /// is, since swapping it would reload the page under the person's hand (SettingsModel.reloadIfClean) and drop what isn't saved.
+    /// Only a window that was closed opens (`opensWindow`: an activation, the person came back to cl_audit; a finished sign-in never
+    /// reopens a window the person closed after "Signed in."), on the place, with nothing on it to lose. Never takes the front
+    /// from another app (an activation is cl_audit being in front already).
+    private func landQuietly(_ place: AuthReturn.Place, opensWindow: Bool) {
+        if showsPlace(place) { return }
+        let w = mainWindow
+        let closed = w == nil || !(w!.isVisible || w!.isMiniaturized)
+        if closed && opensWindow { showPlace(place) }
     }
 
     /// The window is open on this page, with the card's page selected.
