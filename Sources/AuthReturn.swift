@@ -36,6 +36,8 @@ enum AuthReturn {
     /// Terminal and `claude auth login` take a few seconds to show: a login not seen running is no end before this (as
     /// SignInWindow.Timing.startGrace).
     static let startGrace: TimeInterval = 25
+    /// A start or end date more than this far ahead of the clock is no date this Mac made: the file is expired.
+    static let skew: TimeInterval = 60
 
     // MARK: the place
 
@@ -114,6 +116,8 @@ enum AuthReturn {
     /// needed). Pure.
     static func look(_ p: Pending?, now: Date, loginRuns: () -> Bool?) -> Look {
         guard let p else { return Look(phase: .none) }
+        // a file dated ahead of this clock (a wrong date, a restored copy) would wait until the clock caught up: it is expired
+        if p.startedAt.timeIntervalSince(now) > skew || (p.endedAt.map { $0.timeIntervalSince(now) > skew } ?? false) { return Look(phase: .none) }
         let age = max(0, now.timeIntervalSince(p.startedAt))
         if let end = p.endedAt {
             return Look(phase: age <= longest && now.timeIntervalSince(end) <= grace ? .ended : .none)
@@ -164,7 +168,11 @@ enum AuthReturn {
             let same = (profile == nil && section == nil) || (profile == p.place.selection && (section == nil || section == p.place.section))
             return same ? Decision(place: p.place, clear: false, endedAt: l.endedAt) : Decision(place: nil, clear: true, endedAt: nil)
         case .profileIcon(let profile):
-            return p.profile == profile ? Decision(place: p.place, clear: false, endedAt: l.endedAt) : Decision(place: nil, clear: false, endedAt: l.endedAt)
+            // The profile's own Dock icon lands on the place only while its sign-in is waited for, and only for the first `grace`
+            // of it: a login left running in Terminal, or one that ended (its window closed), is no reason to hide the usage peek,
+            // which a plain click shows again. (cl_audit's own icon keeps landing for the whole of it: it has no peek to hide.)
+            let waiting = l.phase == .waiting && now.timeIntervalSince(p.startedAt) <= grace
+            return p.profile == profile && waiting ? Decision(place: p.place, clear: false, endedAt: l.endedAt) : Decision(place: nil, clear: false, endedAt: l.endedAt)
         case .reopen, .longPress, .activation, .completion, .launch:
             return Decision(place: p.place, clear: false, endedAt: l.endedAt)
         }
@@ -182,15 +190,37 @@ enum AuthReturnStore {
         return try? d.decode(AuthReturn.Pending.self, from: data)
     }
 
-    /// nil removes it.
-    static func save(_ p: AuthReturn.Pending?) {
-        guard let p else { try? FileManager.default.removeItem(at: url); return }
+    /// Something is at the name (a file that doesn't decode too).
+    static var exists: Bool { var st = stat(); return lstat(url.path, &st) == 0 }
+
+    /// A new sign-in's pending return, over whatever is there (the newest sign-in wins).
+    static func save(_ p: AuthReturn.Pending) { write(p) }
+
+    /// Takes the file away, whatever it holds (a garbled one too).
+    static func remove() { try? FileManager.default.removeItem(at: url) }
+
+    /// Changes the file only while it is still `old`'s sign-in (same folder, same start): another process may have begun a new
+    /// one since `old` was read, and that one is never overwritten or deleted. nil removes it. True when it was changed.
+    @discardableResult
+    static func replace(_ old: AuthReturn.Pending, with new: AuthReturn.Pending?) -> Bool {
+        guard let now = load(), now.folder == old.folder, now.startedAt == old.startedAt else { return false }
+        if let new { write(new) } else { remove() }
+        return true
+    }
+
+    /// Written whole under a private temp name made owner only from the start (never a link, never over a file), then renamed over
+    /// the real name: a reader sees the old file or the new one, never half.
+    private static func write(_ p: AuthReturn.Pending) {
         let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970
         guard let data = try? e.encode(p) else { return }
         try? FileManager.default.createDirectory(at: AppPlaces.folder, withIntermediateDirectories: true)
-        if (try? data.write(to: url, options: .atomic)) != nil {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        }
+        let temp = AppPlaces.folder.appendingPathComponent(".auth-return.\(getpid()).tmp").path
+        unlink(temp)                                    // (one a crashed process of this number left)
+        let fd = CreateOnly.open(temp, mode: 0o600)
+        guard fd >= 0 else { return }
+        let whole = CreateOnly.writeAll(fd, data)
+        close(fd)
+        if !whole || rename(temp, url.path) != 0 { unlink(temp) }
     }
 }
 
@@ -234,17 +264,22 @@ extension AuthReturn {
     static func observe(now: Date = Date()) -> Phase {
         let p = AuthReturnStore.load()
         let l = look(p, now: now, loginRuns: { p.flatMap { loginRuns(on: $0.folder) } })
-        if let at = l.endedAt, let q = p { ended(folder: q.folder, now: at) }
-        else if l.phase == .none, p != nil { clear() }
+        if let at = l.endedAt, let q = p { ended(folder: q.folder, startedAt: q.startedAt, now: at) }
+        else if l.phase == .none {
+            if let p { AuthReturnStore.replace(p, with: nil) } else if AuthReturnStore.exists { AuthReturnStore.remove() }
+        }
         return l.phase
     }
 
     /// The sign-in on this folder ended (its window ended, or the folder's account was seen): the grace starts, and this
     /// process is told (`endedNote`: the settings app shows the result on the page the sign-in left).
-    static func ended(folder: String, now: Date = Date()) {
-        guard var p = AuthReturnStore.load(), p.folder == FolderKey.canonical(folder), p.endedAt == nil else { return }
+    /// `startedAt`: the sign-in that was seen ending (a look that read the file earlier); none: whichever is pending on the folder.
+    static func ended(folder: String, startedAt: Date? = nil, now: Date = Date()) {
+        guard let old = AuthReturnStore.load(), old.folder == FolderKey.canonical(folder), old.endedAt == nil,
+              startedAt.map({ $0 == old.startedAt }) ?? true else { return }
+        var p = old
         p.endedAt = now
-        AuthReturnStore.save(p)
+        guard AuthReturnStore.replace(old, with: p) else { return }          // (another process began a new one meanwhile: it stays)
         let post = { NotificationCenter.default.post(name: endedNote, object: p.profile) }
         if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
     }
@@ -252,11 +287,13 @@ extension AuthReturn {
     /// Posted in this process when a pending return's sign-in ended (object: the profile id, if one owns the folder).
     static let endedNote = Notification.Name("local.usage-n-uf.auth-return-ended")
 
-    static func clear() { if AuthReturnStore.load() != nil { AuthReturnStore.save(nil) } }
+    /// Over, by the person's choice: whatever is there goes, a garbled file too.
+    static func clear() { if AuthReturnStore.exists { AuthReturnStore.remove() } }
 
-    /// Clears the pending return only when it is this folder's (a sign-in that was cancelled).
+    /// Clears the pending return only when it is this folder's (a sign-in that was cancelled); a file that doesn't decode goes too.
     static func clear(folder: String) {
-        if let p = AuthReturnStore.load(), p.folder == FolderKey.canonical(folder) { AuthReturnStore.save(nil) }
+        guard let p = AuthReturnStore.load() else { if AuthReturnStore.exists { AuthReturnStore.remove() }; return }
+        if p.folder == FolderKey.canonical(folder) { AuthReturnStore.replace(p, with: nil) }
     }
 
     /// The pending return as the file has it now.
@@ -275,8 +312,11 @@ extension AuthReturn {
     static func decide(_ event: Event, now: Date = Date()) -> Decision {
         let p = AuthReturnStore.load()
         let d = decide(event, pending: p, now: now, loginRuns: { p.flatMap { loginRuns(on: $0.folder) } })
-        if d.clear { clear() }
-        else if let at = d.endedAt, var q = p { q.endedAt = at; AuthReturnStore.save(q) }
+        // (only the sign-in that was read: one another process began meanwhile is left alone)
+        if let p {
+            if d.clear { AuthReturnStore.replace(p, with: nil) }
+            else if let at = d.endedAt { var q = p; q.endedAt = at; AuthReturnStore.replace(p, with: q) }
+        } else if AuthReturnStore.exists { AuthReturnStore.remove() }          // a file that doesn't decode
         return d
     }
 }
