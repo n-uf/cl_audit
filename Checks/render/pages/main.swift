@@ -15,7 +15,20 @@ setbuf(stdout, nil)
 // labels carrying cutLabelWatch report through CutLabelsKey), and a picture that shows a label cut is a failure. The list is kept
 // here, declared first so that every section may use it; the run ends red (exit 1) with the list when it isn't empty.
 nonisolated(unsafe) var cutLabelFailures: [String] = []
+/// What a picture's cut-label watch last reported (cl_ui's CutLabelsKey).
+final class CutBox { var found: [CutLabel] = [] }
+/// Every picture that isn't drawn through `snapshot` (the pa-* hosts, the typing pictures, the chip well, the slot rows) is wrapped
+/// in `watched`, so the guard reads it too: the last cut labels each reported are read when the run ends.
+nonisolated(unsafe) var watchedPictures: [(name: String, box: CutBox)] = []
+@MainActor func watched<V: View>(_ v: V, _ name: String? = nil, line: Int = #line) -> some View {
+    let box = CutBox()
+    watchedPictures.append((name ?? "main.swift:\(line)", box))
+    return v.collectingCutLabels { box.found = $0 }
+}
 atexit {
+    for w in watchedPictures where !w.box.found.isEmpty {
+        cutLabelFailures.append("\(w.name): " + w.box.found.map(\.description).joined(separator: "; "))
+    }
     guard !cutLabelFailures.isEmpty else { return }
     for f in cutLabelFailures { print("FAIL cut label: \(f)") }
     print("FAIL: \(cutLabelFailures.count) picture(s) show a settings label cut (cl_ui's SRow wraps one; a label drawn another way must not limit its lines or width)")
@@ -91,7 +104,7 @@ if ProcessInfo.processInfo.environment["STATS_ONLY"] != nil { print("done"); exi
 MainActor.assumeIsolated {
     func host(_ v: some View) -> NSHostingView<AnyView> {
         _ = NSApplication.shared
-        let h = NSHostingView(rootView: AnyView(v.padding(16).frame(width: 420, height: 60, alignment: .topLeading).background(Color(white: 0.1))
+        let h = NSHostingView(rootView: AnyView(watched(v).padding(16).frame(width: 420, height: 60, alignment: .topLeading).background(Color(white: 0.1))
             .environment(\.colorScheme, .dark)))
         h.frame = NSRect(x: 0, y: 0, width: 420, height: 60)
         let win = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -205,7 +218,7 @@ MainActor.assumeIsolated {
     /// The size a title takes on its own (the row height and width it asks for).
     func asks(_ v: some View) -> CGSize {
         _ = NSApplication.shared
-        let h = NSHostingView(rootView: AnyView(v.environment(\.colorScheme, .dark)))
+        let h = NSHostingView(rootView: AnyView(watched(v).environment(\.colorScheme, .dark)))
         h.layoutSubtreeIfNeeded()
         return h.fittingSize
     }
@@ -225,7 +238,7 @@ MainActor.assumeIsolated {
     /// A view in a real window (borderless, far off screen, nearly transparent) that takes real mouse events.
     func stage(_ v: some View, width: CGFloat = 420) -> (NSWindow, NSHostingView<AnyView>) {
         _ = NSApplication.shared
-        let h = NSHostingView(rootView: AnyView(v.padding(16).frame(width: width, alignment: .topLeading).background(Color(white: 0.1))
+        let h = NSHostingView(rootView: AnyView(watched(v).padding(16).frame(width: width, alignment: .topLeading).background(Color(white: 0.1))
             .environment(\.colorScheme, .dark)))
         let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: h.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
         w.contentView = h; w.alphaValue = 0.01; w.orderFrontRegardless()
@@ -431,9 +444,6 @@ extension DetailsInfo {
 
 /// The dashboard card's row of a profile, as the dashboard builds it (LauncherModel.reload): the one value of its saved record.
 func cardRow(_ e: AccountEntry, now: Date = Date()) -> AccountRow { AccountRow(entry: e, show: ProfileShow.load(e, now: now)) }
-
-/// What a picture's cut-label watch last reported (cl_ui's CutLabelsKey).
-final class CutBox { var found: [CutLabel] = [] }
 
 /// The bitmap of the picture `snapshot` made last (nil when it made none: a RENDER_ONLY that leaves it out), for a check that measures it.
 nonisolated(unsafe) var lastSnapshot: NSBitmapImageRep?
@@ -856,7 +866,7 @@ nonisolated(unsafe) var typingLean = false
     // a default run (no RENDER_ONLY) measures a few of them, each takes about 4 s: Std at 460 and the popovers (Silver's is the light chassis)
     if typingLean, !(name.hasSuffix("-std-w460") || name.contains("-popover-")) { return }
     _ = NSApplication.shared
-    let host = NSHostingView(rootView: v)
+    let host = NSHostingView(rootView: watched(v, name))
     host.frame = NSRect(x: 0, y: 0, width: w, height: h)
     let win = TypingWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
     win.contentView = host
@@ -2133,7 +2143,7 @@ if ProcessInfo.processInfo.environment["PROFILE_LED_ONLY"] != nil { print("done"
             .padding(16).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
             .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: watched(view, "chipwell-\(f.rawValue)"))
         host.frame = NSRect(x: 0, y: 0, width: 492, height: 120)
         let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
         win.contentView = host
@@ -3015,7 +3025,7 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
             .frame(width: width).padding(16).background(Color(white: 0.1))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .environment(\.face, FaceTheme.of(.std)).environment(\.colorScheme, .dark)
-        let host = NSHostingView(rootView: row)
+        let host = NSHostingView(rootView: watched(row, name))
         host.frame = NSRect(x: 0, y: 0, width: width + 32, height: 560)
         let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
         win.contentView = host
