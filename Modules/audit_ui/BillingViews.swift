@@ -181,6 +181,9 @@ private struct BillingFieldsBody: View {
         }
     }
 
+    /// The price field holds text that isn't saved yet.
+    @State private var draft = false
+
     private func priceField(_ a: BillingAccount) -> some View {
         HStack(alignment: .rowLine, spacing: 3) {
             Text("$").font(.system(size: 12)).foregroundStyle(face.muted).fixedSize()
@@ -188,14 +191,16 @@ private struct BillingFieldsBody: View {
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             // the plan's list price is the field's hint, never its text: only a typed price is text; clearing the field returns to the list price
             SField(placeholder: BillingText.pricePlaceholder(a), text: .constant(BillingText.priceText(a)), width: BillingColumns.priceField,
-                   transform: { String($0.prefix(9)) },
+                   // (`draft`: the field holds text not saved yet: the "list" mark steps aside, so a long price never runs under it)
+                   transform: { let t = String($0.prefix(9)); draft = !t.isEmpty; return t },
                    commit: { text in
                        switch BillingText.parseMoney(text) {
                        case .invalid: return "A price like 200 or 12.50"
-                       case .clear: source.edit(key, .price(nil)); return nil
-                       case .set(let v): source.edit(key, .price(v)); return nil
+                       case .clear: draft = false; source.edit(key, .price(nil)); return nil
+                       case .set(let v): draft = false; source.edit(key, .price(v)); return nil
                        }
-                   })
+                   },
+                   cancel: { draft = false })
             .id(BillingText.priceText(a) + (a.priceIsDefault ? "·list" : ""))
             .frame(width: BillingColumns.priceField, alignment: .leading)
             // the list price is marked as the date's estimate is ("est."): a muted word at the field's far end, inside its own width (the field's
@@ -203,7 +208,7 @@ private struct BillingFieldsBody: View {
             .overlay(alignment: .topTrailing) {
                 Text(BillingText.listMark).font(.system(size: 10.5)).foregroundStyle(face.muted).fixedSize()
                     .padding(.top, 5).padding(.trailing, 2).allowsHitTesting(false).accessibilityHidden(true)
-                    .opacity(a.priceIsDefault ? 1 : 0)
+                    .opacity(a.priceIsDefault && !draft ? 1 : 0)
             }
         }
         .help(a.priceIsDefault ? BillingText.listPriceHelp : "What this plan costs a month.")
