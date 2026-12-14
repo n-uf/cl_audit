@@ -150,7 +150,8 @@ extension VerticalAlignment {
 /// A settings label is never cut (operator's rule, 2026-12-13). In a card the labels share one column: as wide as the
 /// widest label with its (i), never narrower than `labelWidth` and never wider than `labelShare` of the row (but still
 /// `labelWidth`). A label wider than that wraps onto a second line, the (i) beside it; the control stays level with its
-/// `rowLine`. A row narrower than `autoStackBelow` puts the control under the label, as `stacked` does.
+/// `rowLine`. A row narrower than `autoStackBelow`, or a control that can't get as narrow as the room beside the label
+/// (segments, a fixed-width field), puts the control under the label, as `stacked` does.
 public struct SRow<Control: View>: View {
     public let label: String
     public var info: String? = nil
@@ -275,16 +276,23 @@ struct LabelRowLayout: Layout {
         return p
     }
 
+    /// The control under the label, both the row's width.
+    private func stackedPlan(width w: CGFloat, _ subviews: Subviews) -> Plan {
+        let proposal = ProposedViewSize(width: w, height: nil)
+        let l = subviews[0].sizeThatFits(proposal), c = subviews[1].sizeThatFits(proposal)
+        let g = RowMetrics.stackedGap
+        return Plan(label: l, control: c, labelY: g, controlY: g + l.height + g, height: g + l.height + g + c.height + g,
+                    column: w, controlWidth: w, stacked: true)
+    }
+
     private func measure(width w: CGFloat?, _ subviews: Subviews) -> Plan {
-        if let w, w < RowMetrics.narrow {
-            let proposal = ProposedViewSize(width: w, height: nil)
-            let l = subviews[0].sizeThatFits(proposal), c = subviews[1].sizeThatFits(proposal)
-            let g = RowMetrics.stackedGap
-            return Plan(label: l, control: c, labelY: g, controlY: g + l.height + g, height: g + l.height + g + c.height + g,
-                        column: w, controlWidth: w, stacked: true)
-        }
+        if let w, w < RowMetrics.narrow { return stackedPlan(width: w, subviews) }
         let col = column(w ?? .infinity)
         let cw = w.map { max(0, $0 - col - RowMetrics.gap) }
+        // a control that can't get narrower than the room beside the label (segments, a fixed field) goes under it, whole
+        if let cw, subviews[1].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width > cw + 0.5 {
+            return stackedPlan(width: w!, subviews)
+        }
         let proposal = ProposedViewSize(width: cw, height: nil)
         let l = subviews[0].sizeThatFits(ProposedViewSize(width: col, height: nil))
         let c = subviews[1].sizeThatFits(proposal)
