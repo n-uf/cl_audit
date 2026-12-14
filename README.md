@@ -218,7 +218,11 @@ full", with "of 310% when all are full" under it.
   account and what it brings back ("Work +95%"). A reset that brings something back is marked with it, even for an
   account that is full now (at your pace it will have used some by then); only a reset that brings nothing back is marked
   "full". A plan that ends takes its share away ("Side ends −50%"). A renewal that falls in the time shown stands on
-  the axis with its price. The solid line is drawn only where every counted account has readings (an account with none
+  the axis as a tick with its label under it ("Work $200"; two that fall on the same day, or too close to read apart, say both:
+  "Work, Main $400"). When the next renewal is beyond the 7 days, the same row says it at the right edge ("Work renews
+  23 Dec · $200 ›"), so the chart always says when money next goes out (only the next one, and it is shown wherever the
+  timeline is: the Dashboard's card, its popover and the large widget; the menu bar's menu and the launcher block say money in
+  their own words and leave the row out). The solid line is drawn only where every counted account has readings (an account with none
   would only be a guess): it starts where they are complete, and is left out when they never are. The labels on the
   chart's lines move to the other side of their line, or shorten, rather than sit under a line.
 - **What you use** is said once under it: the pace you use capacity at ("You use 120% a week"), whether it covers
@@ -259,7 +263,7 @@ full", with "of 310% when all are full" under it.
   Dock icon opens has a **Capacity** block on top, above the search field. It says "Capacity", the total with its words
   ("188% of an Ultra week · 3 of 5 full"), the timeline in its compact form with the 100% line, and one line under it:
   what you use a week and whether that is covered, and at the right the month's total and the next renewal ("Dec $552 ·
-  Test renews 15 Dec est."; a plan with no price is said, "1 not priced", beside the total). The block says what the card
+  Test renews 15 Dec est."; a plan of a size nobody knows has no list price and is said, "1 not priced", beside the total). The block says what the card
   says, shorter: numbers that are old say how old in the
   caution colour; with nothing to add up it says the same short words as the top panel ("No account with a plan",
   "Signed out", "No reading yet"), and the first time, before anything is read, "reading". A click on it opens the
@@ -667,7 +671,7 @@ does; a click on Claude usage opens cl_audit as before).
   you alone. With no Capacity widget on the desktop the agent still keeps the file.
 - **Old numbers:** the large size says "oldest read 5 h ago" at the top; the medium and small sizes say "read 5 h
   ago" in the amber colour, and VoiceOver says so too. A plan's end reads "Side ends" (medium) and "ends −50%"
-  (small). The month says "1 not priced" for a plan with no price, and "est." after a payment day that is an
+  (small). The month says "1 not priced" for a plan of an unknown size (it has no list price), and "est." after a payment day that is an
   estimate, in the same words as the launcher.
 - **Time moves without cl_audit:** the file holds the numbers for the minutes and the resets ahead, so the widget keeps
   saying "read 2 min ago", marks a reading as old once it is, and, when a reset has passed and no new reading is in,
@@ -1092,8 +1096,11 @@ cancellation is quick to fix. The accounts come from the profiles you have signe
 
 - **Each row** has when it renews ("Renews 22 Dec"), a price and two switches, **billing** and **capacity**. The dates,
   prices and switches line up from row to row. A renewal day marked "est." is worked out from the day the plan started,
-  the same day each month; type a day to set it yourself. Max and Pro prices are filled in from the plan, and Ultra's
-  starts empty until you type it.
+  the same day each month; type a day to set it yourself. A row with no price typed uses its plan's list price (Ultra
+  $200, Max $100, Pro $20 a month, from claude.com/pricing, November 2026), shown in grey in the price field (hover: "List
+  price") so a typed price and a list price read apart. Type a price to override it; clear the field to go back to the
+  list price. Nothing is stored for a list price, so a change to the table moves it. A plan whose size isn't known has no
+  list price: its field stays empty, and the total names it ("Not in the total, no price yet: Odd.").
 - **The billing switch** is lit while the plan is billed. Nothing on this Mac says a plan was cancelled, so that switch
   is yours: switch it off and the row says "Ends 18 Dec" and the account leaves the totals after that day.
 - **The capacity switch** is lit while the account counts in [Capacity across accounts](#capacity-across-accounts). Switch

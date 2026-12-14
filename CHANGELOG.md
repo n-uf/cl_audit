@@ -23,6 +23,14 @@ the notes before updating.
   that doesn't fit beside its label (the When full choice in a narrow menu bar card) goes under it; tile names and the
   sign-in and moved-account notes wrap too, and a tile keeps its height whichever one is chosen. The Render check fails
   when a picture of one shows a label cut.
+- **Plans have a list price until you type yours**: a Billing row with no price typed uses its plan's list price (Ultra
+  $200, Max $100, Pro $20 a month), shown in grey in the price field. The month's total, the Capacity card, the widget,
+  the menu bar item and the launcher block count it, so "No price set" and "1 not priced" now appear only for a plan whose
+  size isn't known. Type a price to override it; clear the field to go back.
+
+- **The Capacity timeline shows when money goes out**: a renewal inside the 7 days is a tick on the axis with its label
+  ("Work $200", same-day ones together), and when the next renewal is further away the row says so at the right edge
+  ("Work renews 23 Dec · $200 ›"), in the Dashboard's card, its popover and the large widget.
 
 - **Billing: two switches in place of Active | Cancelled, and rows that line up**: each paid account's row in Settings ▸
   General ▸ Billing (and on the account's own page in Settings ▸ the profile ▸ Accounts) now has a **billing** switch,
