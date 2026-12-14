@@ -15,7 +15,7 @@ import audit_ui
 // account's Dock icon.
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let accountID = Bundle.main.infoDictionary?["UsageAccountID"] as? String
+    var accountID = Bundle.main.infoDictionary?["UsageAccountID"] as? String       // (var: a check plays a Dock icon app)
     var isSettingsApp: Bool { accountID == nil }
     lazy var entry: AccountEntry = Self.loadEntry(accountID ?? "")
     lazy var account = Account(entry)
@@ -174,24 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             manager.watchAuthReturn()                      // a sign-in's page is remembered, and shown again on the way back (AuthReturn)
             let plan = LaunchPlan.decide(launchAction: (note.userInfo?[NSApplication.launchUserNotificationUserInfoKey] as? UNNotificationResponse)?.actionIdentifier,
                                          launchIsDefault: note.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool)
-            if let key = CommandLine.arguments.first(where: { $0.hasPrefix("--switch=") }).map({ String($0.dropFirst("--switch=".count)) }) {
-                manager.showSwitch(key)                    // from a menu's or an alert's "Switch to …" while cl_audit was closed
-            } else if let key = pendingSwitch {
-                pendingSwitch = nil; manager.showSwitch(key)
-            } else if CommandLine.arguments.contains("--settings") {
-                let account = CommandLine.arguments.first { $0.hasPrefix("--account=") }.map { String($0.dropFirst("--account=".count)) }
-                let section = CommandLine.arguments.first { $0.hasPrefix("--section=") }.map { String($0.dropFirst("--section=".count)) }
-                manager.showMain(page: .settings, account: account, section: section)
-            } else if plan == .quiet {
-                quietLaunch = true; quitIfQuiet()          // an alert's Stay or Later: nothing to show
-            } else if plan == .waitForAlert {
-                // started by an alert: its button may still be on its way (Stay and Later show nothing)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                    guard let self, !self.quietLaunch, !NSApp.windows.contains(where: \.isVisible) else { return }
-                    if let key = self.pendingSwitch { self.pendingSwitch = nil; self.manager.showSwitch(key) }
-                    else if !self.manager.arrive(.launch) { self.manager.showMain() }
-                }
-            } else if !manager.arrive(.launch) { manager.showMain() }       // (a sign-in pending: the page it left, not the Dashboard)
+            landAtLaunch(plan: plan, arguments: CommandLine.arguments)
             return
         }
         Self.forgetLoginItem()
@@ -278,7 +261,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// on a widget would only show the launcher then). No other address does anything.
     func application(_ application: NSApplication, open urls: [URL]) {
         // (before the launch has finished the launch plan decides what shows: a cold start already opens the Dashboard)
-        guard isSettingsApp, launched, Self.opensDashboard(urls) else { return }
+        guard isSettingsApp, Self.opensDashboard(urls) else { return }
+        if !launched { widgetOpened = true; return }
+        widgetOpenedAt = Date()
         showMainScreen()
     }
 
@@ -296,6 +281,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.closePalette()
         manager.showSwitch(key)
     }
+
+    /// What shows when the settings app has started. A sign-in pending is the way back to its page for a plain start and for
+    /// `--settings` (a Dock icon's "Settings…" while cl_audit wasn't running); the Capacity widget's link opens the Dashboard
+    /// (that is the person's choice and ends the pending return); a switch shows its page.
+    func landAtLaunch(plan: LaunchPlan, arguments: [String], alertWait: TimeInterval = 1) {
+        func value(_ prefix: String) -> String? { arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) } }
+        if let key = value("--switch=") {
+            manager.showSwitch(key)                    // from a menu's or an alert's "Switch to …" while cl_audit was closed
+        } else if let key = pendingSwitch {
+            pendingSwitch = nil; manager.showSwitch(key)
+        } else if widgetOpened {
+            manager.showMain()                         // started by the widget's link: the Dashboard, not the sign-in page
+        } else if arguments.contains("--settings") {
+            let account = value("--account="), section = value("--section=")
+            if !manager.arrive(.menuSettings(profile: account, section: section)) {
+                manager.showMain(page: .settings, account: account, section: section)
+            }
+        } else if plan == .quiet {
+            quietLaunch = true; quitIfQuiet()          // an alert's Stay or Later: nothing to show
+        } else if plan == .waitForAlert {
+            // started by an alert or a link: its button (or the link's address) may still be on its way (Stay and Later show nothing)
+            DispatchQueue.main.asyncAfter(deadline: .now() + alertWait) { [weak self] in
+                guard let self, !self.quietLaunch else { return }
+                if self.widgetOpened { self.manager.showMain(); return }
+                guard !NSApp.windows.contains(where: \.isVisible) else { return }
+                if let key = self.pendingSwitch { self.pendingSwitch = nil; self.manager.showSwitch(key) }
+                else if !self.manager.arrive(.launch) { self.manager.showMain() }
+            }
+        } else if !manager.arrive(.launch) { manager.showMain() }       // (a sign-in pending: the page it left, not the Dashboard)
+    }
+
+    /// The Capacity widget's link came in before the launch had finished (a start by the link): the launch shows the Dashboard.
+    var widgetOpened = false
+    /// When the widget's link last came in while running: an activation just before it (the click brought cl_audit forward) must
+    /// not show the sign-in page for a moment first.
+    var widgetOpenedAt = Date.distantPast
 
     /// An alert's Switch button that started cl_audit: shown once the window is up.
     var pendingSwitch: String?
@@ -362,7 +383,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             manager.settings.detectClaude()
             // ⌘-Tab, the browser or Terminal handing control back: with a sign-in pending, the page it left (a Dock click comes
             // here too, and again through the reopen: showing the same place twice changes nothing)
-            if launched { manager.arrive(.activation) }
+            landOnActivation()
+        }
+    }
+
+    /// The landing of an activation, a moment later: a link (the widget's) that brought cl_audit forward arrives right after it and
+    /// is the person's choice, so the sign-in page must not show first (a check passes a shorter `delay`).
+    func landOnActivation(delay: TimeInterval = 0.25) {
+        guard launched else { return }
+        let at = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            // (a link within 2 s of the activation, before or after it, is that link's activation)
+            guard let self, self.launched, self.widgetOpenedAt.timeIntervalSince(at) < -2 else { return }
+            self.manager.arrive(.activation)
         }
     }
 
@@ -375,13 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Click: the usage panel for Usage shows for, then with Open Claude on the Claude window. Double-click or ⌥-click:
         // the full details panel. (Press-and-hold and right-click open the Dock menu; macOS doesn't pass those on.)
-        // A sign-in started from this profile's Dock icon (or the menu bar, the Dock menu) is pending: the click lands on its
-        // Settings ▸ Accounts card (cl_audit's window), not on the usage panel or the details (AuthReturn).
-        if let id = accountID, AuthReturn.decide(.profileIcon(profile: id)).place != nil {
-            details.endPeek()
-            Installer.openAuthReturn(profile: id)
-            return false
-        }
+        if answerSignInPending() { return false }
         let now = Date()
         let doubleClick = now.timeIntervalSince(lastClick) < 0.45
         lastClick = now
@@ -395,6 +422,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         details.peek(detailsInfo(), seconds: entry.peekShown)
         if entry.dockClickOpensWindow { openClaude() }
         return false
+    }
+
+    /// A sign-in of this profile is waited for (started from its Dock icon, the menu bar, its menu or the Dashboard, its Terminal
+    /// still open, within 2 minutes of the start): a click on its icon lands on the place the sign-in left (cl_audit's window),
+    /// not on the usage panel or the details. Once that Terminal login was closed, or the 2 minutes are over, a plain click shows
+    /// the usage peek again (AuthReturn, `.profileIcon`). True when it answered the click.
+    func answerSignInPending() -> Bool {
+        guard let id = accountID, AuthReturn.decide(.profileIcon(profile: id)).place != nil else { return false }
+        details.endPeek()
+        Installer.openAuthReturn(profile: id)
+        return true
     }
 
     func detailsInfo() -> DetailsInfo {

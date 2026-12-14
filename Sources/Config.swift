@@ -1262,9 +1262,13 @@ enum Installer {
     /// was started from (object: the profile's id).
     static let authReturnNote = Notification.Name("local.usage-n-uf.auth-return")
 
+    /// A check's stand-in for the open (so a check never starts or notifies the real app).
+    nonisolated(unsafe) static var authReturnSeam: ((String) -> Void)?
+
     /// Opens cl_audit on the place a pending sign-in of this profile left (a cl_audit that isn't running starts and finds the
     /// pending return itself: AuthReturn.Event.launch).
     static func openAuthReturn(profile: String) {
+        if let seam = authReturnSeam { seam(profile); return }
         if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: managerID) }
         if !NSRunningApplication.runningApplications(withBundleIdentifier: managerID).isEmpty {
             DistributedNotificationCenter.default().postNotificationName(authReturnNote, object: profile, userInfo: nil, deliverImmediately: true)
