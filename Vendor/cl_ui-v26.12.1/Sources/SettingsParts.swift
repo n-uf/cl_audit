@@ -317,6 +317,8 @@ private struct CutLabelWatch: ViewModifier {
     let text: String
     let font: Font
     @Environment(\.reportsCutLabels) private var on
+    /// A text that fits its width to the pixel is measured a hair wider by its copy: a cut is a point or more.
+    private static var slack: CGFloat { 2 }
 
     func body(content: Content) -> some View {
         if on { content.background(probe) } else { content }
@@ -327,7 +329,7 @@ private struct CutLabelWatch: ViewModifier {
     private var probe: some View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
-                Text(text).font(font).frame(width: g.size.width + 0.5, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                Text(text).font(font).frame(width: g.size.width + Self.slack, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { h in
                         Color.clear.preference(key: CutLabelsKey.self, value: h.size.height > g.size.height + 0.5
                             ? [CutLabel(label: text, width: g.size.width, reason: "a line is lost")] : [])
@@ -335,7 +337,7 @@ private struct CutLabelWatch: ViewModifier {
                 ForEach(Array(Set(text.split(separator: " ").map(String.init))), id: \.self) { word in
                     Text(word).font(font).fixedSize()
                         .background(GeometryReader { w in
-                            Color.clear.preference(key: CutLabelsKey.self, value: w.size.width > g.size.width + 0.5
+                            Color.clear.preference(key: CutLabelsKey.self, value: w.size.width > g.size.width + Self.slack
                                 ? [CutLabel(label: text, width: g.size.width, reason: "the word \"\(word)\" is broken")] : [])
                         })
                 }
