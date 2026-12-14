@@ -618,28 +618,35 @@ do {
     check(m.lines.map { $0.payment.date } == [D(2026, 12, 22, 12), D(2027, 1, 3, 10), D(2026, 12, 21, 9), D(2026, 12, 18), D(2026, 12, 15, 8)], "renewal dates from each start: 22 Dec, 3 Jan, 21 Dec, the 18th, 15 Dec")
     check(near(m.spend.plans, 520) && near(m.spend.credits, 12) && near(m.spend.total, 532), "December: Work 200 + Main 200 (paid on the 3rd) + Lab 100 + Test 20, no payment for Side, + $12 credits")
     check(m.spend.paying == [key(work), key(main), key(lab), key(test)] && m.spend.unpriced.isEmpty && m.spend.month.start == D(2026, 12, 1), "who pays this month, in December")
-    // no price told: named, adds nothing
-    var np = sketchPrefs(); np.update(key(work)) { $0.price = nil }
-    let nm = Capacity.model(sketch(), prefs: np, now: now, calendar: utc)
-    check(near(nm.spend.plans, 320) && nm.spend.unpriced == [key(work)] && nm.lines[0].payment.price == nil,
-          "Ultra has no list price: untold, it adds nothing and is named")
-    // the plan's own price until one is typed: Pro 20, Max (5x) 100; a typed one wins
+    // a plan whose size isn't known has no list price: untold, it adds nothing and is named
+    let sevenIns = sketch() + [prof("p-seven", "Seven", account: id(13), plan: plan("Max", tier: "default_claude_max_7x", start: D(2026, 11, 22, 12)), status: status(10, resets: H(40), read: read))]
+    let nm = Capacity.model(sevenIns, prefs: sketchPrefs(), now: now, calendar: utc)
+    check(near(nm.spend.plans, 520) && nm.spend.unpriced == [key(id(13))] && nm.lines[5].payment.price == nil && !nm.lines[5].payment.priceIsDefault,
+          "a plan of a size nobody knows has no list price: untold, it adds nothing and is named")
+    // the plan's list price until one is typed: Ultra 200, Max (5x) 100, Pro 20; a typed one wins
     var dp = sketchPrefs()
     for k in [key(lab), key(test)] { dp.update(k) { $0.price = nil } }
     let dm = Capacity.model(sketch(), prefs: dp, now: now, calendar: utc)
     check(dm.lines[2].payment.price == 100 && dm.lines[2].payment.priceIsDefault && dm.lines[4].payment.price == 20 && dm.lines[4].payment.priceIsDefault
           && dm.lines[0].payment.price == 200 && !dm.lines[0].payment.priceIsDefault && near(dm.spend.plans, 520) && dm.spend.unpriced.isEmpty,
           "Max 5x and Pro are priced from the plan (100, 20), flagged as the plan's own; a typed price is not")
+    var allDefault = CapacityPrefs()
+    allDefault.update(key(side)) { $0.cancelled = true; $0.renewal = sideEnd }
+    let am = Capacity.model(sketch(), prefs: allDefault, now: now, calendar: utc)
+    check(am.lines.map { $0.payment.price } == [200, 200, 100, 100, 20] && am.lines.allSatisfy { $0.payment.priceIsDefault }
+          && near(am.spend.plans, 520) && am.spend.unpriced.isEmpty,
+          "nothing typed: Ultra 200, Max 100, Pro 20, every price the list price, and December is $520 all the same")
     dp.update(key(lab)) { $0.price = 90 }
     check(Capacity.model(sketch(), prefs: dp, now: now, calendar: utc).lines[2].payment.price == 90, "a typed price overrides the plan's")
     check(Capacity.defaultPrice(plan("Team", tier: max5, type: "claude_team")) == nil && Capacity.defaultPrice(nil) == nil
-          && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == nil && Capacity.defaultPrice(plan("Max", tier: nil)) == nil
+          && Capacity.defaultPrice(plan("Max", tier: nil)) == nil
           && Capacity.payment(plan("Max", tier: max5, billing: "none"), prefs: .init(), now: now, calendar: utc).price == nil,
-          "no default for a team seat, an Ultra, an unknown plan, or an account billed none")
+          "no default for a team seat, an unknown plan, or an account billed none")
     // the list price follows the plan, unchanged by the move from tier number to weekly multiple
     check(Capacity.defaultPrice(plan("Max", tier: max5)) == 100 && Capacity.defaultPrice(plan("Pro", tier: nil, type: "individual")) == 20
-          && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == nil && Capacity.defaultPrice(plan("Max", tier: "default_claude_max_7x")) == nil,
-          "list price per plan: Max 100, Pro 20, Ultra none, an unknown _7x none")
+          && Capacity.defaultPrice(plan("Ultra", tier: ultra)) == 200 && Capacity.defaultPrice(plan("Max", tier: "default_claude_max_7x")) == nil
+          && Capacity.listPrices == [10: 200, 5: 100, 1: 20],
+          "list price per plan: Ultra 200, Max 100, Pro 20, an unknown _7x none; one table")
     let st = CapacityPrefs.AccountPrefs()
     check(st.state == .active, "billing state: Active by default")
     var stp = CapacityPrefs()
@@ -870,14 +877,16 @@ do {
     bill7.refresh(force: true)
     check(bill7.source.account(key(id(13)))?.plan == "Max · size unknown", "an unknown _7x tier with an empty type is listed, as size unknown")
     let work1 = bill.source.account(key(work))
-    check(work1?.kind == .renews && work1?.estimated == true && work1?.date == D(2026, 12, 22, 12) && work1?.price == nil && work1?.plan == "Ultra" && work1?.cancelled == false,
-          "Work: renews 22 Dec, estimated, Ultra's price empty until typed")
+    check(work1?.kind == .renews && work1?.estimated == true && work1?.date == D(2026, 12, 22, 12) && work1?.price == 200 && work1?.priceIsDefault == true && work1?.plan == "Ultra" && work1?.cancelled == false,
+          "Work: renews 22 Dec, estimated, Ultra's list price (200) until one is typed")
     check(bill.source.account(key(lab))?.price == 100 && bill.source.account(key(lab))?.priceIsDefault == true && bill.source.account(key(test))?.price == 20,
-          "Max and Pro prices are filled in from the plan")
+          "Max and Pro prices are the plan's list price too")
+    check(bill.source.account(key(id(11)))?.price == nil && bill.source.account(key(id(11)))?.priceIsDefault == false, "a plan of an unknown size has no list price: its field stays empty")
     check(bill.source.account(key(orgID))?.kind == .organisation && bill.source.account(key(orgID))?.plan == "Team", "a team seat: paid by the organisation, no fields")
     check(bill.source.account(key(bareID))?.kind == .unknown && bill.source.account(key(bareID))?.date == nil, "a paid plan with no start date: a row whose date waits to be typed")
     check(bill.source.account(profile: "p-work")?.key == key(work), "a profile finds its account")
-    check(bill.source.total.map { $0.credits == 12 && $0.unpriced == ["Work", "Main", "Odd"] && $0.creditsUnknown.isEmpty && $0.noRenewalDay == ["Bare"] && utc.component(.month, from: $0.month) == 12 } == true, "the total: December's credits, Work and Main have no price yet")
+    check(bill.source.total.map { $0.credits == 12 && $0.unpriced == ["Odd"] && near($0.plans, 620) && $0.creditsUnknown.isEmpty && $0.noRenewalDay == ["Bare"] && utc.component(.month, from: $0.month) == 12 } == true,
+          "the total: December's credits and every plan at its list price (Work 200, Main 200, Lab 100, Side 100, Test 20); only Odd, of a size nobody knows, has no price")
 
     // one store, three places: two views of the same source see the same edit at once
     var seenBySecond: [BillingAccount?] = []
@@ -885,7 +894,10 @@ do {
     bill.source.edit(key(work), .price(200))
     check(CapacityPrefsStore.load(bud).account(key(work)).price == 200, "an edit is written to the prefs at once")
     check(bill.source.account(key(work))?.price == 200 && bill.source.account(key(work))?.priceIsDefault == false && !seenBySecond.isEmpty, "...and shows in every place at once")
-    check(bill.source.total.map { $0.unpriced == ["Main", "Odd"] && near($0.plans, 420) } == true, "...and in the total (Work 200, Lab 100, Side 100, Test 20; Main and Odd have no price)")
+    check(bill.source.total.map { $0.unpriced == ["Odd"] && near($0.plans, 620) } == true, "...and the total is the same: a typed price equal to the list price changes nothing (Odd has no price)")
+    bill.source.edit(key(work), .price(250))
+    check(bill.source.total.map { near($0.plans, 670) } == true && bill.source.account(key(work))?.priceIsDefault == false, "a typed price other than the list price moves the total")
+    bill.source.edit(key(work), .price(200))
     bill.source.edit(key(work), .cancelled(true))
     check(bill.source.account(key(work))?.kind == .ends && bill.source.account(key(work))?.cancelled == true && bill.source.account(key(work))?.date == D(2026, 12, 22, 12),
           "Cancelled: the row reads Ends, on the estimated day")
@@ -898,8 +910,9 @@ do {
           && CapacityPrefsStore.load(bud).account(key(work)).cancelledAt == nil && CapacityPrefsStore.load(bud).account(key(work)).renewal == D(2026, 12, 30, 12),
           "Active again: the typed day stays (now the next renewal), the price stays, the moment of cancelling is gone")
     bill.source.edit(key(work), .date(nil)); bill.source.edit(key(work), .price(nil))
-    check(bill.source.account(key(work))?.estimated == true && bill.source.account(key(work))?.price == nil && CapacityPrefsStore.load(bud).accounts[key(work)] == nil,
-          "an emptied date and price take the estimate back, and nothing stays in the prefs")
+    check(bill.source.account(key(work))?.estimated == true && bill.source.account(key(work))?.price == 200 && bill.source.account(key(work))?.priceIsDefault == true
+          && CapacityPrefsStore.load(bud).accounts[key(work)] == nil,
+          "an emptied date and price take the estimate and the list price back, and nothing stays in the prefs (a default is stored as nothing)")
     // a plan not billed here: only its end can be typed; once it has passed the row reads Ended and the choice goes
     bill.source.edit(key(freeID), .date(D(2026, 12, 20, 12)))
     check(bill.source.account(key(freeID))?.kind == .notBilled && bill.source.account(key(freeID))?.date == D(2026, 12, 20, 12), "a typed end on a plan not billed")
@@ -922,11 +935,19 @@ do {
     // an Ended row that still pays this month (its payment day came before its end) has a price field, and is in the total
     bill.source.edit(key(main), .date(D(2026, 12, 8, 12))); bill.source.edit(key(main), .cancelled(true))
     let mainEnded = bill.source.account(key(main))
-    check(mainEnded?.kind == .ended && mainEnded?.paysThisMonth == true && mainEnded?.showsPrice == true && bill.source.total?.unpriced.contains("Main") == true,
-          "an Ended plan that pays this month has a price field, and the total names it while it has no price: the rows and the total agree")
-    bill.source.edit(key(main), .price(200))
-    check(bill.source.total.map { !$0.unpriced.contains("Main") } == true && bill.source.account(key(main))?.price == 200, "its price typed, it is no longer unpriced")
-    bill.source.edit(key(main), .cancelled(false)); bill.source.edit(key(main), .date(nil)); bill.source.edit(key(main), .price(nil))
+    check(mainEnded?.kind == .ended && mainEnded?.paysThisMonth == true && mainEnded?.showsPrice == true && mainEnded?.price == 200 && mainEnded?.priceIsDefault == true
+          && bill.source.total?.unpriced.contains("Main") == false,
+          "an Ended plan that pays this month has a price field with its list price in it, and is in the total")
+    bill.source.edit(key(main), .cancelled(false)); bill.source.edit(key(main), .date(nil))
+    // …and one of an unknown size, which has no list price, is named in the total until a price is typed
+    let oddKey = key(id(11))
+    bill.source.edit(oddKey, .date(D(2026, 12, 10, 12))); bill.source.edit(oddKey, .cancelled(true))
+    let oddEnded = bill.source.account(oddKey)
+    check(oddEnded?.kind == .ended && oddEnded?.paysThisMonth == true && oddEnded?.showsPrice == true && oddEnded?.price == nil && bill.source.total?.unpriced.contains("Odd") == true,
+          "an Ended plan that pays this month and has no list price has an empty price field, and the total names it: the rows and the total agree")
+    bill.source.edit(oddKey, .price(50))
+    check(bill.source.total.map { !$0.unpriced.contains("Odd") } == true && bill.source.account(oddKey)?.price == 50, "its price typed, it is no longer unpriced")
+    bill.source.edit(oddKey, .cancelled(false)); bill.source.edit(oddKey, .date(nil)); bill.source.edit(oddKey, .price(nil))
     bill.source.edit(key(test), .cancelled(false))
     check(bill.source.account(key(test))?.cancelled == false && bill.source.account(key(test))?.kind != .ends && CapacityPrefsStore.load(bud).account(key(test)).renewal == D(2026, 12, 5, 12),
           "Active again: no longer cancelled, and the typed day stays")
@@ -1210,7 +1231,8 @@ do {
     check(row(addr, ann)?.nameHides == true && row(addr, "Lab")?.nameHides == false && addr.chart!.ticks.allSatisfy { $0.nameHides == ($0.name == ann) }
           && addr.chart!.renewals.allSatisfy { $0.nameHides == ($0.name == ann) }, "a name the app calls an address says so in rows, on the timeline and on the payments' labels")
     check(!(spokenParts(addr) + [addr.chart!.summary]).contains { $0.contains(ann) && !$0.isEmpty }, "no spoken part of the card holds the address")
-    let addrUnpriced = card([prof("p-a", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read))],
+    let addrUnpriced = card([prof("p-w", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read)),
+                             prof("p-a", ann, account: id(13), plan: plan("Max", tier: "default_claude_max_7x", start: D(2026, 11, 22, 12)), status: status(40, resets: H(30), read: read))],
                             CapacityPrefs(), hides: { $0.contains("@") })
     check(addrUnpriced.notes.contains { $0.contains { $0.kind == .name(hides: true) && $0.text == ann } }, "a note that names an account holds it as a name run (never as plain text): \(addrUnpriced.notes.map(said))")
     check(AddressSettings.hides("Ann@Example.com") && AddressSettings.hides("account 1a2b3c4d") && !AddressSettings.hides("Work"), "the app's own rule says what is an address")
@@ -1272,10 +1294,11 @@ do {
     let totalGone = CapacityBilling.total(mGone, rows: rowsGone)
     passedKey = mGone.lines.first { $0.label == "Past" }!.key
     let dueKey = mGone.lines.first { $0.label == "Due" }!.key
-    check(mGone.spend.plans == 20 && mGone.spend.paying.contains(passedKey) && !mGone.spend.paying.contains(dueKey) && totalGone?.plans == 20,
+    // (Work's Ultra, with no price typed, is its list price, $200, in every total below)
+    check(mGone.spend.plans == 220 && mGone.spend.paying.contains(passedKey) && !mGone.spend.paying.contains(dueKey) && totalGone?.plans == 220,
           "this month's total counts the payment whose day already passed (Dec 5, $20), not the one to come (Dec 15): the model and Settings ▸ Billing say the same (\(mGone.spend.plans), \(totalGone?.plans ?? -1))")
     check(rowsGone.first { $0.name == "Past" }?.paysThisMonth == true && rowsGone.first { $0.name == "Due" }?.paysThisMonth == false
-          && said(vGone.needs).contains("$20 plans"), "Billing's rows and the card's money line follow the model (\(said(vGone.needs)))")
+          && said(vGone.needs).contains("$220 plans"), "Billing's rows and the card's money line follow the model (\(said(vGone.needs)))")
     // (second review, 2) the payment of a day after the plan was lost is not made, even when that day has passed since: and it doesn't come back
     // when the day passes, nor in the months after
     let nowEarly = now, nowJan = D(2027, 1, 11, 3)
@@ -1284,8 +1307,8 @@ do {
         let rows = CapacityBilling.rows(m, prefs: CapacityPrefs())
         let total = CapacityBilling.total(m, rows: rows)
         let v = CapacityCardBuilder.value(m, calendar: utc, locale: gb, hides: { _ in false })
-        let want: Double = when == nowEarly ? 20 : 0
-        check(m.spend.plans == want && total?.plans == want && (want > 0) == said(v.needs).contains("plans")
+        let want: Double = when == nowEarly ? 220 : 200       // (Work's $200 list price, and Dec 5's $20 in December only)
+        check(m.spend.plans == want && total?.plans == want && said(v.needs).contains("plans")
               && rows.first { $0.name == "Early" }?.paysThisMonth == false,
               "second review 2, \(label): a plan lost on Dec 8 pays Dec 5 ($20, once) and never the 10th, nor any day of the months after (\(m.spend.plans), \(total?.plans ?? -1), \(said(v.needs)))")
     }
@@ -1510,13 +1533,12 @@ do {
 
     // one account: no count of full accounts; full: said; nothing counted: the card's short words
     let one = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read))], CapacityPrefs())
-    check(one.block.total == "40%" && said(one.block.words) == "of an Ultra week" && !said(one.block.month).contains("$") && said(one.block.month).hasPrefix("1 not priced · Work renews "),
-          "launcher block: one account says no count of full ones; with no price there is no month's total (it says so: not priced), but its renewal is still the next (\(said(one.block.words)) | \(said(one.block.month)))")
-    check(one.block.spoken.contains("1 not priced. Next renewal ") && one.block.month.first?.kind == .muted && one.block.month.first?.text == "1 not priced",
-          "launcher block: a missing price is spoken too, not only shown (\(one.block.spoken))")
-    // a priced and an unpriced account: the month's total, then what isn't in it
+    check(one.block.total == "40%" && said(one.block.words) == "of an Ultra week" && said(one.block.month).hasPrefix("Dec $200 · Work renews ") && !said(one.block.month).contains("not priced"),
+          "launcher block: one account says no count of full ones; with no price typed its list price is in the month's total (\(said(one.block.words)) | \(said(one.block.month)))")
+    check(one.block.spoken.contains("December $200") && !one.block.spoken.contains("not priced"), "launcher block: the list price is spoken as the total (\(one.block.spoken))")
+    // a priced and an unpriced account (a size nobody knows has no list price): the month's total, then what isn't in it
     let mixed = block([prof("a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(60, resets: H(30), read: read)),
-                       prof("b", "Main", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 25, 12)), status: status(60, resets: H(30), read: read))],
+                       prof("b", "Seven", account: id(13), plan: plan("Max", tier: "default_claude_max_7x", start: D(2026, 11, 25, 12)), status: status(60, resets: H(30), read: read))],
                       { var p = CapacityPrefs(); p.update(key(work)) { $0.price = 200 }; return p }())
     check(said(mixed.block.month).hasPrefix("Dec ") && said(mixed.block.month).contains(" · 1 not priced · ") && mixed.block.spoken.contains(", 1 not priced. Next renewal "),
           "launcher block: a total with one account unpriced says '1 not priced' after it (\(said(mixed.block.month)))")
@@ -1836,11 +1858,13 @@ do {
           "an old reading: 'read 5 h ago' (not said while it is fresh), also in the spoken text")
 
     // 7. the month: an estimated day and a plan with no price, in the launcher block's words
-    var unpriced = sketchPrefs(); unpriced.update(key(work)) { $0.price = nil }      // (Ultra has no list price)
-    let mu = Capacity.model(sketch(), prefs: unpriced, now: now, calendar: utc)
+    // (a plan of a size nobody knows has no list price; every plan of a known size has one)
+    let unpriced = sketchPrefs()
+    let sevenPlan = [prof("p-seven", "Seven", account: id(13), plan: plan("Max", tier: "default_claude_max_7x", start: D(2026, 11, 22, 12)), status: status(10, resets: H(40), read: read))]
+    let mu = Capacity.model(sketch() + sevenPlan, prefs: unpriced, now: now, calendar: utc)
     let cardU = CapacityCardBuilder.value(mu, prefs: unpriced, calendar: utc, locale: gb, hides: { _ in false })
     let launcher = CapacityLauncherBuilder.value(mu, card: cardU, calendar: utc, locale: gb, hides: { _ in false })
-    let fu = frames(sketch(), unpriced).frames[0]
+    let fu = frames(sketch() + sevenPlan, unpriced).frames[0]
     check(fu.spend?.unpriced == 1 && said(launcher.month).contains("1 not priced") && fu.spendShort(now: now, calendar: utc, locale: gb)?.contains(" · 1 not priced · ") == true
           && fu.spendWords(calendar: utc, locale: gb)?.hasSuffix(" · 1 not priced") == true, "a plan with no price: '1 not priced', as the launcher block says it (\(fu.spendShort(now: now, calendar: utc, locale: gb) ?? "-"))")
     check(said(launcher.month).hasSuffix(" est.") && first.renewals.first?.estimated == true && first.spendShort(now: now, calendar: utc, locale: gb)?.hasSuffix("next pay Tue 15 est.") == true,
@@ -2372,9 +2396,9 @@ do {
           && frame.spendWords(calendar: utc, locale: gbL)?.contains(CapacityWords.money(m.spend.plans)) == true,
           "...the widget's frame says so and keeps the spend (\(frame.spendWords(calendar: utc, locale: gbL) ?? "-"))")
     // with nothing spent there is no money line to keep (and nothing made up)
-    // (one Ultra account, no price typed: Ultra's starts empty)
+    // (one account of a size nobody knows, no price typed: it has no list price)
     let soloOff = { () -> CapacityPrefs in var p = CapacityPrefs(); p.update(key(work)) { $0.excluded = true }; return p }()
-    let free = Capacity.model([prof("a", "A", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(40, resets: H(40), read: read))],
+    let free = Capacity.model([prof("a", "A", account: work, plan: plan("Max", tier: "default_claude_max_7x", start: D(2026, 11, 22, 12)), status: status(40, resets: H(40), read: read))],
                               prefs: soloOff, now: now, calendar: utc)
     let freeCard = CapacityCardBuilder.value(free, prefs: soloOff, calendar: utc, locale: gbL)
     check(free.totals.counted == 0 && free.spend.plans == 0 && freeCard.message?.title == "Every account is switched off" && freeCard.needs.isEmpty

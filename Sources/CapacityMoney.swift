@@ -18,8 +18,9 @@
 //   It has no renewal and no default price, and pays only when a price was typed. The record can't say when it ends, so the
 //   end is the typed date only (`AccountPrefs.renewal`); once that has passed the account leaves the totals as "Ended
 //   <date>", though the record, which lags, may still show the plan. With no plan shown it is simply `.noBilling`;
-// - the price is what the person typed; until then it is filled in from the plan where the plan has one list price (Pro 1x:
-//   20, Max 5x: 100; Ultra (10x) has none: it stays empty until typed). A team seat and an account billed "none" have none.
+// - the price is what the person typed; until then it is the plan's list price (`listPrices`: Pro 20, Max 100, Ultra 200), kept
+//   as no entry in the prefs so a change of the table moves it. A plan whose size isn't known stays empty until typed. A team
+//   seat and an account billed "none" have none.
 
 import Foundation
 
@@ -123,15 +124,16 @@ extension Capacity {
         return make(.unknown)
     }
 
-    /// The plan's own monthly price where it has one list price: Pro (1×) 20, Max (5×) 100. Ultra (10×) has none, nor has a
-    /// plan whose size isn't known. (In the credits' currency, as the prefs' prices are.)
+    /// The one table of list prices: what a personal plan costs a month, in USD, by its weekly multiple of Pro's week (the plan's
+    /// size, `PlanFacts.weeklyMultiple`). Source: claude.com/pricing, read in November 2026 (Ultra, formerly "Max 20x", $200;
+    /// Max $100; Pro $20). Nothing is stored for a default: a row with no typed price is "the list price", so a change here moves it.
+    static let listPrices: [Double: Double] = [10: 200, 5: 100, 1: 20]
+
+    /// The plan's own monthly price (`listPrices`), where its size is known. A team seat has none (its organisation pays), nor has
+    /// a plan whose size isn't known (never guessed). (In the credits' currency, as the prefs' prices are.)
     static func defaultPrice(_ plan: PlanFacts?) -> Double? {
-        guard let plan, !plan.isTeam else { return nil }
-        switch plan.weeklyMultiple {
-        case 1?: return 20
-        case 5?: return 100
-        default: return nil
-        }
+        guard let plan, !plan.isTeam, let multiple = plan.weeklyMultiple else { return nil }
+        return listPrices[multiple]
     }
 
     /// The day of `anchor`'s month-day and time of day in the month that contains `ref`, the month's last day when it has

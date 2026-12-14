@@ -6,8 +6,8 @@
 // - per account, keyed by the account (`Capacity.key`: account id and organisation, the deduped seat), never by profile: the
 //   price, whether it is cancelled, whether it counts in Capacity at all (`excluded`), and a renewal date that overrides the estimate (for a cancelled account it is the date it
 //   ends). Nothing on the Mac carries a price or a cancellation. This is the single store: Settings' Billing list, the
-//   Dashboard's panel and the account's own page all edit these fields (a price left unset shows the plan's own where it has
-//   one: Capacity.defaultPrice);
+//   Dashboard's panel and the account's own page all edit these fields (a price left unset is the plan's list price:
+//   Capacity.defaultPrice, stored as nothing);
 // - where the Dashboard shows the capacity card (`Capacity.Placement`; the Dashboard stage reads it);
 // - whether the launcher shows the capacity block;
 // - when the menu bar item shows (always, only when little is left, off) and the level that means "little" (a percent of the

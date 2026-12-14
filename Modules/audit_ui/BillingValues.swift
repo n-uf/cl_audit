@@ -371,6 +371,16 @@ enum BillingText {
     /// The words before the names (the capacity card says them too, with its names as names).
     static let noRenewalDayLead = "Not in the total, no renewal day yet: "
 
+    /// What a row's price field holds as text: the typed price only (a list price is the hint, not text).
+    static func priceText(_ a: BillingAccount) -> String {
+        a.priceIsDefault ? "" : a.price.map(amount) ?? ""
+    }
+    /// The price field's hint: the plan's list price, muted, where there is one; else "price".
+    static func pricePlaceholder(_ a: BillingAccount) -> String {
+        a.priceIsDefault ? a.price.map(amount) ?? "price" : "price"
+    }
+    static let listPriceHelp = "List price (estimate): what this plan costs a month on claude.com/pricing, counted until you type your own. Clear the field to go back to it."
+
     /// Under the total, when a paying plan has no price told: "Not in the total, no price yet: Work, Main."
     static func unpriced(_ names: [String]) -> String? {
         names.isEmpty ? nil : "Not in the total, no price yet: " + names.joined(separator: ", ") + "."

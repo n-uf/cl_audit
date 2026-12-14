@@ -186,7 +186,9 @@ private struct BillingFieldsBody: View {
             Text("$").font(.system(size: 12)).foregroundStyle(face.muted).fixedSize()
                 .frame(width: BillingColumns.dollar, alignment: .leading)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-            SField(placeholder: "price", text: .constant(a.price.map(BillingText.amount) ?? ""), width: BillingColumns.priceField,
+            // the plan's list price is the field's hint (muted, the placeholder's own look), never its text: only a typed price is text,
+            // so typed and default read apart; clearing the field returns to the list price
+            SField(placeholder: BillingText.pricePlaceholder(a), text: .constant(BillingText.priceText(a)), width: BillingColumns.priceField,
                    transform: { String($0.prefix(9)) },
                    commit: { text in
                        switch BillingText.parseMoney(text) {
@@ -195,10 +197,10 @@ private struct BillingFieldsBody: View {
                        case .set(let v): source.edit(key, .price(v)); return nil
                        }
                    })
-            .id(a.price)
+            .id(BillingText.priceText(a) + (a.priceIsDefault ? "·list" : ""))
             .frame(width: BillingColumns.priceField, alignment: .leading)
         }
-        .help(a.priceIsDefault ? "The plan's own price. Type another if yours is different." : "What this plan costs a month.")
+        .help(a.priceIsDefault ? BillingText.listPriceHelp : "What this plan costs a month.")
     }
 
     /// The billing switch: lit, the plan is billed (Active); off, it is Cancelled.
@@ -302,7 +304,7 @@ public struct BillingCard: View {
     }
 
     public var body: some View {
-        SCard(title: "Billing", info: "Every paid account on one list, so a renewal date, a price or a cancellation is quick to fix. A renewal date marked est. is worked out from the subscription's start, the same day each month; type a date to correct it. Max and Pro prices are filled in from the plan; Ultra's starts empty until you type it. Nothing cl_audit can read says a plan was cancelled, so billing is your switch: lit until you switch it off. The capacity switch leaves an account out of Capacity's totals; this list's month total still counts what it pays. A team seat is paid by its organisation, so it has only the capacity switch.") {
+        SCard(title: "Billing", info: "Every paid account on one list, so a renewal date, a price or a cancellation is quick to fix. A renewal date marked est. is worked out from the subscription's start, the same day each month; type a date to correct it. A price in grey is the plan's list price (Ultra 200, Max 100, Pro 20 a month), counted until you type your own; clear the field to go back to it. Nothing cl_audit can read says a plan was cancelled, so billing is your switch: lit until you switch it off. The capacity switch leaves an account out of Capacity's totals; this list's month total still counts what it pays. A team seat is paid by its organisation, so it has only the capacity switch.") {
             if source.accounts.isEmpty {
                 SRowLine(text: "No paid account yet. A plan shows here once a profile is signed in to it.")
             }

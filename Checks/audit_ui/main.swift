@@ -199,6 +199,16 @@ check(BillingText.total(BillingTotal(month: utcDate(2026, 12, 11), plans: 540, c
 check(BillingText.creditsUnknown([]) == nil && BillingText.creditsUnknown(["Work"]) == "Credits unknown this month: Work.", "the note under the total")
 check(BillingText.unpriced([]) == nil && BillingText.unpriced(["Work", "Main"]) == "Not in the total, no price yet: Work, Main.", "a plan with no price is named under the total")
 
+// the price field: a typed price is its text; a list price is only its muted hint, so typed and default read apart; no price at all says "price"
+let bTyped = BillingAccount(key: "t", name: "Work", plan: "Ultra", kind: .renews, price: 250)
+let bList = BillingAccount(key: "l", name: "Main", plan: "Ultra", kind: .renews, price: 200, priceIsDefault: true)
+let bNone = BillingAccount(key: "n", name: "Odd", plan: "Max · size unknown", kind: .renews)
+check(BillingText.priceText(bTyped) == "250" && BillingText.pricePlaceholder(bTyped) == "price"
+      && BillingText.priceText(bList) == "" && BillingText.pricePlaceholder(bList) == "200"
+      && BillingText.priceText(bNone) == "" && BillingText.pricePlaceholder(bNone) == "price",
+      "a typed price is the field's text; the list price is its hint (200), muted; an unknown plan keeps 'price'")
+check(BillingText.listPriceHelp.contains("List price") && BillingText.listPriceHelp.contains("Clear the field"), "the hint's tooltip says it is the list price and how to go back to it")
+
 // a plan not billed here: its own line, its end field only, no price and no choice
 let bGift = BillingAccount(key: "g", name: "Spare", plan: "Ultra", kind: .notBilled, date: nil, price: nil, since: utcDate(2026, 11, 10))
 check(bGift.hasFields && !bGift.showsPrice && !bGift.showsChoice && BillingText.verb(bGift) == "Ends", "a plan not billed has one field, its end")
