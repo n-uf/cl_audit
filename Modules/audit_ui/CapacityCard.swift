@@ -238,7 +238,7 @@ struct CapacityRowView: View {
 }
 
 /// The accounts' list: a header (with an (i) that says what the bar and the number mean) and one row each. The rows' names share one
-/// column, the widest name's up to `nameCap`, so every bar starts at the same place.
+/// column, the widest name's up to `nameCap(listWidth:)`, so every bar starts at the same place.
 struct CapacityRows: View {
     let rows: [CapacityRow]
     let hint: String
@@ -251,11 +251,14 @@ struct CapacityRows: View {
     var inline = false
     /// The list takes all the height it is given: its rows grow a little, so it ends where the column beside it does.
     var fills = false
-    @State private var nameColumn: CGFloat? = nil
+    @State private var widest: CGFloat = 0
+    @State private var listWidth: CGFloat = 0
     @Environment(\.face) private var face
 
-    /// The most a name's column takes: a longer name is cut at its end.
-    static let nameCap: CGFloat = 110
+    /// The most a name's column takes (110 pt, or two fifths of the list where it is wider than the wide card's column): a longer name is
+    /// cut at its end.
+    static func nameCap(listWidth: CGFloat) -> CGFloat { max(110, listWidth * 0.4) }
+    private var nameColumn: CGFloat? { widest > 0 ? min(widest, Self.nameCap(listWidth: listWidth)) : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -273,7 +276,8 @@ struct CapacityRows: View {
         .padding(.bottom, 4)
         .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
         .faceWindow(radius: 6)
-        .onPreferenceChange(CapacityNameWidthKey.self) { w in nameColumn = w > 0 ? min(w, Self.nameCap) : nil }
+        .background(GeometryReader { g in Color.clear.onAppear { listWidth = g.size.width }.onChange(of: g.size.width) { listWidth = $0 } })
+        .onPreferenceChange(CapacityNameWidthKey.self) { widest = $0 }
     }
 }
 
