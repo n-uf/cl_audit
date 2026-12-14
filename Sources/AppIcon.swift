@@ -459,6 +459,7 @@ struct AppIconPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 2) { ForEach(AppIconStyle.allCases, id: \.self) { tile($0) } }
+                .fixedSize(horizontal: false, vertical: true)         // the tiles as tall as the one with a two-line name
                 .padding(4)
                 .faceWindow(radius: 6)
             lane
@@ -472,10 +473,12 @@ struct AppIconPicker: View {
         let on = prefs.style == s
         return VStack(spacing: 3) {
             Image(nsImage: AppIcon.image(s, look: prefs.look, pixels: 96)).resizable().frame(width: 36, height: 36)
-            Text(s.title).font(.system(size: 9, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(s.title).font(.system(size: 9, weight: on ? .semibold : .regular)).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)            // whole, on two lines if it must: never shrunk or cut
                 .foregroundStyle(on ? face.text : face.muted)
+                .cutLabelWatch(s.title, font: .system(size: 9, weight: on ? .semibold : .regular))
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.vertical, 5).padding(.horizontal, 1)
         .background { if on { RaisedShape(finish: face.key, radius: 5, pressed: false) } }
         .contentShape(Rectangle())
@@ -493,7 +496,9 @@ struct AppIconPicker: View {
             }
         } else {
             HStack(alignment: .center, spacing: 8) {
-                Text("Dock sizes").font(.system(size: 11, weight: .semibold)).frame(width: Self.labelWidth + 14, alignment: .leading)
+                Text("Dock sizes").font(.system(size: 11, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    .frame(width: Self.labelWidth + 14, alignment: .leading)
+                    .cutLabelWatch("Dock sizes", font: .system(size: 11, weight: .semibold))
                 HStack(alignment: .bottom, spacing: 12) {
                     ForEach([48, 40, 32, 24], id: \.self) { pt in
                         Image(nsImage: AppIcon.image(prefs.style, look: prefs.look, pixels: pt * 2)).resizable()
@@ -508,7 +513,9 @@ struct AppIconPicker: View {
     func optionRow<V: Hashable>(_ label: String, _ options: [V], _ path: WritableKeyPath<PanelLook, V>,
                                 title: @escaping (V) -> String) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            Text(label).font(.system(size: 11, weight: .semibold)).frame(width: Self.labelWidth, alignment: .leading)
+            Text(label).font(.system(size: 11, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                .frame(width: Self.labelWidth, alignment: .leading)
+                .cutLabelWatch(label, font: .system(size: 11, weight: .semibold))
             FlowLayout(spacing: 2) {
                 ForEach(options, id: \.self) { o in
                     let on = prefs.look[keyPath: path] == o

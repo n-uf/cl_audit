@@ -110,6 +110,7 @@ struct STiles<ID: Hashable>: View {
                     t.picture.frame(height: pictureHeight)
                     Text(t.title).font(.system(size: 10, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(on ? face.text : face.muted)
+                        .cutLabelWatch(t.title, font: .system(size: 10, weight: on ? .semibold : .regular))
                 }
                 .padding(.horizontal, 4).padding(.vertical, 7)
                 .frame(maxWidth: .infinity)
@@ -142,13 +143,16 @@ struct PreviewStrip: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("Preview").font(.system(size: 11, weight: .semibold)).foregroundStyle(face.text)
-                Text(caption).font(.system(size: 10.5)).foregroundStyle(face.muted).lineLimit(1)
+                Text(caption).font(.system(size: 10.5)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+                    .cutLabelWatch(caption, font: .system(size: 10.5))
             }
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .top, spacing: 4) {
                 ForEach(items.indices, id: \.self) { i in
                     VStack(spacing: 3) {
                         items[i].picture
-                        Text(items[i].title).font(.system(size: 9.5)).foregroundStyle(face.muted).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(items[i].title).font(.system(size: 9.5)).foregroundStyle(face.muted).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)       // whole, on two lines if it must
+                            .cutLabelWatch(items[i].title, font: .system(size: 9.5))
                     }
                     .frame(maxWidth: .infinity)
                 }

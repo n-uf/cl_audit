@@ -2379,7 +2379,7 @@ struct IconGallery: View {
     static let states: [(Double, Double)] = [(5, 12), (30, 45), (58, 62), (84, 78), (97, 94)]
     static let columns = 4
     static let spacing: CGFloat = 4
-    static let tileHeight: CGFloat = 74
+    static let tileHeight: CGFloat = 80       // the picture and a name that may take two lines (a name is never shrunk or cut)
 
     func model(_ st: IconStyle, _ h: Double? = nil, _ w: Double? = nil) -> TileModel {
         TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: h ?? status?.fiveHour ?? 58,
@@ -2428,10 +2428,13 @@ struct IconGallery: View {
         let on = entry.style == st
         return VStack(spacing: 3) {
             Image(nsImage: Painter.image(model(st), pixels: 112)).resizable().frame(width: 48, height: 48)
-            Text(st.shortTitle).font(.system(size: 10, weight: on ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(st.shortTitle).font(.system(size: 10, weight: on ? .semibold : .regular)).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(on ? face.text : face.muted)
+                .cutLabelWatch(st.shortTitle, font: .system(size: 10, weight: on ? .semibold : .regular))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { entry.style = st } }
         .help("\(st.title): \(st.blurb)")
