@@ -1109,6 +1109,98 @@ if ProcessInfo.processInfo.environment["CAPACITY_ONLY"] != nil { print("done"); 
         snapshot(MainWindowView(nav: nav, model: model, stats: StatsModel(), settings: SettingsModel(), actions: acts),
                  "capcard-window-top-std-w940", 940, 900)
     }
+
+    // ------------------------------------------------------------------ a Dashboard row's edges (RENDER_ONLY=capcard-row)
+    // Cards that share a row line up, top and bottom, with no setting for it (CardGrid): the Capacity card in the first place beside two
+    // profile cards, Main tall (a number from an old read, and a session waiting) and Work; the same with Lab and Side, both short
+    // (Capacity is the taller there); five profiles in two rows (Capacity, Work, Lab; then Main tall beside Side and Test); and the
+    // one-column window (rows of one). Std and Silver, at 1180 (the grid is 1148 wide, three cards a row).
+    // Every card's top and bottom edge is read off the picture's pixels (the page behind the cards is one flat colour) and the
+    // run fails for a row whose edges are more than 2 pt apart.
+    do {
+        place(.firstCard)
+        var main = entries[1]; main.waiting = WaitingChoice()
+        entries[1] = main
+        try! Store.save(entries)
+        let ms = main.seat!
+        var rec = StatusRecord(state: "rateLimited"); rec.loginEmail = ms.email; rec.numbersOwner = ms.email; rec.expectedEmail = ms.email
+        rec.weekly = 30; rec.weeklyResets = nowR.addingTimeInterval(2 * 86400 + 9 * 3600)
+        rec.fiveHour = 12; rec.fiveHourResets = nowR.addingTimeInterval(3 * 3600 + 20 * 60)     // three limits: taller than Capacity
+        rec.scoped = [ScopedLimit(name: "Fable", percent: 51, resets: nowR.addingTimeInterval(2 * 86400))]
+        rec.plan = "Ultra"; rec.updatedAt = nowR.addingTimeInterval(-43 * 60); rec.source = "Anthropic"; rec.nextTry = nowR.addingTimeInterval(110)
+        rec.waiting = WaitingLines([WaitingLine(session: "s-my-app", folder: "my-app", reason: "needsPermission", since: nowR.addingTimeInterval(-60))])
+        rec.resolved = AccountResolver.resolve(main, among: [main], app: .unknown, code: ms, loginEmail: ms.email, names: [:], now: nowR)
+        _ = Store.writeStatus(main.id, rec)
+        UserDefaults.standard.removeObject(forKey: "waitingOpen.\(main.id)")
+        let lead = AnyView(CapacityCard(feed: shared.card, privacy: AddressPrivacy.shared, billing: shared.source, form: .short))
+        var failed: [String] = []
+        /// The picture of `ProfileCards` with the capacity card in the first place, then its cards' edges: for each column the spans of
+        /// pixels that differ from the page (one per card), and for each visual row the tops and the bottoms of its cards.
+        func row(_ name: String, _ shown: [AccountEntry], _ f: Face, width w: CGFloat = 1148) {
+            let t = FaceTheme.of(f), page = t.light ? Color(white: 0.86) : Color(white: 0.1)
+            let model = LauncherModel(); model.rows = shown.map { cardRow($0, now: nowR) }
+            func drawn(on page: Color) -> some View {
+                ProfileCards(model: model, actions: acts, lead: lead).frame(width: w, alignment: .topLeading).padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(page)
+                    .environment(\.face, t).environment(\.colorScheme, t.light ? .light : .dark)
+            }
+            let picture = "capcard-row-\(name)-\(f.rawValue)-w\(Int(w) + 32)"
+            snapshot(drawn(on: page), picture, w + 32, 1500)
+            // the same row on a page of one colour no card has (magenta), so every pixel that isn't it belongs to a card
+            snapshot(drawn(on: Color(red: 1, green: 0, blue: 1)), "capcard-rowedge-\(name)-\(f.rawValue)-w\(Int(w) + 32)", w + 32, 1500)
+            guard let rep = lastSnapshot else { return }
+            let scale = CGFloat(rep.pixelsWide) / (w + 32)
+            func rgb(_ x: Int, _ y: Int) -> [CGFloat] {
+                let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) ?? .black
+                return [c.redComponent, c.greenComponent, c.blueComponent]
+            }
+            // a pixel of the page is magenta (red and blue far above green; a shadow over it only darkens it), a pixel of a card is grey
+            func isPage(_ x: Int, _ y: Int) -> Bool { let c = rgb(x, y); return c[0] - c[1] > 0.3 && c[2] - c[1] > 0.3 }
+            let cols = CardGrid.columns(w, count: shown.count + 1, minWidth: ProfileCards.minWidth, spacing: ProfileCards.spacing)
+            let colWidth = (w - CGFloat(cols - 1) * ProfileCards.spacing) / CGFloat(cols)
+            // each column's cards, read down the column at 30, 70 and 110 pt in from its left edge (past the corner; a line a dark spot
+            // of a card crosses is not a gap: the others say), top to bottom: a gap of 6 px or more of page between two cards
+            var spans: [[(top: CGFloat, bottom: CGFloat)]] = []
+            for c in 0..<cols {
+                let xs = [30, 70, 110].map { Int((16 + CGFloat(c) * (colWidth + ProfileCards.spacing) + $0) * scale) }
+                var found: [(top: CGFloat, bottom: CGFloat)] = [], start: Int?, gap = 0, last = 0
+                for y in 0..<rep.pixelsHigh {
+                    if xs.allSatisfy({ isPage($0, y) }) {
+                        gap += 1
+                        if let s = start, gap >= 6 { found.append((CGFloat(s) / scale, CGFloat(last + 1) / scale)); start = nil }
+                    } else { if start == nil { start = y }; last = y; gap = 0 }
+                }
+                if let s = start { found.append((CGFloat(s) / scale, CGFloat(last + 1) / scale)) }
+                spans.append(found)
+            }
+            let n = spans.map(\.count).max() ?? 0
+            var report: [String] = []
+            for r in 0..<n {
+                let cards = spans.compactMap { $0.count > r ? $0[r] : nil }
+                let tops = cards.map(\.top), bottoms = cards.map(\.bottom)
+                let topGap = (tops.max() ?? 0) - (tops.min() ?? 0), bottomGap = (bottoms.max() ?? 0) - (bottoms.min() ?? 0)
+                report.append("row \(r + 1): \(cards.count) cards, tops \(tops.map { Int($0.rounded()) }) bottoms \(bottoms.map { Int($0.rounded()) })")
+                if topGap > 2 || bottomGap > 2 {
+                    failed.append("\(picture): row \(r + 1) edges differ (tops \(topGap) pt, bottoms \(bottomGap) pt; \(bottoms.map { Int($0.rounded()) }))")
+                }
+            }
+            if n == 0 || spans.first?.isEmpty == true { failed.append("\(picture): no cards found in the picture") }
+            print("capcard-row \(picture):", report.joined(separator: " | "))
+        }
+        let (work, tall, lab, side, test) = (entries[0], entries[1], entries[2], entries[3], entries[4])
+        for f in [Face.std, .silver] {
+            row("tall", [tall, work], f)
+            row("short", [lab, side], f)
+        }
+        row("five", [work, lab, tall, side, test], .std)
+        row("five", [work, lab, tall, side, test], .silver)
+        row("narrow", [tall, work], .std, width: 360)
+        if !failed.isEmpty {
+            failed.forEach { print("FAIL capcard-row \($0)") }
+            exit(1)
+        }
+    }
 }
 if ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("capcard-") == true || ProcessInfo.processInfo.environment["CAPCARD_ONLY"] != nil {
     MainActor.assumeIsolated { capcardRenders() }
