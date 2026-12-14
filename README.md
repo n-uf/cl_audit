@@ -316,7 +316,7 @@ the Dashboard is open or not; it opens at once with the numbers it had (never wa
 when they are in. With the launcher and the Dashboard's window both shut, nothing is read and no timer runs.
 
 **The Capacity widget** puts the same numbers on the desktop or in Notification Center (a second widget, see
-[Widget](#widget)): the **large** size has the total, how many accounts are full, one timeline (two days back, 7 ahead,
+[Widget](#widget)): the **large** size has the total, how many accounts are full, one timeline (up to two days back once every counted account has readings, 7 ahead,
 with each reset and what it brings back), the next changes, what you use and whether it covers that, and the month; the
 **medium** size has the number, the next three changes, covered or not and what the month costs; the **small** size has the
 number, how many are full, and "Covered" or the next reset or when it is short. Its words are the card's. A click on it

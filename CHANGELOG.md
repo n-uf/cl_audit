@@ -65,7 +65,7 @@ the notes before updating.
   address in its menu is the blurred stand-in a click shows.
 
 - **A Capacity widget**: a second macOS widget, next to Claude usage, with the Capacity card's numbers on the desktop or in
-  Notification Center. Large: the total, how many accounts are full, a timeline of two days back and 7 ahead with each
+  Notification Center. Large: the total, how many accounts are full, a timeline of up to two days back (once every counted account has readings) and 7 ahead with each
   reset and what it brings back, the next changes, what you use and whether it covers that, and the month. Medium: the
   number, the next three changes, covered or not and the spend. Small: the number, how many are full, and "Covered" or the
   next reset. Add it from Edit Widgets; its look is the one Settings ▸ General ▸ Widget sets for both widgets, and a click
