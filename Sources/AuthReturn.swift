@@ -214,7 +214,8 @@ enum AuthReturnStore {
         let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970
         guard let data = try? e.encode(p) else { return }
         try? FileManager.default.createDirectory(at: AppPlaces.folder, withIntermediateDirectories: true)
-        let temp = AppPlaces.folder.appendingPathComponent(".auth-return.\(getpid()).tmp").path
+        // (a name of its own per write: two writes of one process, from two queues, never share a temp file)
+        let temp = AppPlaces.folder.appendingPathComponent(".auth-return.\(getpid()).\(UUID().uuidString).tmp").path
         unlink(temp)                                    // (one a crashed process of this number left)
         let fd = CreateOnly.open(temp, mode: 0o600)
         guard fd >= 0 else { return }

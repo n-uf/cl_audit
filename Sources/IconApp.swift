@@ -394,7 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let at = Date()
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             // (a link within 2 s of the activation, before or after it, is that link's activation)
-            guard let self, self.launched, self.widgetOpenedAt.timeIntervalSince(at) < -2 else { return }
+            // (and only while cl_audit is still in front: a ⌘-Tab through it and back to Terminal within the delay must not
+            // pull the focus out of the login)
+            guard let self, self.launched, NSApp.isActive, self.widgetOpenedAt.timeIntervalSince(at) < -2 else { return }
             self.manager.arrive(.activation)
         }
     }
