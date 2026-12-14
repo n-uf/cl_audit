@@ -5602,5 +5602,255 @@ MainActor.assumeIsolated {
     store.removePersistentDomain(forName: suite)
 }
 
+// MARK: auth return: where a sign-in was started from and where every kind of return lands (docs/auth-return.md)
+// The inventory's starts (S1…S10) and returns (R1…R12) are driven through the one decision (AuthReturn.decide), then through
+// the window itself (ManagerUI.arrive), then the funnel every sign-in starts through. Sample names only; no sign-in, no Terminal.
+do {
+    typealias AR = AuthReturn
+    let t = Date(timeIntervalSince1970: 1_800_200_000)
+    let keyS = "ar1~s2"
+    func win(_ sel: String?, switching: String? = nil, profile: Bool = false, page: AR.Page? = .settings) -> AR.WindowState {
+        AR.WindowState(page: page, selection: sel, switching: switching, selectionIsProfile: profile)
+    }
+    // every way a sign-in starts: the origin, what the window shows, and the place expected (docs/auth-return.md, starts)
+    let starts: [(row: String, place: AR.Place, expect: AR.Place)] = [
+        ("S1 Accounts card: + Sign in with another account…",
+         AR.place(origin: .window, window: win("ar1", profile: true), profile: "ar1"), AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard)),
+        ("S2 Accounts card: in-use box Sign in… / sign in again (with and without an address)",
+         AR.place(origin: .window, window: win("ar1", profile: true), profile: "ar1"), AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard)),
+        ("S3 Switch page",
+         AR.place(origin: .window, window: win(SettingsModel.switchID, switching: keyS), profile: "ar1"),
+         AR.Place(page: .settings, selection: SettingsModel.switchID, switching: keyS)),
+        ("S4 New profile page",
+         AR.place(origin: .window, window: win(SettingsModel.newID), profile: "ar1"), AR.Place(page: .settings, selection: SettingsModel.newID)),
+        ("S5 first-run page",
+         AR.place(origin: .window, window: win(SettingsModel.firstRunID), profile: nil), AR.Place(page: .settings, selection: SettingsModel.firstRunID)),
+        ("S6 default profile page",
+         AR.place(origin: .window, window: win(SettingsModel.defaultProfileID), profile: nil), AR.Place(page: .settings, selection: SettingsModel.defaultProfileID)),
+        ("S7 Dashboard card: Sign in key",
+         AR.place(origin: .dashboard, window: win(nil, page: .dashboard), profile: "ar1"), AR.Place(page: .dashboard)),
+        ("S8 launcher palette row",
+         AR.place(origin: .outside, window: win("ar2", profile: true), profile: "ar1"), AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard)),
+        ("S9 menu bar profile menu (the agent: no window)",
+         AR.place(origin: .outside, window: nil, profile: "ar1"), AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard)),
+        ("S10 profile Dock icon: details panel Sign in",
+         AR.place(origin: .outside, window: nil, profile: "ar1"), AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard)),
+        ("S11 a flow of the window with the window closed (no page to remember): the profile's Accounts card",
+         AR.place(origin: .window, window: nil, profile: "ar1"), AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard)),
+    ]
+    check(starts.allSatisfy { $0.place == $0.expect }, "auth return: every start remembers its own page and card: \(starts.filter { $0.place != $0.expect }.map(\.row))")
+    check(AR.place(origin: .outside, window: nil, profile: nil) == AR.Place(page: .settings), "auth return: a folder no profile owns: Settings ▸ General")
+
+    // every way back (docs/auth-return.md, returns), in each time the sign-in can be in
+    let returns: [(row: String, event: AR.Event)] = [
+        ("R1 Dock click (window closed, behind or minimised)", .reopen(wasInFront: false)),
+        ("R2 Dock double-click (second click, window in front)", .reopen(wasInFront: true)),
+        ("R3 press and hold on the Dock icon", .longPress),
+        ("R4 ⌘-Tab, the browser or Terminal handing control back", .activation),
+        ("R5 the sign-in ended, or the agent saw the account", .completion),
+        ("R6 cl_audit started by the Dock click while it wasn't running", .launch),
+        ("R7 Settings… (menu bar, Dock icon's menu, ⌘,)", .menuSettings(profile: nil, section: nil)),
+    ]
+    struct Time { var name: String; var pending: AR.Pending; var now: Date; var runs: Bool?; var lands: Bool; var sees: Date? }
+    for s in starts {
+        let base = AR.Pending(folder: "/x/ar1", profile: "ar1", place: s.expect, startedAt: t, endedAt: nil)
+        var ended = base; ended.endedAt = t.addingTimeInterval(60)
+        let times: [Time] = [
+            Time(name: "waiting, login running", pending: base, now: t.addingTimeInterval(30), runs: true, lands: true, sees: nil),
+            Time(name: "waiting, can't tell", pending: base, now: t.addingTimeInterval(300), runs: nil, lands: true, sees: nil),
+            Time(name: "just started, login not up yet", pending: base, now: t.addingTimeInterval(10), runs: false, lands: true, sees: nil),
+            Time(name: "login ended, seen now", pending: base, now: t.addingTimeInterval(90), runs: false, lands: true, sees: t.addingTimeInterval(90)),
+            Time(name: "ended, inside the grace", pending: ended, now: t.addingTimeInterval(60 + AR.grace - 1), runs: true, lands: true, sees: nil),
+            Time(name: "ended, grace over", pending: ended, now: t.addingTimeInterval(60 + AR.grace + 1), runs: false, lands: false, sees: nil),
+            Time(name: "never ended, longest over", pending: base, now: t.addingTimeInterval(AR.longest + 1), runs: true, lands: false, sees: nil),
+        ]
+        for tm in times {
+            for r in returns {
+                let d = AR.decide(r.event, pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
+                let ok = tm.lands ? d.place == s.expect && !d.clear && d.endedAt == tm.sees : d.place == nil && d.clear
+                check(ok, "auth return: \(s.row) → \(r.row) while \(tm.name): lands \(tm.lands ? "there" : "nowhere (as before)"): \(d)")
+            }
+            // a profile's own Dock icon (R8): its click lands on the page, for that profile only
+            let own = AR.decide(.profileIcon(profile: "ar1"), pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
+            let other = AR.decide(.profileIcon(profile: "ar2"), pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
+            check((own.place == s.expect) == tm.lands && other.place == nil, "auth return: \(s.row) → R8 profile Dock icon while \(tm.name)")
+            // going elsewhere on purpose ends it (R9: the Dashboard's own key or menu item, the launcher's menu item, a link, the widget)
+            let away = AR.decide(.deliberate, pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
+            check(away.place == nil && away.clear, "auth return: \(s.row) → R9 the person goes elsewhere on purpose while \(tm.name): nothing lands, it is over")
+            // Settings… naming another profile's page or another card is that choice (R10); the same page is the way back
+            let elsewhere = AR.decide(.menuSettings(profile: "ar2", section: nil), pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
+            check(elsewhere.place == nil && (elsewhere.clear || !tm.lands), "auth return: \(s.row) → R10 Settings… for another profile while \(tm.name): that page, the return is over")
+        }
+        if s.expect.page == .settings, let sel = s.expect.selection, s.expect.section != nil {
+            let same = AR.decide(.menuSettings(profile: sel, section: nil), pending: base, now: t.addingTimeInterval(30), loginRuns: { true })
+            check(same.place == s.expect, "auth return: \(s.row) → R10 Settings… for the same profile lands on the card")
+            let card = AR.decide(.menuSettings(profile: sel, section: "accounts-split-band"), pending: base, now: t.addingTimeInterval(30), loginRuns: { true })
+            check(card.place == nil && card.clear, "auth return: \(s.row) → R10 Settings… at another card is the person's choice")
+        }
+        // nothing pending: every return is plain (R11)
+        for r in returns {
+            let d = AR.decide(r.event, pending: nil, now: t, loginRuns: { nil })
+            check(d.place == nil && !d.clear && d.endedAt == nil, "auth return: nothing pending → \(r.row): as before")
+        }
+    }
+    // the login's end is not seen before it is up, and a login that can't be told keeps waiting, to the longest
+    check(AR.look(AR.Pending(folder: "/x", profile: nil, place: AR.Place(page: .dashboard), startedAt: t, endedAt: nil),
+                  now: t.addingTimeInterval(AR.startGrace - 1), loginRuns: { false }).phase == .waiting
+          && AR.look(AR.Pending(folder: "/x", profile: nil, place: AR.Place(page: .dashboard), startedAt: t, endedAt: nil),
+                     now: t.addingTimeInterval(AR.startGrace + 1), loginRuns: { false }).phase == .ended
+          && AR.grace == 120 && AR.longest == 720,
+          "auth return: the grace is 2 minutes after the end, at most 12 minutes from the start; a login isn't missed in its first 25 s")
+
+    // the file: one pending return, the newest sign-in replaces it, clearing by folder only clears its own
+    AR.clear()
+    let st = AR.start(folder: "~/.claude-ar1", origin: .outside)
+    AR.begin(st, now: t)
+    check(AR.pending?.folder == FolderKey.canonical("~/.claude-ar1") && AR.pending?.place == AR.Place.accounts(of: st.profile) && AR.pending?.startedAt == t,
+          "auth return: the pending return is written once, with the folder, the profile and the place")
+    AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-ar2"), profile: "ar2", place: AR.Place(page: .dashboard)), now: t)
+    check(AR.pending?.profile == "ar2" && AR.pending?.place.page == .dashboard, "auth return: a newer sign-in replaces the older one")
+    AR.clear(folder: "~/.claude-ar1")
+    check(AR.pending?.profile == "ar2", "auth return: clearing another folder's leaves it")
+    AR.ended(folder: "~/.claude-ar2", now: t.addingTimeInterval(5))
+    check(AR.pending?.endedAt == t.addingTimeInterval(5), "auth return: the end is written")
+    AR.clear()
+    check(AR.pending == nil && !fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: cleared, the file is gone")
+
+    // the funnel: a Terminal sign-in (first run, default profile, the switch, the menus) leaves its place through startLogin
+    do {
+        let fe = profile("ar1", "~/.claude-ar1", u1)
+        try? fm.createDirectory(atPath: expand("~/.claude-ar1"), withIntermediateDirectories: true)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: expand("~/.claude-ar1"))
+        try! Store.save([fe, profile("ar2", "~/.claude-ar2", u2)])
+        let keepTerm = ClaudeCLI.openTerminal, keepTable = ClaudeCLI.loginTableSeam, keepLaunch = FolderGuard.launchSeam
+        var scripts: [String] = []
+        ClaudeCLI.openTerminal = { scripts.append($0.path); return true }
+        ClaudeCLI.loginTableSeam = { [] }
+        FolderGuard.launchSeam = { _, _ in true }
+        defer { ClaudeCLI.openTerminal = keepTerm; ClaudeCLI.loginTableSeam = keepTable; FolderGuard.launchSeam = keepLaunch; scripts.forEach { try? fm.removeItem(atPath: $0) } }
+        AR.windowState = { win(SettingsModel.switchID, switching: keyS) }
+        AR.clear()
+        let went = ClaudeCLI.startLogin("/usr/bin/false", account: Account(fe), email: nil)
+        check(went == .opened && AR.pending?.place == AR.Place(page: .settings, selection: SettingsModel.switchID, switching: keyS) && AR.pending?.profile == "ar1",
+              "auth return: ClaudeCLI.startLogin (the switch, first run, the default profile) remembers the page the window shows: \(String(describing: AR.pending))")
+        // the menus' Sign in… (ClaudeCLI.logIn's start): the profile's Accounts card, whatever the window shows; a Dashboard key: the Dashboard
+        let menu = AR.start(folder: "~/.claude-ar1", origin: .outside), dash = AR.start(folder: "~/.claude-ar1", origin: .dashboard)
+        check(menu.place == AR.Place.accounts(of: "ar1") && dash.place == AR.Place(page: .dashboard) && menu.profile == "ar1",
+              "auth return: ClaudeCLI.logIn's start: a menu or a Dock icon returns to the Accounts card, a Dashboard key to the Dashboard")
+        AR.clear()
+        _ = ClaudeCLI.startLogin("/usr/bin/false", account: Account(fe), email: nil, returnTo: dash)
+        check(AR.pending?.place.page == .dashboard, "auth return: …and startLogin keeps the start the caller made")
+        // no Terminal, no start: nothing to come back to
+        ClaudeCLI.openTerminal = { _ in false }
+        AR.clear()
+        check(ClaudeCLI.startLogin("/usr/bin/false", account: Account(fe), email: nil) == .terminalFailed && AR.pending == nil,
+              "auth return: a sign-in that didn't open leaves nothing pending")
+        AR.clear()
+        AR.windowState = nil
+    }
+
+    // the window, end to end: ManagerUI.arrive for every return, from a page, a closed window and a New profile draft
+    do {
+        let cw = { NSApp.windows.filter { $0.title == "cl_audit" } }
+        try! Store.save([{ var a = profile("ar1", "~/.claude-ar1", u1); a.standby = [StandbyAccount(email: u3.email!, seat: u3, id: "s2")]; return a }(),
+                         profile("ar2", "~/.claude-ar2", u2)])
+        let mgr = ManagerUI()
+        mgr.watchAuthReturn()
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+        func closeWindow() { cw().forEach { $0.orderOut(nil) }; settle() }
+        func shows(_ sel: String) -> Bool { mgr.dashboardShown && mgr.nav.page == .settings && mgr.settings.selection == sel }
+
+        // the page left: Settings ▸ ar1 ▸ Accounts card; a sign-in starts there (what both funnels do)
+        mgr.showMain(page: .settings, account: "ar1"); settle()
+        check(shows("ar1"), "auth return (window): Settings ▸ ar1 is up")
+        func start() { AR.begin(AR.start(folder: "~/.claude-ar1", origin: .window)) }
+        start()
+        check(AR.pending?.place == AR.Place(page: .settings, selection: "ar1", section: AR.accountsCard), "auth return (window): the sign-in remembers Settings ▸ ar1 ▸ Accounts")
+        // R1: the Dock click with the window closed: the page, not the palette
+        closeWindow()
+        check(!mgr.dashboardShown, "auth return (window): the window is closed")
+        check(mgr.arrive(.reopen(wasInFront: false)), "auth return (window) R1: a Dock click with the window closed is answered")
+        settle()
+        check(shows("ar1") && !mgr.paletteShown, "auth return (window) R1: …it reopens the window on Settings ▸ ar1, not the launcher")
+        // R2: a double-click (a second click in front) stays there; R3 and R4 too
+        for (row, e) in [("R2 double-click", AR.Event.reopen(wasInFront: true)), ("R3 press and hold", .longPress), ("R4 activation", .activation), ("R5 completion", .completion),
+                         ("R7 Settings…", .menuSettings(profile: nil, section: nil))] {
+            start()
+            check(mgr.arrive(e) && shows("ar1") && !mgr.paletteShown, "auth return (window) \(row): stays on Settings ▸ ar1, no Dashboard, no launcher")
+        }
+        // the same with the window closed, for the returns that open it
+        for (row, e) in [("R3 press and hold", AR.Event.longPress), ("R4 activation", .activation), ("R6 launch", .launch), ("R7 Settings…", .menuSettings(profile: "ar1", section: nil))] {
+            start(); closeWindow()
+            check(mgr.arrive(e), "auth return (window) \(row): answered with the window closed")
+            settle()
+            check(shows("ar1") && !mgr.paletteShown, "auth return (window) \(row): reopens Settings ▸ ar1")
+        }
+        // R5: the end seen while cl_audit isn't in front (this process isn't the active app): shows the page, takes no front
+        // (this process isn't the active app here: nothing opens, nothing takes the front; the next return opens it there)
+        start(); closeWindow()
+        if !NSApp.isActive {
+            check(mgr.arrive(.completion) && !mgr.dashboardShown, "auth return (window) R5: an end with no window open and cl_audit behind opens nothing")
+        }
+        // the Switch page, with its key
+        mgr.showSwitch("ar1~s2"); settle()
+        check(mgr.settings.selection == SettingsModel.switchID && mgr.settings.switching == "ar1~s2", "auth return (window): the Switch page is up")
+        start()
+        check(AR.pending?.place == AR.Place(page: .settings, selection: SettingsModel.switchID, switching: "ar1~s2"), "auth return (window) S3: the Switch page and its key are remembered")
+        closeWindow()
+        mgr.settings.switching = nil
+        check(mgr.arrive(.reopen(wasInFront: false)), "auth return (window) S3: the Dock click is answered")
+        settle()
+        check(shows(SettingsModel.switchID) && mgr.settings.switching == "ar1~s2", "auth return (window) S3: back on the Switch page of the same account")
+        // the person goes to another page: over; a Dock click then is the plain one
+        mgr.settings.selection = "ar2"; settle()
+        check(AR.pending == nil, "auth return (window): another Settings page is the person going elsewhere: nothing is pending")
+        mgr.showMain(page: .settings, account: "ar1"); settle()
+        start()
+        mgr.showMain(); settle()                           // the Dashboard from its own key
+        check(AR.pending == nil && mgr.nav.page == .dashboard, "auth return (window) R9: the Dashboard from its own key ends it")
+        // after it: a Dock click with the window in front goes to the Dashboard as before, with none the launcher
+        check(!mgr.arrive(.reopen(wasInFront: true)), "auth return (window): over: a Dock click is plain again")
+        mgr.togglePalette(wasInFront: true)
+        check(mgr.nav.page == .dashboard && mgr.dashboardShown && !mgr.paletteShown, "auth return (window): over: a double-click with the window in front opens the Dashboard, as before")
+        closeWindow()
+        if NSScreen.main != nil {
+            mgr.togglePalette(wasInFront: false); settle()
+            check(mgr.paletteShown, "auth return (window): over: a Dock click with no window opens the launcher, as before")
+            mgr.closePalette()
+        }
+        // New profile's draft: the page and the draft come back
+        mgr.showMain(page: .settings, account: "ar1"); settle()
+        mgr.settings.startNew(); settle()
+        check(mgr.settings.selection == SettingsModel.newID && mgr.settings.draft != nil, "auth return (window) S4: New profile's page is up")
+        start()
+        closeWindow()
+        check(mgr.arrive(.reopen(wasInFront: false)), "auth return (window) S4: the Dock click is answered")
+        settle()
+        check(shows(SettingsModel.newID) && mgr.settings.draft != nil, "auth return (window) S4: back on New profile with its draft")
+        AR.clear()
+        // a page that is gone (the profile was removed): the return is over and Settings ▸ General shows
+        AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-gone"), profile: "gone", place: AR.Place(page: .settings, selection: "gone", section: AR.accountsCard)))
+        closeWindow()
+        check(mgr.arrive(.reopen(wasInFront: false)), "auth return (window): a place that is gone is still answered")
+        settle()
+        check(AR.pending == nil && mgr.dashboardShown && mgr.settings.isValid(mgr.settings.selection), "auth return (window): …on a page that exists, and it is over: \(String(describing: mgr.settings.selection))")
+        // the Dashboard card's key: back to the Dashboard
+        mgr.showMain(); settle()
+        AR.begin(AR.start(folder: "~/.claude-ar1", origin: .dashboard))
+        closeWindow()
+        check(mgr.arrive(.reopen(wasInFront: false)), "auth return (window) S7: the Dock click is answered")
+        settle()
+        check(mgr.dashboardShown && mgr.nav.page == .dashboard && !mgr.paletteShown, "auth return (window) S7: back on the Dashboard, not the launcher")
+        AR.clear()
+        // the launcher's own menu item asks for the launcher, and ends a pending return
+        start()
+        mgr.openLauncher(); settle()
+        check(AR.pending == nil, "auth return (window) R9: the launcher from its own menu item ends it")
+        mgr.closePalette()
+        cw().forEach { $0.orderOut(nil) }
+    }
+    AR.clear()
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

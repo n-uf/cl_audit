@@ -3037,6 +3037,13 @@ do {
               "stage G: Settings: Claude Code's own sign-in on the profile's folder, the address filled in, no key from the shell")
         check(!(((try? fm.contentsOfDirectory(atPath: f.path)) ?? []).contains { $0.hasPrefix("sign-in") }),
               "stage G: Settings: nothing of the sign-in is written into the Claude Code folder")
+        // the way back (AuthReturn, docs/auth-return.md): the window's sign-in left the page it started from, and its end started the grace
+        let back = AuthReturn.pending
+        check(back?.profile == e.id && back?.place == .accounts(of: e.id) && back?.folder == FolderKey.canonical(f.path) && back?.endedAt != nil,
+              "auth return: Settings' sign-in leaves the profile's Accounts card as its place, and its end starts the grace: \(String(describing: back))")
+        check(AuthReturn.decide(.reopen(wasInFront: true)).place == .accounts(of: e.id) && AuthReturn.decide(.activation).place == .accounts(of: e.id),
+              "auth return: a Dock click, a double-click and ⌘-Tab right after it land on that card")
+        AuthReturn.clear()
         term.killAll()
 
         // another profile's account signed in: taken like any other (shared seats), amber; which profile has it too is the
@@ -3143,9 +3150,13 @@ do {
         m.startSignIn(fakeClaude, entry: en, email: nil)
         spin({ alive(pid(c4)) })
         let running = pid(c4)
+        check(AuthReturn.pending?.profile == en.id && AuthReturn.pending?.endedAt == nil && AuthReturn.decide(.reopen(wasInFront: false)).place == .accounts(of: en.id),
+              "auth return: while Settings' sign-in waits, a Dock click lands on its Accounts card")
         m.cancelSignIn(en.id)
         check(m.signIns[en.id] == nil, "stage G: Settings: Cancel takes the line away at once")
         spin({ !alive(running) }, 8); pause(1)
+        check(AuthReturn.pending == nil && AuthReturn.decide(.reopen(wasInFront: true)).place == nil,
+              "auth return: Cancel is nothing to come back to: a Dock click and a double-click are plain again")
         check(!alive(running) && m.signIns[en.id] == nil, "stage G: Settings: …its login is ended, and its late end says nothing")
         term.killAll()
 
@@ -3159,6 +3170,8 @@ do {
         m.startSignIn(fakeClaude, entry: ep, email: nil)
         settle(eo.id)
         check(shown(eo.id)?.kind == .replaced && m.signIns[ep.id] == .waiting, "stage G: Settings: another profile's sign-in ends the first (said), and goes on itself")
+        check(AuthReturn.pending?.profile == ep.id && AuthReturn.pending?.endedAt == nil,
+              "auth return: the newest sign-in's page is the one kept (the replaced one's end doesn't end it): \(String(describing: AuthReturn.pending))")
         m.cancelSignIn(ep.id)
         pause(1.5)
         term.killAll()
