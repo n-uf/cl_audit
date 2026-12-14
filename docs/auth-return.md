@@ -46,10 +46,27 @@ cl_audit's** in the way back; the only address cl_audit answers is `cl-audit://d
 ## Deciding who returns where (profile Dock icons)
 
 A profile's own Dock icon (IconApp, not the settings app) starts a sign-in from its details panel (S10). Its click normally
-shows the usage peek or the details panel. While that profile's sign-in is pending (or in its grace), the click instead asks
-cl_audit to land on the sign-in's place: Settings ▸ that profile ▸ Accounts card, where the result shows. The panel and the peek
-say nothing about a sign-in finishing, and the Accounts card is where the sign-in's lines are. Another profile's icon is not
-affected. Dock icon apps have no sign-in rows in their Dock menu, so there is no other start there.
+shows the usage peek or the details panel. While that profile's sign-in is **waited for** (its Terminal login still runs) and
+within **2 minutes of the start**, the click instead asks cl_audit to land on the place the sign-in left: for most starts
+Settings ▸ that profile ▸ Accounts card, where the result shows; for one started from a Dashboard card (S7) the Dashboard. The panel
+and the peek say nothing about a sign-in finishing. Chosen: once that Terminal login is closed (ended or cancelled), or the 2
+minutes are over, a plain click shows the usage peek again, even with the pending return alive in its grace or a login left
+running in Terminal for the 12 minutes: the peek is not locked away. (cl_audit's own Dock icon has no peek, and keeps landing for
+the whole of the grace.) Another profile's icon is not affected. Dock icon apps have no sign-in rows in their Dock menu, so there is
+no other start there.
+
+A pending file whose dates lie more than 60 seconds ahead of the clock (a wrong date, a restored copy) is expired and removed, never
+waited for; one that doesn't decode is removed too. A change to the file (an end, a clear) is made only while it still holds the
+sign-in that was read (same folder, same start), so another process starting a new sign-in is never overwritten; it is written
+under a private temp name, owner only from the start, and renamed in.
+
+## What a return does to a window that is open
+
+The person's own returns (R1–R3, R7, R8, R11) land on the place and bring the window forward; the page is reloaded only if nothing
+there is waiting for Apply (`SettingsModel.reloadIfClean`). The system's (R4 ⌘-Tab, R5/R6 a sign-in finishing, also one started
+from the menu bar or a Dock icon, S9/S10) never move a window: one on the place shows the result itself, one on any other page is
+left as it is, a window the person closed stays closed after "Signed in." and only an activation (the person came back to cl_audit)
+opens it, with nothing on it to lose.
 
 ## Starts
 
@@ -81,16 +98,16 @@ Not starts of a browser sign-in: the Claude app's own sign-in (done in the Claud
 | # | How the person or the system comes back | Reaches cl_audit as | Before | Now |
 |---|---|---|---|---|
 | R1 | Dock click, window closed, behind other windows or minimised | `applicationShouldHandleReopen` → `togglePalette` | closed: the launcher (the first-run page with no profile); behind: the window as it was; minimised: the window as it was | the place |
-| R2 | Dock double-click (second click ≥ 0.5 s after the first, window in front) | the same, `wasInFront` | **the Dashboard** | the place |
+| R2 | Dock double-click: cl_audit has been in front for more than 0.5 s (measured from its activation, not from the first click) when the click comes, so a fast double-click from the background is two plain clicks (unchanged by this work) | the same, `wasInFront` | **the Dashboard** | the place |
 | R3 | Press and hold on the Dock icon | `applicationDockMenu` with the button down | **the Dashboard** | the place |
-| R4 | ⌘-Tab, the browser or Terminal handing control back, a click on the window | `applicationDidBecomeActive` | nothing moves; a closed window stays closed | the place (opened if closed) |
-| R5 | The sign-in finishing on its own: the window's end, the switch / first-run / default-profile page seeing the account, the login no longer running | `AuthReturn.endedNote` | the result line appears on whichever page is shown | the page is selected again without taking the front; the result shows there |
+| R4 | ⌘-Tab, the browser or Terminal handing control back, a click on the window | `applicationDidBecomeActive` | nothing moves; a closed window stays closed | the place (opened if closed; a window on another page is left as it is) |
+| R5 | The sign-in finishing on its own: the window's end, the switch / first-run / default-profile page seeing the account, the login no longer running | `AuthReturn.endedNote` | the result line appears on whichever page is shown | nothing moves: a window on the place shows the result itself; a closed window stays closed; another page is left as it is |
 | R6 | The agent saving the account's record | `Store.statusChanged` | the cards update where they are | as R5 |
 | R7 | Settings… in the menu bar, a Dock icon's menu, ⌘, | `showSettingsWindow` | Settings ▸ General (`openDefault`), the place lost | the place (for another profile's page or card: that page, the return ends) |
-| R8 | Click on the profile's own Dock icon | `IconApp` reopen | the usage peek or the details panel | the place, through cl_audit |
+| R8 | Click on the profile's own Dock icon | `IconApp` reopen | the usage peek or the details panel | the place, through cl_audit, while its Terminal login runs and within 2 minutes of the start; after that the peek again |
 | R9 | Dashboard from its own key, the Window ▸ Dashboard item (⌘0), the Dock menu's Dashboard, the menu bar's Dashboard, the launcher's ⌘D; the Launcher menu item; the page keys; the Capacity widget (`cl-audit://dashboard`) | `showMain`, `openLauncher`, `application(_:open:)` | that page | that page: **the choice ends the pending return** |
 | R10 | Another Settings page, a link to another card | selection change, `showMain` with a profile | that page | that page; the return ends |
-| R11 | cl_audit started by the Dock click (it wasn't running) | launch | the Dashboard | the place |
+| R11 | cl_audit started by the Dock click (it wasn't running); started by "Settings…" of a Dock icon's menu (`--settings`) | launch | the Dashboard; Settings ▸ General | the place (the same as R7 for `--settings`); started by the Capacity widget's link: the Dashboard (R9) |
 | R12 | The grace over, or 12 minutes from the start | | the launcher / Dashboard as above | the same: plain again |
 
 R2, R3 and R4 (the Dock when the window was closed) and R7 are the ones that landed wrong before; R1 lands wrong when the window

@@ -734,8 +734,9 @@ cl_audit stays in the Dock as a launcher:
 
 While a browser sign-in is under way, and for 2 minutes after it ended, all of these (and ⌘-Tab, Settings…, and a click on the
 profile's own Dock icon) bring cl_audit back to the Settings page and card the sign-in was started from, with its result there,
-and never to the launcher or the Dashboard. Opening the Dashboard from its own key or menu item, or the 2 minutes passing, makes
-them as above again. Every start and every way back is listed in [docs/auth-return.md](docs/auth-return.md).
+and never to the launcher or the Dashboard (a profile's own Dock icon only while its Terminal login is open and for the first 2
+minutes; after that it shows the usage peek). A sign-in finishing by itself never reopens a closed window or swaps the page you are
+on. Opening the Dashboard from its own key or menu item, or the 2 minutes passing, makes them as above again. Every start and every way back is listed in [docs/auth-return.md](docs/auth-return.md).
 
 ## A profile's Dock icon
 

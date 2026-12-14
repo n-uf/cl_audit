@@ -12,7 +12,9 @@ the notes before updating.
   it ended, a click, a double-click or a press and hold on cl_audit's Dock icon, ⌘-Tab, Settings… in the menu bar and a click
   on the profile's own Dock icon all bring the window to the Settings page and card the sign-in was started from (the
   profile's Accounts card, the Switch page, New profile, first run), with its result there, instead of the launcher or the
-  Dashboard. Opening the Dashboard from its own key or menu item ends it, and a plain Dock click works as before.
+  Dashboard. Opening the Dashboard from its own key or menu item ends it, and a plain Dock click works as before. A sign-in
+  that finishes never reopens a window you closed and never swaps the page you are on; the profile's own Dock icon goes
+  to cl_audit only while its Terminal login is open and for the first 2 minutes, then it shows the usage peek again.
 
 - **Billing: two switches in place of Active | Cancelled, and rows that line up**: each paid account's row in Settings ▸
   General ▸ Billing (and on the account's own page in Settings ▸ the profile ▸ Accounts) now has a **billing** switch,
