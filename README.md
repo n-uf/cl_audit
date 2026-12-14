@@ -1100,7 +1100,8 @@ cancellation is quick to fix. The accounts come from the profiles you have signe
   $200, Max $100, Pro $20 a month, from claude.com/pricing, November 2026), shown in the price field with a small "list" beside it (as "est." marks an estimated
   day; hover for what it means), so a typed price and a list price read apart. Type a price to override it; clear the field to go back to the
   list price. Nothing is stored for a list price, so a change to the table moves it. A plan whose size isn't known has no
-  list price: its field stays empty, and the total names it ("Not in the total, no price yet: Odd.").
+  list price: its field stays empty, and the total names it ("Not in the total, no price yet: Odd."). A list price follows the plan the account has now;
+  type the price you paid to correct a month where the plan changed. A typed $0 is a price too (it adds nothing).
 - **The billing switch** is lit while the plan is billed. Nothing on this Mac says a plan was cancelled, so that switch
   is yours: switch it off and the row says "Ends 18 Dec" and the account leaves the totals after that day.
 - **The capacity switch** is lit while the account counts in [Capacity across accounts](#capacity-across-accounts). Switch
