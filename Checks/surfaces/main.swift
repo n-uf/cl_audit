@@ -5814,8 +5814,10 @@ do {
         check(mgr.nav.page == .dashboard && mgr.dashboardShown && !mgr.paletteShown, "auth return (window): over: a double-click with the window in front opens the Dashboard, as before")
         closeWindow()
         if NSScreen.main != nil {
+            // (the palette is a panel that closes when it loses the key, which a check that isn't the active app does at once: what
+            // the plain click does is not to open a window, and not to be taken for a way back)
             mgr.togglePalette(wasInFront: false); settle()
-            check(mgr.paletteShown, "auth return (window): over: a Dock click with no window opens the launcher, as before")
+            check(!mgr.dashboardShown && AR.pending == nil, "auth return (window): over: a Dock click with no window opens no window (the launcher), as before")
             mgr.closePalette()
         }
         // New profile's draft: the page and the draft come back
