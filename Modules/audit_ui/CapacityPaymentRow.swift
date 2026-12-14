@@ -30,10 +30,19 @@ enum CapacityPaymentRow {
         var ticks: [CGFloat]
     }
 
-    /// The words of one or more payments: "Work $200", "Work, Main $400"; with no price "Work renews"; with no name "$200".
+    /// What payments cost together, in words: the sum of the known prices, and what is left out of it ("$200 + 1 unpriced"), so a payment with
+    /// no price never takes a known sum away; nil when none has a price.
+    static func moneyWords(_ amounts: [Double?]) -> String? {
+        let known = amounts.compactMap { $0 }
+        guard !known.isEmpty else { return nil }
+        let missing = amounts.count - known.count
+        return CapacityWords.money(known.reduce(0, +)) + (missing > 0 ? " + \(missing) unpriced" : "")
+    }
+
+    /// The words of one or more payments: "Work $200", "Work, Main $400", "Work, Odd $200 + 1 unpriced"; with no price "Work renews"; with no
+    /// name "$200".
     static func words(names: [String], amounts: [Double?], withNames: Bool = true) -> String {
-        let total: Double? = amounts.allSatisfy({ $0 != nil }) ? amounts.reduce(0) { $0 + ($1 ?? 0) } : nil
-        let money = total.map(CapacityWords.money)
+        let money = moneyWords(amounts)
         let who = names.joined(separator: ", ")
         if !withNames || who.isEmpty { return money ?? (amounts.count == 1 ? "renews" : "\(amounts.count) renewals") }
         return who + " " + (money ?? "renews")
@@ -79,8 +88,7 @@ enum CapacityPaymentRow {
     /// "Work renews 23 Dec · $200 ›", "renews 23 Dec · $200 ›", "23 Dec · $200 ›", "23 Dec ›".
     static func pointer(_ next: CapacityNextPay, names: [String], width w: CGFloat, measure: (String) -> CGFloat) -> String {
         let amounts = next.payments.map { $0.cost }
-        let total: Double? = amounts.allSatisfy({ $0 != nil }) ? amounts.reduce(0) { $0 + ($1 ?? 0) } : nil
-        let money = total.map { " · " + CapacityWords.money($0) } ?? ""
+        let money = moneyWords(amounts).map { " · " + $0 } ?? ""
         let who = names.joined(separator: ", ")
         let forms = [(who.isEmpty ? "" : who + " ") + "renews " + next.day + money + " ›",
                      "renews " + next.day + money + " ›",
