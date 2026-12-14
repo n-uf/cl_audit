@@ -20,7 +20,7 @@ final class CutBox { var found: [CutLabel] = [] }
 /// Every picture that isn't drawn through `snapshot` (the pa-* hosts, the typing pictures, the chip well, the slot rows) is wrapped
 /// in `watched`, so the guard reads it too: the last cut labels each reported are read when the run ends.
 nonisolated(unsafe) var watchedPictures: [(name: String, box: CutBox)] = []
-@MainActor func watched<V: View>(_ v: V, _ name: String? = nil, line: Int = #line) -> some View {
+func watched<V: View>(_ v: V, _ name: String? = nil, line: Int = #line) -> some View {
     let box = CutBox()
     watchedPictures.append((name ?? "main.swift:\(line)", box))
     return v.collectingCutLabels { box.found = $0 }

@@ -454,13 +454,17 @@ struct AppIconPicker: View {
     @ObservedObject private var prefs = AppIconPrefs.shared
     @Environment(\.face) private var face
     static let labelWidth: CGFloat = 50
+    /// "Monogram" in semibold 9 pt is about 49 pt wide: the tile and its padding.
+    static let tileMinWidth: CGFloat = 56
 
     /// The six designs in one sunken row (the chosen one raised), then, in one pane, Front panel's choices as label
     /// rows, or how the chosen design looks at Dock sizes.
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 2) { ForEach(AppIconStyle.allCases, id: \.self) { tile($0) } }
-                .fixedSize(horizontal: false, vertical: true)         // the tiles as tall as the one with a two-line name
+            // a tile is at least as wide as its longest name ("Monogram", never broken): a narrow card puts the rest on a second row
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinWidth), spacing: 2)], spacing: 2) {
+                ForEach(AppIconStyle.allCases, id: \.self) { tile($0) }
+            }
                 .padding(4)
                 .faceWindow(radius: 6)
             lane
