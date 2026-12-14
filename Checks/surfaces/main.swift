@@ -5673,7 +5673,9 @@ do {
             // a profile's own Dock icon (R8): its click lands on the page, for that profile only
             let own = AR.decide(.profileIcon(profile: "ar1"), pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
             let other = AR.decide(.profileIcon(profile: "ar2"), pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
-            check((own.place == s.expect) == tm.lands && other.place == nil, "auth return: \(s.row) → R8 profile Dock icon while \(tm.name)")
+            // (only while the Terminal login is waited for and inside 2 minutes of the start: after that the usage peek shows again)
+            let iconLands = tm.name == "waiting, login running" || tm.name == "just started, login not up yet"
+            check((own.place == s.expect) == iconLands && other.place == nil, "auth return: \(s.row) → R8 profile Dock icon while \(tm.name): \(iconLands ? "lands" : "the peek")")
             // going elsewhere on purpose ends it (R9: the Dashboard's own key or menu item, the launcher's menu item, a link, the widget)
             let away = AR.decide(.deliberate, pending: tm.pending, now: tm.now, loginRuns: { tm.runs })
             check(away.place == nil && away.clear, "auth return: \(s.row) → R9 the person goes elsewhere on purpose while \(tm.name): nothing lands, it is over")
@@ -5715,6 +5717,50 @@ do {
     check(AR.pending?.endedAt == t.addingTimeInterval(5), "auth return: the end is written")
     AR.clear()
     check(AR.pending == nil && !fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: cleared, the file is gone")
+
+    // a file that doesn't decode: nothing pending, and clear() takes it away
+    try? fm.createDirectory(at: AppPlaces.folder, withIntermediateDirectories: true)
+    try? Data("{ not json".utf8).write(to: AuthReturnStore.url)
+    check(AR.pending == nil && fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: a garbled file decodes to nothing")
+    AR.clear()
+    check(!fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: clear() removes a garbled file")
+    try? Data("{ not json".utf8).write(to: AuthReturnStore.url)
+    let garbled = AR.decide(.reopen(wasInFront: false))
+    check(garbled.place == nil && !fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: a garbled file is answered as nothing pending, and removed")
+    try? Data("{ not json".utf8).write(to: AuthReturnStore.url)
+    AR.clear(folder: "~/.claude-ar1")
+    check(!fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: clear(folder:) removes a garbled file too")
+
+    // a file dated ahead of the clock (a wrong date, a restored copy) is expired and removed, never waited for
+    let nowReal = Date()
+    for (what, started, ended) in [("a start a day ahead", nowReal.addingTimeInterval(86_400), nil as Date?),
+                                    ("an end a day ahead", nowReal.addingTimeInterval(-30), nowReal.addingTimeInterval(86_400)),
+                                    ("a start 61 s ahead", nowReal.addingTimeInterval(61), nil)] {
+        AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-ar1"), profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: started)
+        if let ended { AR.ended(folder: "~/.claude-ar1", now: ended) }
+        check(AR.look(AR.pending, now: nowReal, loginRuns: { true }).phase == .none, "auth return: \(what) is expired")
+        let d = AR.decide(.reopen(wasInFront: false), now: nowReal)
+        check(d.place == nil && d.clear && AR.pending == nil && !fm.fileExists(atPath: AuthReturnStore.url.path), "auth return: \(what): a click is plain and the file is cleared")
+    }
+    AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-ar1"), profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: nowReal.addingTimeInterval(30))
+    check(AR.look(AR.pending, now: nowReal, loginRuns: { true }).phase == .waiting, "auth return: a start 30 s ahead (a clock a little off) still waits")
+    check(AR.observe(now: nowReal.addingTimeInterval(AR.longest + 100)) == .none, "auth return: observe clears what is over")
+    check(AR.pending == nil, "auth return: …and removes the file")
+
+    // two processes: a change is made only to the sign-in that was read, and the file is owner only
+    AR.clear()
+    AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-ar1"), profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: t)
+    let mode = ((try? fm.attributesOfItem(atPath: AuthReturnStore.url.path))?[.posixPermissions] as? NSNumber)?.intValue
+    check(mode == 0o600, "auth return: the file is owner only: \(String(describing: mode))")
+    check(!fm.fileExists(atPath: AuthReturnStore.url.deletingLastPathComponent().appendingPathComponent(".auth-return.\(getpid()).tmp").path), "auth return: no temp file is left")
+    let older = AR.pending!
+    AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-ar1"), profile: "ar1", place: AR.Place(page: .dashboard)), now: t.addingTimeInterval(7))   // another process began a new sign-in
+    AR.ended(folder: "~/.claude-ar1", startedAt: older.startedAt, now: t.addingTimeInterval(9))
+    check(AR.pending?.startedAt == t.addingTimeInterval(7) && AR.pending?.endedAt == nil, "auth return: an end seen for the older sign-in doesn't touch the newer")
+    var late = older; late.endedAt = t.addingTimeInterval(9)
+    check(!AuthReturnStore.replace(older, with: late) && AR.pending?.endedAt == nil, "auth return: a write for the older sign-in is refused")
+    check(!AuthReturnStore.replace(older, with: nil) && AR.pending != nil, "auth return: …and so is its clear")
+    AR.clear()
 
     // the funnel: a Terminal sign-in (first run, default profile, the switch, the menus) leaves its place through startLogin
     do {
@@ -5785,12 +5831,50 @@ do {
             settle()
             check(shows("ar1") && !mgr.paletteShown, "auth return (window) \(row): reopens Settings ▸ ar1")
         }
-        // R5: the end seen while cl_audit isn't in front (this process isn't the active app): shows the page, takes no front
-        // (this process isn't the active app here: nothing opens, nothing takes the front; the next return opens it there)
+        // R5: a finished sign-in never opens a window the person closed after "Signed in." (whether cl_audit is in front or not);
+        // the next return that is theirs (a click, ⌘-Tab) opens it there
         start(); closeWindow()
-        if !NSApp.isActive {
-            check(mgr.arrive(.completion) && !mgr.dashboardShown, "auth return (window) R5: an end with no window open and cl_audit behind opens nothing")
+        check(mgr.arrive(.completion) && !mgr.dashboardShown, "auth return (window) R5: an end with the window closed opens nothing (active: \(NSApp.isActive))")
+        settle()
+        check(!mgr.dashboardShown && cw().allSatisfy { !$0.isVisible } && AR.pending != nil, "auth return (window) R5: …not a moment later either, and the return is still waiting")
+        NotificationCenter.default.post(name: AR.endedNote, object: "ar1"); settle()          // the end as the window's funnel reports it
+        DistributedNotificationCenter.default().postNotificationName(Store.statusChanged, object: nil, userInfo: nil, deliverImmediately: true); settle()
+        check(!mgr.dashboardShown, "auth return (window) R5/R6: the end note and the agent's status note open nothing either")
+        check(mgr.arrive(.activation), "auth return (window) R4: …⌘-Tab back to cl_audit opens it there"); settle()
+        check(shows("ar1"), "auth return (window) R4: …on Settings ▸ ar1")
+
+        // sign-ins that started outside the window (the menu bar, a Dock icon): while the window shows another page, an end or an
+        // activation moves nothing, loses nothing and ends nothing
+        AR.clear()
+        mgr.showMain(page: .settings, account: "ar2"); settle()
+        AR.begin(AR.start(folder: "~/.claude-ar1", origin: .outside))
+        check(AR.pending?.place == AR.Place.accounts(of: "ar1"), "auth return (window) S9: a sign-in from the menu bar remembers ar1's Accounts card")
+        for (row, e) in [("R5 completion", AR.Event.completion), ("R4 activation", .activation)] {
+            check(mgr.arrive(e) && shows("ar2") && AR.pending != nil, "auth return (window) S9 \(row): the window on ar2 stays on ar2")
         }
+        let renamed = mgr.settings.accounts[1].name
+        mgr.settings.accounts[1].name = renamed + " typed"          // a change waiting for Apply
+        for (row, e) in [("R5 completion", AR.Event.completion), ("R4 activation", .activation)] {
+            check(mgr.arrive(e) && shows("ar2") && mgr.settings.accounts[1].name == renamed + " typed" && mgr.settings.needsApply,
+                  "auth return (window) S9 \(row): with an unapplied edit the page stays and the edit stays")
+        }
+        // the person's own click lands on the place and still drops no edit
+        check(mgr.arrive(.reopen(wasInFront: false)) && shows("ar1") && mgr.settings.accounts[1].name == renamed + " typed" && mgr.settings.needsApply,
+              "auth return (window) S9 R1: a Dock click lands on ar1's Accounts card, the edit on ar2 is kept")
+        mgr.settings.accounts[1].name = renamed
+        settle()
+        // a change that isn't in Apply's list is saved a beat after it is typed: a landing in that beat must not reload over it
+        mgr.showMain(page: .settings, account: "ar2"); settle()
+        AR.begin(AR.start(folder: "~/.claude-ar1", origin: .outside))
+        let percent = mgr.settings.accounts[1].notifyPercent, typed = percent == 80 ? 70 : 80
+        mgr.settings.accounts[1].notifyPercent = typed
+        check(!mgr.settings.needsApply && mgr.settings.accounts != mgr.settings.saved, "auth return (window): a change typed and not yet autosaved is pending")
+        check(mgr.arrive(.reopen(wasInFront: false)) && shows("ar1") && mgr.settings.accounts[1].notifyPercent == typed,
+              "auth return (window): landing doesn't reload over a change not yet autosaved")
+        settle()
+        mgr.settings.accounts[1].notifyPercent = percent
+        settle()
+        AR.clear()
         // the Switch page, with its key
         mgr.showSwitch("ar1~s2"); settle()
         check(mgr.settings.selection == SettingsModel.switchID && mgr.settings.switching == "ar1~s2", "auth return (window): the Switch page is up")
@@ -5814,10 +5898,12 @@ do {
         check(mgr.nav.page == .dashboard && mgr.dashboardShown && !mgr.paletteShown, "auth return (window): over: a double-click with the window in front opens the Dashboard, as before")
         closeWindow()
         if NSScreen.main != nil {
-            // (the palette is a panel that closes when it loses the key, which a check that isn't the active app does at once: what
-            // the plain click does is not to open a window, and not to be taken for a way back)
-            mgr.togglePalette(wasInFront: false); settle()
-            check(!mgr.dashboardShown && AR.pending == nil, "auth return (window): over: a Dock click with no window opens no window (the launcher), as before")
+            // (the palette is a panel that closes when it loses the key, which a check that isn't the active app does a moment later:
+            // it is asked right after the call that the launcher really opened)
+            mgr.togglePalette(wasInFront: false)
+            check(mgr.paletteShown, "auth return (window): over: a Dock click with no window opens the launcher, as before")
+            settle()
+            check(!mgr.dashboardShown && AR.pending == nil, "auth return (window): over: …and no window")
             mgr.closePalette()
         }
         // New profile's draft: the page and the draft come back
@@ -5844,6 +5930,115 @@ do {
         settle()
         check(mgr.dashboardShown && mgr.nav.page == .dashboard && !mgr.paletteShown, "auth return (window) S7: back on the Dashboard, not the launcher")
         AR.clear()
+        // R8: a profile's own Dock icon (a Dock icon app, played here by a delegate with the profile's id); the open goes through
+        // a seam, so no real cl_audit is started or told
+        do {
+            let icon = AppDelegate(); icon.accountID = "ar1"
+            var opened: [String] = []
+            let keepSeam = Installer.authReturnSeam, keepTable = ClaudeCLI.loginTableSeam
+            Installer.authReturnSeam = { opened.append($0) }
+            defer { Installer.authReturnSeam = keepSeam; ClaudeCLI.loginTableSeam = keepTable }
+            let ago = { (s: TimeInterval) in Date().addingTimeInterval(-s) }
+            let ar1 = FolderKey.canonical("~/.claude-ar1")
+            AR.clear()
+            check(!icon.answerSignInPending() && opened.isEmpty, "auth return (window) R8: nothing pending: the click shows the peek")
+            ClaudeCLI.loginTableSeam = { nil }                               // (can't tell: the login is waited for)
+            AR.begin(AR.Start(folder: ar1, profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: ago(30))
+            check(icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: 30 s into a sign-in the click lands on cl_audit")
+            icon.accountID = "ar2"
+            check(!icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: another profile's icon shows its peek")
+            icon.accountID = "ar1"
+            AR.begin(AR.Start(folder: ar1, profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: ago(AR.grace + 10))
+            check(!icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: a login left in Terminal for 2 minutes: the peek shows again")
+            check(AR.decide(.reopen(wasInFront: false)).place != nil, "auth return (window) R8: …while cl_audit's own icon still lands (12 minutes)")
+            ClaudeCLI.loginTableSeam = { [] }                                // the Terminal login was closed
+            AR.begin(AR.Start(folder: ar1, profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: ago(60))
+            check(!icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: the login's window closed: the peek shows again")
+            ClaudeCLI.loginTableSeam = { nil }
+            AR.begin(AR.start(folder: "~/.claude-ar1", origin: .dashboard), now: ago(5))
+            check(icon.answerSignInPending() && opened == ["ar1", "ar1"] && AR.pending?.place.page == .dashboard,
+                  "auth return (window) S7/R8: a sign-in from a Dashboard card: the icon click goes to cl_audit, which lands on the Dashboard")
+            // the note it posts (Installer.openAuthReturn → cl_audit): cl_audit lands on the place
+            closeWindow()
+            DistributedNotificationCenter.default().postNotificationName(Installer.authReturnNote, object: "ar1", userInfo: nil, deliverImmediately: true)
+            settle()
+            check(mgr.dashboardShown && mgr.nav.page == .dashboard, "auth return (window) R8: the icon's note opens cl_audit on the Dashboard the sign-in left")
+            AR.clear()
+            // (a profile that isn't the sign-in's is no way back)
+            AR.begin(AR.start(folder: "~/.claude-ar1", origin: .outside)); closeWindow()
+            DistributedNotificationCenter.default().postNotificationName(Installer.authReturnNote, object: "ar2", userInfo: nil, deliverImmediately: true)
+            settle()
+            check(!mgr.dashboardShown, "auth return (window) R8: another profile's note opens nothing")
+            AR.clear()
+        }
+
+        // cold starts and the activation gate (the settings app's delegate, IconApp)
+        do {
+            let keepLocator = ClaudeLocator.current
+            ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { [] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
+            defer { ClaudeLocator.current = keepLocator }
+            let app = AppDelegate(); app.manager = mgr
+            let ar1Card = AR.Place.accounts(of: "ar1")
+            func pend() { AR.begin(AR.Start(folder: FolderKey.canonical("~/.claude-ar1"), profile: "ar1", place: ar1Card)) }
+            // R11 a Dock icon's "Settings…" while cl_audit isn't running (--settings): the place, the same as R7
+            closeWindow(); pend()
+            app.landAtLaunch(plan: .show, arguments: ["/x/cl_audit", "--settings", "--account=ar1"]); settle()
+            check(shows("ar1") && AR.pending != nil, "auth return (launch) R11: --settings for the profile of the sign-in lands on its Accounts card and keeps the return")
+            closeWindow(); pend()
+            app.landAtLaunch(plan: .show, arguments: ["--settings"]); settle()
+            check(shows("ar1") && AR.pending != nil, "auth return (launch) R11: --settings with no page named lands on the place")
+            closeWindow(); pend()
+            app.landAtLaunch(plan: .show, arguments: ["--settings", "--account=ar2"]); settle()
+            check(shows("ar2") && AR.pending == nil, "auth return (launch) R11: --settings for another profile is that choice: its page, the return is over")
+            closeWindow(); AR.clear()
+            app.landAtLaunch(plan: .show, arguments: ["--settings", "--account=ar2"]); settle()
+            check(shows("ar2"), "auth return (launch): --settings with nothing pending opens that profile's page, as before")
+            // a plain cold start: the place; with nothing pending the Dashboard
+            closeWindow(); pend()
+            app.landAtLaunch(plan: .show, arguments: []); settle()
+            check(shows("ar1") && AR.pending != nil, "auth return (launch) R11: a cold start with a sign-in pending lands on its place")
+            closeWindow(); AR.clear()
+            app.landAtLaunch(plan: .show, arguments: []); settle()
+            check(mgr.dashboardShown && mgr.nav.page == .dashboard, "auth return (launch): a cold start with nothing pending shows the Dashboard, as before")
+            // R9 the Capacity widget's link on a cold start: the Dashboard (it comes before or after the launch plan)
+            closeWindow(); pend()
+            let widget = [URL(string: "cl-audit://dashboard")!]
+            app.launched = false
+            app.application(NSApp, open: widget)
+            check(app.widgetOpened && AR.pending != nil, "auth return (launch) R9: the widget's link before the launch has finished is kept for it")
+            app.landAtLaunch(plan: .waitForAlert, arguments: [], alertWait: 0.05); settle()
+            check(mgr.dashboardShown && mgr.nav.page == .dashboard && AR.pending == nil, "auth return (launch) R9: a cold start by the widget's link opens the Dashboard, not the sign-in page")
+            app.widgetOpened = false
+            closeWindow(); pend()
+            app.widgetOpened = true
+            app.landAtLaunch(plan: .show, arguments: []); settle()
+            check(mgr.nav.page == .dashboard && mgr.dashboardShown && AR.pending == nil, "auth return (launch) R9: …also when the plan shows at once")
+            app.widgetOpened = false
+            // the widget's link while cl_audit runs: the Dashboard at once, and the activation it causes shows no sign-in page first
+            closeWindow(); pend()
+            app.launched = true
+            app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+            app.application(NSApp, open: widget)
+            check(mgr.dashboardShown && mgr.nav.page == .dashboard && AR.pending == nil, "auth return (launch) R9: the widget's link while running: the Dashboard, the return is over")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            check(mgr.nav.page == .dashboard, "auth return (launch) R9: …and the activation's landing, a moment later, doesn't take it back to the sign-in page")
+            // R4: the gate. Before the launch has finished an activation lands nothing; after it, it lands a moment later
+            closeWindow(); pend()
+            app.widgetOpenedAt = .distantPast
+            app.launched = false
+            app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            check(!mgr.dashboardShown, "auth return (launch) R4: an activation before the launch has finished lands nothing")
+            app.launched = true
+            app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+            check(!mgr.dashboardShown, "auth return (launch) R4: …after it, the landing waits a moment (for a link that comes with it)")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            check(shows("ar1"), "auth return (launch) R4: …and then lands on the place")
+            AR.clear()
+            cw().forEach { $0.orderOut(nil) }
+            settle()
+        }
+
         // the launcher's own menu item asks for the launcher, and ends a pending return
         start()
         mgr.openLauncher(); settle()
