@@ -52,9 +52,13 @@ public struct CapacityMark: Equatable, Codable {
     /// For a payment: the name that follows the text, and whether it is an address.
     public var name: String?
     public var nameHides: Bool
-    public init(at: Date, text: String, name: String? = nil, nameHides: Bool = false) {
-        self.at = at; self.text = text; self.name = name; self.nameHides = nameHides
+    /// For a payment: what it costs, so payments on one day can be added ("Work, Main $400"); nil: no price.
+    public var amount: Double?
+    public init(at: Date, text: String, name: String? = nil, nameHides: Bool = false, amount: Double? = nil) {
+        self.at = at; self.text = text; self.name = name; self.nameHides = nameHides; self.amount = amount
     }
+    /// What the payment costs: its amount, else the one its text says ("$20", as a file written before amounts had them).
+    var cost: Double? { amount ?? (text.hasPrefix("$") ? Double(text.dropFirst()) : nil) }
 }
 
 /// The timeline: the last two days as they were, "now", and the days ahead at your pace, with every known reset.
@@ -74,12 +78,18 @@ public struct CapacityChart: Equatable, Codable {
     public var ceilingLabel: String
     /// What the picture says, for VoiceOver: no names.
     public var summary: String
+    /// The next payment when it is beyond the window and none is inside it: the row under the axis points to it at the right edge.
+    public var nextPay: CapacityNextPay?
 
     public init(from: Date, to: Date, now: Date, past: [CapacityPoint], future: [CapacityPoint], ceiling: [CapacityPoint], ticks: [CapacityTick],
-                days: [CapacityMark], renewals: [CapacityMark], unitLabel: String, ceilingLabel: String, summary: String) {
+                days: [CapacityMark], renewals: [CapacityMark], unitLabel: String, ceilingLabel: String, summary: String, nextPay: CapacityNextPay? = nil) {
         self.from = from; self.to = to; self.now = now; self.past = past; self.future = future; self.ceiling = ceiling; self.ticks = ticks
         self.days = days; self.renewals = renewals; self.unitLabel = unitLabel; self.ceilingLabel = ceilingLabel; self.summary = summary
+        self.nextPay = nextPay
     }
+
+    /// The row of payments under the axis has something to say: a payment inside the window, or a pointer to the next one.
+    public var hasPayRow: Bool { !renewals.isEmpty || nextPay != nil }
 }
 
 /// One account's row: its own week as a bar, and what it adds.

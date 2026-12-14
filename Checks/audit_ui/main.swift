@@ -453,6 +453,44 @@ do {
     check(rowsClear && rows[0] != nil && rows[1] == nil, "...no two labels on a row overlap, and the grey one that has no room is dropped (\(rows))")
     let calm = CapacityTickRows.place([(x: 100, width: 50, full: false), (x: 300, width: 50, full: true), (x: 480, width: 80, full: false)], width: 600)
     check(calm.allSatisfy { $0 != nil } && calm[0]?.row == 0 && calm[1]?.row == 1 && calm[2]?.row == 0, "with room, every label is placed: resets on the top row, a full account's on the second")
+
+    // the payments under the axis: each at its tick, merged when they would touch, never dropped, never over each other or the "Renews" word
+    typealias Pay = CapacityPaymentRow
+    let ch: (String) -> CGFloat = { CGFloat($0.count) * 5.5 }              // (a stand-in for the text's width: 5.5 pt a character)
+    let apart = Pay.place([.init(x: 100, name: "Work", amount: 200), .init(x: 400, name: "Main", amount: 100)], reserved: 46, width: 500, measure: ch)
+    check(apart.map(\.text) == ["Work $200", "Main $100"] && apart[0].ticks == [100] && abs(apart[0].left + apart[0].width / 2 - 100) < 0.01,
+          "payments far apart: one label each, centred on its tick (\(apart.map(\.text)))")
+    let sameDay = Pay.place([.init(x: 200, name: "Work", amount: 200), .init(x: 200, name: "Main", amount: 200)], reserved: 46, width: 500, measure: ch)
+    check(sameDay.count == 1 && sameDay[0].text == "Work, Main $400" && sameDay[0].ticks == [200, 200], "two on one day: one label, both names, the sum (\(sameDay.map(\.text)))")
+    let closeBy = Pay.place([.init(x: 200, name: "Work", amount: 200), .init(x: 230, name: "Main", amount: 100), .init(x: 420, name: "Lab", amount: 20)], reserved: 46, width: 500, measure: ch)
+    check(closeBy.map(\.text) == ["Work, Main $300", "Lab $20"] && closeBy[0].ticks == [200, 230], "two ticks too close to read apart are said together, the third stands alone (\(closeBy.map(\.text)))")
+    let noPrice = Pay.place([.init(x: 200, name: "Work", amount: nil)], reserved: 46, width: 500, measure: ch)
+    check(noPrice.map(\.text) == ["Work renews"], "no price: it only says it renews")
+    // a chain of merges, and the edges: the first label never starts before the reserved room, the last never ends past the width
+    var crowd: [Pay.Item] = []
+    for i in 0..<6 { crowd.append(.init(x: 30 + CGFloat(i) * 40, name: ["Work", "Main", "Lab", "Side", "Test", "Old"][i], amount: 100)) }
+    let many = Pay.place(crowd, reserved: 46, width: 270, measure: ch)
+    var clearRow = many.allSatisfy { $0.left >= 46 && $0.left + $0.width <= 270 }
+    for (a, b) in zip(many, many.dropFirst()) where a.left + a.width + 8 > b.left { clearRow = false }
+    check(clearRow && many.flatMap(\.ticks).count == 6 && many.map(\.text).allSatisfy { $0.contains("$") },
+          "six payments in 270 pt: every tick has a label, none touches another or the Renews word, none leaves the chart (\(many.map(\.text)))")
+    let tight = Pay.place([.init(x: 250, name: "Work, Main, Lab, Side", amount: 700), .init(x: 255, name: "Test", amount: 20)], reserved: 46, width: 150, measure: ch)
+    check(tight.count == 1 && tight[0].text == "$720" && tight[0].left >= 46, "too many names for the room: the sum alone (\(tight.map(\.text)))")
+    // the pointer to the next payment beyond the window, in the longest form that fits
+    let next = CapacityNextPay(at: Date(), day: "23 Dec", payments: [CapacityMark(at: Date(), text: "$200", name: "Work", amount: 200)])
+    check(Pay.pointer(next, names: ["Work"], width: 400, measure: ch) == "Work renews 23 Dec · $200 ›"
+          && Pay.pointer(next, names: ["Work"], width: 125, measure: ch) == "renews 23 Dec · $200 ›"
+          && Pay.pointer(next, names: ["Work"], width: 90, measure: ch) == "23 Dec · $200 ›"
+          && Pay.pointer(next, names: ["Work"], width: 40, measure: ch) == "23 Dec ›", "the pointer shortens as the room does: names, then 'renews', then the price")
+    let two = CapacityNextPay(at: Date(), day: "23 Dec", payments: [CapacityMark(at: Date(), text: "$200", name: "Work", amount: 200), CapacityMark(at: Date(), text: "$100", name: "Main", amount: 100)])
+    check(Pay.pointer(two, names: ["Work", "Main"], width: 400, measure: ch) == "Work, Main renews 23 Dec · $300 ›", "two payments on the next day are one pointer with the sum")
+    check(CapacityMark(at: Date(), text: "$20", name: "Test").cost == 20 && CapacityMark(at: Date(), text: "renews").cost == nil, "a payment from a file with no amount reads it from its text")
+    // the row has room only when it has something to say
+    let bare = CapacityChart(from: Date(), to: Date(), now: Date(), past: [], future: [], ceiling: [], ticks: [], days: [], renewals: [], unitLabel: "", ceilingLabel: "", summary: "")
+    var pointed = bare; pointed.nextPay = next
+    var inside = bare; inside.renewals = [CapacityMark(at: Date(), text: "$20", name: "Test")]
+    check(!bare.hasPayRow && pointed.hasPayRow && inside.hasPayRow && CapacityChartView.height(plot: 100, for: pointed) == 100 && CapacityChartView.height(plot: 100, for: bare) == 112,
+          "the chart has its payments row only with a payment or a pointer")
 }
 
 // ---- Capacity in the menu bar (Modules/audit_ui/CapacityBar*.swift): a name in the menu, and what the menu row says to VoiceOver

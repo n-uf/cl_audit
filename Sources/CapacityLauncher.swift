@@ -97,6 +97,7 @@ enum CapacityLauncherBuilder {
         // the timeline as the card has it, without its row of payments (the line says the next one)
         var chart = card.chart
         chart?.renewals = []
+        chart?.nextPay = nil
 
         let spoken = "Capacity: \(total) of \(unit) left" + spokenFull + old + ". " + spokenUse + "." + (spokenMonth.isEmpty ? "" : " " + spokenMonth + ".")
         return CapacityLauncherValue(phase: .ready, total: total, words: words, chart: chart, use: use, month: month, caution: t.anyStale, spoken: spoken)

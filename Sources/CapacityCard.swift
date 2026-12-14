@@ -267,8 +267,25 @@ enum CapacityCardBuilder {
             }
         }
         let renewals: [CapacityMark] = tl.events.filter { $0.kind == .renewal }.map {
-            CapacityMark(at: $0.at, text: $0.price.map(CapacityWords.money) ?? "renews", name: $0.label, nameHides: hides($0.label))
+            CapacityMark(at: $0.at, text: $0.price.map(CapacityWords.money) ?? "renews", name: $0.label, nameHides: hides($0.label), amount: $0.price)
         }
+        // none inside the window: the next one beyond it (an account that renews, not a cancelled one nor one whose plan ended; the payments
+        // that fall on that day, one per account), which the row under the axis points to
+        let nextPay: CapacityNextPay? = {
+            guard renewals.isEmpty else { return nil }
+            let later = m.lines.compactMap { l -> (line: Capacity.Line, at: Date)? in
+                if case .endPassed? = l.excluded { return nil }
+                guard l.payment.kind == .renews, let d = l.payment.date, d > tl.to else { return nil }
+                return (l, d)
+            }
+            guard let first = later.map(\.at).min() else { return nil }
+            let sameDay = later.filter { calendar.isDate($0.at, inSameDayAs: first) }
+            return CapacityNextPay(at: first, day: CapacityWords.day(first, now: tl.from, calendar: calendar, locale: locale),
+                                   payments: sameDay.map { p in
+                CapacityMark(at: p.at, text: p.line.payment.price.map(CapacityWords.money) ?? "renews", name: p.line.label, nameHides: hides(p.line.label),
+                             amount: p.line.payment.price)
+            })
+        }()
         // the days' starts inside the picture
         let from = past.first?.at ?? tl.from
         var days: [CapacityMark] = []
@@ -293,6 +310,6 @@ enum CapacityCardBuilder {
             + "up to \(CapacityWords.percent(ceilingTop)) of \(CapacityWords.week(of: unit)) when every account is full. "
             + (backs == 1 ? "1 reset brings capacity back." : "\(backs) resets bring capacity back.")
         return CapacityChart(from: from, to: tl.to, now: tl.from, past: past, future: points(tl.future), ceiling: points(tl.ceiling), ticks: ticks,
-                             days: days, renewals: renewals, unitLabel: "100% · 1 \(unit)", ceilingLabel: CapacityWords.percent(ceilingTop) + " all full", summary: summary)
+                             days: days, renewals: renewals, unitLabel: "100% · 1 \(unit)", ceilingLabel: CapacityWords.percent(ceilingTop) + " all full", summary: summary, nextPay: nextPay)
     }
 }

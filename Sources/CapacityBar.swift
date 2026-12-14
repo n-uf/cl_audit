@@ -42,7 +42,7 @@ enum CapacityBarBuilder {
         let resets = Self.resets(m, calendar: calendar, locale: locale, hides: hides)
         let chart: CapacityChart? = detail
             ? CapacityCardBuilder.chart(m, unit: m.compared.title, total: CapacityWords.percent(t.left), calendar: calendar, locale: locale, hides: hides).map { c in
-                var c = c; c.renewals = []; return c }
+                var c = c; c.renewals = []; c.nextPay = nil; return c }
             : nil
         return CapacityBarValue(state: allFull ? .allFull : lit ? .lit : .quiet, total: CapacityWords.percent(t.left), counted: t.counted, full: t.full,
                                 accounts: t.accounts, fill: t.ceiling > 0 ? min(max(t.left / t.ceiling, 0), 1) : 0,

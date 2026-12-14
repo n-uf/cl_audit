@@ -1137,6 +1137,25 @@ do {
           "the resets: Work and Main bring capacity back, Lab and Test are full (nothing comes back), Side's end takes its half with it (\(ch.ticks.map { $0.name + " " + $0.amount }))")
     check(ch.renewals.map(\.name).contains("Test") && ch.renewals.first { $0.name == "Test" }?.text == "$20" && !ch.days.isEmpty && ch.days.allSatisfy { $0.at > ch.from && $0.at < ch.to },
           "the payments and the days' starts are on the axis")
+    check(ch.renewals.first { $0.name == "Test" }?.amount == 20 && ch.nextPay == nil && ch.hasPayRow,
+          "a payment inside the window carries its amount (to be added with the day's others), and there is no pointer then")
+    // no payment inside the window: the next one beyond it is the row's pointer (Work, Dec 22; Main's Jan 3 is later and not said)
+    let far = card(Array(sketch().prefix(2)))
+    check(far.chart?.renewals.isEmpty == true && far.chart?.nextPay?.day == "22 Dec" && far.chart?.nextPay?.at == D(2026, 12, 22, 12)
+          && far.chart?.nextPay?.payments.map(\.name) == ["Work"] && far.chart?.nextPay?.payments.first?.amount == 200 && far.chart?.hasPayRow == true,
+          "no payment inside the 7 days: the chart points to the next one only (\(far.chart?.nextPay.map { $0.day + " " + $0.payments.compactMap(\.name).joined(separator: ",") } ?? "-"))")
+    // two accounts renewing the same day: one pointer, both payments
+    let both = card([prof("p-a", "Work", account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(50, resets: H(30), read: read)),
+                     prof("p-b", "Main", account: main, plan: plan("Ultra", tier: ultra, start: D(2026, 10, 22, 12)), status: status(50, resets: H(30), read: read))])
+    check(both.chart?.nextPay?.payments.map(\.name) == ["Work", "Main"] && both.chart?.nextPay?.payments.compactMap(\.amount) == [200, 200],
+          "two accounts renewing on the same day are one pointer with both payments")
+    // an address as a payment's name keeps its word that it is one, also in the pointer
+    let farAddr = card([prof("p-a", ann, account: work, plan: plan("Ultra", tier: ultra, start: D(2026, 11, 22, 12)), status: status(50, resets: H(30), read: read))],
+                       hides: { $0.contains("@") })
+    check(farAddr.chart?.nextPay?.payments.first?.nameHides == true, "the pointer's name holds the app's word that it is an address")
+    // an account whose plan is cancelled is not a renewal to point at
+    var cancelledFar = CapacityPrefs(); cancelledFar.update(key(work)) { $0.cancelled = true; $0.renewal = D(2026, 12, 22, 12) }
+    check(card(Array(sketch().prefix(1)), cancelledFar).chart?.nextPay == nil, "a cancelled plan is not pointed at as a renewal")
     check(said(v.needs).hasPrefix("You use ") && said(v.needs).contains(" a week") && said(v.needs).contains("December")
           && said(v.needs).contains(CapacityWords.money(m.spend.plans) + " plans") && said(v.needs).contains(CapacityWords.money(m.spend.credits) + " credits")
           && (m.timeline.cover != .covered || said(v.needs).contains("covered to every reset")), "what you use, whether it covers it, and the month (\(said(v.needs)))")

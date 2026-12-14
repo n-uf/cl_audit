@@ -107,11 +107,11 @@ public struct CapacityChartView: View {
     static let axisAndRenewals: CGFloat = 32
 
     /// The height to ask for so that the picture is `plot` tall (the "Renews" row takes room only when a payment is on the chart).
-    public static func height(plot: CGFloat, for chart: CapacityChart) -> CGFloat { plot + (chart.renewals.isEmpty ? axisAndRenewals - axisOnly : 0) }
+    public static func height(plot: CGFloat, for chart: CapacityChart) -> CGFloat { plot + (!chart.hasPayRow ? axisAndRenewals - axisOnly : 0) }
 
     public var body: some View {
         let colours = ink ?? face.capacityInk
-        let least = height - (chart.renewals.isEmpty ? Self.axisAndRenewals - Self.axisOnly : 0)
+        let least = height - (!chart.hasPayRow ? Self.axisAndRenewals - Self.axisOnly : 0)
         Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, colours: colours) }
             .frame(minHeight: least, maxHeight: grows ? least * Self.growthLimit : least)
             .accessibilityElement()
@@ -121,7 +121,7 @@ public struct CapacityChartView: View {
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, chart: CapacityChart, blur: Bool, colours: CapacityInk) {
         let w = size.width, h = size.height
         // (no payment on it: the "Renews" row under the axis takes no room)
-        let sc = CapacityScale(chart, left: 0, right: w, top: 30, base: h - (chart.renewals.isEmpty ? Self.axisOnly : Self.axisAndRenewals))
+        let sc = CapacityScale(chart, left: 0, right: w, top: 30, base: h - (!chart.hasPayRow ? Self.axisOnly : Self.axisAndRenewals))
         let ink = colours.text, soft = colours.soft
         func text(_ s: String, _ at: CGPoint, color: Color, weight: Font.Weight = .regular, anchor: UnitPoint = .center) {
             ctx.draw(Text(verbatim: s).font(.system(size: 10, weight: weight)).foregroundColor(color), at: at, anchor: anchor)
@@ -238,19 +238,24 @@ public struct CapacityChartView: View {
             dayEnd = x + wd / 2
         }
         text("now", CGPoint(x: nowAt, y: sc.base + 11), color: ink, weight: .bold)
+        // the payments: a tick on the axis at each one inside the window and its label under it ("Work $200"; labels that would touch say
+        // both, CapacityPaymentRow); with none inside, a pointer to the next one at the right edge ("Work renews 23 Dec · $200 ›")
+        let payY = sc.base + 25
         if !chart.renewals.isEmpty {
-            text("Renews", CGPoint(x: 0, y: sc.base + 25), color: soft, anchor: .leading)
-            var end = width("Renews") + 10
-            for r in chart.renewals {
-                let label = r.text + (r.name.map { " " + CapacityLabel.drawn($0, hides: r.nameHides, blur: blur) } ?? "")
-                let wd = width(label), x = sc.x(r.at)
-                var tick = Path(); tick.move(to: CGPoint(x: x, y: sc.base)); tick.addLine(to: CGPoint(x: x, y: sc.base + 4))
-                ctx.stroke(tick, with: .color(ink.opacity(0.5)), lineWidth: 1)
-                let left = min(max(x - wd / 2, 0), w - wd)
-                guard left >= end else { continue }
-                text(label, CGPoint(x: left + wd / 2, y: sc.base + 25), color: soft)
-                end = left + wd + 8
+            text("Renews", CGPoint(x: 0, y: payY), color: soft, anchor: .leading)
+            let items = chart.renewals.map { r in
+                CapacityPaymentRow.Item(x: sc.x(r.at), name: r.name.map { CapacityLabel.drawn($0, hides: r.nameHides, blur: blur) }, amount: r.cost)
             }
+            for it in items {
+                var tick = Path(); tick.move(to: CGPoint(x: it.x, y: sc.base - 1)); tick.addLine(to: CGPoint(x: it.x, y: sc.base + 6))
+                ctx.stroke(tick, with: .color(ink.opacity(0.85)), lineWidth: 1.5)
+            }
+            for l in CapacityPaymentRow.place(items, reserved: width("Renews") + 10, width: w, measure: { width($0) }) {
+                text(l.text, CGPoint(x: l.left + l.width / 2, y: payY), color: ink.opacity(0.85))
+            }
+        } else if let next = chart.nextPay {
+            let names = next.payments.compactMap { p in p.name.map { CapacityLabel.drawn($0, hides: p.nameHides, blur: blur) } }
+            text(CapacityPaymentRow.pointer(next, names: names, width: w, measure: { width($0) }), CGPoint(x: w, y: payY), color: soft, anchor: .trailing)
         }
     }
 }

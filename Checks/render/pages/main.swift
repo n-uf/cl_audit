@@ -744,6 +744,18 @@ if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); ex
     let bill = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { inputs })
     bill.refresh(force: true)
     defer { store.removePersistentDomain(forName: suite) }
+    // the same accounts with some prices typed and the rest at their list price (a store of its own)
+    let priceSuite = suite + "-prices"
+    let priceStore = UserDefaults(suiteName: priceSuite)!
+    priceStore.removePersistentDomain(forName: priceSuite)
+    var pricePrefs = CapacityPrefs()
+    pricePrefs.update(k(1)) { $0.price = 250 }
+    pricePrefs.update(k(3)) { $0.price = 90 }
+    pricePrefs.update(k(4)) { $0.cancelled = true; $0.renewal = day(2026, 12, 18, 9) }
+    CapacityPrefsStore.save(pricePrefs, to: priceStore)
+    let mixedPrices = CapacityBilling(defaults: priceStore, calendar: utc, clock: { now }, gather: { inputs })
+    mixedPrices.refresh(force: true)
+    defer { priceStore.removePersistentDomain(forName: priceSuite) }
     // the Dashboard's capacity card with seven accounts (docs/design/capacity-widget-sketch.html, "The Dashboard"): Work and Main (Ultra),
     // Lab (Max, its capacity switch off in Billing), Side (Max, cancelled, ends 18 Dec), Test (Pro, full), Org (a team seat, paid by its
     // organisation) and Old (an ended plan, no plan any more); at 1000 (the wide card), 760 (the card's popover) and the narrow 460 and 340
@@ -771,6 +783,13 @@ if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); ex
                                           input("p-l2", "Lab 2", 13, plan("Max", "default_claude_max_5x", start: day(2026, 10, 23)), weekly: 5, days: 5),
                                           input("p-t2", "Test 2", 14, plan("Pro", "default_claude_ai", start: day(2026, 10, 30)), weekly: 30, days: 6)])
         let longName = cardOf(wideSet(main: "Work Main Side Lab Test Org Old"))
+        // payments under the axis: the next one beyond the 7 days (Work 22 Dec, Main 3 Jan, Lab 21 Dec: the pointer says Lab's), and four inside it
+        // (Work and Main on the 12th, Lab on the 13th, Test on the 17th: the two of the 12th are said together)
+        let beyond = cardOf([wideInputs[0], wideInputs[1], wideInputs[2]])
+        let soon = cardOf([input("p-work", "Work", 21, plan("Ultra", "default_claude_max_20x", start: day(2026, 11, 12)), weekly: 60, days: 1.5),
+                           input("p-main", "Main", 22, plan("Ultra", "default_claude_max_20x", start: day(2026, 10, 12)), weekly: 35, days: 2),
+                           input("p-lab", "Lab", 23, plan("Max", "default_claude_max_5x", start: day(2026, 9, 13, 9)), weekly: 20, days: 4),
+                           input("p-test", "Test", 24, plan("Pro", "default_claude_ai", start: day(2026, 8, 17, 8)), weekly: 10, days: 6)])
         AddressPrivacy.shared.apply(blur: false)
         for f in [Face.std, .silver] {
             let face = FaceTheme.of(f)
@@ -802,6 +821,11 @@ if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); ex
             for w in [CGFloat(460), 340] {
                 snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source), w), "capacity-wide-\(f.rawValue)-w\(Int(w))", w + 32, 1000)
             }
+            // the payments row: the next payment beyond the window as a pointer, and several inside it (two of one day said together)
+            for (what, b) in [("beyond", beyond), ("soon", soon)] {
+                snapshot(framed(CapacityCard(feed: b.card, privacy: AddressPrivacy.shared, billing: b.source), 1000), "capacity-renewals-\(what)-\(f.rawValue)-w1000", 1032, 520)
+                snapshot(framed(CapacityCard(feed: b.card, privacy: AddressPrivacy.shared, billing: b.source), 340), "capacity-renewals-\(what)-\(f.rawValue)-w340", 372, 760)
+            }
         }
     }
     for f in [Face.std, .silver] {
@@ -813,6 +837,9 @@ if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); ex
         }
         // 460: the Billing card alone (Settings' other column width), with the rows' columns lined up
         snapshot(framed(BillingCard(source: bill.source), 460), "capacity-billing-\(f.rawValue)-w460", 460 + 32, 1000)
+        // typed and list prices mixed: Work 250 and Lab 90 typed, Main (Ultra), Side (Max) and Test (Pro) at their list prices, in grey
+        snapshot(framed(BillingCard(source: mixedPrices.source), 460), "capacity-prices-\(f.rawValue)-w460", 460 + 32, 700)
+        snapshot(framed(BillingCard(source: mixedPrices.source), 340), "capacity-prices-\(f.rawValue)-w340", 340 + 32, 800)
         for w in [CGFloat(420), 340] {
             snapshot(framed(CapacitySettingsCard(feed: bill.choices, options: CapacityBilling.options, change: bill.setChoices), w), "capacity-card-\(f.rawValue)-w\(Int(w))", w + 32, 380)
             snapshot(framed(BillingCard(source: bill.source), w), "capacity-billing-\(f.rawValue)-w\(Int(w))", w + 32, 1000)

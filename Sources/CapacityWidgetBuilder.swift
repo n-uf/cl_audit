@@ -161,6 +161,10 @@ enum CapacityWidgetBuilder {
         c.ceiling = c.ceiling.map(tenth)
         c.ticks = c.ticks.map { t in var t = t; t.name = said(t.name, blur: blur); t.nameHides = false; return t }
         c.renewals = c.renewals.map { r in var r = r; r.name = r.name.map { said($0, blur: blur) }; r.nameHides = false; return r }
+        if var next = c.nextPay {
+            next.payments = next.payments.map { p in var p = p; p.name = p.name.map { said($0, blur: blur) }; p.nameHides = false; return p }
+            c.nextPay = next
+        }
         return c
     }
 
