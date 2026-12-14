@@ -103,9 +103,16 @@ struct CapacityRuns: View {
     }
 }
 
-/// One account: its name (or names, where several profiles share it) on a line of its own, with the plan at the right; under it its own
-/// week as a bar and what it adds; under that its reset (or why it isn't counted) and its payment. The name has the row's whole width, so a
-/// long name or an address shows whole (a click on a hidden one reads it).
+/// How wide the widest name in the list is (each row reports its own, the list takes the greatest): the names' column, so every bar starts
+/// at the same place.
+private struct CapacityNameWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// One account, on two lines. First: its name (or names, where several profiles share it) in the list's name column, its own week as a
+/// bar, and what it adds in a column of its own, at the right. Under it: the plan and its reset (or why it isn't counted) at the left,
+/// its payment at the right. A name longer than the column is cut at its end; VoiceOver reads it whole.
 ///
 /// The payment ("Renews 22 Dec est. · $200", "CANCELLED ends 18 Dec") of an account with billing fields (`row.editable`, when the app hands
 /// in the Billing source) is a button: it opens the account's three fields, the same ones as Settings ▸ General ▸ Billing, in a small
@@ -117,6 +124,10 @@ struct CapacityRowView: View {
     let odd: Bool
     var billing: BillingSource? = nil
     var inline = false
+    /// The names' column, from the list (nil: not measured yet, the names take what they need).
+    var nameWidth: CGFloat? = nil
+    /// The row takes all the height it is given, its two lines in the middle of it (the wide card's list, which fills the column's height).
+    var fills = false
     @State private var open = false
     @State private var hover = false
     @Environment(\.face) private var face
@@ -124,23 +135,35 @@ struct CapacityRowView: View {
 
     private var canEdit: Bool { row.editable && billing != nil && (row.tag != nil || !row.money.isEmpty) }
 
+    /// The first line's height: the names' and the number's line, the bar in the middle of it.
+    private static let lineHeight: CGFloat = 15
+    private static let barHeight: CGFloat = 6
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    CapacityNames(row: row).layoutPriority(1)
-                    Spacer(minLength: 6)
-                    Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1)
-                }
-                HStack(spacing: 8) {
-                    bar.frame(height: 6)
+                HStack(alignment: .top, spacing: 8) {
+                    CapacityNames(row: row)
+                        // (the names' own width, measured where nobody sees it: the list's column is the widest of them)
+                        .background(alignment: .topLeading) {
+                            CapacityNames(row: row).fixedSize().opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+                                .background(GeometryReader { g in Color.clear.preference(key: CapacityNameWidthKey.self, value: ceil(g.size.width) + 1) })
+                        }
+                        .frame(width: nameWidth, alignment: .topLeading)
+                    bar.frame(minWidth: 40).frame(height: Self.barHeight).padding(.top, (Self.lineHeight - Self.barHeight) / 2)
                     Text(row.adds).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(face.text)
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(width: 44, height: Self.lineHeight, alignment: .trailing)
                 }
-                // (the line and the payment: side by side when they fit, else one under the other; the same two views either way, so the
-                // payment's popover stays open when an edit makes its text longer or shorter)
+                // (the plan and the line, and the payment: side by side when they fit, else one under the other; the same two views either
+                // way, so the payment's popover stays open when an edit makes its text longer or shorter)
                 WrapLayout(spacing: 8, lineSpacing: 1, lastToEnd: true, rowHeight: 0) {
-                    CapacityRuns(runs: row.line, blur: blur, size: 10.5)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if !row.plan.isEmpty {
+                            Text(verbatim: row.plan).font(.system(size: 10)).foregroundStyle(face.muted).lineLimit(1).fixedSize()
+                            Text(verbatim: "·").font(.system(size: 10)).foregroundStyle(face.muted)
+                        }
+                        CapacityRuns(runs: row.line, blur: blur, size: 10.5)
+                    }
                     payment
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,6 +175,7 @@ struct CapacityRowView: View {
             if inline, open, canEdit, let billing { BillingFields(key: row.key).billing(billing).padding(.top, 2) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .center)
         .background(RoundedRectangle(cornerRadius: 5).fill(odd ? face.text.opacity(face.light ? 0.05 : 0.04) : Color.clear))
         .opacity(row.dim ? 0.62 : 1)
         // (an account that has no fields any more: what was open closes, and stays closed if the fields come back)
@@ -213,33 +237,73 @@ struct CapacityRowView: View {
     }
 }
 
-/// The accounts' list: a header, one row each, and a line saying what the bar and the number mean.
+/// The accounts' list: a header (with an (i) that says what the bar and the number mean) and one row each. The rows' names share one
+/// column, the widest name's up to `nameCap`, so every bar starts at the same place.
 struct CapacityRows: View {
     let rows: [CapacityRow]
     let hint: String
+    /// What the (i) says: what the bar and the number mean, and the size of each plan.
     let caption: String
     let blur: Bool
     /// The Billing source the payments' fields read and write; nil: the payments are plain text.
     var billing: BillingSource? = nil
     /// The fields open under their row (inside the card's own popover) and not in a popover of their own.
     var inline = false
+    /// The list takes all the height it is given: its rows grow a little, so it ends where the column beside it does.
+    var fills = false
+    @State private var nameColumn: CGFloat? = nil
     @Environment(\.face) private var face
 
+    /// The most a name's column takes: a longer name is cut at its end.
+    static let nameCap: CGFloat = 110
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Printed(text: "Accounts", size: 9)
-                    Spacer(minLength: 8)
-                    Text(hint).font(.system(size: 10.5)).foregroundStyle(face.muted).lineLimit(1)
-                }
-                .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 2)
-                ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in CapacityRowView(row: r, blur: blur, odd: i % 2 == 0, billing: billing, inline: inline) }
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 6) {
+                Printed(text: "Accounts", size: 9)
+                InfoDot(text: caption)
+                Spacer(minLength: 8)
+                Text(hint).font(.system(size: 10.5)).foregroundStyle(face.muted).lineLimit(1)
             }
-            .padding(.bottom, 4)
-            .faceWindow(radius: 6)
-            Text(caption).font(.system(size: 10.5)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8).padding(.top, 6).padding(.bottom, 2)
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                CapacityRowView(row: r, blur: blur, odd: i % 2 == 0, billing: billing, inline: inline, nameWidth: nameColumn, fills: fills)
+            }
         }
+        .padding(.bottom, 4)
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
+        .faceWindow(radius: 6)
+        .onPreferenceChange(CapacityNameWidthKey.self) { w in nameColumn = w > 0 ? min(w, Self.nameCap) : nil }
+    }
+}
+
+/// The wide card's two columns: the first takes the width left over, the second its own; both are as tall as the taller of the two, and each
+/// is offered that height (the first column's timeline, and the second's rows, take what they are given beyond their own height). The
+/// height asked of it is never passed on: with no room given, they are exactly as tall as they need.
+struct CapacityColumns: Layout {
+    var spacing: CGFloat
+
+    private func sizes(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (left: CGSize, right: CGSize)? {
+        guard subviews.count == 2 else { return nil }
+        let rightIdeal = subviews[1].sizeThatFits(.unspecified)
+        let right = subviews[1].sizeThatFits(ProposedViewSize(width: rightIdeal.width, height: nil))
+        let leftWidth = proposal.width.map { max($0 - spacing - right.width, 0) }
+        return (subviews[0].sizeThatFits(ProposedViewSize(width: leftWidth, height: nil)), right)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let s = sizes(proposal, subviews) else { return subviews.first?.sizeThatFits(proposal) ?? .zero }
+        return CGSize(width: s.left.width + spacing + s.right.width, height: max(s.left.height, s.right.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let s = sizes(ProposedViewSize(width: bounds.width, height: nil), subviews) else {
+            subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+            return
+        }
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width - spacing - s.right.width, height: bounds.height))
+        subviews[1].place(at: CGPoint(x: bounds.maxX - s.right.width, y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: s.right.width, height: bounds.height))
     }
 }
 
@@ -338,10 +402,12 @@ public struct CapacityCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             default:
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 18) {
+                    // (side by side: both columns end at the same height: the timeline takes what the list leaves, the list's rows what the
+                    // timeline's column leaves)
+                    CapacityColumns(spacing: 18) {
                         // (ideal 320: the one-line "what you use" sentence must not make the wide form's ideal width its own length)
-                        main(v).frame(minWidth: 320, idealWidth: 320, maxWidth: .infinity, alignment: .topLeading)
-                        accounts(v).frame(width: 340)
+                        main(v, grows: true).frame(minWidth: 320, idealWidth: 320, maxWidth: .infinity, alignment: .topLeading)
+                        accounts(v, fills: true).frame(width: 340)
                     }
                     VStack(alignment: .leading, spacing: 12) { main(v); accounts(v) }
                 }
@@ -352,8 +418,8 @@ public struct CapacityCard: View {
         .accessibilityLabel("Capacity")
     }
 
-    @ViewBuilder private func accounts(_ v: CapacityCardValue) -> some View {
-        if !v.rows.isEmpty { CapacityRows(rows: v.rows, hint: v.rowsHint, caption: v.caption, blur: privacy.blur, billing: billing, inline: inline) }
+    @ViewBuilder private func accounts(_ v: CapacityCardValue, fills: Bool = false) -> some View {
+        if !v.rows.isEmpty { CapacityRows(rows: v.rows, hint: v.rowsHint, caption: v.caption, blur: privacy.blur, billing: billing, inline: inline, fills: fills) }
     }
 
     /// The total with its two lines, or in its place the words for why there is none.
@@ -377,10 +443,11 @@ public struct CapacityCard: View {
         }
     }
 
-    private func main(_ v: CapacityCardValue) -> some View {
+    /// `grows`: the timeline takes the height the column is given beyond what it needs (its own height is the least).
+    private func main(_ v: CapacityCardValue, grows: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             headline(v)
-            if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur).padding(10).faceWindow(radius: 6, chart: true) }
+            if let c = v.chart { CapacityChartView(chart: c, blur: privacy.blur, grows: grows).padding(10).faceWindow(radius: 6, chart: true) }
             if !v.needs.isEmpty { CapacityRuns(runs: v.needs, blur: privacy.blur, size: 12) }
             ForEach(Array(v.notes.enumerated()), id: \.offset) { _, n in CapacityRuns(runs: n, blur: privacy.blur, size: 11) }
         }
