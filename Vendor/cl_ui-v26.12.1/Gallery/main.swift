@@ -177,6 +177,9 @@ struct Meter: View {
             }
         }
 
+        snapshot("07b-srow-long-labels", face: face, width: 460) { LongLabelCards() }
+        snapshot("07c-srow-long-labels-narrow", face: face, width: 372) { LongLabelCards() }
+
         snapshot("08-menuwell", face: face) {
             Caption(text: "MenuWell: plain, mono, tint, icon, fill, stand-in")
             HStack(spacing: 8) {
@@ -259,6 +262,61 @@ struct Meter: View {
     }
 }
 
+/// Rows whose labels are longer than the old 146 pt column: one card of them, and one with a label wider than any share of the row.
+struct LongLabelCards: View {
+    var body: some View {
+        SCard(title: "Long labels", info: "Every label shows whole.") {
+            SRow(label: "Show Claude's status problems", info: "An incident on the status page puts a dot on each profile.", first: true) {
+                SSwitch(isOn: .constant(true), on: "shown and alerted", off: "left out")
+            }
+            SRow(label: "Choice") { SSegments(options: ["A", "B"], selection: .constant("A"), title: { $0 }) }
+            SRow(label: "A label so long that it has to wrap onto a second line", info: "Wrapped, with its (i) beside it.") {
+                MenuWell(text: "Sample value", fill: true)
+            }
+            SRow(label: "Usage in the Dock") { SSwitch(isOn: .constant(false), on: "on", off: "off") }
+        }
+    }
+}
+
+/// A cut label found where one must be, and none where none is: the detector draws nothing and reports through CutLabelsKey.
+final class CutBox { var found: [CutLabel] = [] }
+
+@MainActor func cutLabels<V: View>(_ content: V, width: CGFloat, face: Face) -> [CutLabel] {
+    let box = CutBox()
+    let root = content.frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        .face(face).collectingCutLabels { box.found = $0 }
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: root)
+    host.frame = NSRect(x: 0, y: 0, width: width, height: 2000)
+    let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    win.contentView = host
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    return box.found
+}
+
+@MainActor func cutCheck() -> Bool {
+    var ok = true
+    func expect(_ pass: Bool, _ what: String) { print((pass ? "ok: " : "FAIL: ") + what); if !pass { ok = false } }
+    for face in Face.allCases {
+        for w in [460.0, 372.0, 340.0] {
+            let cut = cutLabels(LongLabelCards(), width: w, face: face)
+            expect(cut.isEmpty, "no label cut in the long-label card, \(face.rawValue) at \(Int(w)) pt\(cut.isEmpty ? "" : ": \(cut)")")
+        }
+        // the detector sees a cut: a one-line limit in a narrow column, and a word wider than its column
+        let limited = cutLabels(Text("Show Claude's status problems").font(.system(size: 12.5)).lineLimit(1).frame(width: 100, alignment: .leading)
+            .cutLabelWatch("Show Claude's status problems", font: .system(size: 12.5)), width: 200, face: face)
+        expect(!limited.isEmpty, "a one-line limit that cuts a label is reported, \(face.rawValue)")
+        let broken = cutLabels(Text("Notifications").font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true).frame(width: 40, alignment: .leading)
+            .cutLabelWatch("Notifications", font: .system(size: 12.5)), width: 200, face: face)
+        expect(!broken.isEmpty, "a word wider than its column is reported, \(face.rawValue)")
+        let whole = cutLabels(Text("Whole label").font(.system(size: 12.5)).cutLabelWatch("Whole label", font: .system(size: 12.5)), width: 200, face: face)
+        expect(whole.isEmpty, "a label that shows whole is not reported, \(face.rawValue)")
+    }
+    return ok
+}
+
 MainActor.assumeIsolated { gallery() }
+let cutOk = MainActor.assumeIsolated { cutCheck() }
 print("done")
-exit(0)
+exit(cutOk ? 0 : 1)

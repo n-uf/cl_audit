@@ -3,6 +3,14 @@
 All notable changes to cl_ui are listed here, newest first, one line per change. Calendar versions, `YY.M.R`, tagged
 `vYY.M.R` (see README ▸ Versions and release).
 
+## 26.12.1
+
+A settings label is never cut (operator's rule, 2026-12-13). `SRow`'s label column is now as wide as the card's widest label with
+its (i) (146 pt at least, half the row at most), a longer label wraps with the (i) beside it, and a row under 250 pt puts the control
+under its label; `SRow.labelWidth` is the least width, not the fixed one. `ColumnHead` wraps instead of shrinking. New for checks:
+`View.cutLabelWatch`, `View.collectingCutLabels`, `CutLabelsKey`, `CutLabel` and `EnvironmentValues.reportsCutLabels` find a label
+that can't be read; the gallery proves them.
+
 ## 26.12.0
 
 First release: the look that cl_audit kept in an internal module (`Modules/cl_ui`), moved out unchanged into its own

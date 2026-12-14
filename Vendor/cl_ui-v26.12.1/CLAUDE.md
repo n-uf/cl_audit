@@ -26,5 +26,8 @@ views. One module, `cl_ui` (`Sources/`); `import cl_ui`. See README.md.
 - Apps vendor a tag (`scripts/vendor.sh ui <tag>` in the app, which also records a content hash) and never edit their
   copy; every app build checks the copy against its tag (`scripts/vendor.sh --check`). Apps may sit on different tags for a
   while, since cl_ui is a leaf: any cl_ui tag works with any cl_kit tag. After a look change, bump both apps within a day.
+- A settings label is never cut (operator, 2026-12-13): no `lineLimit(1)` or fixed width on a label (`SRow` wraps it); a value
+  with a tooltip may be cut, a label may not. A label drawn some other way carries `cutLabelWatch(_:font:)`, which the apps'
+  checks read with `collectingCutLabels`; the gallery proves the detector.
 - Plain meaning: this is the look, not a kit. Logic, rules and state live in cl_kit or in the app; a chat, a model or a
   preference never comes here.
