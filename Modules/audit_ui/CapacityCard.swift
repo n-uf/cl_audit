@@ -7,13 +7,59 @@ import AddressPrivacy
 import cl_ui
 import SwiftUI
 
+/// Whether a name in the list is on show now (a hidden address a click has shown): its row lets it take the bar's room while it is.
+private struct CapacityNameShownKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 /// A profile's name in a row: a blurred stand-in while it is an address and addresses are hidden (a click shows it), else plain text.
+/// Its tooltip is the whole name, whenever the name may be read (not hidden, or shown by a click): a name cut at the column can be read
+/// there. A hidden address has none, and nothing of it is anywhere but under the blur.
+/// (`seen` follows the same clicks and the pointer's leaving as the kit's own reveal does, to tell the row that the address is on show:
+/// the kit's view keeps its state to itself)
 struct CapacityName: View {
     let name: String
     let hides: Bool
     var size: CGFloat = 12.5
+    @Environment(\.capacityPrivacy) private var privacy
+
     var body: some View {
-        if hides { BlurredAddress(address: name, size: size, reserve: false) } else { Text(verbatim: name).lineLimit(1).truncationMode(.tail) }
+        if hides {
+            // (no setting handed in, as in the billing panel: the kit's view alone)
+            if let privacy { CapacityHiddenName(name: name, size: size, privacy: privacy) } else { BlurredAddress(address: name, size: size, reserve: false) }
+        } else {
+            Text(verbatim: name).lineLimit(1).truncationMode(.tail).help(name)
+        }
+    }
+}
+
+/// A name that is an address: the kit's blurred view, and, beside it, whether it is on show (see CapacityName).
+private struct CapacityHiddenName: View {
+    let name: String
+    let size: CGFloat
+    @ObservedObject var privacy: AddressPrivacy
+    @State private var seen = AddressRevealGate()
+
+    var body: some View {
+        let shown = privacy.blur && seen.isOn(at: privacy.hoverEnded)
+        BlurredAddress(address: name, size: size, reserve: false)
+            .simultaneousGesture(TapGesture().onEnded { seen.click() })
+            .onHover { inside in if !inside { seen.pointerLeft() } }
+            .onChange(of: privacy.hoverEnded) { seen.sync($0) }
+            .onChange(of: name) { _ in seen.reset() }
+            .onDisappear { seen.reset() }
+            .help(shown || !privacy.blur ? name : "")
+            .preference(key: CapacityNameShownKey.self, value: shown)
+    }
+}
+
+private struct CapacityPrivacyKey: EnvironmentKey { static let defaultValue: AddressPrivacy? = nil }
+extension EnvironmentValues {
+    /// The app's setting for hidden addresses, as the card was handed it: the names in its rows follow it.
+    var capacityPrivacy: AddressPrivacy? {
+        get { self[CapacityPrivacyKey.self] }
+        set { self[CapacityPrivacyKey.self] = newValue }
     }
 }
 
@@ -130,6 +176,7 @@ struct CapacityRowView: View {
     var fills = false
     @State private var open = false
     @State private var hover = false
+    @State private var nameShown = false
     @Environment(\.face) private var face
     @Environment(\.capacityOpenRow) private var openAtStart
 
@@ -149,7 +196,9 @@ struct CapacityRowView: View {
                             CapacityNames(row: row).fixedSize().opacity(0).allowsHitTesting(false).accessibilityHidden(true)
                                 .background(GeometryReader { g in Color.clear.preference(key: CapacityNameWidthKey.self, value: ceil(g.size.width) + 1) })
                         }
-                        .frame(width: nameWidth, alignment: .topLeading)
+                        // (a name on show takes the bar's room, whole: the bar gives way to its least)
+                        .frame(width: nameShown ? nil : nameWidth, alignment: .topLeading)
+                        .onPreferenceChange(CapacityNameShownKey.self) { nameShown = $0 }
                     bar.frame(minWidth: 40).frame(height: Self.barHeight).padding(.top, (Self.lineHeight - Self.barHeight) / 2)
                     Text(row.adds).font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(face.text)
                         .frame(width: 44, height: Self.lineHeight, alignment: .trailing)
@@ -249,7 +298,8 @@ struct CapacityRows: View {
     var billing: BillingSource? = nil
     /// The fields open under their row (inside the card's own popover) and not in a popover of their own.
     var inline = false
-    /// The list takes all the height it is given: its rows grow a little, so it ends where the column beside it does.
+    /// The list takes all the height it is given, so it ends where the column beside it does: its rows grow a little (at most
+    /// `CapacityList.rowGrowth` pt each) and the rest is the list's own ground under the last row.
     var fills = false
     @State private var widest: CGFloat = 0
     @State private var listWidth: CGFloat = 0
@@ -261,10 +311,11 @@ struct CapacityRows: View {
     private var nameColumn: CGFloat? { widest > 0 ? min(widest, Self.nameCap(listWidth: listWidth)) : nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        CapacityList(fills: fills) {
             HStack(alignment: .center, spacing: 6) {
                 Printed(text: "Accounts", size: 9)
-                InfoDot(text: caption)
+                // (in the card's own popover it is a tooltip only: a popover of a popover isn't relied on)
+                CapacityInfoMark(text: caption, popover: !inline)
                 Spacer(minLength: 8)
                 Text(hint).font(.system(size: 10.5)).foregroundStyle(face.muted).lineLimit(1)
             }
@@ -274,16 +325,86 @@ struct CapacityRows: View {
             }
         }
         .padding(.bottom, 4)
-        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
         .faceWindow(radius: 6)
         .background(GeometryReader { g in Color.clear.onAppear { listWidth = g.size.width }.onChange(of: g.size.width) { listWidth = $0 } })
         .onPreferenceChange(CapacityNameWidthKey.self) { widest = $0 }
     }
 }
 
+/// The (i) of the list's header: what the bar and the number mean. The look of cl_ui's InfoDot (the info glyph, a tooltip, a popover on a
+/// click), with words of its own for VoiceOver; `popover: false`: the glyph and its tooltip only, and VoiceOver reads the text as its value.
+struct CapacityInfoMark: View {
+    let text: String
+    var popover = true
+    @State private var open = false
+    @State private var hover = false
+
+    /// What VoiceOver calls it.
+    static let label = "What the bar and the number mean"
+
+    var body: some View {
+        if popover {
+            Button { open.toggle() } label: { glyph }
+                .buttonStyle(.plain)
+                .onHover { hover = $0 }
+                .help(text)
+                .accessibilityLabel(Self.label)
+                .popover(isPresented: $open, arrowEdge: .bottom) {
+                    Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 260, alignment: .leading).padding(12)
+                }
+        } else {
+            glyph.help(text).accessibilityElement(children: .ignore).accessibilityLabel(Self.label).accessibilityValue(text)
+        }
+    }
+
+    private var glyph: some View {
+        Image(systemName: open ? "info.circle.fill" : "info.circle")
+            .font(.system(size: 10.5))
+            .foregroundStyle(hover || open ? Color.secondary : Color.secondary.opacity(0.6))
+            .frame(width: 16, height: 16)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The list: its header, then one row each, 2 pt apart. With `fills` it takes the height it is given, and its rows share what it has over
+/// their own, each growing at most `rowGrowth` pt (a list of one or two accounts doesn't stretch its rows to the column's height: the rest
+/// is the list's own ground, under the last row). The height asked of it is passed on only with `fills`.
+struct CapacityList: Layout {
+    var fills: Bool
+    static let rowGrowth: CGFloat = 24
+    private static let gap: CGFloat = 2
+
+    private func sizes(_ width: CGFloat?, _ subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+    }
+
+    private func natural(_ s: [CGSize]) -> CGFloat { s.map(\.height).reduce(0, +) + Self.gap * CGFloat(max(s.count - 1, 0)) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let s = sizes(width, subviews)
+        let given = proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? 0
+        return CGSize(width: width ?? s.map(\.width).max() ?? 0, height: fills ? max(natural(s), given) : natural(s))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let s = sizes(bounds.width, subviews)
+        let rows = s.count - 1
+        let grow = fills && rows > 0 ? min(Self.rowGrowth, max(bounds.height - natural(s), 0) / CGFloat(rows)) : 0
+        var y = bounds.minY
+        for (i, sub) in subviews.enumerated() {
+            let h = s[i].height + (i == 0 ? 0 : grow)
+            sub.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: h))
+            y += h + Self.gap
+        }
+    }
+}
+
 /// The wide card's two columns: the first takes the width left over, the second its own; both are as tall as the taller of the two, and each
-/// is offered that height (the first column's timeline, and the second's rows, take what they are given beyond their own height). The
-/// height asked of it is never passed on: with no room given, they are exactly as tall as they need.
+/// is offered that height (the first column's timeline, and the second's list, take what they are given beyond their own height, each up
+/// to its own limit: where one is the shorter by more, its column simply ends earlier). The height asked of it is never passed on: with no
+/// room given, they are exactly as tall as they need.
 struct CapacityColumns: Layout {
     var spacing: CGFloat
 
@@ -305,7 +426,7 @@ struct CapacityColumns: Layout {
             subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
             return
         }
-        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width - spacing - s.right.width, height: bounds.height))
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: max(bounds.width - spacing - s.right.width, 0), height: bounds.height))
         subviews[1].place(at: CGPoint(x: bounds.maxX - s.right.width, y: bounds.minY), anchor: .topLeading,
                           proposal: ProposedViewSize(width: s.right.width, height: bounds.height))
     }
@@ -368,6 +489,7 @@ public struct CapacityCard: View {
                 if form == .full { card(v) } else { short(v) }
             }
         }
+        .environment(\.capacityPrivacy, privacy)
     }
 
     /// The short form, one button: a click opens the whole card.

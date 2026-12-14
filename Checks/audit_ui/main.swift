@@ -512,6 +512,11 @@ do {
           "a row says its name, plan, what it adds, its reset, its tag and its payment, in one sentence (\(CapacityRowView(row: sampleRow("Side", tag: "cancelled"), blur: privacyOff, odd: false).spoken))")
     check(!CapacityRowView(row: sampleRow("ann@example.com", hides: true), blur: true, odd: false).spoken.contains("ann"),
           "a row with a hidden address says 'hidden address', never the address")
+    // the list's (i): VoiceOver says what it is, not the kit's "About this setting"; the text it carries is the caption
+    check(CapacityInfoMark.label == "What the bar and the number mean" && !CapacityInfoMark.label.lowercased().contains("setting"),
+          "the list's (i) is called '\(CapacityInfoMark.label)' for VoiceOver, not 'About this setting'")
+    // (the names' column in the real layout, the bars starting at one x and a name cut at its column, is measured in the pictures:
+    // Checks/render, capacity-wide-*: checkListBars)
     check(CapacityRows.nameCap(listWidth: 340) == 136 && CapacityRows.nameCap(listWidth: 200) == 110 && CapacityRows.nameCap(listWidth: 0) == 110 && CapacityRows.nameCap(listWidth: 700) == 280,
           "the names' column takes 110 pt at the least and two fifths of a wide list at the most (\(CapacityRows.nameCap(listWidth: 340)), \(CapacityRows.nameCap(listWidth: 700)))")
 }

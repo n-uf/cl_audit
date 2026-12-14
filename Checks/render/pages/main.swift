@@ -561,6 +561,57 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     if abs(l - r) > tolerance { typingBad.append("\(name): the columns end \(Int(abs(l - r))) pt apart (left \(Int(l)), right \(Int(r)); \(Int(tolerance)) allowed)") }
 }
 
+/// The accounts' list in the picture `snapshot` made last, measured: every row's bar (the one long, 6 pt high shape of a row) starts at the
+/// same x, no name reaches its bar (the 4 pt before each bar start are empty: a name is cut at its column), there are `rows` bars, and
+/// with `rowLimit` the first row's stripe (the odd rows' lighter ground) is no taller than that. The list's right edge is `rightEdge`,
+/// `width` wide. Each row of pixels is compared with the list's pixel at its right edge in that row, so a row's own ground is not ink.
+/// Failures go to `typingBad`.
+@MainActor func checkListBars(_ name: String, pictureWidth: CGFloat, rightEdge: CGFloat, rows: Int, rowLimit: CGFloat? = nil, width: CGFloat = 340) {
+    guard let rep = lastSnapshot else { return }
+    let s = CGFloat(rep.pixelsWide) / pictureWidth
+    let x0 = Int((rightEdge - width + 6) * s), x1 = Int((rightEdge - 6) * s), refX = Int((rightEdge - 3) * s)
+    func at(_ x: Int, _ y: Int) -> NSColor? { rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
+    func differs(_ a: NSColor, _ b: NSColor, _ t: CGFloat) -> Bool {
+        abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) > t
+    }
+    // each pixel row's longest run of ink, as (start, length) in pixels; a bar is a run of 60 pt or more
+    var bands: [(top: Int, bottom: Int, start: Int)] = []
+    var open: (top: Int, starts: [Int])? = nil
+    for y in 0..<rep.pixelsHigh {
+        var best = (start: 0, length: 0), cur = (start: 0, length: 0)
+        if let ref = at(refX, y) {
+            for x in x0..<x1 {
+                if let c = at(x, y), differs(c, ref, 0.015) { if cur.length == 0 { cur.start = x }; cur.length += 1; if cur.length > best.length { best = cur } } else { cur.length = 0 }
+            }
+        }
+        if CGFloat(best.length) >= 60 * s { open = open.map { ($0.top, $0.starts + [best.start]) } ?? (y, [best.start]) }
+        else if let o = open { bands.append((o.top, y - 1, o.starts[o.starts.count / 2])); open = nil }
+    }
+    // (a bar is 6 pt high: the odd rows' stripe edges and the list's own edge are long and thin, and are left out)
+    bands = bands.filter { (5 * s)...(8 * s) ~= CGFloat($0.bottom - $0.top + 1) }
+    guard bands.count == rows else { typingBad.append("\(name): \(bands.count) bars found, \(rows) expected"); return }
+    let starts = bands.map { CGFloat($0.start) / s }
+    print("  \(name): bars start at \(starts.map { String(format: "%.1f", $0) }.joined(separator: ", "))")
+    if let lo = starts.min(), let hi = starts.max(), hi - lo > 2 { typingBad.append("\(name): the bars don't start at one x (\(lo) to \(hi))") }
+    for b in bands {
+        for y in b.top...b.bottom where y % 2 == 0 {
+            for x in max(b.start - Int(4 * s), x0)..<b.start {
+                if let c = at(x, y), let ref = at(refX, y), differs(c, ref, 0.2) { typingBad.append("\(name): a name reaches its bar (ink \(Int(CGFloat(b.start - x) / s)) pt before it, at y \(Int(CGFloat(y) / s)))"); return }
+            }
+        }
+    }
+    if let limit = rowLimit, let first = bands.first {
+        let mid = (first.top + first.bottom) / 2
+        guard let ground = at(refX, mid - Int(25 * s)) else { return }
+        var top = mid, bottom = mid
+        while top > 0, let c = at(refX, top - 1), differs(c, ground, 0.04) { top -= 1 }
+        while bottom < rep.pixelsHigh - 1, let c = at(refX, bottom + 1), differs(c, ground, 0.04) { bottom += 1 }
+        let h = CGFloat(bottom - top + 1) / s
+        print("  \(name): the first row is \(Int(h)) pt tall")
+        if h > limit { typingBad.append("\(name): the first row is \(Int(h)) pt tall, more than the \(Int(limit)) it may grow to") }
+    }
+}
+
 @MainActor func capacityRenders() {
     var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
     let now = utc.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 3))!
@@ -606,15 +657,28 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
     // organisation) and Old (an ended plan, no plan any more); at 1000 (the wide card), 760 (the card's popover) and the narrow 460 and 340
     // (the rows under the timeline), Std and Silver; the wide ones are measured: the columns end where each other does
     do {
-        let wideInputs = [input("p-work", "Work", 1, plan("Ultra", "default_claude_max_20x", start: day(2026, 11, 22)), weekly: 60, days: 1.5),
-                          input("p-main", "Main", 2, plan("Ultra", "default_claude_max_20x", start: day(2026, 6, 3, 10)), weekly: 35, days: 2),
+        func wideSet(main: String = "Main") -> [Capacity.ProfileInput] { [input("p-work", "Work", 1, plan("Ultra", "default_claude_max_20x", start: day(2026, 11, 22)), weekly: 60, days: 1.5),
+                          input("p-main", main, 2, plan("Ultra", "default_claude_max_20x", start: day(2026, 6, 3, 10)), weekly: 35, days: 2),
                           input("p-lab", "Lab", 3, plan("Max", "default_claude_max_5x", start: day(2026, 8, 21, 9)), credits: 12, days: 4),
                           input("p-side", "Side", 4, plan("Max", "default_claude_max_5x", start: day(2026, 7, 18, 9)), weekly: 45, days: 5),
                           input("p-test", "Test", 5, plan("Pro", "default_claude_ai", start: day(2026, 9, 15, 8)), weekly: 0, days: 6),
                           input("p-org", "Org", 6, plan("Team", "default_claude_max_5x", type: "claude_team", start: day(2026, 5, 2)), weekly: 12, days: 2.5),
-                          input("p-old", "Old", 7, nil)]
-        let wide = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { wideInputs })
-        wide.refresh(force: true)
+                          input("p-old", "Old", 7, nil)] }
+        let wideInputs = wideSet()
+        func cardOf(_ ins: [Capacity.ProfileInput]) -> CapacityBilling {
+            let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { ins })
+            b.refresh(force: true)
+            return b
+        }
+        let wide = cardOf(wideInputs)
+        // one account, two, twelve (five more of the sample names with a number), and a name too long for its column
+        let one = cardOf([wideInputs[0]]), two = cardOf([wideInputs[0], wideInputs[3]])
+        let twelve = cardOf(wideInputs + [input("p-w2", "Work 2", 10, plan("Ultra", "default_claude_max_20x", start: day(2026, 10, 2)), weekly: 20, days: 2),
+                                          input("p-m2", "Main 2", 11, plan("Max", "default_claude_max_5x", start: day(2026, 10, 9)), weekly: 50, days: 3),
+                                          input("p-s2", "Side 2", 12, plan("Pro", "default_claude_ai", start: day(2026, 10, 16)), weekly: 80, days: 4),
+                                          input("p-l2", "Lab 2", 13, plan("Max", "default_claude_max_5x", start: day(2026, 10, 23)), weekly: 5, days: 5),
+                                          input("p-t2", "Test 2", 14, plan("Pro", "default_claude_ai", start: day(2026, 10, 30)), weekly: 30, days: 6)])
+        let longName = cardOf(wideSet(main: "Work Main Side Lab Test Org Old"))
         AddressPrivacy.shared.apply(blur: false)
         for f in [Face.std, .silver] {
             let face = FaceTheme.of(f)
@@ -625,10 +689,24 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
             }
             snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source), 1000), "capacity-wide-\(f.rawValue)-w1000", 1032, 520)
             checkWideColumns("capacity-wide-\(f.rawValue)-w1000", pictureWidth: 1032, leftEdge: 16 + 14, rightEdge: 16 + 1000 - 14)
+            checkListBars("capacity-wide-\(f.rawValue)-w1000", pictureWidth: 1032, rightEdge: 16 + 1000 - 14, rows: 7)
             // (the popover's card: its own 14 pt round it, as the Dashboard's popover draws it)
             snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source).inPopup().padding(14).background(ChassisBackground()), 760),
                      "capacity-wide-popup-\(f.rawValue)-w760", 792, 520)
             checkWideColumns("capacity-wide-popup-\(f.rawValue)-w760", pictureWidth: 792, leftEdge: 16 + 14 + 14, rightEdge: 16 + 760 - 14 - 14)
+            checkListBars("capacity-wide-popup-\(f.rawValue)-w760", pictureWidth: 792, rightEdge: 16 + 760 - 14 - 14, rows: 7)
+            // Work's fields open under its row, in the popover: the right column is taller by the fields, and the timeline follows only to its limit
+            snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source).inPopup(opening: k(1)).padding(14).background(ChassisBackground()), 760),
+                     "capacity-wide-popup-open-\(f.rawValue)-w760", 792, 640)
+            // one and two accounts: the rows grow by 24 pt at the most, the list's own ground takes the rest, and the columns still end together
+            // (the list's box is the right column's end); twelve: the list is the taller column, and the timeline grows only to its limit, so its
+            // column ends earlier by design: the columns' ends are not compared there
+            let cases: [(String, CapacityBilling, Int, CGFloat?)] = [("one", one, 1, 72), ("two", two, 2, 72), ("twelve", twelve, 12, nil), ("longname", longName, 7, nil)]
+            for (what, b, n, limit) in cases {
+                snapshot(framed(CapacityCard(feed: b.card, privacy: AddressPrivacy.shared, billing: b.source), 1000), "capacity-wide-\(what)-\(f.rawValue)-w1000", 1032, what == "twelve" ? 900 : 560)
+                if n < 3 { checkWideColumns("capacity-wide-\(what)-\(f.rawValue)-w1000", pictureWidth: 1032, leftEdge: 16 + 14, rightEdge: 16 + 1000 - 14) }
+                checkListBars("capacity-wide-\(what)-\(f.rawValue)-w1000", pictureWidth: 1032, rightEdge: 16 + 1000 - 14, rows: n, rowLimit: limit)
+            }
             for w in [CGFloat(460), 340] {
                 snapshot(framed(CapacityCard(feed: wide.card, privacy: AddressPrivacy.shared, billing: wide.source), w), "capacity-wide-\(f.rawValue)-w\(Int(w))", w + 32, 1000)
             }
