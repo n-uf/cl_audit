@@ -317,6 +317,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// When the widget's link last came in while running: an activation just before it (the click brought cl_audit forward) must
     /// not show the sign-in page for a moment first.
     var widgetOpenedAt = Date.distantPast
+    /// Whether cl_audit is the app in front (a check, whose app is never active, says so itself).
+    var isFront: () -> Bool = { NSApp.isActive }
 
     /// An alert's Switch button that started cl_audit: shown once the window is up.
     var pendingSwitch: String?
@@ -396,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // (a link within 2 s of the activation, before or after it, is that link's activation)
             // (and only while cl_audit is still in front: a ⌘-Tab through it and back to Terminal within the delay must not
             // pull the focus out of the login)
-            guard let self, self.launched, NSApp.isActive, self.widgetOpenedAt.timeIntervalSince(at) < -2 else { return }
+            guard let self, self.launched, self.isFront(), self.widgetOpenedAt.timeIntervalSince(at) < -2 else { return }
             self.manager.arrive(.activation)
         }
     }

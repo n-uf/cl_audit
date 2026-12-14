@@ -6030,10 +6030,17 @@ do {
             RunLoop.main.run(until: Date().addingTimeInterval(0.6))
             check(!mgr.dashboardShown, "auth return (launch) R4: an activation before the launch has finished lands nothing")
             app.launched = true
+            // cl_audit left again within the moment (⌘-Tab through it and back to Terminal): nothing lands, nothing takes the focus
+            app.isFront = { false }
+            app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            check(!shows("ar1") && !mgr.dashboardShown, "auth return (launch) R4: an activation left within the moment lands nothing (no focus taken from Terminal)")
+            app.isFront = { true }
             app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
             check(!mgr.dashboardShown, "auth return (launch) R4: …after it, the landing waits a moment (for a link that comes with it)")
             RunLoop.main.run(until: Date().addingTimeInterval(0.6))
             check(shows("ar1"), "auth return (launch) R4: …and then lands on the place")
+            app.isFront = { NSApp.isActive }
             AR.clear()
             cw().forEach { $0.orderOut(nil) }
             settle()
