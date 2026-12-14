@@ -24,7 +24,7 @@ the notes before updating.
   sign-in and moved-account notes wrap too, and a tile keeps its height whichever one is chosen. The Render check fails
   when a picture of one shows a label cut.
 - **Plans have a list price until you type yours**: a Billing row with no price typed uses its plan's list price (Ultra
-  $200, Max $100, Pro $20 a month), shown in grey in the price field. The month's total, the Capacity card, the widget,
+  $200, Max $100, Pro $20 a month), shown in the price field with a small "list" beside it. The month's total, the Capacity card, the widget,
   the menu bar item and the launcher block count it, so "No price set" and "1 not priced" now appear only for a plan whose
   size isn't known. Type a price to override it; clear the field to go back.
 

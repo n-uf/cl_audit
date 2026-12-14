@@ -206,7 +206,8 @@ let bNone = BillingAccount(key: "n", name: "Odd", plan: "Max · size unknown", k
 check(BillingText.priceText(bTyped) == "250" && BillingText.pricePlaceholder(bTyped) == "price"
       && BillingText.priceText(bList) == "" && BillingText.pricePlaceholder(bList) == "200"
       && BillingText.priceText(bNone) == "" && BillingText.pricePlaceholder(bNone) == "price",
-      "a typed price is the field's text; the list price is its hint (200), muted; an unknown plan keeps 'price'")
+      "a typed price is the field's text; the list price is its hint (200), marked 'list' beside it; an unknown plan keeps 'price'")
+check(BillingText.listMark == "list", "the list price's mark")
 check(BillingText.listPriceHelp.contains("List price") && BillingText.listPriceHelp.contains("Clear the field"), "the hint's tooltip says it is the list price and how to go back to it")
 
 // a plan not billed here: its own line, its end field only, no price and no choice

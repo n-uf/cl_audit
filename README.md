@@ -1097,8 +1097,8 @@ cancellation is quick to fix. The accounts come from the profiles you have signe
 - **Each row** has when it renews ("Renews 22 Dec"), a price and two switches, **billing** and **capacity**. The dates,
   prices and switches line up from row to row. A renewal day marked "est." is worked out from the day the plan started,
   the same day each month; type a day to set it yourself. A row with no price typed uses its plan's list price (Ultra
-  $200, Max $100, Pro $20 a month, from claude.com/pricing, November 2026), shown in grey in the price field (hover: "List
-  price") so a typed price and a list price read apart. Type a price to override it; clear the field to go back to the
+  $200, Max $100, Pro $20 a month, from claude.com/pricing, November 2026), shown in the price field with a small "list" beside it (as "est." marks an estimated
+  day; hover for what it means), so a typed price and a list price read apart. Type a price to override it; clear the field to go back to the
   list price. Nothing is stored for a list price, so a change to the table moves it. A plan whose size isn't known has no
   list price: its field stays empty, and the total names it ("Not in the total, no price yet: Odd.").
 - **The billing switch** is lit while the plan is billed. Nothing on this Mac says a plan was cancelled, so that switch

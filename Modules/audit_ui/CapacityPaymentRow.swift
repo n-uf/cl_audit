@@ -44,7 +44,9 @@ enum CapacityPaymentRow {
     /// fit the room gives up its names, then says only the sum.
     static func place(_ items: [Item], reserved: CGFloat, width w: CGFloat, gap: CGFloat = 8, measure: (String) -> CGFloat) -> [Label] {
         struct Group { var items: [Item] }
-        var groups = items.sorted { $0.x < $1.x }.map { Group(items: [$0]) }
+        // (left to right; two on one x keep the order they came in, so "Work, Main" is never "Main, Work")
+        var groups = items.enumerated().sorted { $0.element.x != $1.element.x ? $0.element.x < $1.element.x : $0.offset < $1.offset }
+            .map { Group(items: [$0.element]) }
         func text(_ g: Group) -> String {
             let names = g.items.compactMap(\.name), amounts = g.items.map(\.amount)
             let room = max(w - reserved, 0)

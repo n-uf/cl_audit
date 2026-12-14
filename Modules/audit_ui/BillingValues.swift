@@ -379,6 +379,8 @@ enum BillingText {
     static func pricePlaceholder(_ a: BillingAccount) -> String {
         a.priceIsDefault ? a.price.map(amount) ?? "price" : "price"
     }
+    /// The small word beside a list price in its field (as "est." is beside an estimated date).
+    static let listMark = "list"
     static let listPriceHelp = "List price (estimate): what this plan costs a month on claude.com/pricing, counted until you type your own. Clear the field to go back to it."
 
     /// Under the total, when a paying plan has no price told: "Not in the total, no price yet: Work, Main."
