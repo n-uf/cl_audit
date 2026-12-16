@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+Nothing pending.
+
+## 26.12.1 — 2026-12-15
+
 - **Back from a browser sign-in, cl_audit lands on the page you left**: while a sign-in is waiting, and for 2 minutes after
   it ended, a click, a double-click or a press and hold on cl_audit's Dock icon, ⌘-Tab, Settings… in the menu bar and a click
   on the profile's own Dock icon all bring the window to the Settings page and card the sign-in was started from (the
