@@ -1010,7 +1010,7 @@ do {
           && line.contains("organization_keys=billing_type,name,organization_type,uuid"), "plan facts: the log line's format: \(line)")
     check(!line.contains("ann@example.com") && !line.contains("Ann") && !line.contains("0000-4000") && !line.contains("Sample"),
           "plan facts: the log line has no address, name or id")
-    check(maxPlan!.logFields.contains("created=2026-11-10") && PlanFacts.logWord("a b") == "?" && PlanFacts.logWord("x@y.z") == "?"
+    check(maxPlan!.logFields.contains("created=2026-11-10") && PlanFacts.logWord("a b") == "?" && PlanFacts.logWord("x@y.test") == "?"
           && PlanFacts.logWord(String(repeating: "a", count: 41)) == "?" && PlanFacts.logWord(nil) == "-",
           "plan facts: a word with anything but plain characters is logged as ?")
     check(PlanFacts.logWord("default_claude_max_20x") == "default_claude_max_20x" && PlanFacts.logWord("claude_free") == "claude_free"

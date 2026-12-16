@@ -46,7 +46,7 @@ def key_hits(paths):
     return out
 
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)')
-OK_DOMAIN = re.compile(r'^(?:example\.(?:com|org|net)|[a-z0-9.-]*\.(?:invalid|test|example)|[A-Za-z0-9-]+)$')
+OK_DOMAIN = re.compile(r'^(?:example\.(?:com|org|net)|[a-z0-9.-]*\.(?:invalid|test|example)|[A-Za-z0-9-]+)$', re.I)  # domains ignore case
 UUID = re.compile(r'\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b')
 OK_UUID = re.compile(r'^(?:00000000-0000-4000-8000-0{10}[0-9a-f]{2}|([a-f])\1{7}-1111-4222-8333-444444444444|abcdef01-0000-4000-8000-0{10}[0-9]{2})$')
 PATHS = re.compile(r'/Users/[A-Za-z0-9._-]+')

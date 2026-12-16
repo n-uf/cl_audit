@@ -528,7 +528,7 @@ do {
     var heights = Set<CGFloat>(), widthsHidden = Set<CGFloat>()
     for blur in [true, false] {
         AddressPrivacy.shared.apply(blur: blur)
-        for n in ["a@b.co", "ann@example.com", longAddress] {
+        for n in ["a@b.test", "ann@example.com", longAddress] {
             let s = measured(n, hides: true); heights.insert(s.height); if blur { widthsHidden.insert(s.width) }
         }
         heights.insert(measured("Work", hides: false).height); heights.insert(measured(String(repeating: "W", count: 80), hides: false).height)

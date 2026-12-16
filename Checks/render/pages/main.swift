@@ -1688,7 +1688,7 @@ if ProcessInfo.processInfo.environment["CAPWIDGET_ONLY"] != nil { print("done");
     bar(onePro, dark: false, name: "capmenu-bar-onepro-light"); bar(onePro, dark: true, name: "capmenu-bar-onepro-dark")
     menu(itemMenu(onePro), dark: false, "capmenu-menu-onepro-light", 300)
     // a long revealed address: one line, cut in the middle, at the same height as the hidden one (the stand-in), nothing wider than its room
-    let longAddress = "averyveryverylongname@some-long-example-domain.example.com"
+    let longAddress = "averyveryverylongname@some-long-example-domain-name.example"
     let longNamed = value(sketch(longAddress), hides: { $0.contains("@") })!
     AddressPrivacy.shared.apply(blur: true)
     menu(itemMenu(longNamed), dark: false, "capmenu-menu-longhidden-light", 330)
