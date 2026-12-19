@@ -29,6 +29,12 @@ struct WidgetCard: View {
     @Environment(\.face) private var face
     @State private var profiles = AgentFiles.load()
 
+    /// The Time gone picker's binding: the one place that records a choice (WidgetLook.pickTimeGone).
+    private var timeGoneBinding: Binding<WidgetLook.TimeGone> {
+        Binding(get: { prefs.look.timeGone },
+                set: { v in var l = prefs.look; l.pickTimeGone(v); withAnimation(.easeOut(duration: 0.15)) { prefs.set(l) } })
+    }
+
     private func binding<V>(_ path: WritableKeyPath<WidgetLook, V>) -> Binding<V> {
         Binding(get: { prefs.look[keyPath: path] },
                 set: { v in var l = prefs.look; l[keyPath: path] = v; withAnimation(.easeOut(duration: 0.15)) { prefs.set(l) } })
@@ -47,7 +53,7 @@ struct WidgetCard: View {
             }
             // right under the look picker, only while the look draws time gone
             if TimeGoneSetting.shows(prefs.look.design) {
-                TimeGoneSetting.row(options: WidgetLook.TimeGone.allCases, selection: binding(\.timeGone), title: \.title)
+                TimeGoneSetting.row(options: WidgetLook.TimeGone.allCases, selection: timeGoneBinding, title: \.title)
             }
             // under its label, like Limits as: four keys don't fit beside a label in a narrow column
             SRow(label: "Look", info: "System: the Mac's own widget background, light or dark, tinted like the other widgets. Std, Black and Silver: cl_audit's faces, as in this window.", stacked: true) {

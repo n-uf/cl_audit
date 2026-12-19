@@ -28,6 +28,7 @@ struct WidgetProfile: Identifiable {
     var week: Double?
     var weekResets: Date?
     var fable: Double?                  // nil: the plan has none, or the profile doesn't show it
+    var fableResets: Date?              // when Fable's own week resets
     var plan: String?
     var updated: Date?
     var noFive = false                  // the plan has no 5-hour limit (Ultra): the week alone, no 5-hour row
@@ -51,6 +52,8 @@ struct WidgetProfile: Identifiable {
     /// How much of each window has gone, 0…1, for the bars' time-gone mark: none for old numbers or without a reset time.
     func fiveElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fiveResets, window: 5 * 3600, now: now) }
     func weekElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(weekResets, window: 7 * 86400, now: now) }
+    /// Fable's own week.
+    func fableElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fableResets, window: 7 * 86400, now: now) }
 
     /// Whether the 5-hour limit is the fuller of the two.
     var fullerIsFive: Bool { !noFive && (five ?? -1) >= (week ?? -1) }
@@ -99,7 +102,10 @@ enum AgentFiles {
                 p.plan = s.plan
                 p.five = s.fiveHour; p.fiveResets = s.fiveHourResets
                 p.week = s.weekly; p.weekResets = s.weeklyResets
-                if e.showFable ?? true { p.fable = s.scoped?.first { $0.name == "Fable" }?.percent }
+                if e.showFable ?? true {
+                    let f = s.scoped?.first { $0.name == "Fable" }
+                    p.fable = f?.percent; p.fableResets = f?.resets
+                }
             }
             return p
         }
@@ -109,7 +115,7 @@ enum AgentFiles {
 
     static let demo = [
         WidgetProfile(id: "home", name: "Home", accent: "orange", five: 34, fiveResets: Date().addingTimeInterval(6120), week: 57,
-                      weekResets: Date().addingTimeInterval(240_000), fable: 7, plan: "max", updated: Date()),
+                      weekResets: Date().addingTimeInterval(240_000), fable: 7, fableResets: Date().addingTimeInterval(240_000), plan: "max", updated: Date()),
         WidgetProfile(id: "work", name: "Work", accent: "teal", five: 13, fiveResets: Date().addingTimeInterval(11_000), week: 12,
                       weekResets: Date().addingTimeInterval(400_000), fable: nil, plan: "team", updated: Date())]
 }
@@ -140,17 +146,24 @@ struct WidgetLook: Codable, Equatable {
     var plate: Plate = .system
     var design: Design = .glow
     var timeGone: TimeGone = .mark
+    /// The Time gone picker was used (`pickTimeGone`). A file that holds a Bar without this was written by a version that saved the
+    /// default Bar whatever was picked: it reads as Mark, the default now, so only a Bar picked since stays Bar.
+    var timeGoneChosen = false
 
-    init(plate: Plate = .system, design: Design = .glow, timeGone: TimeGone = .mark) {
-        self.plate = plate; self.design = design; self.timeGone = timeGone
+    init(plate: Plate = .system, design: Design = .glow, timeGone: TimeGone = .mark, timeGoneChosen: Bool = false) {
+        self.plate = plate; self.design = design; self.timeGone = timeGone; self.timeGoneChosen = timeGoneChosen
     }
 
-    private enum Keys: String, CodingKey { case plate, design, timeGone }
+    /// The picker's choice: the one place that records it.
+    mutating func pickTimeGone(_ t: TimeGone) { timeGone = t; timeGoneChosen = true }
+
+    private enum Keys: String, CodingKey { case plate, design, timeGone, timeGoneChosen }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         plate = (try? c.decodeIfPresent(Plate.self, forKey: .plate)) ?? .system
         design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? .glow
-        timeGone = (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark
+        timeGoneChosen = (try? c.decodeIfPresent(Bool.self, forKey: .timeGoneChosen)) ?? false
+        timeGone = timeGoneChosen ? (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark : .mark
     }
 
     static var file: URL { AgentFiles.folder.appendingPathComponent("widget.json") }
@@ -269,10 +282,10 @@ enum WKit {
     }
 
     /// The window's share gone (0…1) when a bar carries the time-gone mark: the app's rule (PaceVerdict, which the widget doesn't
-    /// compile): none without a number, for a limit that is full, or in the window's first percent. (Old numbers are the caller's:
-    /// it passes no `elapsed` for them.)
+    /// compile; `TimeGoneMarkRule`): none without a number, for a limit that is full, in the window's first percent or once it is
+    /// over. (Old numbers are the caller's: it passes no `elapsed` for them.)
     static func markElapsed(_ p: Double?, _ elapsed: Double?) -> Double? {
-        guard let p, let elapsed, !AtLimit.isFull(p), elapsed >= 0.01 else { return nil }
+        guard let p, let elapsed, !AtLimit.isFull(p), elapsed >= 0.01, elapsed < 1 else { return nil }
         return elapsed
     }
 }
@@ -291,10 +304,10 @@ struct WBar: View {
 
     var body: some View {
         // Pace and Segments take the look's Time gone (Mark or Bar); a Glow bar, and the small rows' bars, carry the Mark
-        let thin = (design == .pace || design == .segments) && p != nil ? elapsed : nil
-        if let thin, timeGone == .bar {
+        if (design == .pace || design == .segments) && p != nil && timeGone == .bar {
             VStack(spacing: 3) {
-                WTimeBar(elapsed: thin, theme: theme)
+                // (old numbers or no reset time: no thin bar, but its room stays, so the rows' columns line up)
+                if let elapsed { WTimeBar(elapsed: elapsed, theme: theme) } else { Color.clear.frame(height: 3) }
                 bar
             }
         } else {
@@ -642,7 +655,7 @@ struct WidgetContent: View {
     /// One profile's limits filling the height: bars one under the other with the room between them, rings and
     /// numbers side by side in the middle.
     @ViewBuilder private func spread(_ p: WidgetProfile, resets: Bool, across: Bool) -> some View {
-        let f = WLimit(design: look.design, name: "Fable", p: p.fable, scale: scale, theme: theme)
+        let f = WLimit(design: look.design, name: "Fable", p: p.fable, elapsed: p.fableElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
         if p.ended {
             Spacer(minLength: 8); endedWords(p); Spacer(minLength: 8)
         } else if across {
@@ -698,7 +711,7 @@ struct WidgetContent: View {
                         else { WMini(design: look.design, name: "5h", p: p.five, elapsed: p.fiveElapsed(now: now), theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
                         if !p.ended {
                             WMini(design: look.design, name: "wk", p: p.week, elapsed: p.weekElapsed(now: now), theme: theme).frame(maxWidth: .infinity, alignment: .leading)
-                            if fable { WMini(design: look.design, name: "Fable", p: p.fable, theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
+                            if fable { WMini(design: look.design, name: "Fable", p: p.fable, elapsed: p.fableElapsed(now: now), theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
                         }
                     }
                 }
@@ -749,7 +762,7 @@ struct WidgetContent: View {
     /// A profile's limits: rings and numbers side by side; bars one under the other (or side by side when across).
     @ViewBuilder private func limits(_ p: WidgetProfile, fable: Bool, resets: Bool, across: Bool = false) -> some View {
         let withFable = fable && p.fable != nil
-        let f = WLimit(design: look.design, name: "Fable", p: p.fable, scale: scale, theme: theme)
+        let f = WLimit(design: look.design, name: "Fable", p: p.fable, elapsed: p.fableElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
         if p.ended {
             endedWords(p).frame(maxWidth: .infinity, alignment: look.design.round ? .center : .leading)
         } else if look.design.round || across {
