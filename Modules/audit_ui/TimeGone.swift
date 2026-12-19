@@ -79,37 +79,57 @@ public struct TimeGoneBar: View {
 }
 
 /// When a limit's bar carries the time-gone mark: the rules of PaceVerdict, one for every bar. Old numbers, no number or no reset
-/// time, a limit that is 100% used and the window's first percent show none.
+/// time, a limit that is 100% used, the window's first percent and a window that is over show none.
 public enum TimeGoneMarkRule {
     /// `elapsed` (the share of the window gone, 0…100) when the bar shows its mark, else nil.
     public static func elapsed(percent: Double?, elapsed: Double?, stale: Bool = false) -> Double? {
-        PaceVerdict.of(percent: percent, elapsed: elapsed, stale: stale) == nil ? nil : elapsed
+        guard let e = elapsed, e < 100 else { return nil }
+        return PaceVerdict.of(percent: percent, elapsed: e, stale: stale) == nil ? nil : e
     }
 }
 
 public extension View {
     /// The time-gone mark across this bar (the bar's own height, `barHeight`), when `elapsed` is given (TimeGoneMarkRule): the
-    /// one way every limit bar carries it, whatever its look.
-    func timeGoneMark(_ elapsed: Double?, barHeight: CGFloat) -> some View {
-        overlay { if let elapsed { TimeGoneMark(elapsed: elapsed, barHeight: barHeight) } }
+    /// one way every limit bar carries it, whatever its look. The bar then also says "31% of the window gone" to VoiceOver (a place
+    /// that already says it in its own label, as the Pace and Segments cards do, ignores its children, so it is said once).
+    @ViewBuilder func timeGoneMark(_ elapsed: Double?, barHeight: CGFloat) -> some View {
+        if let elapsed {
+            overlay { TimeGoneMark(elapsed: elapsed, barHeight: barHeight) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityValue(TimeGoneWords.gone(elapsed))
+        } else {
+            self
+        }
     }
 }
 
-/// The white tick of time gone, across a usage bar (put it as the bar's overlay, the bar's own height): 2.5 pt wide and 8 pt taller
-/// than the bar, with a dark edge so it shows on any plate.
+/// The white tick of time gone, across a usage bar (put it as the bar's overlay, the bar's own height): 2.5 pt wide and, over a bar
+/// of 5.3 pt or more, 8 pt taller than the bar (a thinner bar's tick is 1.5 times its height taller, so it doesn't crowd the line
+/// under it), with a dark edge so it shows on any plate.
 public struct TimeGoneMark: View {
     let elapsed: Double
     let barHeight: CGFloat
+    /// The tick's width.
+    public static let width: CGFloat = 2.5
 
     public init(elapsed: Double, barHeight: CGFloat) { self.elapsed = elapsed; self.barHeight = barHeight }
+
+    /// The tick's height over a bar `barHeight` high.
+    public static func height(forBar barHeight: CGFloat) -> CGFloat { barHeight + min(8, barHeight * 1.5) }
+
+    /// The tick's place along a bar `width` wide: the window gone, kept inside the bar's ends so the tick is never cut off.
+    public static func x(elapsed: Double, width: CGFloat) -> CGFloat {
+        let half = Self.width / 2
+        return min(max(width * CGFloat(min(max(elapsed, 0), 100)) / 100, half), max(width - half, half))
+    }
 
     public var body: some View {
         GeometryReader { g in
             RoundedRectangle(cornerRadius: 1)
                 .fill(Color.white)
-                .frame(width: 2.5, height: barHeight + 8)
+                .frame(width: Self.width, height: Self.height(forBar: barHeight))
                 .shadow(color: .black.opacity(0.5), radius: 1)
-                .position(x: g.size.width * CGFloat(min(max(elapsed, 0), 100)) / 100, y: g.size.height / 2)
+                .position(x: Self.x(elapsed: elapsed, width: g.size.width), y: g.size.height / 2)
         }
         .frame(height: barHeight)
         .allowsHitTesting(false)
