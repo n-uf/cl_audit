@@ -20,6 +20,8 @@ the notes before updating.
 - **Glow's two ticks differ by shape**: the time-gone tick is a small, thin one (1.5 pt wide, 2 pt proud of the bar above and
   below), and the tick where the limit is heading stays inside the bar, so the two can't be taken for each other.
 - **VoiceOver** says "31% of the window gone" on each bar that carries the tick.
+- **The medium widget with one profile shows its labels whole**: with the Fable limit shown, "5-hour", "Week" and "Fable" and
+  their numbers no longer cut ("5-h…") or wrap ("34 / %"); each limit's name and number sit over its bar and the reset words under it.
 
 ## 26.12.1 — 2026-12-15
 

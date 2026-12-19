@@ -429,6 +429,9 @@ struct WLimit: View {
     var resets: String? = nil
     var elapsed: Double? = nil
     var timeGone: WidgetLook.TimeGone = .mark
+    /// Three limits side by side in a medium widget (one profile): each column is narrow, so a bar's name and number take their whole
+    /// width (never cut, never wrapped), the bar comes under them and the reset words under the bar.
+    var stacked = false
     let scale: WScale
     let theme: WTheme
 
@@ -447,17 +450,33 @@ struct WLimit: View {
                 if let resets { Text(resets).font(.system(size: scale.label - 1.5)).foregroundStyle(theme.muted).lineLimit(1) }
             }
         default:
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(name).font(.system(size: scale.label, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
-                    if let resets { Text("· \(resets)").font(.system(size: scale.label - 1.5)).foregroundStyle(theme.muted).lineLimit(1) }
-                    Spacer(minLength: 2)
-                    Text(WKit.pct(p)).font(.system(size: scale.pct, weight: .semibold, design: .rounded)).monospacedDigit()
-                        .foregroundStyle(WKit.level(p) ?? theme.muted)
+            if stacked {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(name).font(.system(size: scale.label, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 2)
+                        Text(WKit.pct(p)).font(.system(size: scale.pct, weight: .semibold, design: .rounded)).monospacedDigit()
+                            .foregroundStyle(WKit.level(p) ?? theme.muted).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    }
+                    WBar(design: design, p: p, elapsed: elapsed, timeGone: timeGone, height: scale.bar, theme: theme)
+                    if let resets {
+                        Text(resets).font(.system(size: scale.label - 1.5)).foregroundStyle(theme.muted).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    }
                 }
-                WBar(design: design, p: p, elapsed: elapsed, timeGone: timeGone, height: scale.bar, theme: theme)
+                .modifier(WTimeSpoken(design: design, name: name, p: p, resets: resets, elapsed: elapsed))
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(name).font(.system(size: scale.label, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
+                        if let resets { Text("· \(resets)").font(.system(size: scale.label - 1.5)).foregroundStyle(theme.muted).lineLimit(1) }
+                        Spacer(minLength: 2)
+                        Text(WKit.pct(p)).font(.system(size: scale.pct, weight: .semibold, design: .rounded)).monospacedDigit()
+                            .foregroundStyle(WKit.level(p) ?? theme.muted)
+                    }
+                    WBar(design: design, p: p, elapsed: elapsed, timeGone: timeGone, height: scale.bar, theme: theme)
+                }
+                .modifier(WTimeSpoken(design: design, name: name, p: p, resets: resets, elapsed: elapsed))
             }
-            .modifier(WTimeSpoken(design: design, name: name, p: p, resets: resets, elapsed: elapsed))
         }
     }
 }
@@ -748,27 +767,29 @@ struct WidgetContent: View {
         Text(NoPlanWords.widget).font(.system(size: scale.label, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
     }
 
-    @ViewBuilder private func limit(_ p: WidgetProfile, five: Bool, resets: Bool) -> some View {
-        if p.ended { endedWords(p) } else { limitBars(p, five: five, resets: resets) }
+    @ViewBuilder private func limit(_ p: WidgetProfile, five: Bool, resets: Bool, stacked: Bool = false) -> some View {
+        if p.ended { endedWords(p) } else { limitBars(p, five: five, resets: resets, stacked: stacked) }
     }
 
-    private func limitBars(_ p: WidgetProfile, five: Bool, resets: Bool) -> WLimit {
+    private func limitBars(_ p: WidgetProfile, five: Bool, resets: Bool, stacked: Bool = false) -> WLimit {
         five ? WLimit(design: look.design, name: "5-hour", p: p.five, resets: resets ? WKit.resets(p.fiveResets, now: now) : nil,
-                      elapsed: p.fiveElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
+                      elapsed: p.fiveElapsed(now: now), timeGone: look.timeGone, stacked: stacked, scale: scale, theme: theme)
              : WLimit(design: look.design, name: "Week", p: p.week, resets: resets ? WKit.resets(p.weekResets, now: now) : nil,
-                      elapsed: p.weekElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
+                      elapsed: p.weekElapsed(now: now), timeGone: look.timeGone, stacked: stacked, scale: scale, theme: theme)
     }
 
     /// A profile's limits: rings and numbers side by side; bars one under the other (or side by side when across).
     @ViewBuilder private func limits(_ p: WidgetProfile, fable: Bool, resets: Bool, across: Bool = false) -> some View {
         let withFable = fable && p.fable != nil
-        let f = WLimit(design: look.design, name: "Fable", p: p.fable, elapsed: p.fableElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
+        // (a medium widget's one profile: three bar columns side by side, each stacked so no label is cut)
+        let stacked = across && size == .medium && !look.design.round
+        let f = WLimit(design: look.design, name: "Fable", p: p.fable, elapsed: p.fableElapsed(now: now), timeGone: look.timeGone, stacked: stacked, scale: scale, theme: theme)
         if p.ended {
             endedWords(p).frame(maxWidth: .infinity, alignment: look.design.round ? .center : .leading)
         } else if look.design.round || across {
-            HStack(alignment: .top, spacing: look.design.round ? 10 : 16) {
-                if !p.noFive { limit(p, five: true, resets: resets) }
-                limit(p, five: false, resets: resets)
+            HStack(alignment: .top, spacing: look.design.round ? 10 : (stacked ? 12 : 16)) {
+                if !p.noFive { limit(p, five: true, resets: resets, stacked: stacked) }
+                limit(p, five: false, resets: resets, stacked: stacked)
                 if withFable { f }
             }
             .frame(maxWidth: .infinity, alignment: look.design.round ? .center : .leading)

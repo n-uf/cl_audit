@@ -695,7 +695,15 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
                            (.black, .glow, .mark), (.std, .segments, .bar), (.std, .pace, .bar)] {
         for (what, profiles, size) in [("medium", AgentFiles.demo, WidgetSize.medium), ("rows", more, .medium), ("fable", [AgentFiles.demo[0]], .medium),
                                        ("old", oldDemo, .medium), ("old-rows", oldMore, .medium)]
-            where tg == .mark || ["medium", "rows", "old", "old-rows"].contains(what) {
+            where tg == .mark || ["medium", "rows", "old", "old-rows", "fable"].contains(what) {
+            // labels are never cut: at its natural width (no text asked to shrink or wrap) the widget's content must fit the plate's room
+            // (364 pt less 14 pt of padding each side), or a label in a narrow column would be cut ("5-h…") or its number wrapped
+            let natural = NSHostingView(rootView: WidgetContent(profiles: profiles, look: WidgetLook(plate: plate, design: d, timeGone: tg, timeGoneChosen: true), size: size)
+                .fixedSize(horizontal: true, vertical: false)
+                .environment(\.colorScheme, plate == .silver ? .light : .dark)).fittingSize.width
+            // (the one-profile medium widget: its three limits side by side are the narrow columns; the other pictures' rows are not that case)
+            // (Segments' twelve boxes ask for a width of their own, far more than they need, so its natural width says nothing of the labels)
+            if what == "fable", d != .segments { expect(natural <= 364 - 28,"the widget's \(what) picture (\(d.rawValue), \(tg.rawValue), \(plate.rawValue)) keeps every label whole: it needs \(Int(natural)) pt of the \(364 - 28) it has") }
             let w = WidgetContent(profiles: profiles, look: WidgetLook(plate: plate, design: d, timeGone: tg, timeGoneChosen: true), size: size)
                 .padding(14).frame(width: 364, height: 170)
                 .background(WidgetPlate(plate: plate)).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
