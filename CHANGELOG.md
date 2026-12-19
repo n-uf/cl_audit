@@ -8,12 +8,18 @@ the notes before updating.
 
 ## Unreleased
 
-- **The white time-gone Mark is on every limit bar**: the thin white tick that shows how much of a limit's window has
-  gone now sits across the 5-hour, weekly and model-scoped bars in the menu bar menu's rows, the Dock icon's panel in
-  every look, the dashboard cards' Glow and Numbers looks (Pace and Segments had it), the launcher's account rows, a card's
-  other rows while one limit is full, and the widget (Glow too, and its rows of many profiles). Not for old numbers, a
-  full limit or the window's first percent. **Mark is now the default** of every Time gone setting (dashboard cards,
-  widget); a choice of Bar you made stays Bar, and the widget's file keeps what it holds.
+- **A tick for the time gone is on every limit bar**: the thin tick that shows how much of a limit's window has gone now
+  sits across the 5-hour, weekly and model-scoped (Fable) bars in the menu bar menu's rows, the Dock icon's panel in every
+  look, the dashboard cards' Glow and Numbers looks, Settings ▸ Accounts' boxes, the launcher's account rows, a card's other
+  rows while one limit is full, and the widget (its Glow look, its Fable week and its rows of many profiles). The Pace and
+  Segments cards had it only with Mark picked. It is white in the app and in the plate's ink in the widget. None for old
+  numbers, a window that is over or its first percent, and a full limit shows none either, now also on the Pace and
+  Segments cards with Mark picked.
+- **Time gone is Mark unless you picked Bar**: the dashboard cards' and the widget's Time gone settings now start as Mark.
+  A Bar that an older version saved without your picking it reads as Mark; a Bar you pick from now on stays Bar.
+- **Glow's two ticks differ by shape**: the short tick (where the limit is heading) is now only just taller than the bar,
+  so it can't be taken for the tall one that shows the time gone.
+- **VoiceOver** says "31% of the window gone" on each bar that carries the tick.
 
 ## 26.12.1 — 2026-12-15
 

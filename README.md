@@ -453,25 +453,29 @@ full · 5-hour too"), how long until it's back, large ("in 1h 42m"), and when, u
 ### Time gone and where a limit is heading
 
 How much of a limit's window has passed (the 5 hours, or the week from one reset to the next) shows as a thin white tick
-across the limit's usage bar, the **Mark**. When the fill runs past the tick, the limit is being used faster than time
-passes. A limit that has used the same share as time has gone has its tick at the end of the fill.
+across the limit's usage bar, the **Mark** (white in the app; the widget's is in the plate's ink). When the fill runs
+past the tick, the limit is being used faster than time passes. A limit that has used the same share as time has gone has
+its tick at the end of the fill.
 
 - **The Mark is on every limit bar**, whatever the look: the menu bar menu's rows, the Dock icon's panel in every look,
   the dashboard cards (Glow, Numbers, Segments and Pace), the launcher's account rows, the other rows of a card while one
   limit is full, and the widget (Glow, Segments and Pace, and its rows of many profiles). Not on the tiny menu bar icons
   and the Dock icon's own picture (their bars are too thin to read it), not on Rings (no bar) and not on the Credits bar
-  (money for the month, with no window). It shows for the 5-hour limit, the week and a model's own week alike.
+  (money for the month, with no window). It shows for the 5-hour limit, the week and a model's own week alike
+  (Settings ▸ Accounts' boxes too, for numbers that are not old).
 - **Time gone** has its own setting where a look can draw it another way: **Mark** or **Bar** (a thin bar above the usage
   bar). It sits right under the look picker, and only while the look draws it: Settings ▸ General ▸
-  **Dashboard cards** (Pace or Segments; Mark by default), Settings ▸ General ▸ **Widget** (Pace or Segments; Mark by
-  default) and, per profile, Settings ▸ the profile ▸ **Dock icon** ▸ Icon (the Pace bars icon; Mark by default; its thin
-  bar is 1.5 points high). A choice you made stays: only the default changed from Bar to Mark. The other looks and places
-  have no setting and always draw the Mark. The thin bar is the same grey-white at every level, has no glow and follows
-  the face's ink, so it reads in Silver too.
+  **Dashboard cards** (Pace or Segments) and Settings ▸ General ▸ **Widget** (Pace or Segments) are Mark unless you
+  picked Bar there; a Bar that an older version saved without your picking it reads as Mark, and a Bar you pick now
+  stays Bar. Per profile, Settings ▸ the profile ▸ **Dock icon** ▸ Icon (the Pace bars icon) is Mark by default; its thin
+  bar is 1.5 points high. The other looks and places have no setting and always draw the Mark. The thin bar is the same
+  grey-white at every level, has no glow and follows the face's ink, so it reads in Silver too.
 - The Segments look shows time gone too, on the cards and in the widget: the thin bar above the segments, or the tick
   across them, with the chip ("on pace", "ahead of pace" or "room to spare") and "31% of the window gone" as in the
-  Pace look. A limit that is 100% used shows no chip, nor does one whose window has barely begun (less than 1% gone).
-  VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace".
+  Pace look. A limit that is 100% used shows no chip and, with Mark picked, no tick; nor does one whose window has barely
+  begun (less than 1% gone).
+  VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace". A bar that
+  carries the Mark on its own (the menu's rows, the launcher, Glow) says "31% of the window gone" as its value.
 - Old numbers (see below) show no time bar, no tick, no chip and no "of the window gone" words: their line stays
   "resets in 4 days". Nor does a limit that is 100% used or whose window has barely begun (less than 1% gone) carry the Mark.
 - The menu bar icon's tiny bars and the Dock icon's own picture draw time gone only in their Pace look, as before.
@@ -481,8 +485,9 @@ the present rate holds, and the line under it says so ("resets in 2 h 9 min · �
 last 24 hours', the 5-hour limit's its window so far; it needs at least 3 hours of readings for the week and 15
 minutes for the 5-hour limit, so after a reset there is no tick for a while. Past the end the tick sits at the end in
 red, and the line says when the bar fills ("100% by 22:29"), or "100% at reset" when it gets there only at the reset.
-The tick is drawn on the Glow bars, beside the white Mark of time gone (the tick is the shorter, dimmer one, or red); the
-other looks show the words only.
+The tick is drawn on the Glow bars, beside time gone's Mark. They differ by shape: the short tick, only just taller than the
+bar (grey, or red past the end), is where the limit is heading; the tall tick, well over the bar at both ends, is how
+much of the window has gone. The other looks show the words only.
 
 **What moved the week.** While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15
 points since 16:29 · atlas · 3 sessions · Opus 5.5 ›"). A click opens the usage history on its **Limit** card at that
@@ -652,8 +657,8 @@ Fable's limit shows for the profiles whose settings show it (Profile ▸ Fable's
 General ▸ **Widget**, built like the Dashboard cards card, with the real widget as the preview:
 
 - **Limits as:** Glow, Rings, Numbers, Segments or Pace, like the dashboard cards, in every row too.
-- **Time gone:** right under Limits as, only with Segments or Pace: **Mark** (a white tick) or **Bar** (a thin bar above
-  each limit's bar). Mark is the default; a stored Bar stays. See [Time gone](#time-gone-and-where-a-limit-is-heading).
+- **Time gone:** right under Limits as, only with Segments or Pace: **Mark** (a tick, in the plate's ink) or **Bar** (a
+  thin bar above each limit's bar). Mark is the default unless you picked Bar. See [Time gone](#time-gone-and-where-a-limit-is-heading).
 - **Look:** System (the Mac's own widget background, light or dark) or cl_audit's Std, Black and Silver faces
   (Numbers in a glowing display window on Std and Black).
 
