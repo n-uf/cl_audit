@@ -32,6 +32,7 @@ struct WidgetProfile: Identifiable {
     var updated: Date?
     var noFive = false                  // the plan has no 5-hour limit (Ultra): the week alone, no 5-hour row
     var ended = false                   // the plan ended (the record's state "noPlan"): "Plan ended", no bars
+    var old = false                     // the numbers are past the grey threshold (the app's StatusAges): no time-gone mark
 
     /// The plan as words: Claude's own name as it is ("Ultra"), the sign-in's lower-case one capitalised ("Max").
     var planWords: String? { plan.map { $0 == $0.lowercased() ? $0.capitalized : $0 } }
@@ -46,6 +47,10 @@ struct WidgetProfile: Identifiable {
         if let f = full(now: now) { return 1000 + (f.resets.map { $0.timeIntervalSince(now) / 60 } ?? 100_000) }
         return max(five ?? 0, week ?? 0)
     }
+
+    /// How much of each window has gone, 0…1, for the bars' time-gone mark: none for old numbers or without a reset time.
+    func fiveElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fiveResets, window: 5 * 3600, now: now) }
+    func weekElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(weekResets, window: 7 * 86400, now: now) }
 
     /// Whether the 5-hour limit is the fuller of the two.
     var fullerIsFive: Bool { !noFive && (five ?? -1) >= (week ?? -1) }
@@ -88,6 +93,7 @@ enum AgentFiles {
                 let ages = Self.ages(pollMinutes: e.pollMinutes)
                 let s = raw.shown(raw.headline(now: now, ages: ages), now: now)
                 p.updated = s.updatedAt
+                p.old = s.updatedAt.map { now.timeIntervalSince($0) > max(ages.greyAfter ?? ages.freshFor, ages.freshFor) } ?? false
                 p.noFive = s.noFiveHour ?? false
                 p.ended = s.noPlan
                 p.plan = s.plan
@@ -133,9 +139,9 @@ struct WidgetLook: Codable, Equatable {
 
     var plate: Plate = .system
     var design: Design = .glow
-    var timeGone: TimeGone = .bar
+    var timeGone: TimeGone = .mark
 
-    init(plate: Plate = .system, design: Design = .glow, timeGone: TimeGone = .bar) {
+    init(plate: Plate = .system, design: Design = .glow, timeGone: TimeGone = .mark) {
         self.plate = plate; self.design = design; self.timeGone = timeGone
     }
 
@@ -144,7 +150,7 @@ struct WidgetLook: Codable, Equatable {
         let c = try decoder.container(keyedBy: Keys.self)
         plate = (try? c.decodeIfPresent(Plate.self, forKey: .plate)) ?? .system
         design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? .glow
-        timeGone = (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .bar
+        timeGone = (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark
     }
 
     static var file: URL { AgentFiles.folder.appendingPathComponent("widget.json") }
@@ -261,6 +267,14 @@ enum WKit {
         guard let resets else { return nil }
         return min(max(1 - resets.timeIntervalSince(now) / window, 0), 1)
     }
+
+    /// The window's share gone (0…1) when a bar carries the time-gone mark: the app's rule (PaceVerdict, which the widget doesn't
+    /// compile): none without a number, for a limit that is full, or in the window's first percent. (Old numbers are the caller's:
+    /// it passes no `elapsed` for them.)
+    static func markElapsed(_ p: Double?, _ elapsed: Double?) -> Double? {
+        guard let p, let elapsed, !AtLimit.isFull(p), elapsed >= 0.01 else { return nil }
+        return elapsed
+    }
 }
 
 // MARK: the marks
@@ -276,14 +290,15 @@ struct WBar: View {
     let theme: WTheme
 
     var body: some View {
-        let e = (design == .pace || design == .segments) && p != nil ? elapsed : nil
-        if let e, timeGone == .bar {
+        // Pace and Segments take the look's Time gone (Mark or Bar); a Glow bar, and the small rows' bars, carry the Mark
+        let thin = (design == .pace || design == .segments) && p != nil ? elapsed : nil
+        if let thin, timeGone == .bar {
             VStack(spacing: 3) {
-                WTimeBar(elapsed: e, theme: theme)
+                WTimeBar(elapsed: thin, theme: theme)
                 bar
             }
         } else {
-            bar.overlay { if let e { WTimeMark(elapsed: e, barHeight: height, theme: theme) } }
+            bar.overlay { if let e = WKit.markElapsed(p, elapsed) { WTimeMark(elapsed: e, barHeight: height, theme: theme) } }
         }
     }
 
@@ -458,6 +473,8 @@ struct WMini: View {
     let design: WidgetLook.Design
     let name: String
     let p: Double?
+    /// The window's share gone, 0…1, for the bar's time-gone mark (nil: none).
+    var elapsed: Double? = nil
     let theme: WTheme
 
     var body: some View {
@@ -483,7 +500,7 @@ struct WMini: View {
                     Text(WKit.pct(p)).font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(WKit.level(p) ?? theme.muted)
                 }
-                WBar(design: design, p: p, height: 5, theme: theme)
+                WBar(design: design, p: p, elapsed: elapsed, height: 5, theme: theme)
             }
         }
     }
@@ -662,7 +679,8 @@ struct WidgetContent: View {
                             Text(WKit.back(f.resets, now: now)).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(WKit.crimson).lineLimit(1)
                         } else {
                             WMini(design: look.design == .numbers || look.design == .rings ? look.design : .glow,
-                                  name: p.fullerIsFive ? "5h" : "wk", p: p.fullerIsFive ? p.five : p.week, theme: theme)
+                                  name: p.fullerIsFive ? "5h" : "wk", p: p.fullerIsFive ? p.five : p.week,
+                                  elapsed: p.fullerIsFive ? p.fiveElapsed(now: now) : p.weekElapsed(now: now), theme: theme)
                                 .frame(maxWidth: look.design.round ? nil : 70)
                         }
                     }
@@ -677,9 +695,9 @@ struct WidgetContent: View {
                             Text(NoPlanWords.widget).font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         } else if p.noFive { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }   // keeps the columns lined up
-                        else { WMini(design: look.design, name: "5h", p: p.five, theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
+                        else { WMini(design: look.design, name: "5h", p: p.five, elapsed: p.fiveElapsed(now: now), theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
                         if !p.ended {
-                            WMini(design: look.design, name: "wk", p: p.week, theme: theme).frame(maxWidth: .infinity, alignment: .leading)
+                            WMini(design: look.design, name: "wk", p: p.week, elapsed: p.weekElapsed(now: now), theme: theme).frame(maxWidth: .infinity, alignment: .leading)
                             if fable { WMini(design: look.design, name: "Fable", p: p.fable, theme: theme).frame(maxWidth: .infinity, alignment: .leading) }
                         }
                     }
@@ -723,9 +741,9 @@ struct WidgetContent: View {
 
     private func limitBars(_ p: WidgetProfile, five: Bool, resets: Bool) -> WLimit {
         five ? WLimit(design: look.design, name: "5-hour", p: p.five, resets: resets ? WKit.resets(p.fiveResets, now: now) : nil,
-                      elapsed: WKit.elapsed(p.fiveResets, window: 5 * 3600, now: now), timeGone: look.timeGone, scale: scale, theme: theme)
+                      elapsed: p.fiveElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
              : WLimit(design: look.design, name: "Week", p: p.week, resets: resets ? WKit.resets(p.weekResets, now: now) : nil,
-                      elapsed: WKit.elapsed(p.weekResets, window: 7 * 86400, now: now), timeGone: look.timeGone, scale: scale, theme: theme)
+                      elapsed: p.weekElapsed(now: now), timeGone: look.timeGone, scale: scale, theme: theme)
     }
 
     /// A profile's limits: rings and numbers side by side; bars one under the other (or side by side when across).
