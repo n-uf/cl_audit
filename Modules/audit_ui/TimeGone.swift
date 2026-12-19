@@ -103,19 +103,19 @@ public extension View {
     }
 }
 
-/// The white tick of time gone, across a usage bar (put it as the bar's overlay, the bar's own height): 2.5 pt wide and, over a bar
-/// of 5.3 pt or more, 8 pt taller than the bar (a thinner bar's tick is 1.5 times its height taller, so it doesn't crowd the line
-/// under it), with a dark edge so it shows on any plate.
+/// The white tick of time gone, across a usage bar (put it as the bar's overlay, the bar's own height): a small capsule 1.5 pt wide,
+/// 2 pt proud of the bar above and below (4 pt taller than the bar; 3 pt over a bar thinner than 4 pt), white at about 0.9 with a
+/// soft dark edge so it shows on any plate.
 public struct TimeGoneMark: View {
     let elapsed: Double
     let barHeight: CGFloat
     /// The tick's width.
-    public static let width: CGFloat = 2.5
+    public static let width: CGFloat = 1.5
 
     public init(elapsed: Double, barHeight: CGFloat) { self.elapsed = elapsed; self.barHeight = barHeight }
 
     /// The tick's height over a bar `barHeight` high.
-    public static func height(forBar barHeight: CGFloat) -> CGFloat { barHeight + min(8, barHeight * 1.5) }
+    public static func height(forBar barHeight: CGFloat) -> CGFloat { barHeight + (barHeight < 4 ? 3 : 4) }
 
     /// The tick's place along a bar `width` wide: the window gone, kept inside the bar's ends so the tick is never cut off.
     public static func x(elapsed: Double, width: CGFloat) -> CGFloat {
@@ -125,10 +125,10 @@ public struct TimeGoneMark: View {
 
     public var body: some View {
         GeometryReader { g in
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Color.white)
+            Capsule()
+                .fill(Color.white.opacity(0.9))
                 .frame(width: Self.width, height: Self.height(forBar: barHeight))
-                .shadow(color: .black.opacity(0.5), radius: 1)
+                .shadow(color: .black.opacity(0.35), radius: 0.75)
                 .position(x: Self.x(elapsed: elapsed, width: g.size.width), y: g.size.height / 2)
         }
         .frame(height: barHeight)

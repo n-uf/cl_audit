@@ -485,9 +485,9 @@ the present rate holds, and the line under it says so ("resets in 2 h 9 min · �
 last 24 hours', the 5-hour limit's its window so far; it needs at least 3 hours of readings for the week and 15
 minutes for the 5-hour limit, so after a reset there is no tick for a while. Past the end the tick sits at the end in
 red, and the line says when the bar fills ("100% by 22:29"), or "100% at reset" when it gets there only at the reset.
-The tick is drawn on the Glow bars, beside time gone's Mark. They differ by shape: the short tick, only just taller than the
-bar (grey, or red past the end), is where the limit is heading; the tall tick, well over the bar at both ends, is how
-much of the window has gone. The other looks show the words only.
+The tick is drawn on the Glow bars, beside time gone's Mark. They differ by shape: the tick that stays inside the
+bar (grey, or red past the end) is where the limit is heading; the small white tick, standing 2 pt proud of the bar at both
+ends, is how much of the window has gone. The other looks show the words only.
 
 **What moved the week.** While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15
 points since 16:29 · atlas · 3 sessions · Opus 5.5 ›"). A click opens the usage history on its **Limit** card at that

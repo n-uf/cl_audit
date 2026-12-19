@@ -552,16 +552,17 @@ MainActor.assumeIsolated { timeGoneRenders() }
 // (PaceTick) too: both are drawn, to see that they read apart. The marks are also measured: a column of pure white as tall as the mark is
 // the tick, so fresh numbers must have some and old numbers none. Sample profile: Work. Files timegone-everywhere-<what>.png.
 /// How many columns of `rep` inside `xs` (points, of a picture `width` points wide) hold a run of pure white at least `run` points tall:
-/// the time-gone mark is white, 2.5 pt wide and the bar's height plus 8; text and the other marks are not that tall or not that white.
-func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat, run: CGFloat) -> Int {
+/// the time-gone mark is white (at 0.9), 1.5 pt wide and the bar's height plus 4; text and the other marks are not that tall or not that white.
+/// `ys` (points from the picture's top) keeps the look to the bars' own rows, out of a title's tall letters.
+func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat, run: CGFloat, ys: Range<CGFloat>? = nil) -> Int {
     guard let rep else { return -1 }
     let s = CGFloat(rep.pixelsWide) / width
     var n = 0
     for px in Int(xs.lowerBound * s)..<min(Int(xs.upperBound * s), rep.pixelsWide) {
         var best = 0, cur = 0
-        for py in 0..<rep.pixelsHigh {
+        for py in Int((ys?.lowerBound ?? 0) * s)..<min(Int((ys?.upperBound ?? .greatestFiniteMagnitude) * s), rep.pixelsHigh) {
             if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB), c.alphaComponent > 0.99,
-               c.redComponent > 0.97, c.greenComponent > 0.97, c.blueComponent > 0.97 { cur += 1; best = max(best, cur) } else { cur = 0 }
+               c.redComponent > 0.85, c.greenComponent > 0.85, c.blueComponent > 0.85 { cur += 1; best = max(best, cur) } else { cur = 0 }
         }
         if CGFloat(best) >= run * s { n += 1 }
     }
@@ -627,9 +628,9 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
     for f in [Face.std, .silver] {
         snapshot(framed(menu(fresh, f), rowW, f), "timegone-everywhere-menubar-\(f.rawValue)", rowW + 32, 230)
         if f == .std {
-            let a = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 10)
+            let a = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 8, ys: 76..<134)
             snapshot(framed(menu(old, f), rowW, f), "timegone-everywhere-menubar-old-\(f.rawValue)", rowW + 32, 230)
-            let b = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 10)
+            let b = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 8, ys: 76..<134)
             if measured(a, b) { expect(a >= 2, "the menu bar menu's popover draws the mark on its bars (\(a) white columns)") }
             if measured(a, b) { expect(b == 0, "the popover with old numbers draws none (\(b) white columns)") }
         }
@@ -643,9 +644,9 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
             return DetailsView(info: info, actions: DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})).fixedSize()
         }
         snapshot(framed(panel(fresh), 360), "timegone-everywhere-dock-\(d.rawValue)-std", 392, 720)
-        let a = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 8)
+        let a = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 7)
         snapshot(framed(panel(old), 360), "timegone-everywhere-dock-old-\(d.rawValue)-std", 392, 720)
-        let b = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 8)
+        let b = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 7)
         if d != .rings, measured(a, b) { expect(a > b, "the Dock panel's \(d.rawValue) look draws the mark with fresh numbers and not with old (\(a) vs \(b) white columns)") }
     }
 
@@ -657,7 +658,7 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
                 snapshot(framed(CardLimits(limits: row.limits, design: d, timeGone: tg).frame(width: 330), 330, f),
                          "timegone-everywhere-card-\(d.rawValue)-\(tg.rawValue)-\(f.rawValue)", 362, 300)
                 if f == .std, d != .rings {
-                    let run: CGFloat = d == .numbers ? 8 : 14
+                    let run: CGFloat = d == .numbers ? 7 : 10
                     let a = markColumns(lastSnapshot, in: 16..<346, width: 362, run: run)
                     snapshot(framed(CardLimits(limits: oldRow.limits, design: d, timeGone: tg).frame(width: 330), 330, f), "timegone-everywhere-card-old-\(d.rawValue)-\(tg.rawValue)-std", 362, 300)
                     let b = markColumns(lastSnapshot, in: 16..<346, width: 362, run: run)
@@ -677,9 +678,9 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
         }
     }
     snapshot(framed(mini(row), 260), "timegone-everywhere-launcher-std", 292, 90)
-    let la = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 10)
+    let la = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 8)
     snapshot(framed(mini(oldRow), 260), "timegone-everywhere-launcher-old-std", 292, 90)
-    let lb = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 10)
+    let lb = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 8)
     if measured(la, lb) { expect(la >= 2 && lb == 0, "the launcher's account bars draw the mark with fresh numbers and none with old (\(la) white columns)") }
     let fullRow = AccountRow(entry: e, show: full)
     for d in [PanelDesign.glow, .segments] {

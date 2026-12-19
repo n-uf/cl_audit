@@ -17,8 +17,8 @@ the notes before updating.
   Segments cards with Mark picked.
 - **Time gone is Mark unless you picked Bar**: the dashboard cards' and the widget's Time gone settings now start as Mark.
   A Bar that an older version saved without your picking it reads as Mark; a Bar you pick from now on stays Bar.
-- **Glow's two ticks differ by shape**: the short tick (where the limit is heading) is now only just taller than the bar,
-  so it can't be taken for the tall one that shows the time gone.
+- **Glow's two ticks differ by shape**: the time-gone tick is a small, thin one (1.5 pt wide, 2 pt proud of the bar above and
+  below), and the tick where the limit is heading stays inside the bar, so the two can't be taken for each other.
 - **VoiceOver** says "31% of the window gone" on each bar that carries the tick.
 
 ## 26.12.1 — 2026-12-15
