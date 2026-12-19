@@ -590,6 +590,8 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
         rec.fiveHour = 40; rec.fiveHourResets = now.addingTimeInterval(2 * 3600 + 10 * 60)
         rec.weekly = week; rec.weeklyResets = now.addingTimeInterval(2 * 86400 + 22 * 3600)
         rec.plan = "Max"; rec.updatedAt = now.addingTimeInterval(-age); rec.source = "Anthropic"
+        // a model's own week (Fable), with the same days to go
+        rec.scoped = [ScopedLimit(name: "Fable", percent: 22, resets: now.addingTimeInterval(2 * 86400 + 22 * 3600))]
         rec.limitMarks = LimitMarks(at: now.addingTimeInterval(-age), five: PaceMark(projected: 71, resets: rec.fiveHourResets),
                                     week: PaceMark(projected: 64, resets: rec.weeklyResets))
         rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
@@ -600,9 +602,21 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
     /// (a picture a RENDER_ONLY left out measured -1: nothing to say about it)
     func measured(_ n: Int...) -> Bool { !n.contains(-1) }
     let fresh = load(), old = load(age: 3 * 3600), full = load(week: 100)
-    expect(AccountRow(entry: e, show: fresh).markElapsed("wk") != nil && AccountRow(entry: e, show: old).markElapsed("wk") == nil
-           && AccountRow(entry: e, show: full).markElapsed("wk") == nil && AccountRow(entry: e, show: full).markElapsed("5h") != nil,
+    func marks(_ s: ProfileShow) -> [Limit] { AccountRow(entry: e, show: s).limits }
+    expect(Limit.markElapsed("wk", in: marks(fresh)) != nil && Limit.markElapsed("wk", in: marks(old)) == nil
+           && Limit.markElapsed("wk", in: marks(full)) == nil && Limit.markElapsed("5h", in: marks(full)) != nil,
            "a limit carries the mark with fresh numbers, none with old numbers or a full week")
+    expect(marks(fresh).first { $0.name == "Fable" }?.markElapsed != nil && marks(old).first { $0.name == "Fable" }?.markElapsed == nil,
+           "a model's own week carries the mark with fresh numbers and none with old")
+    // the widget's Fable week too, and none for old numbers (Settings ▸ Accounts' boxes: Limit.card, a record read long ago)
+    let demoHome = AgentFiles.demo[0]
+    var demoOld = demoHome; demoOld.old = true
+    expect(demoHome.fableElapsed(now: now) != nil && demoOld.fableElapsed(now: now) == nil && demoOld.weekElapsed(now: now) == nil,
+           "the widget's Fable bar carries the mark with fresh numbers and none with old")
+    var boxRec = Store.status(for: e)!
+    boxRec.updatedAt = now.addingTimeInterval(-3 * 3600)
+    expect(Limit.card(boxRec, entry: e, now: now).allSatisfy { $0.stale && $0.markElapsed == nil } && Limit.card(Store.status(for: e), entry: e, now: now).contains { $0.markElapsed != nil },
+           "Settings ▸ Accounts' boxes: a record read 3 hours ago is old (hatched, no mark); a fresh one carries it")
 
     // ---- the menu bar menu's popover rows (the bar at x 68…178 of the 330 pt row; the mark is 13 pt tall)
     let rowW: CGFloat = 330
@@ -611,11 +625,11 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
             .clipShape(RoundedRectangle(cornerRadius: 9))
     }
     for f in [Face.std, .silver] {
-        snapshot(framed(menu(fresh, f), rowW, f), "timegone-everywhere-menubar-\(f.rawValue)", rowW + 32, 190)
+        snapshot(framed(menu(fresh, f), rowW, f), "timegone-everywhere-menubar-\(f.rawValue)", rowW + 32, 230)
         if f == .std {
-            let a = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 11)
-            snapshot(framed(menu(old, f), rowW, f), "timegone-everywhere-menubar-old-\(f.rawValue)", rowW + 32, 190)
-            let b = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 11)
+            let a = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 10)
+            snapshot(framed(menu(old, f), rowW, f), "timegone-everywhere-menubar-old-\(f.rawValue)", rowW + 32, 230)
+            let b = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 10)
             if measured(a, b) { expect(a >= 2, "the menu bar menu's popover draws the mark on its bars (\(a) white columns)") }
             if measured(a, b) { expect(b == 0, "the popover with old numbers draws none (\(b) white columns)") }
         }
@@ -628,24 +642,24 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
             info.design = d
             return DetailsView(info: info, actions: DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})).fixedSize()
         }
-        snapshot(framed(panel(fresh), 360), "timegone-everywhere-dock-\(d.rawValue)-std", 392, 640)
-        let a = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 9)
-        snapshot(framed(panel(old), 360), "timegone-everywhere-dock-old-\(d.rawValue)-std", 392, 640)
-        let b = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 9)
+        snapshot(framed(panel(fresh), 360), "timegone-everywhere-dock-\(d.rawValue)-std", 392, 720)
+        let a = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 8)
+        snapshot(framed(panel(old), 360), "timegone-everywhere-dock-old-\(d.rawValue)-std", 392, 720)
+        let b = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 8)
         if d != .rings, measured(a, b) { expect(a > b, "the Dock panel's \(d.rawValue) look draws the mark with fresh numbers and not with old (\(a) vs \(b) white columns)") }
     }
 
     // ---- the dashboard cards: every look, each setting (Glow and Numbers carry the Mark whatever is set; Rings draw no bar)
     let row = AccountRow(entry: e, show: fresh), oldRow = AccountRow(entry: e, show: old)
-    for f in [Face.std, .silver] {
+    for f in Face.allCases {
         for d in PanelDesign.allCases {
             for tg in TimeGone.allCases where [PanelDesign.pace, .segments].contains(d) || tg == .mark {
                 snapshot(framed(CardLimits(limits: row.limits, design: d, timeGone: tg).frame(width: 330), 330, f),
-                         "timegone-everywhere-card-\(d.rawValue)-\(tg.rawValue)-\(f.rawValue)", 362, 200)
+                         "timegone-everywhere-card-\(d.rawValue)-\(tg.rawValue)-\(f.rawValue)", 362, 300)
                 if f == .std, d != .rings {
-                    let run: CGFloat = d == .numbers ? 11 : 14
+                    let run: CGFloat = d == .numbers ? 8 : 14
                     let a = markColumns(lastSnapshot, in: 16..<346, width: 362, run: run)
-                    snapshot(framed(CardLimits(limits: oldRow.limits, design: d, timeGone: tg).frame(width: 330), 330, f), "timegone-everywhere-card-old-\(d.rawValue)-\(tg.rawValue)-std", 362, 200)
+                    snapshot(framed(CardLimits(limits: oldRow.limits, design: d, timeGone: tg).frame(width: 330), 330, f), "timegone-everywhere-card-old-\(d.rawValue)-\(tg.rawValue)-std", 362, 300)
                     let b = markColumns(lastSnapshot, in: 16..<346, width: 362, run: run)
                     // (the Bar choice draws a thin bar, no tick; Glow and Numbers have no such choice)
                     if measured(a, b), tg == .mark { expect(a >= 2 && b == 0, "the \(d.rawValue) card draws the mark with fresh numbers (\(a) white columns) and none with old (\(b))") }
@@ -658,29 +672,35 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
     // ---- the launcher's account rows, a FULL card's other rows, and the widget
     func mini(_ r: AccountRow) -> some View {
         VStack(spacing: 6) {
-            MiniLimit(tag: "5h", p: r.fiveHour, elapsed: r.markElapsed("5h"))
-            MiniLimit(tag: "wk", p: r.weekly, elapsed: r.markElapsed("wk"))
+            MiniLimit(tag: "5h", p: r.fiveHour, elapsed: Limit.markElapsed("5h", in: r.limits))
+            MiniLimit(tag: "wk", p: r.weekly, elapsed: Limit.markElapsed("wk", in: r.limits))
         }
     }
     snapshot(framed(mini(row), 260), "timegone-everywhere-launcher-std", 292, 90)
-    let la = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 11)
+    let la = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 10)
     snapshot(framed(mini(oldRow), 260), "timegone-everywhere-launcher-old-std", 292, 90)
-    let lb = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 11)
+    let lb = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 10)
     if measured(la, lb) { expect(la >= 2 && lb == 0, "the launcher's account bars draw the mark with fresh numbers and none with old (\(la) white columns)") }
     let fullRow = AccountRow(entry: e, show: full)
     for d in [PanelDesign.glow, .segments] {
-        snapshot(framed(CardLimits(limits: fullRow.limits, design: d, timeGone: .mark).frame(width: 360), 360), "timegone-everywhere-full-\(d.rawValue)-std", 392, 200)
+        snapshot(framed(CardLimits(limits: fullRow.limits, design: d, timeGone: .mark).frame(width: 360), 360), "timegone-everywhere-full-\(d.rawValue)-std", 392, 280)
     }
     let more = AgentFiles.demo + [WidgetProfile(id: "side", name: "Side", accent: "teal", five: 61, fiveResets: now.addingTimeInterval(4000), week: 20,
                                                 weekResets: now.addingTimeInterval(300_000), plan: "max", updated: now)]
-    for (plate, d) in [(WidgetLook.Plate.std, WidgetLook.Design.glow), (.std, .segments), (.silver, .glow)] {
-        for (what, profiles, size) in [("medium", AgentFiles.demo, WidgetSize.medium), ("rows", more, .medium)] {
-            let w = WidgetContent(profiles: profiles, look: WidgetLook(plate: plate, design: d), size: size)
+    // (the widget with old numbers: the same profiles, grey-aged; one profile alone shows its Fable week; Bar keeps its room under old numbers)
+    let oldDemo = AgentFiles.demo.map { var p = $0; p.old = true; return p }
+    var oldMore = more; for i in oldMore.indices { oldMore[i].old = true }
+    for (plate, d, tg) in [(WidgetLook.Plate.std, WidgetLook.Design.glow, WidgetLook.TimeGone.mark), (.std, .segments, .mark), (.silver, .glow, .mark),
+                           (.black, .glow, .mark), (.std, .segments, .bar), (.std, .pace, .bar)] {
+        for (what, profiles, size) in [("medium", AgentFiles.demo, WidgetSize.medium), ("rows", more, .medium), ("fable", [AgentFiles.demo[0]], .medium),
+                                       ("old", oldDemo, .medium), ("old-rows", oldMore, .medium)]
+            where tg == .mark || ["medium", "rows", "old", "old-rows"].contains(what) {
+            let w = WidgetContent(profiles: profiles, look: WidgetLook(plate: plate, design: d, timeGone: tg, timeGoneChosen: true), size: size)
                 .padding(14).frame(width: 364, height: 170)
                 .background(WidgetPlate(plate: plate)).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .environment(\.colorScheme, plate == .silver ? .light : .dark)
                 .padding(16).background(Color(white: plate == .silver ? 0.7 : 0.05))
-            snapshot(w, "timegone-everywhere-widget-\(what)-\(d.rawValue)-\(plate.rawValue)", 396, 202)
+            snapshot(w, "timegone-everywhere-widget-\(what)-\(d.rawValue)\(tg == .bar ? "-bar" : "")-\(plate.rawValue)", 396, 202)
         }
     }
     if !bad.isEmpty { bad.forEach { print("FAIL time-gone mark: \($0)") }; exit(1) }
