@@ -6,6 +6,7 @@
 
 import AppKit
 import ProfileCore
+import audit_ui
 import cl_ui
 import SwiftUI
 
@@ -104,7 +105,8 @@ struct FullLimitsView: View {
             }
             .frame(minWidth: m.label, alignment: .leading)
             Group {
-                if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale) } else { LevelBar(p: l.p, height: 6, stale: l.stale) }
+                if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 7) }
+                else { LevelBar(p: l.p, height: 6, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 6) }
             }
             .frame(minWidth: m.bar, idealWidth: m.bar, maxWidth: .infinity)
             // (old numbers: hatched bars, the percent dimmed and semibold, as every row)

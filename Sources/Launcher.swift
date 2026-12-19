@@ -214,6 +214,9 @@ struct AccountRow: Identifiable {
                           fable: entry.showFable).map { var l = $0; l.stale = old; l.pace = old ? nil : paceMarks?.pace(for: l.id); return l }
     }
 
+    /// The time-gone mark of one limit's bar ("5h", "wk"): the share of the window gone, or nil when the bar carries none.
+    func markElapsed(_ id: String) -> Double? { limits.first { $0.id == id }?.markElapsed }
+
     /// The paces the agent worked out (LimitMarks), while they are as fresh as the numbers' own grey threshold allows.
     private var paceMarks: LimitMarks? {
         guard let m = status?.limitMarks, Date().timeIntervalSince(m.at) <= Self.marksFresh else { return nil }
@@ -753,10 +756,12 @@ struct Kbd: View {
 struct MiniLimit: View {
     let tag: String
     let p: Double?
+    /// The share of the window gone when the bar carries the time-gone mark (Limit.markElapsed); nil: none.
+    var elapsed: Double? = nil
     var body: some View {
         HStack(spacing: 6) {
             Text(tag).font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 16, alignment: .leading)
-            LevelBar(p: p, height: 5)
+            LevelBar(p: p, height: 5).timeGoneMark(elapsed, barHeight: 5)
             Text(Painter.pct(p)).font(.system(size: 11.5, weight: .bold, design: .rounded)).monospacedDigit()
                 .foregroundStyle(p == nil ? Color.secondary : Color(nsColor: Painter.color(p, stale: false)))
                 .frame(width: 36, alignment: .trailing)
@@ -924,9 +929,9 @@ struct PaletteView: View {
                         } else if row.status?.noFiveHour == true {
                             MiniLimit(tag: "5h", p: nil).hidden()          // no 5-hour limit: the week's stays in its column
                         } else {
-                            MiniLimit(tag: "5h", p: row.fiveHour)
+                            MiniLimit(tag: "5h", p: row.fiveHour, elapsed: row.markElapsed("5h"))
                         }
-                        if !row.show.planEnded { MiniLimit(tag: "wk", p: row.weekly) }
+                        if !row.show.planEnded { MiniLimit(tag: "wk", p: row.weekly, elapsed: row.markElapsed("wk")) }
                     }
                     if i < 9 { Kbd(text: "⌘\(i + 1)") }
                 }

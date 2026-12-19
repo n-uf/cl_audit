@@ -35,6 +35,9 @@ struct Limit: Identifiable {
 
     /// How much of the window has already passed, in %, from the reset time.
     var elapsed: Double? { windowElapsed(resets, window) }
+    /// The share of the window gone, when this limit's bar carries the time-gone mark (TimeGoneMarkRule: none for old numbers, a
+    /// full limit, no reset time or the window's first percent); nil: no mark.
+    var markElapsed: Double? { TimeGoneMarkRule.elapsed(percent: p, elapsed: elapsed, stale: stale) }
     var color: Color { Color(nsColor: Painter.color(p, stale: stale)) }
     var frac: CGFloat { CGFloat(min(max(p ?? 0, 0), 100)) / 100 }
 }
@@ -121,6 +124,7 @@ struct LimitsView: View {
             }
             LevelBar(p: l.p, height: large ? 9 : 7, stale: l.stale)
                 .overlay { if let m = l.livePace, !l.stale { PaceTick(projected: m.projected, barHeight: large ? 9 : 7, over: m.over) } }
+                .timeGoneMark(l.markElapsed, barHeight: large ? 9 : 7)
             resets(l)
         }
     }
@@ -166,7 +170,7 @@ struct LimitsView: View {
                 Text("%").font(.system(size: (large ? 20 : 15) * k, weight: .bold, design: .rounded))
             }
             .foregroundStyle(l.p == nil ? Color.secondary : l.stale ? OldLook.dim(face) : l.color)
-            LevelBar(p: l.p, height: 4, glow: false, stale: l.stale)
+            LevelBar(p: l.p, height: 4, glow: false, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 4)
             resets(l)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,7 +198,7 @@ struct LimitsView: View {
                 Spacer()
                 pct(l, large ? 15 : 13)
             }
-            SegmentBar(p: l.p, height: large ? 11 : 9, stale: l.stale)
+            SegmentBar(p: l.p, height: large ? 11 : 9, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: large ? 11 : 9)
         }
     }
 
@@ -225,7 +229,7 @@ struct LimitsView: View {
                 }
                 .padding(.vertical, 3)
             } else {
-                bar().overlay { if let e { TimeGoneMark(elapsed: e, barHeight: h) } }.padding(.vertical, 4)
+                bar().timeGoneMark(l.markElapsed, barHeight: h).padding(.vertical, 4)
             }
             // one line, as the bars' labels (a narrow card shrinks it a little rather than wrapping: its slot keeps its height)
             if let line = timeLine(l) {
@@ -255,7 +259,8 @@ struct LimitsView: View {
 }
 
 /// How the surface draws time gone: Mark or Bar, set where the limits are drawn (the dashboard cards, the widget's preview). Not
-/// set (the panels by the Dock icon): the Pace look's tick as ever, and the Segmented look shows none.
+/// set (the panels by the Dock icon): the Mark, as the Pace look's tick ever was; the Glow, Numbers and Segmented bars carry the
+/// Mark whatever is set (the setting only picks the Bar for the looks that have it).
 private struct TimeGoneKey: EnvironmentKey { static let defaultValue: TimeGone? = nil }
 extension EnvironmentValues {
     var timeGone: TimeGone? {

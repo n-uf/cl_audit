@@ -556,10 +556,11 @@ struct MenuBarRow: View {
 
     private var limits: [Limit] {
         let u = profile.usage
-        return (u?.noFiveHour == true ? []
+        return ((u?.noFiveHour == true ? []
                 : [Limit(id: "5h", title: "5-hour session", name: "5-hour", p: u?.fiveHour, resets: u?.fiveHourResets, window: 5 * 3600)])
             + [Limit(id: "wk", title: "Week", name: "Week", p: u?.weekly, resets: u?.weeklyResets, window: 7 * 86400)]
             + (profile.entry.showFable ? u?.scoped ?? [] : []).map(\.limit)
+        ).map { var l = $0; l.stale = profile.display.tier == .stale; return l }
     }
 
     var body: some View {
@@ -604,7 +605,7 @@ struct MenuBarRow: View {
             ForEach(u == nil ? [] : limits) { l in
                 HStack(spacing: 8) {
                     Text(l.name).font(.system(size: 11)).frame(width: 46, alignment: .leading).lineLimit(1)
-                    LevelBar(p: l.p, height: 5, glow: false, stale: stale).frame(width: 110)
+                    LevelBar(p: l.p, height: 5, glow: false, stale: stale).timeGoneMark(l.markElapsed, barHeight: 5).frame(width: 110)
                     Text(Painter.pct(l.p)).font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(stale ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))     // old: dimmed
                         .frame(width: 36, alignment: .trailing)
