@@ -1870,6 +1870,40 @@ do {
     _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 100, age: 20 * 60))
     w = AgentFiles.load(from: Store.folder, now: now)
     check(w.first { $0.id == "spm" }.map { $0.week == nil && $0.full(now: now) == nil } == true, "the widget: 20-minute-old numbers never full")
+    // the widget's `old` (no time-gone mark) turns where the app's grey tier turns (the read interval's three misses, 30 minutes at least)
+    for minutes in [1, 20, 29, 31, 60] {
+        _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 40, age: Double(minutes) * 60))
+        let widgetOld = AgentFiles.load(from: Store.folder, now: now).first { $0.id == "spm" }?.old
+        let appStale = cardRow(same, now: now).display.tier == .stale
+        check(widgetOld == appStale && appStale == (minutes > 30), "the widget's old numbers flip with the app's grey tier (\(minutes) min: widget \(String(describing: widgetOld)), app \(appStale))")
+    }
+    _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 40, age: 31 * 60))
+    check(AgentFiles.load(from: Store.folder, now: now).first { $0.id == "spm" }.map { $0.weekElapsed(now: now) == nil && $0.fableElapsed(now: now) == nil } == true,
+          "old numbers: the widget draws no time-gone mark, Fable's included")
+    // Time gone reads Mark wherever nobody picked Bar: the widget's file, the dashboard's preference, a move's setting
+    func look(_ json: String) -> WidgetLook? { try? JSONDecoder().decode(WidgetLook.self, from: Data(json.utf8)) }
+    check(look("{}")?.timeGone == .mark && look(#"{"timeGone":"bar"}"#)?.timeGone == .mark && look(#"{"timeGone":"bar","timeGoneChosen":false}"#)?.timeGone == .mark,
+          "the widget's file with no time-gone choice, or a Bar an older version saved without one, reads Mark")
+    check(look(#"{"timeGone":"bar","timeGoneChosen":true}"#)?.timeGone == .bar && look(#"{"timeGone":"mark","timeGoneChosen":true}"#)?.timeGone == .mark
+          && look(#"{"timeGone":"nonsense","timeGoneChosen":true}"#)?.timeGone == .mark, "a Bar picked since stays Bar; nonsense reads Mark")
+    var picked = WidgetLook(); picked.pickTimeGone(.bar)
+    check(picked.timeGoneChosen && (try? JSONEncoder().encode(picked)).flatMap { try? JSONDecoder().decode(WidgetLook.self, from: $0) }?.timeGone == .bar
+          && !WidgetLook().timeGoneChosen && WidgetLook().timeGone == .mark, "the picker records the choice, which survives the file; a new look has none")
+    let tgSuite = UserDefaults(suiteName: "cl-audit-timegone-\(getpid())")!
+    defer { tgSuite.removePersistentDomain(forName: "cl-audit-timegone-\(getpid())") }
+    check(DashboardPrefs.storedTimeGone(tgSuite) == .mark, "the dashboard's Time gone with nothing stored: Mark")
+    tgSuite.set("bar", forKey: "dashboardTimeGone")
+    check(DashboardPrefs.storedTimeGone(tgSuite) == .mark, "a Bar an older version stored (its key, whatever was picked): Mark")
+    tgSuite.set("bar", forKey: DashboardPrefs.timeGoneKey)
+    check(DashboardPrefs.storedTimeGone(tgSuite) == .bar, "a Bar picked since: Bar")
+    check(SessionsMove.known.first { $0.key == DashboardPrefs.timeGoneKey }?.def == TimeGone.mark.rawValue
+          && SessionsMove.known.contains { $0.key == "dashboardTimeGone" } == false, "a move with the setting missing leaves Mark; the older key no longer travels")
+    // the mark's rule, the widget's copy against the module's, at the edges (the widget's share is 0…1, the module's 0…100)
+    for (p, e) in [(99.4, 50.0), (99.5, 50), (50, 0.9), (50, 1), (50, 99.9), (50, 100), (0, 50)] as [(Double, Double)] {
+        check((WKit.markElapsed(p, e / 100) != nil) == (TimeGoneMarkRule.elapsed(percent: p, elapsed: e) != nil), "the widget and the app agree on the mark at p \(p), \(e)% of the window gone")
+    }
+    check(WKit.markElapsed(nil, 0.5) == nil && WKit.markElapsed(50, nil) == nil && TimeGoneMarkRule.elapsed(percent: nil, elapsed: 50) == nil
+          && TimeGoneMarkRule.elapsed(percent: 50, elapsed: nil) == nil, "…and on no number or no reset time")
     // whose the numbers are is the record's answer only (the resolver's, through Headline), never the profile's seat
     // address: a reading of the seat's id under another address shows in the widget as on the card
     var renamedRec = StatusRecord(state: "ok"); renamedRec.weekly = 40; renamedRec.updatedAt = now
