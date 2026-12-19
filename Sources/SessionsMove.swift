@@ -295,7 +295,7 @@ enum SessionsMove {
         Known(key: AddressSettings.key, label: "Emails", store: .general, kind: .bool(on: "shown", off: "hidden"), def: "false"),      // (not stored: hidden, as AddressSettings reads it)
         Known(key: DashboardPrefs.historyKey, label: "Usage history", store: .general, kind: .bool(on: "on", off: "off"), def: "true"),
         Known(key: "dashboardCardStyle", label: "Dashboard cards", store: .general, kind: .choice(PanelDesign.allCases.map { ($0.rawValue, $0.title) }), def: PanelDesign.segments.rawValue),
-        Known(key: DashboardPrefs.timeGoneKey, label: "Dashboard time gone", store: .general, kind: .choice(TimeGone.allCases.map { ($0.rawValue, $0.title) }), def: TimeGone.bar.rawValue),
+        Known(key: DashboardPrefs.timeGoneKey, label: "Dashboard time gone", store: .general, kind: .choice(TimeGone.allCases.map { ($0.rawValue, $0.title) }), def: TimeGone.mark.rawValue),
         Known(key: "dashboardRange", label: "History period", store: .general, kind: .choice(StatsRange.allCases.map { ($0.rawValue, $0.title) }), def: StatsRange.week.rawValue),
         Known(key: "dashboardShowHeatmap", label: "Heatmap", store: .general, kind: .bool(on: "shown", off: "hidden"), def: "true"),
         Known(key: "dashboardShowTokens", label: "Tokens chart", store: .general, kind: .bool(on: "shown", off: "hidden"), def: "true"),
