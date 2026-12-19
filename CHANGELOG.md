@@ -8,7 +8,12 @@ the notes before updating.
 
 ## Unreleased
 
-Nothing pending.
+- **The white time-gone Mark is on every limit bar**: the thin white tick that shows how much of a limit's window has
+  gone now sits across the 5-hour, weekly and model-scoped bars in the menu bar menu's rows, the Dock icon's panel in
+  every look, the dashboard cards' Glow and Numbers looks (Pace and Segments had it), the launcher's account rows, a card's
+  other rows while one limit is full, and the widget (Glow too, and its rows of many profiles). Not for old numbers, a
+  full limit or the window's first percent. **Mark is now the default** of every Time gone setting (dashboard cards,
+  widget); a choice of Bar you made stays Bar, and the widget's file keeps what it holds.
 
 ## 26.12.1 — 2026-12-15
 

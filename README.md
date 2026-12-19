@@ -452,30 +452,37 @@ full · 5-hour too"), how long until it's back, large ("in 1h 42m"), and when, u
 
 ### Time gone and where a limit is heading
 
-How much of a limit's window has passed (the 5 hours, or the week from one reset to the next) shows as a thin bar above
-the limit's usage bar. When the usage bar runs past the thin one, the limit is being used faster than time passes. The
-thin bar is the same grey-white at every level, has no glow and follows the face's ink, so it reads in Silver too.
+How much of a limit's window has passed (the 5 hours, or the week from one reset to the next) shows as a thin white tick
+across the limit's usage bar, the **Mark**. When the fill runs past the tick, the limit is being used faster than time
+passes. A limit that has used the same share as time has gone has its tick at the end of the fill.
 
-- **Time gone** has its own setting in each place that shows it: **Mark** (a white tick across the usage bar) or
-  **Bar**. It sits right under the look picker, and only while the look draws time gone: Settings ▸ General ▸
-  **Dashboard cards** (Pace or Segments; Bar by default), Settings ▸ General ▸ **Widget** (Pace or Segments; Bar by
-  default) and, per profile, Settings ▸ the profile ▸ **Dock icon** ▸ Icon (the Pace bars icon; Mark by default, as the
-  icon is tiny; its thin bar is 1.5 points high).
+- **The Mark is on every limit bar**, whatever the look: the menu bar menu's rows, the Dock icon's panel in every look,
+  the dashboard cards (Glow, Numbers, Segments and Pace), the launcher's account rows, the other rows of a card while one
+  limit is full, and the widget (Glow, Segments and Pace, and its rows of many profiles). Not on the tiny menu bar icons
+  and the Dock icon's own picture (their bars are too thin to read it), not on Rings (no bar) and not on the Credits bar
+  (money for the month, with no window). It shows for the 5-hour limit, the week and a model's own week alike.
+- **Time gone** has its own setting where a look can draw it another way: **Mark** or **Bar** (a thin bar above the usage
+  bar). It sits right under the look picker, and only while the look draws it: Settings ▸ General ▸
+  **Dashboard cards** (Pace or Segments; Mark by default), Settings ▸ General ▸ **Widget** (Pace or Segments; Mark by
+  default) and, per profile, Settings ▸ the profile ▸ **Dock icon** ▸ Icon (the Pace bars icon; Mark by default; its thin
+  bar is 1.5 points high). A choice you made stays: only the default changed from Bar to Mark. The other looks and places
+  have no setting and always draw the Mark. The thin bar is the same grey-white at every level, has no glow and follows
+  the face's ink, so it reads in Silver too.
 - The Segments look shows time gone too, on the cards and in the widget: the thin bar above the segments, or the tick
   across them, with the chip ("on pace", "ahead of pace" or "room to spare") and "31% of the window gone" as in the
   Pace look. A limit that is 100% used shows no chip, nor does one whose window has barely begun (less than 1% gone).
   VoiceOver reads the pace on each limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace".
 - Old numbers (see below) show no time bar, no tick, no chip and no "of the window gone" words: their line stays
-  "resets in 4 days".
-- Glow, Rings and Numbers draw no time gone; the menu bar icon, the menus' rows and the Dock icon's panel keep the tick
-  in their Pace look.
+  "resets in 4 days". Nor does a limit that is 100% used or whose window has barely begun (less than 1% gone) carry the Mark.
+- The menu bar icon's tiny bars and the Dock icon's own picture draw time gone only in their Pace look, as before.
 
 **Where each limit is heading.** On a dashboard card a limit's bar gets a small tick where it will stand at the reset if
 the present rate holds, and the line under it says so ("resets in 2 h 9 min · ≈61% at reset"). The week's rate is the
 last 24 hours', the 5-hour limit's its window so far; it needs at least 3 hours of readings for the week and 15
 minutes for the 5-hour limit, so after a reset there is no tick for a while. Past the end the tick sits at the end in
 red, and the line says when the bar fills ("100% by 22:29"), or "100% at reset" when it gets there only at the reset.
-The tick is drawn on the Glow bars; the other looks show the words only.
+The tick is drawn on the Glow bars, beside the white Mark of time gone (the tick is the shorter, dimmer one, or red); the
+other looks show the words only.
 
 **What moved the week.** While the week rose 5 points or more in the last 6 hours, one line under the bars says so ("+15
 points since 16:29 · atlas · 3 sessions · Opus 5.5 ›"). A click opens the usage history on its **Limit** card at that
@@ -646,7 +653,7 @@ General ▸ **Widget**, built like the Dashboard cards card, with the real widge
 
 - **Limits as:** Glow, Rings, Numbers, Segments or Pace, like the dashboard cards, in every row too.
 - **Time gone:** right under Limits as, only with Segments or Pace: **Mark** (a white tick) or **Bar** (a thin bar above
-  each limit's bar; the default). See [Time gone](#time-gone-and-where-a-limit-is-heading).
+  each limit's bar). Mark is the default; a stored Bar stays. See [Time gone](#time-gone-and-where-a-limit-is-heading).
 - **Look:** System (the Mac's own widget background, light or dark) or cl_audit's Std, Black and Silver faces
   (Numbers in a glowing display window on Std and Black).
 
@@ -1071,7 +1078,7 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
   default), **Black** (black anodised) or **Silver** (light brushed silver; the window takes the Mac's light
   appearance). Keys, display windows and LED switches throughout; the Dock icons keep their own designs.
 - **Dashboard cards:** one card style for every profile (Glow, Rings, Numbers, Segments or Pace), and, right under it with
-  Segments or Pace, **Time gone**: **Mark** or **Bar** (the default). See
+  Segments or Pace, **Time gone**: **Mark** (the default) or **Bar**. See
   [Time gone](#time-gone-and-where-a-limit-is-heading).
 - **App icon:** six designs in one row; Front panel's Plate, Display, Keys and Slot below it.
 - **Dock:** **Keep in order** (off by default; experimental and invasive: it rewrites the Dock's pin list and
