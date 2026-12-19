@@ -13,9 +13,13 @@ final class DashboardPrefs: ObservableObject {
     private let d = UserDefaults.standard
 
     @Published var cardStyle: PanelDesign { didSet { d.set(cardStyle.rawValue, forKey: "dashboardCardStyle") } }
-    /// How the cards draw time gone, for the looks that show it (Pace, Segments): Mark by default (a choice of Bar that was stored stays).
+    /// How the cards draw time gone, for the looks that show it (Pace, Segments): Mark unless Bar was picked. Only the picker (and an
+    /// import of a picked choice) writes `timeGoneKey`, so a Bar stored by an older version under the key before it ("dashboardTimeGone",
+    /// which the older version wrote whatever was picked) counts as not chosen and reads as Mark.
     @Published var timeGone: TimeGone { didSet { d.set(timeGone.rawValue, forKey: Self.timeGoneKey) } }
-    static let timeGoneKey = "dashboardTimeGone"
+    static let timeGoneKey = "dashboardTimeGoneChoice"
+    /// The choice stored in `defaults` (nothing stored: Mark).
+    static func storedTimeGone(_ defaults: UserDefaults) -> TimeGone { TimeGone(rawValue: defaults.string(forKey: timeGoneKey) ?? "") ?? .mark }
     @Published var range: StatsRange { didSet { d.set(range.rawValue, forKey: "dashboardRange") } }
     @Published var showOverview: Bool { didSet { d.set(showOverview, forKey: "dashboardShowOverview") } }
     @Published var showHeatmap: Bool { didSet { d.set(showHeatmap, forKey: "dashboardShowHeatmap") } }
@@ -32,7 +36,7 @@ final class DashboardPrefs: ObservableObject {
 
     private init() {
         cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments
-        timeGone = TimeGone(rawValue: d.string(forKey: Self.timeGoneKey) ?? "") ?? .mark
+        timeGone = Self.storedTimeGone(d)
         range = StatsRange(rawValue: d.string(forKey: "dashboardRange") ?? "") ?? .week
         showOverview = d.object(forKey: "dashboardShowOverview") as? Bool ?? true
         showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true
