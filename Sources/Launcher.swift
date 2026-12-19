@@ -214,9 +214,6 @@ struct AccountRow: Identifiable {
                           fable: entry.showFable).map { var l = $0; l.stale = old; l.pace = old ? nil : paceMarks?.pace(for: l.id); return l }
     }
 
-    /// The time-gone mark of one limit's bar ("5h", "wk"): the share of the window gone, or nil when the bar carries none.
-    func markElapsed(_ id: String) -> Double? { limits.first { $0.id == id }?.markElapsed }
-
     /// The paces the agent worked out (LimitMarks), while they are as fresh as the numbers' own grey threshold allows.
     private var paceMarks: LimitMarks? {
         guard let m = status?.limitMarks, Date().timeIntervalSince(m.at) <= Self.marksFresh else { return nil }
@@ -259,10 +256,17 @@ extension Limit {
 
     /// A record's limits, as Store.status(for:) gives it (Settings ▸ Accounts' boxes and the Switch page, Claude Code's own
     /// row included).
-    static func card(_ s: StatusRecord?, entry e: AccountEntry) -> [Limit] {
-        card(fiveHour: s?.fiveHour, fiveHourResets: s?.fiveHourResets, weekly: s?.weekly, weeklyResets: s?.weeklyResets,
-             scoped: s?.scoped ?? [], noFiveHour: s?.noFiveHour == true, fable: e.showFable)
+    /// Numbers read longer ago than the grey threshold of the profile's read interval (StatusAges.greyAfter, as `creditsOld`) are old:
+    /// their bars hatched and no time-gone mark.
+    static func card(_ s: StatusRecord?, entry e: AccountEntry, now: Date = Date()) -> [Limit] {
+        let old = s?.updatedAt.map { now.timeIntervalSince($0) > StatusAges.greyAfter(pollMinutes: e.pollMinutes) } ?? false
+        return card(fiveHour: s?.fiveHour, fiveHourResets: s?.fiveHourResets, weekly: s?.weekly, weeklyResets: s?.weeklyResets,
+                    scoped: s?.scoped ?? [], noFiveHour: s?.noFiveHour == true, fable: e.showFable).map { var l = $0; l.stale = old; return l }
     }
+
+    /// The time-gone mark of the limit `id` ("5h", "wk") among `limits` (a row's, worked out once): the share of its window gone, or
+    /// nil when its bar carries none.
+    static func markElapsed(_ id: String, in limits: [Limit]) -> Double? { limits.first { $0.id == id }?.markElapsed }
 }
 
 /// What a card switch is waiting for after a click: the Claude window opening or quitting, the Dock icon app
@@ -907,6 +911,7 @@ struct PaletteView: View {
                 }
             }
             ForEach(Array(model.filtered.enumerated()), id: \.element.id) { i, row in
+                let limits = row.limits       // (worked out once for the row's two bars)
                 HStack(spacing: 10) {
                     Image(nsImage: row.icon).resizable().frame(width: 42, height: 42)
                     VStack(alignment: .leading, spacing: 4) {
@@ -929,9 +934,9 @@ struct PaletteView: View {
                         } else if row.status?.noFiveHour == true {
                             MiniLimit(tag: "5h", p: nil).hidden()          // no 5-hour limit: the week's stays in its column
                         } else {
-                            MiniLimit(tag: "5h", p: row.fiveHour, elapsed: row.markElapsed("5h"))
+                            MiniLimit(tag: "5h", p: row.fiveHour, elapsed: Limit.markElapsed("5h", in: limits))
                         }
-                        if !row.show.planEnded { MiniLimit(tag: "wk", p: row.weekly, elapsed: row.markElapsed("wk")) }
+                        if !row.show.planEnded { MiniLimit(tag: "wk", p: row.weekly, elapsed: Limit.markElapsed("wk", in: limits)) }
                     }
                     if i < 9 { Kbd(text: "⌘\(i + 1)") }
                 }
