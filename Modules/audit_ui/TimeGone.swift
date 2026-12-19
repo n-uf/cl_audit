@@ -78,6 +78,23 @@ public struct TimeGoneBar: View {
     }
 }
 
+/// When a limit's bar carries the time-gone mark: the rules of PaceVerdict, one for every bar. Old numbers, no number or no reset
+/// time, a limit that is 100% used and the window's first percent show none.
+public enum TimeGoneMarkRule {
+    /// `elapsed` (the share of the window gone, 0…100) when the bar shows its mark, else nil.
+    public static func elapsed(percent: Double?, elapsed: Double?, stale: Bool = false) -> Double? {
+        PaceVerdict.of(percent: percent, elapsed: elapsed, stale: stale) == nil ? nil : elapsed
+    }
+}
+
+public extension View {
+    /// The time-gone mark across this bar (the bar's own height, `barHeight`), when `elapsed` is given (TimeGoneMarkRule): the
+    /// one way every limit bar carries it, whatever its look.
+    func timeGoneMark(_ elapsed: Double?, barHeight: CGFloat) -> some View {
+        overlay { if let elapsed { TimeGoneMark(elapsed: elapsed, barHeight: barHeight) } }
+    }
+}
+
 /// The white tick of time gone, across a usage bar (put it as the bar's overlay, the bar's own height): 2.5 pt wide and 8 pt taller
 /// than the bar, with a dark edge so it shows on any plate.
 public struct TimeGoneMark: View {

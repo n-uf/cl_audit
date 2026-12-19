@@ -126,6 +126,14 @@ check(TimeGoneBar.fraction(31) == 0.31 && TimeGoneBar.fraction(140) == 1 && Time
 check(TimeGoneBar.height == 3 && TimeGoneBar.gap == 3 && TimeGoneBar.fillStrength == 0.5 && TimeGoneBar.trackStrength == 0.07,
       "the thin bar is 3 pt high with a 3 pt gap, its fill half the ink and its track a fifteenth")
 
+// ---- the time-gone mark on every limit bar (TimeGoneMarkRule): PaceVerdict's rules, one for every bar
+check(TimeGoneMarkRule.elapsed(percent: 38, elapsed: 31) == 31 && TimeGoneMarkRule.elapsed(percent: 0, elapsed: 12.5) == 12.5,
+      "a limit with a number and a reset time carries the mark, at the share of its window gone")
+check(TimeGoneMarkRule.elapsed(percent: 38, elapsed: 31, stale: true) == nil, "old numbers: no mark")
+check(TimeGoneMarkRule.elapsed(percent: 100, elapsed: 31) == nil && TimeGoneMarkRule.elapsed(percent: 99.6, elapsed: 31) == nil, "a full limit: no mark")
+check(TimeGoneMarkRule.elapsed(percent: 5, elapsed: 0.9) == nil && TimeGoneMarkRule.elapsed(percent: 5, elapsed: 1) == 1, "none in the window's first percent")
+check(TimeGoneMarkRule.elapsed(percent: nil, elapsed: 31) == nil && TimeGoneMarkRule.elapsed(percent: 38, elapsed: nil) == nil, "no number or no reset time: no mark")
+
 // ---- Billing (Modules/audit_ui/BillingValues.swift): the words, what a field's text says, and the one source every place reads
 let bNow = utcDate(2026, 12, 11)
 check(BillingText.money(200) == "$200" && BillingText.money(12.5) == "$12.50" && BillingText.money(0) == "$0" && BillingText.money(19.999) == "$20",
