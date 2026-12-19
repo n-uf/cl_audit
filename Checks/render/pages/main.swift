@@ -544,6 +544,151 @@ if ProcessInfo.processInfo.environment["CHIPWELL_ONLY"] != nil { MainActor.assum
     }
 }
 MainActor.assumeIsolated { timeGoneRenders() }
+
+// ==================================================================== the time-gone mark on every limit bar (RENDER_ONLY=timegone-everywhere-)
+// The white tick (TimeGoneMark) across every 5-hour, weekly and model-scoped bar, whatever the look: the menu bar menu's popover rows,
+// the Dock icon's panel in every look, the dashboard card's Glow, Numbers, Pace and Segments looks, the launcher's account rows, a FULL
+// card's other rows and the widget. None for old numbers, a full limit or the window's first percent. Glow's bar carries the pace tick
+// (PaceTick) too: both are drawn, to see that they read apart. The marks are also measured: a column of pure white as tall as the mark is
+// the tick, so fresh numbers must have some and old numbers none. Sample profile: Work. Files timegone-everywhere-<what>.png.
+/// How many columns of `rep` inside `xs` (points, of a picture `width` points wide) hold a run of pure white at least `run` points tall:
+/// the time-gone mark is white, 2.5 pt wide and the bar's height plus 8; text and the other marks are not that tall or not that white.
+func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat, run: CGFloat) -> Int {
+    guard let rep else { return -1 }
+    let s = CGFloat(rep.pixelsWide) / width
+    var n = 0
+    for px in Int(xs.lowerBound * s)..<min(Int(xs.upperBound * s), rep.pixelsWide) {
+        var best = 0, cur = 0
+        for py in 0..<rep.pixelsHigh {
+            if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB), c.alphaComponent > 0.99,
+               c.redComponent > 0.97, c.greenComponent > 0.97, c.blueComponent > 0.97 { cur += 1; best = max(best, cur) } else { cur = 0 }
+        }
+        if CGFloat(best) >= run * s { n += 1 }
+    }
+    return n
+}
+
+@MainActor func markEverywhereRenders() {
+    let mo = Seat(account: uuid(61), organization: uuid(95), email: "mo@example.com")
+    var e = AccountEntry(id: "tg", name: "Work", label: "WORK", configDir: "~/.claude-timegone"); e.seat = mo
+    sign(e.configDir, mo)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle, tgBefore = DashboardPrefs.shared.timeGone
+    defer { try? Store.save(before); Store.removeStatus(e.id); DashboardPrefs.shared.cardStyle = styleBefore; DashboardPrefs.shared.timeGone = tgBefore }
+    try! Store.save([e])
+    let now = Date()
+    var bad: [String] = []
+    func framed(_ v: some View, _ w: CGFloat, _ f: Face = .std) -> some View {
+        let face = FaceTheme.of(f)
+        return v.frame(width: w, alignment: .leading).padding(16).background(face.light ? Color(white: 0.84) : Color(white: 0.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark)
+    }
+    /// The record as the agent writes it: 5-hour 40% with 57% of its window gone, week 38% with 58% gone (2 days 22 hours to go); `age`
+    /// seconds since it was read (3 h: old numbers); `week` a full week. The pace marks are the agent's.
+    func load(age: TimeInterval = 60, week: Double = 38) -> ProfileShow {
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = mo.email; rec.numbersOwner = mo.email; rec.expectedEmail = mo.email
+        rec.fiveHour = 40; rec.fiveHourResets = now.addingTimeInterval(2 * 3600 + 10 * 60)
+        rec.weekly = week; rec.weeklyResets = now.addingTimeInterval(2 * 86400 + 22 * 3600)
+        rec.plan = "Max"; rec.updatedAt = now.addingTimeInterval(-age); rec.source = "Anthropic"
+        rec.limitMarks = LimitMarks(at: now.addingTimeInterval(-age), five: PaceMark(projected: 71, resets: rec.fiveHourResets),
+                                    week: PaceMark(projected: 64, resets: rec.weeklyResets))
+        rec.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
+        _ = Store.writeStatus(e.id, rec)
+        return ProfileShow.load(e, now: now)
+    }
+    func expect(_ ok: Bool, _ what: String) { if !ok { bad.append(what) } }
+    /// (a picture a RENDER_ONLY left out measured -1: nothing to say about it)
+    func measured(_ n: Int...) -> Bool { !n.contains(-1) }
+    let fresh = load(), old = load(age: 3 * 3600), full = load(week: 100)
+    expect(AccountRow(entry: e, show: fresh).markElapsed("wk") != nil && AccountRow(entry: e, show: old).markElapsed("wk") == nil
+           && AccountRow(entry: e, show: full).markElapsed("wk") == nil && AccountRow(entry: e, show: full).markElapsed("5h") != nil,
+           "a limit carries the mark with fresh numbers, none with old numbers or a full week")
+
+    // ---- the menu bar menu's popover rows (the bar at x 68…178 of the 330 pt row; the mark is 13 pt tall)
+    let rowW: CGFloat = 330
+    func menu(_ s: ProfileShow, _ f: Face) -> some View {
+        MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: rowW).background(Color(white: f == .silver ? 0.95 : 0.19))
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+    }
+    for f in [Face.std, .silver] {
+        snapshot(framed(menu(fresh, f), rowW, f), "timegone-everywhere-menubar-\(f.rawValue)", rowW + 32, 190)
+        if f == .std {
+            let a = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 11)
+            snapshot(framed(menu(old, f), rowW, f), "timegone-everywhere-menubar-old-\(f.rawValue)", rowW + 32, 190)
+            let b = markColumns(lastSnapshot, in: 16 + 68..<16 + 178, width: rowW + 32, run: 11)
+            if measured(a, b) { expect(a >= 2, "the menu bar menu's popover draws the mark on its bars (\(a) white columns)") }
+            if measured(a, b) { expect(b == 0, "the popover with old numbers draws none (\(b) white columns)") }
+        }
+    }
+
+    // ---- the Dock icon's panel, in every look
+    for d in PanelDesign.allCases {
+        func panel(_ s: ProfileShow) -> some View {
+            var info = DetailsInfo.of(s, name: "Work", icon: NSImage(), problem: nil)
+            info.design = d
+            return DetailsView(info: info, actions: DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})).fixedSize()
+        }
+        snapshot(framed(panel(fresh), 360), "timegone-everywhere-dock-\(d.rawValue)-std", 392, 640)
+        let a = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 9)
+        snapshot(framed(panel(old), 360), "timegone-everywhere-dock-old-\(d.rawValue)-std", 392, 640)
+        let b = markColumns(lastSnapshot, in: 16..<376, width: 392, run: 9)
+        if d != .rings, measured(a, b) { expect(a > b, "the Dock panel's \(d.rawValue) look draws the mark with fresh numbers and not with old (\(a) vs \(b) white columns)") }
+    }
+
+    // ---- the dashboard cards: every look, each setting (Glow and Numbers carry the Mark whatever is set; Rings draw no bar)
+    let row = AccountRow(entry: e, show: fresh), oldRow = AccountRow(entry: e, show: old)
+    for f in [Face.std, .silver] {
+        for d in PanelDesign.allCases {
+            for tg in TimeGone.allCases where [PanelDesign.pace, .segments].contains(d) || tg == .mark {
+                snapshot(framed(CardLimits(limits: row.limits, design: d, timeGone: tg).frame(width: 330), 330, f),
+                         "timegone-everywhere-card-\(d.rawValue)-\(tg.rawValue)-\(f.rawValue)", 362, 200)
+                if f == .std, d != .rings {
+                    let run: CGFloat = d == .numbers ? 11 : 14
+                    let a = markColumns(lastSnapshot, in: 16..<346, width: 362, run: run)
+                    snapshot(framed(CardLimits(limits: oldRow.limits, design: d, timeGone: tg).frame(width: 330), 330, f), "timegone-everywhere-card-old-\(d.rawValue)-\(tg.rawValue)-std", 362, 200)
+                    let b = markColumns(lastSnapshot, in: 16..<346, width: 362, run: run)
+                    // (the Bar choice draws a thin bar, no tick; Glow and Numbers have no such choice)
+                    if measured(a, b), tg == .mark { expect(a >= 2 && b == 0, "the \(d.rawValue) card draws the mark with fresh numbers (\(a) white columns) and none with old (\(b))") }
+                    else if measured(a, b) { expect(a == 0, "the \(d.rawValue) card set to Bar draws a thin bar and no tick (\(a) white columns)") }
+                }
+            }
+        }
+    }
+
+    // ---- the launcher's account rows, a FULL card's other rows, and the widget
+    func mini(_ r: AccountRow) -> some View {
+        VStack(spacing: 6) {
+            MiniLimit(tag: "5h", p: r.fiveHour, elapsed: r.markElapsed("5h"))
+            MiniLimit(tag: "wk", p: r.weekly, elapsed: r.markElapsed("wk"))
+        }
+    }
+    snapshot(framed(mini(row), 260), "timegone-everywhere-launcher-std", 292, 90)
+    let la = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 11)
+    snapshot(framed(mini(oldRow), 260), "timegone-everywhere-launcher-old-std", 292, 90)
+    let lb = markColumns(lastSnapshot, in: 16 + 22..<16 + 218, width: 292, run: 11)
+    if measured(la, lb) { expect(la >= 2 && lb == 0, "the launcher's account bars draw the mark with fresh numbers and none with old (\(la) white columns)") }
+    let fullRow = AccountRow(entry: e, show: full)
+    for d in [PanelDesign.glow, .segments] {
+        snapshot(framed(CardLimits(limits: fullRow.limits, design: d, timeGone: .mark).frame(width: 360), 360), "timegone-everywhere-full-\(d.rawValue)-std", 392, 200)
+    }
+    let more = AgentFiles.demo + [WidgetProfile(id: "side", name: "Side", accent: "teal", five: 61, fiveResets: now.addingTimeInterval(4000), week: 20,
+                                                weekResets: now.addingTimeInterval(300_000), plan: "max", updated: now)]
+    for (plate, d) in [(WidgetLook.Plate.std, WidgetLook.Design.glow), (.std, .segments), (.silver, .glow)] {
+        for (what, profiles, size) in [("medium", AgentFiles.demo, WidgetSize.medium), ("rows", more, .medium)] {
+            let w = WidgetContent(profiles: profiles, look: WidgetLook(plate: plate, design: d), size: size)
+                .padding(14).frame(width: 364, height: 170)
+                .background(WidgetPlate(plate: plate)).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .environment(\.colorScheme, plate == .silver ? .light : .dark)
+                .padding(16).background(Color(white: plate == .silver ? 0.7 : 0.05))
+            snapshot(w, "timegone-everywhere-widget-\(what)-\(d.rawValue)-\(plate.rawValue)", 396, 202)
+        }
+    }
+    if !bad.isEmpty { bad.forEach { print("FAIL time-gone mark: \($0)") }; exit(1) }
+    print("time-gone mark: drawn on the menu bar menu, the Dock panel, every card look, the launcher and the widget; none for old numbers")
+}
+if ProcessInfo.processInfo.environment["RENDER_ONLY"] == nil || ProcessInfo.processInfo.environment["RENDER_ONLY"]?.contains("timegone-") == true {
+    MainActor.assumeIsolated { markEverywhereRenders() }
+}
 if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); exit(0) }
 
 // ==================================================================== settings labels, whole (RENDER_ONLY=labels-; LABELS_ONLY=1: this alone)
