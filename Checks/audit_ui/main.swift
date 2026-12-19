@@ -133,6 +133,14 @@ check(TimeGoneMarkRule.elapsed(percent: 38, elapsed: 31, stale: true) == nil, "o
 check(TimeGoneMarkRule.elapsed(percent: 100, elapsed: 31) == nil && TimeGoneMarkRule.elapsed(percent: 99.6, elapsed: 31) == nil, "a full limit: no mark")
 check(TimeGoneMarkRule.elapsed(percent: 5, elapsed: 0.9) == nil && TimeGoneMarkRule.elapsed(percent: 5, elapsed: 1) == 1, "none in the window's first percent")
 check(TimeGoneMarkRule.elapsed(percent: nil, elapsed: 31) == nil && TimeGoneMarkRule.elapsed(percent: 38, elapsed: nil) == nil, "no number or no reset time: no mark")
+check(TimeGoneMarkRule.elapsed(percent: 38, elapsed: 99.9) == 99.9 && TimeGoneMarkRule.elapsed(percent: 38, elapsed: 100) == nil, "a window that is over: no mark")
+check(TimeGoneMarkRule.elapsed(percent: 99.4, elapsed: 50) == 50 && TimeGoneMarkRule.elapsed(percent: 99.5, elapsed: 50) == nil, "the full limit's edge: 99.4 carries the mark, 99.5 (it reads 100) none")
+check(TimeGoneMark.x(elapsed: 0, width: 100) == 1.25 && TimeGoneMark.x(elapsed: 100, width: 100) == 98.75 && TimeGoneMark.x(elapsed: 50, width: 100) == 50
+      && TimeGoneMark.x(elapsed: 250, width: 100) == 98.75 && TimeGoneMark.x(elapsed: -4, width: 100) == 1.25, "the mark stays inside the bar's ends")
+check(TimeGoneMark.height(forBar: 9) == 17 && TimeGoneMark.height(forBar: 7) == 15 && TimeGoneMark.height(forBar: 4) == 10 && TimeGoneMark.height(forBar: 5) == 12.5,
+      "the mark is 8 pt over a bar, and 1.5 times a thin bar's height over it")
+check(PaceTick.height(forBar: 7) == 9 && PaceTick.height(forBar: 9) == 11 && PaceTick.height(forBar: 7) < TimeGoneMark.height(forBar: 7),
+      "the pace tick is only just proud of the bar, shorter than time gone's mark")
 
 // ---- Billing (Modules/audit_ui/BillingValues.swift): the words, what a field's text says, and the one source every place reads
 let bNow = utcDate(2026, 12, 11)
