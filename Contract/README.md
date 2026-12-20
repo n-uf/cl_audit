@@ -19,6 +19,14 @@ One file per area, in `cases/`:
 | `backoff.json` | When the reader tries again: the busy (429) backoff, other failures, the account lookup's retries, and the poll of Claude's status feed. |
 | `status.json` | Claude's own status feed (`status.claude.com`, `summary.json`) read into the parts a reader cares about, when it is stale, and which failed reads it may explain. |
 
+Two strengths. The rules for reading Anthropic's replies and the usage file (`usage.json`, `profile.json`, `verdicts.json`, the
+seat cases of `seats.json`) are **normative**: a reader that disagrees is wrong. `backoff.json`, `status.json` and every
+`reader.script` case (the `race-*` ones in `seats.json`, the busy and lookup ones in `backoff.json`) are **cl_audit's policy
+(informative)**: how cl_audit paces its own reads and what it says about Claude's status feed. A reader may do otherwise on
+purpose. Each such file says so in its `strength` key. cl_audit's own wording (the sentences it writes about a problem, the text
+after `failed(`) is never pinned: cases assert only whether a text exists (`hasProblemText`, `hasFailureReason`) and a
+state's kind (`failed`).
+
 ## A case
 
 ```json
@@ -35,7 +43,7 @@ One file per area, in `cases/`:
 - `id`: unique across all files.
 - `rule`: the rule, in a sentence.
 - `source`: `<file>:<line>` in this repository where cl_audit's own check for the rule lives (under `Checks/`, `Sources/` or
-  `Vendor/`). The suite checks the line exists. It points at the nearest check, not always at the exact line of a case.
+  `Vendor/cl_kit/`). The suite checks the line exists. It points at the nearest check, not always at the exact line of a case.
 - `op`: which operation to run (list below).
 - `input`: the operation's input. Raw JSON as Anthropic sends it wherever the case is about a reply.
 - `expected`: what must come out.
@@ -94,13 +102,16 @@ Each file is `{ "format": 1, "area": ..., "describes": ..., "cases": [...] }`. A
 
 `reader.script`
 : Runs cl_audit's reader state machine (the pure one that decides what to ask next, with no network) through events.
-  `pollSeconds`, `linked` and `steps`. Each step has `event` and optionally `at` (seconds on the script's own clock;
-  default: the same time as the step before) and `observe: true` (append a snapshot of the state after this step to
-  `observed`). Events: `tick`; `sign_in` (`key`, `expiresInSeconds`, `plan`); `lookup` (`key`, `email`, `account`,
+  `pollSeconds`, `linked` and `steps`. The script has one clock that only moves forward (a step that goes back in time
+  fails the run). Each step has `event` and optionally `at` (seconds after the script's start; default: the time of the step
+  before, the first step at 0), `asked` (for `usage`, `usage_failed` and `lookup`: when the question was asked, default
+  `at`, never later than `at`; an answer asked before the folder signed in elsewhere is the old account's) and
+  `observe: true` (append a snapshot of the state after this step to `observed`). Events: `tick`; `sign_in` (`key`, `expiresInSeconds`, `plan`); `lookup` (`key`, `email`, `account`,
   `organization`, `expected`: the account lookup for a token answered); `lookup_failed`; `usage` (`key`, `fiveHour`,
   `weekly`: a good read); `usage_failed` (`failure`: `rate_limited`, `sign_in_rejected`, `unexpected_reply`,
   `claude_code_no_numbers`, `http:<n>` or `network:<text>`); `folder_signed_in` (`seat`). Output: `final` (the snapshot
-  after all steps) and `observed`. Snapshot keys: `state`, `failing`, `inFlight`, `backoffSeconds`, `nextTryAfterSeconds`,
+  after all steps) and `observed`. Snapshot keys: `state` (the state's kind: `idle`, `ok`, `noLogin`, `expired`, `denied`,
+  `unreadable`, `rateLimited`, `noPlan`, or `failed` for any failed state, whatever its reason), `failing`, `inFlight`, `backoffSeconds`, `nextTryAfterSeconds`,
   `nextLookupAfterSeconds` (seconds after the last step's time), `weekly`, `fiveHour`, `held` (a reading is held until its
   account is known), `unconfirmed`, `numbersOwner`, `numbersAccount`, `numbersOrganization`, `loginEmail`.
   When a read is busy (`rate_limited`) the reader first asks Claude Code for the numbers (a second channel); a script
@@ -118,19 +129,25 @@ Each file is `{ "format": 1, "area": ..., "describes": ..., "cases": [...] }`. A
   `resetsAt`, `alsoFull`.
 
 `limit.has_five_hour`
-: `fiveHour`, `weekly`, `refusedOn` (optional: `five_hour` or `unknown`). Output `hasFiveHour`.
+: `fiveHour`, `weekly`, `refusedOn` (optional: `five_hour`, `week` or `unknown`). Output `hasFiveHour`.
 
 `age.thresholds`
-: `pollMinutes`. Output `freshForSeconds` and `greyAfterSeconds`.
+: `pollMinutes` (a profile's read interval, 1 to 60 as the app keeps it; the suite clamps anything else to that). Output
+  `freshForSeconds` and `greyAfterSeconds`.
 
 `record.decode`
-: `input.file` (a status file as JSON, or `fileText`). Output: the decoded record's keys (`null` when it is not a record).
-  Times come back as epoch seconds; times in the file are epoch seconds too.
+: `input.file` (a status file as JSON, or `fileText`). Output, `null` when it is not a record (no `state`, not JSON, or a
+  key of the wrong kind such as a date written as text): `state`, `fiveHour`, `fiveHourResetsAt`, `weekly`,
+  `weeklyResetsAt`, `updatedAt`, `plan`, `noFiveHour`, `noPlanSince`, `scoped` (`name`, `percent`, `resetsAt`), `credits`
+  (`enabled`, `used`, `cap`, `currency`, `out`), `numbersOwner`, `numbersAccount`, `numbersOrganization`, `ownerUnconfirmed`,
+  `nextTry`, `source`. Three keys are renamed from the file: the file's `fiveHourResets` is `fiveHourResetsAt`,
+  `weeklyResets` is `weeklyResetsAt`, and a scoped entry's `resets` is `resetsAt`. All times are epoch seconds, in the file
+  and in the result. A key the record does not hold is `null` (or `[]` for `scoped`).
 
 `record.shown`
 : `file`, `pollMinutes`, `now`. Output: the record as a reader may show it (same keys as `record.decode`, after dropping
   what a passed reset, an expired sign-in or an old full limit takes away), plus `age` (`fresh`, `lastKnown`, `hidden`,
-  `undated`), `numbersShown`, `acts` and `grey`.
+  `undated`), `numbersShown`, `acts` and `grey` (the app's own stale tier: numbers older than the grey threshold).
 
 `credits.old`
 : `creditsAt`, `pollMinutes`, `now`. Output `old`.
@@ -147,8 +164,9 @@ Each file is `{ "format": 1, "area": ..., "describes": ..., "cases": [...] }`. A
 : `feed` (the status page's `summary.json`, or `feedText`), `now`, `at` (when it was fetched; default `now`). Output, or
   `null` when it is not a summary: `overall`, `overallText`, `claudeCode`, `claudeAI`, `api` (`operational`, `degraded`,
   `partialOutage`, `majorOutage`, `maintenance`, `unknown`), `incident` (`name`, `status`, `startedAt`), `hasProblem`,
-  `isOutage`, `stale` (fetched over 30 minutes before `now`), `problem` and `failureReason` (words; absent when stale or
-  no problem).
+  `isOutage`, `stale` (fetched over 30 minutes before `now`), `hasProblemText` and `hasFailureReason` (cl_audit has a
+  sentence for a problem, and for why a read failed; false when stale or no problem). The sentences themselves are not
+  pinned.
 
 `claude_status.backoff`
 : `failures` in a row. Output `seconds` until the next poll.
@@ -166,8 +184,15 @@ Checks/run.sh contract
 ```
 
 The suite loads every `cases/*.json`, runs each case through cl_audit's real Swift functions and fails on any mismatch.
-It also checks that case ids are unique, every `source` line exists, and every operation above is used by at least one
-case. `Checks/run.sh scan` leak-scans this folder like the rest (sample data only).
+It also checks (as "structural checks", counted apart from the cases) that case ids are unique, every `source` line
+exists, every operation above is used by at least one case, and that a word the suite does not know in an input (a
+`mode`, `limit`, `refusedOn`, `failure` or `event`, an `http:abc`, a step that goes back in time) fails the run instead of
+falling back to a default. Its last line reads `contract: <n> of <m> cases passed, <k> failed, in <f> files; structural
+checks: <p> passed, <q> failed`.
+
+A `source` into the vendored cl_kit is written `Vendor/cl_kit/<path>`; the suite resolves it through the tag in `Vendor/CL_KIT`,
+so it survives a bump of the vendored version. `Checks/run.sh scan` leak-scans this folder and the spec like the rest
+(sample data only).
 
 ## Running your own reader against them
 
