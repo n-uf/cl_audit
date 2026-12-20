@@ -15,9 +15,17 @@ let home = NSHomeDirectory()
 guard home.hasSuffix("/Checks/.work/contract/home") else { print("refusing: HOME is \(home)"); exit(2) }
 guard CommandLine.arguments.count == 2 else { print("usage: cl_audit-checks-contract <Contract/cases folder>"); exit(2) }
 let casesFolder = CommandLine.arguments[1]
-var passed = 0, failed = 0
+/// `passed` and `failed` count the suite's structural checks (the files, the ids, the sources, the operations used, and words in
+/// an input the suite doesn't know); `casesPassed` and `casesFailed` count the cases themselves.
+var passed = 0, failed = 0, casesPassed = 0, casesFailed = 0
 func check(_ ok: Bool, _ what: String) {
     if ok { passed += 1 } else { failed += 1; print("FAIL: \(what)") }
+}
+/// A word in a case's input that the suite doesn't know is a mistake in the case, never a default: it fails the run.
+func word(_ v: Any?, _ allowed: [String], _ what: String) -> String? {
+    guard let w = v as? String else { return nil }
+    check(allowed.contains(w), "\(what): unknown word \"\(w)\" (one of \(allowed.joined(separator: ", ")))")
+    return w
 }
 
 // MARK: JSON helpers
@@ -122,20 +130,29 @@ func opReaderBelongs(_ i: [String: Any]) -> Any {
     switch b { case .notLinked: return "notLinked"; case .unknown: return "unknown"; case .same: return "same"; case .other: return "other" }
 }
 
-/// The reader as a state machine, driven by a script of events. Each step has `at` (seconds after t0, default 0).
+/// The reader as a state machine, driven by a script of events. The script has one clock that only moves forward: a step's `at`
+/// is seconds after t0 (a step with none is at the time of the step before, the first at t0), and an answer's `asked` (usage,
+/// usage_failed, lookup; default `at`) is when its question was asked, never later than `at`. A snapshot's
+/// nextTryAfterSeconds and nextLookupAfterSeconds count from the last step's time.
 func opReaderScript(_ i: [String: Any]) -> Any {
     var m = ReaderMachine(timing: .init(poll: num(i["pollSeconds"]) ?? 300, endpointSource: "endpoint"), linked: seat(i["linked"]), firstFetch: t0)
+    var clock = t0
     func snapshot() -> [String: Any] {
-        ["state": "\(m.state)", "failing": m.failing, "inFlight": m.inFlight, "backoffSeconds": m.backoff,
-         "nextTryAfterSeconds": (m.nextFetch == .distantPast ? NSNull() as Any : m.nextFetch.timeIntervalSince(t0) as Any),
-         "nextLookupAfterSeconds": (m.nextLookup == .distantPast ? NSNull() as Any : m.nextLookup.timeIntervalSince(t0) as Any),
+        // the state's kind: the word, and "failed" for any failed("<reason>") (the reason's words are the app's, not pinned)
+        ["state": "\(m.state)".hasPrefix("failed") ? "failed" : "\(m.state)", "failing": m.failing, "inFlight": m.inFlight, "backoffSeconds": m.backoff,
+         "nextTryAfterSeconds": (m.nextFetch == .distantPast ? NSNull() as Any : m.nextFetch.timeIntervalSince(clock) as Any),
+         "nextLookupAfterSeconds": (m.nextLookup == .distantPast ? NSNull() as Any : m.nextLookup.timeIntervalSince(clock) as Any),
          "weekly": j(m.usage?.weekly), "fiveHour": j(m.usage?.fiveHour), "held": m.held != nil, "unconfirmed": m.unconfirmed,
          "numbersOwner": j(m.numbersOwner), "numbersAccount": j(m.numbersAccount), "numbersOrganization": j(m.numbersOrganization),
          "loginEmail": j(m.loginEmail)]
     }
     var observed: [Any] = []
     for s in (i["steps"] as? [[String: Any]]) ?? [] {
-        let at = t0.addingTimeInterval(num(s["at"]) ?? 0)
+        let at = num(s["at"]).map { t0.addingTimeInterval($0) } ?? clock
+        check(at >= clock, "reader.script: step \(s["event"] ?? "?") is at \(at.timeIntervalSince(t0)) s, before the step before (\(clock.timeIntervalSince(t0)) s): time only moves forward")
+        clock = max(at, clock)
+        let asked = num(s["asked"]).map { t0.addingTimeInterval($0) } ?? at
+        check(asked <= at, "reader.script: step \(s["event"] ?? "?") was asked at \(asked.timeIntervalSince(t0)) s, after its answer at \(at.timeIntervalSince(t0)) s")
         switch str(s["event"]) ?? "" {
         case "tick":
             _ = m.handle(.tick(now: at, statusLine: nil, folderThere: true))
@@ -143,7 +160,7 @@ func opReaderScript(_ i: [String: Any]) -> Any {
             let exp = at.addingTimeInterval(num(s["expiresInSeconds"]) ?? 8 * 3600)
             _ = m.handle(.signInRead(.token(key: str(s["key"]) ?? "k1", expiresAt: exp, plan: str(s["plan"])), generation: m.generation, now: at))
         case "lookup":
-            _ = m.handle(.lookupAnswer(email: str(s["email"]), key: str(s["key"]) ?? "k1", asked: at, generation: m.generation,
+            _ = m.handle(.lookupAnswer(email: str(s["email"]), key: str(s["key"]) ?? "k1", asked: asked, generation: m.generation,
                                        expected: str(s["expected"]), now: at, account: str(s["account"]), organization: str(s["organization"])))
         case "lookup_failed":
             _ = m.handle(.lookupFailed(now: at))
@@ -151,7 +168,7 @@ func opReaderScript(_ i: [String: Any]) -> Any {
             let five = num(s["fiveHour"]), week = num(s["weekly"])
             let u = Usage(fiveHour: five, fiveHourResets: five == nil ? nil : at.addingTimeInterval(3600), weekly: week,
                           weeklyResets: week == nil ? nil : at.addingTimeInterval(86400), fetchedAt: at, source: "endpoint")
-            _ = m.handle(.usageAnswer(u, key: str(s["key"]), asked: at, generation: m.generation, now: at))
+            _ = m.handle(.usageAnswer(u, key: str(s["key"]), asked: asked, generation: m.generation, now: at))
         case "usage_failed":
             let f: ReaderMachine.Failure
             switch str(s["failure"]) ?? "" {
@@ -159,11 +176,13 @@ func opReaderScript(_ i: [String: Any]) -> Any {
             case "sign_in_rejected": f = .signInRejected
             case "unexpected_reply": f = .unexpectedReply
             case "claude_code_no_numbers": f = .network("Claude Code gave no numbers")
-            case let w where w.hasPrefix("http:"): f = .http(Int(w.dropFirst(5)) ?? 0)
+            case let w where w.hasPrefix("http:") && Int(w.dropFirst(5)) != nil: f = .http(Int(w.dropFirst(5))!)
             case let w where w.hasPrefix("network:"): f = .network(String(w.dropFirst(8)))
-            default: f = .unexpectedReply
+            case let w:
+                check(false, "reader.script: unknown failure \"\(w)\" (rate_limited, sign_in_rejected, unexpected_reply, claude_code_no_numbers, http:<n>, network:<text>)")
+                f = .unexpectedReply
             }
-            _ = m.handle(.usageFailed(f, asked: at, generation: m.generation, now: at))
+            _ = m.handle(.usageFailed(f, asked: asked, generation: m.generation, now: at))
         case "folder_signed_in":
             _ = m.handle(.folderLooked(changed: true, seen: seat(s["seat"]), now: at))
         default:
@@ -180,7 +199,7 @@ func opLimitCurrent(_ i: [String: Any]) -> Any {
 }
 
 func opLimitFull(_ i: [String: Any]) -> Any {
-    let mode: AtLimit.Mode = str(i["mode"]) == "display" ? .display : .acts(freshFor: num(i["freshForSeconds"]) ?? 360)
+    let mode: AtLimit.Mode = word(i["mode"], ["acts", "display"], "limit.full mode") == "display" ? .display : .acts(freshFor: num(i["freshForSeconds"]) ?? 360)
     return ["full": AtLimit.full(num(i["percent"]), resets: date(i["resetsAt"]), readAt: date(i["readAt"]), mode: mode, now: date(i["now"]) ?? t0),
             "rounded100": AtLimit.isFull(num(i["percent"]))] as [String: Any]
 }
@@ -193,12 +212,15 @@ func opLimitBlocker(_ i: [String: Any]) -> Any {
 }
 
 func opLimitHasFiveHour(_ i: [String: Any]) -> Any {
-    let on: Refusal.On? = { switch str(i["refusedOn"]) { case "five_hour": return .fiveHour; case "week": return .week; case "unknown": return .unknown; default: return nil } }()
+    let on: Refusal.On? = { switch word(i["refusedOn"], ["five_hour", "week", "unknown"], "limit.has_five_hour refusedOn") { case "five_hour": return .fiveHour; case "week": return .week; case "unknown": return .unknown; default: return nil } }()
     return ["hasFiveHour": Usage.hasFiveHour(fiveHour: num(i["fiveHour"]), week: num(i["weekly"]), refusedOn: on, heldBack: nil)] as [String: Any]
 }
 
+/// A profile's read interval in minutes: the app keeps it between 1 and 60 (Config), so the cases take it the same way.
+func pollMinutes(_ i: [String: Any]) -> Int { min(max(Int(num(i["pollMinutes"]) ?? 5), 1), 60) }
+
 func opAgeThresholds(_ i: [String: Any]) -> Any {
-    let p = Int(num(i["pollMinutes"]) ?? 5)
+    let p = pollMinutes(i)
     return ["freshForSeconds": StatusAges.freshFor(pollMinutes: p), "greyAfterSeconds": StatusAges.greyAfter(pollMinutes: p)] as [String: Any]
 }
 
@@ -222,7 +244,7 @@ func opRecordDecode(_ i: [String: Any]) -> Any {
 func opRecordShown(_ i: [String: Any]) -> Any {
     guard let data = body(i, "file"), let decoded = StatusCodec.decode(data) else { return NSNull() }
     let now = date(i["now"]) ?? t0
-    let ages = StatusAges.of(pollMinutes: min(max(Int(num(i["pollMinutes"]) ?? 5), 1), 60))
+    let ages = StatusAges.of(pollMinutes: pollMinutes(i))
     let raw = decoded.current(now: now)
     let answer = raw.headline(now: now, ages: ages)
     let s = raw.shown(answer, now: now)
@@ -232,7 +254,8 @@ func opRecordShown(_ i: [String: Any]) -> Any {
     out["age"] = age
     out["numbersShown"] = answer.numbers()
     out["acts"] = answer.acts
-    out["grey"] = s.updatedAt.map { now.timeIntervalSince($0) > max(ages.greyAfter ?? ages.freshFor, ages.freshFor) } ?? false
+    // grey is the app's own stale tier (ProfileDisplay), not a formula of the suite's
+    out["grey"] = ProfileDisplay.of(decoded, ages: ages, source: "contract", now: now).tier == .stale
     return out
 }
 
@@ -240,7 +263,7 @@ func opCreditsOld(_ i: [String: Any]) -> Any {
     var r = StatusRecord(state: "ok")
     r.credits = Credits(enabled: true, used: 1, cap: nil, currency: "USD", out: false)
     r.creditsAt = date(i["creditsAt"])
-    return ["old": r.creditsOld(pollMinutes: Int(num(i["pollMinutes"]) ?? 5), now: date(i["now"]) ?? t0)] as [String: Any]
+    return ["old": r.creditsOld(pollMinutes: pollMinutes(i), now: date(i["now"]) ?? t0)] as [String: Any]
 }
 
 func snapshots(_ v: Any?) -> [LimitSnapshot] {
@@ -251,7 +274,7 @@ func snapshots(_ v: Any?) -> [LimitSnapshot] {
 }
 
 func opPaceCompute(_ i: [String: Any]) -> Any {
-    let kind: LimitKind = str(i["limit"]) == "five_hour" ? .fiveHour : .week
+    let kind: LimitKind = word(i["limit"], ["five_hour", "week"], "pace.compute limit") == "five_hour" ? .fiveHour : .week
     guard let p = LimitHistory.pace(snapshots(i["snapshots"]), limit: kind, now: date(i["now"]) ?? t0) else { return NSNull() }
     return ["percentNow": p.percentNow, "perHour": p.perHour, "points": p.points, "spanSeconds": p.span, "projectedAtReset": p.projectedAtReset,
             "resetsAt": p.resets.timeIntervalSince1970, "reachesAt": epoch(p.reachesAt)] as [String: Any]
@@ -271,7 +294,8 @@ func opClaudeStatusParse(_ i: [String: Any]) -> Any {
     if let x = s.incident { inc = ["name": x.name, "status": x.status, "startedAt": epoch(x.startedAt)] as [String: Any] }
     return ["overall": levelWord(s.overall), "overallText": j(s.overallText), "claudeCode": levelWord(s.claudeCode), "claudeAI": levelWord(s.claudeAI),
             "api": levelWord(s.api), "incident": inc, "hasProblem": s.hasProblem, "isOutage": s.isOutage, "stale": s.isStale(now: at),
-            "problem": j(s.readersProblem(now: at)), "failureReason": j(s.failureReason(now: at))] as [String: Any]
+            // (cl_audit's own sentences are not pinned: only whether there is one)
+            "hasProblemText": s.readersProblem(now: at) != nil, "hasFailureReason": s.failureReason(now: at) != nil] as [String: Any]
 }
 
 func opClaudeStatusBackoff(_ i: [String: Any]) -> Any { ["seconds": ClaudeStatusPoller.backoff(Int(num(i["failures"]) ?? 0))] as [String: Any] }
@@ -348,6 +372,12 @@ func lineCount(_ path: String) -> Int? {
 /// The repository: Contract/cases is two folders down from it.
 let repoRoot = ((casesFolder as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent
 
+/// A source in the vendored cl_kit is written `Vendor/cl_kit/…` so it survives a bump: the tag is the first word of Vendor/CL_KIT.
+let kitTag = ((try? String(contentsOfFile: repoRoot + "/Vendor/CL_KIT", encoding: .utf8)) ?? "").split(whereSeparator: { $0 == " " || $0 == "\n" }).first.map(String.init) ?? ""
+func sourcePath(_ file: String) -> String {
+    file.hasPrefix("Vendor/cl_kit/") ? "Vendor/cl_kit-\(kitTag)/" + file.dropFirst("Vendor/cl_kit/".count) : file
+}
+
 let fm = FileManager.default
 let files = ((try? fm.contentsOfDirectory(atPath: casesFolder)) ?? []).filter { $0.hasSuffix(".json") }.sorted()
 check(!files.isEmpty, "no case files in \(casesFolder)")
@@ -368,15 +398,17 @@ for name in files {
         // "source" names where the rule is already checked in cl_audit's own suites: a file and a line that is there
         if let src = str(c["source"]), let colon = src.lastIndex(of: ":"), let line = Int(src[src.index(after: colon)...]) {
             let file = String(src[..<colon])
-            check(file.hasPrefix("Checks/") || file.hasPrefix("Sources/") || file.hasPrefix("Vendor/"), "\(tag): source \(src) is not in Checks/, Sources/ or Vendor/")
-            check((lineCount(repoRoot + "/" + file) ?? 0) >= line && line > 0, "\(tag): source \(src) is not a line of that file")
+            check(file.hasPrefix("Checks/") || file.hasPrefix("Sources/") || file.hasPrefix("Vendor/cl_kit/"),
+                  "\(tag): source \(src) is not in Checks/, Sources/ or Vendor/cl_kit/ (a vendored file is cited as Vendor/cl_kit/…, not by its tag)")
+            check(!kitTag.isEmpty || !file.hasPrefix("Vendor/"), "\(tag): Vendor/CL_KIT names no tag")
+            check((lineCount(repoRoot + "/" + sourcePath(file)) ?? 0) >= line && line > 0, "\(tag): source \(src) is not a line of that file")
         } else { check(false, "\(tag): source must be <file>:<line>") }
         guard let op = str(c["op"]), let run = operations[op] else { check(false, "\(tag): unknown op \(str(c["op"]) ?? "nil")"); continue }
         usedOps.insert(op)
         let actual = roundTrip(run(obj(c["input"])))
         var problems: [String] = []
         diff(c["expected"] ?? NSNull(), actual, "expected", &problems)
-        if problems.isEmpty { passed += 1 } else { failed += 1; print("FAIL \(tag) (\(str(c["rule"]) ?? "")):"); problems.forEach { print("    \($0)") } }
+        if problems.isEmpty { casesPassed += 1 } else { casesFailed += 1; print("FAIL \(tag) (\(str(c["rule"]) ?? "")):"); problems.forEach { print("    \($0)") } }
         n += 1
     }
     perFile.append((name, n))
@@ -384,5 +416,5 @@ for name in files {
 for (name, n) in perFile { print("  \(name): \(n) cases") }
 let unused = Set(operations.keys).subtracting(usedOps)
 check(unused.isEmpty, "operations no case uses: \(unused.sorted())")
-print("contract: \(passed) passed, \(failed) failed, \(perFile.map(\.1).reduce(0, +)) cases in \(perFile.count) files")
-exit(failed == 0 ? 0 : 1)
+print("contract: \(casesPassed) of \(perFile.map(\.1).reduce(0, +)) cases passed, \(casesFailed) failed, in \(perFile.count) files; structural checks: \(passed) passed, \(failed) failed")
+exit(failed == 0 && casesFailed == 0 ? 0 : 1)

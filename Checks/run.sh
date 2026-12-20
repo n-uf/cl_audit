@@ -472,11 +472,11 @@ run_scan() {
   local st=0
   (cd "$HERE" && find . -path ./.work -prune -o -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
   # (the contract's cases are made-up data that another program is told to copy: the same scan over them)
-  [[ ! -d "$APP/Contract" ]] || (cd "$APP/Contract" && find . -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
+  [[ ! -d "$APP/Contract" ]] || (cd "$APP" && find Contract docs/contract -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
   clean_prefs "$dir/cl_audit-checks-scan"
   # real addresses, ids, personal paths and names too; the keys of these same files were the pass above's
-  python3 -I -B "$HERE/tools/leakscan.py" "$HERE" --no-keys || st=1
-  [[ ! -d "$APP/Contract" ]] || python3 -I -B "$HERE/tools/leakscan.py" "$APP/Contract" --no-keys || st=1
+  # (and the contract's cases and spec, made-up data that other programs are told to copy)
+  python3 -I -B "$HERE/tools/leakscan.py" "$HERE" "$APP/Contract" "$APP/docs/contract" --no-keys || st=1
   # leakscan without the tool refuses to run (exit 2), and with it finds a key the engine knows (made here, never committed)
   local probe="$dir/probe"; rm -rf "$probe"; mkdir -p "$probe"
   printf 'token: %s\n' "ghp_$(printf 'a%.0s' {1..36})" > "$probe/k.txt"

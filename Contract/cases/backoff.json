@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "strength": "informative: cl_audit's own policy (its timings and retries), not a rule for reading the usage file",
   "area": "backoff",
   "describes": "When the reader tries again: the usage endpoint's busy (429) backoff, other failures, the account lookup's retries, and the poll of Claude's own status feed.",
   "cases": [
@@ -161,7 +162,7 @@
           {"event": "usage_failed", "failure": "claude_code_no_numbers", "at": 10}
         ]
       },
-      "expected": {"final": {"state": "failed(\"HTTP 500\")", "failing": true, "backoffSeconds": 0, "weekly": 10}}
+      "expected": {"final": {"state": "failed", "failing": true, "backoffSeconds": 0, "weekly": 10}}
     },
     {
       "id": "offline-no-backoff-no-claude-code",
@@ -185,7 +186,7 @@
           {"event": "usage_failed", "failure": "network:offline"}
         ]
       },
-      "expected": {"final": {"state": "failed(\"offline\")", "failing": true, "backoffSeconds": 0, "inFlight": false}}
+      "expected": {"final": {"state": "failed", "failing": true, "backoffSeconds": 0, "inFlight": false}}
     },
     {
       "id": "rejected-sign-in-is-expired",
@@ -210,6 +211,36 @@
         ]
       },
       "expected": {"final": {"state": "expired", "backoffSeconds": 0, "inFlight": false}}
+    },
+    {
+      "id": "busy-later-in-the-day",
+      "rule": "the wait to the next try counts from the time of the busy answer, not from the script's start: a 429 at 1000 s with a 300 s interval is tried again 420 s later",
+      "source": "Checks/reader/main.swift:608",
+      "op": "reader.script",
+      "input": {
+        "pollSeconds": 300,
+        "linked": {"account": "acct-test-1", "organization": "org-test-1", "email": "ann@example.com"},
+        "steps": [
+          {"event": "tick"},
+          {"event": "sign_in", "key": "k1"},
+          {"event": "lookup", "key": "k1", "email": "ann@example.com", "account": "acct-test-1", "organization": "org-test-1"},
+          {"event": "usage_failed", "failure": "rate_limited", "at": 1000},
+          {"event": "usage_failed", "failure": "claude_code_no_numbers", "observe": true}
+        ]
+      },
+      "expected": {"observed": [{"state": "rateLimited", "backoffSeconds": 120, "nextTryAfterSeconds": 420}]}
+    },
+    {
+      "id": "lookup-retries-later-in-the-day",
+      "rule": "the account lookup's retry wait counts from the time of the failure: a failure at 2000 s is tried again 60 s later",
+      "source": "Checks/reader/main.swift:774",
+      "op": "reader.script",
+      "input": {
+        "pollSeconds": 300,
+        "linked": {"account": "acct-test-1", "organization": "org-test-1", "email": "ann@example.com"},
+        "steps": [{"event": "lookup_failed", "at": 2000, "observe": true}]
+      },
+      "expected": {"observed": [{"nextLookupAfterSeconds": 60}]}
     },
     {
       "id": "lookup-retries",

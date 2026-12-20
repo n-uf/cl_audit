@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "strength": "normative, except the reader.script cases (the race-* ones), which are cl_audit's own policy: informative",
   "area": "seats",
   "describes": "Seat identity: an account id plus an organisation id. The one owner rule (case never counts; a personal plan and a Team seat on one login are two seats), the seat key, one account counted once however many profiles share it, and how the reader holds a reading until its account is known.",
   "cases": [
@@ -22,7 +23,7 @@
     {
       "id": "compare-same-ids-any-case",
       "rule": "the same account and organisation ids in any case are one seat",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:79",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:79",
       "op": "seat.compare",
       "input": {
         "a": {"account": "acct-test-1", "organization": "org-test-1"},
@@ -33,7 +34,7 @@
     {
       "id": "compare-personal-vs-team",
       "rule": "one account id in two organisations is two seats: usage limits belong to the seat",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:79",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:79",
       "op": "seat.compare",
       "input": {
         "a": {"account": "acct-test-1", "email": "ann@example.com", "organization": "org-personal-test"},
@@ -44,7 +45,7 @@
     {
       "id": "compare-org-on-one-side-only",
       "rule": "an organisation only one side names: the same account, maybe another seat; not 'the same' for the owner rule",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:79",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:79",
       "op": "seat.compare",
       "input": {"a": {"account": "acct-test-1", "organization": "org-test-1"}, "b": {"account": "acct-test-1"}},
       "expected": {"compare": "seatNotKnown", "sameAccount": false}
@@ -52,7 +53,7 @@
     {
       "id": "compare-ids-differ-same-address",
       "rule": "when both have an id the ids decide: another account on the same address is another account",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:79",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:79",
       "op": "seat.compare",
       "input": {
         "a": {"account": "acct-test-1", "email": "wu@example.com"},
@@ -63,7 +64,7 @@
     {
       "id": "compare-by-address-when-no-ids",
       "rule": "with no id on a side the address decides, in any case",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:79",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:79",
       "op": "seat.compare",
       "input": {"a": {"email": "Ann@Example.com"}, "b": {"email": "ann@example.com"}},
       "expected": {"compare": "seat", "sameAccount": true}
@@ -71,7 +72,7 @@
     {
       "id": "compare-no-address-no-id",
       "rule": "nothing to compare is never the same",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:79",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:79",
       "op": "seat.compare",
       "input": {"a": {}, "b": {}},
       "expected": {"compare": "different", "sameAccount": false}
@@ -79,7 +80,7 @@
     {
       "id": "owner-rule-address-only-side",
       "rule": "one side known by its address only (typed) is matched by the address, even where the seats could not be told apart",
-      "source": "Vendor/cl_kit-v26.12.4/Checks/core/main.swift:52",
+      "source": "Vendor/cl_kit/Checks/core/main.swift:52",
       "op": "seat.compare",
       "input": {
         "a": {"email": "ann@example.com"},
@@ -176,7 +177,7 @@
       "source": "Checks/capacity/main.swift:223",
       "op": "seat.group",
       "input": {"profiles": [{"id": "p1", "name": "P1"}, {"id": "p2", "name": "P2"}]},
-      "expected": {"count": 2, "accounts": [{"key": "profile/p1", "profiles": ["p1"]}, {"key": "profile/p2", "profiles": ["p2"]}]}
+      "expected": {"count": 2, "accounts": [{"profiles": ["p1"]}, {"profiles": ["p2"]}]}
     },
     {
       "id": "belongs-same-any-case",
@@ -422,7 +423,7 @@
             "seat": {"account": "acct-test-2", "organization": "org-test-9", "email": "bob@example.com"},
             "at": 100
           },
-          {"event": "usage", "key": "k1", "weekly": 30, "at": 50}
+          {"event": "usage", "key": "k1", "weekly": 30, "asked": 50, "at": 120}
         ]
       },
       "expected": {"final": {"weekly": null, "held": false, "numbersOwner": null}}

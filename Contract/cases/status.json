@@ -1,5 +1,6 @@
 {
   "format": 1,
+  "strength": "informative: cl_audit's own policy about Claude's status feed, not a rule for reading the usage file",
   "area": "status",
   "describes": "Claude's own status page feed (status.claude.com summary.json) read into the three parts readers care about, when it is stale, which failed reads it may explain, and the poll's backoff.",
   "cases": [
@@ -51,8 +52,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -119,8 +120,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Elevated errors on Claude Code",
-        "failureReason": "Claude reports a problem: Elevated errors on Claude Code"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -177,8 +178,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Claude Code is slower than usual",
-        "failureReason": "Claude reports a problem: Claude Code is slower than usual"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -239,8 +240,8 @@
         "hasProblem": true,
         "isOutage": true,
         "stale": false,
-        "problem": "API unavailable",
-        "failureReason": "Claude reports an outage: API unavailable"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -291,8 +292,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "claude.ai is having problems",
-        "failureReason": "Claude reports a problem: claude.ai is having problems"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -343,8 +344,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -395,8 +396,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -433,8 +434,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -461,8 +462,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -513,8 +514,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -544,8 +545,8 @@
         "hasProblem": false,
         "isOutage": false,
         "stale": false,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
@@ -581,8 +582,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Claude Code is slower than usual",
-        "failureReason": "Claude reports a problem: Claude Code is slower than usual"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -649,8 +650,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Claude Code is slower than usual",
-        "failureReason": "Claude reports a problem: Claude Code is slower than usual"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -717,8 +718,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Claude Code is slower than usual",
-        "failureReason": "Claude reports a problem: Claude Code is slower than usual"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -785,8 +786,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Errors on Claude Code",
-        "failureReason": "Claude reports a problem: Errors on Claude Code"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -862,8 +863,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": false,
-        "problem": "Elevated errors on Claude Code",
-        "failureReason": "Claude reports a problem: Elevated errors on Claude Code"
+        "hasProblemText": true,
+        "hasFailureReason": true
       }
     },
     {
@@ -931,8 +932,8 @@
         "hasProblem": true,
         "isOutage": false,
         "stale": true,
-        "problem": null,
-        "failureReason": null
+        "hasProblemText": false,
+        "hasFailureReason": false
       }
     },
     {
