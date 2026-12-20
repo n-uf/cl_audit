@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -51,6 +51,10 @@
 #             daylight-saving days (23 and 25 hours, a zone with no midnight), the peak hour in local time and its ties, the favourite
 #             model and its ties, sessions and messages, the 7 d / 30 d / all periods, the 26-week heatmap's shape, an empty history,
 #             the scanner's session id field, 100,000 replies; no session file of the Mac is read
+#   contract  the usage contract's language-neutral cases (Contract/cases/*.json, Contract/README.md) through the app's own functions: the
+#             usage endpoint's parsing, the profile reply's plan facts, seats and the one owner rule, the reader's backoff and its
+#             held readings, the stale / full / pace verdicts, the status file's decoding, Claude's status feed; every case's source
+#             line must exist, and no file of the Mac is read
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
 #   gallery   the look library's own pictures (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree): every
@@ -60,7 +64,7 @@
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, render, scan, uiguard, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, render, scan, uiguard, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -86,8 +90,8 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts render scan uiguard audit_ui) ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
@@ -188,7 +192,7 @@ fresh_home() {
 # The checks' preference suites land in the real ~/Library/Preferences whatever CFFIXED_USER_HOME says (cfprefsd writes them,
 # sometimes a moment after the run ends). Only these names are ever removed, and only when no run of ours is alive:
 #  - cl-audit-{signin,hide,switch,plan,surfaces,capacity}-test-<pid>.plist, when that pid is dead (the suites' own domains, pid in the name);
-#  - <binary name>.plist for the binaries this script builds (cl_audit-checks-signin, -backup, -surfaces, -docktile, -accounts, -firstrun, -retention, -setup, -window, -move, -resume, -sidefiles, -claudestatus, -render-pages,
+#  - <binary name>.plist for the binaries this script builds (cl_audit-checks-signin, -backup, -surfaces, -docktile, -accounts, -firstrun, -retention, -setup, -window, -move, -resume, -sidefiles, -claudestatus, -contract, -render-pages,
 #    -render-firstrun, -scan): a process's name is its preference domain, and these names belong to no other program;
 #  - cl_audit-backwatch-test.plist and cl_audit-reader-switch-test.plist (named by the suites' own code, no pid), only when
 #    they were not there before this run.
@@ -391,6 +395,14 @@ run_statsfacts() {
   run_binary "$dir" "$dir/cl_audit-checks-statsfacts"
 }
 
+# the usage contract's cases (Contract/cases/*.json) through the app's own functions: the app's sources and no more, no network and no
+# file of the Mac; the cases folder is the one argument
+run_contract() {
+  local dir="$WORK/contract"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-contract" "$HERE/contract/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-contract" "$APP/Contract/cases"
+}
+
 run_render() {
   local status=0 dir
   dir="$WORK/render/pages"; mkdir -p "$dir"
@@ -459,9 +471,12 @@ run_scan() {
     || { echo "scan: the secretscan tool didn't build: the key check can't run (red)"; return 1; }
   local st=0
   (cd "$HERE" && find . -path ./.work -prune -o -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
+  # (the contract's cases are made-up data that another program is told to copy: the same scan over them)
+  [[ ! -d "$APP/Contract" ]] || (cd "$APP/Contract" && find . -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
   clean_prefs "$dir/cl_audit-checks-scan"
   # real addresses, ids, personal paths and names too; the keys of these same files were the pass above's
   python3 -I -B "$HERE/tools/leakscan.py" "$HERE" --no-keys || st=1
+  [[ ! -d "$APP/Contract" ]] || python3 -I -B "$HERE/tools/leakscan.py" "$APP/Contract" --no-keys || st=1
   # leakscan without the tool refuses to run (exit 2), and with it finds a key the engine knows (made here, never committed)
   local probe="$dir/probe"; rm -rf "$probe"; mkdir -p "$probe"
   printf 'token: %s\n' "ghp_$(printf 'a%.0s' {1..36})" > "$probe/k.txt"
