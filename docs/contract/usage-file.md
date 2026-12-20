@@ -21,12 +21,15 @@ One file per profile, in the agent's folder:
 ~/Library/Application Support/usage-n-uf/status/<profile-id>.json
 ```
 
-- `<profile-id>` is the profile's id in `accounts.json` (a UUID). A reader that wants every profile lists the folder.
-  Files ending in `.json` only: `<profile-id>.prev` (the previous account's numbers, kept by the app) is not part of
-  the contract.
+- `<profile-id>` is the profile's id in `accounts.json`: a short id (letters, digits and `-`, like `main` or `work-2`).
+  Treat it as opaque. A reader that wants every profile lists the folder. Files ending in `.json` only:
+  `<profile-id>.prev` (the previous account's numbers, kept by the app) is not part of the contract.
+- A status file may vanish: when a profile is removed, the app or the agent deletes its file (and its `.prev`), with no
+  notification. A missing file means there is no such profile now; a reader drops it and does not keep its last numbers.
 - The file is plain UTF-8 JSON, one object. Keys are sorted. Dates are numbers: seconds since 1970-01-01 UTC (a JSON number,
   possibly with a fraction), never text.
-- It is normally `rw-r--r--` (0644): every user and process on the Mac can read it. See section 9.
+- It is normally `rw-r--r--` (0644), inside `~/Library`, which is private to you (0700): any process running as you can
+  read it. See section 9.
 
 Optional, for liveness only:
 
@@ -43,14 +46,14 @@ exactly that. All other keys in `agent.json` are not part of the contract.
 - Only the agent (cl_audit's background process, in its reading loop) writes a status file. Readers never write it.
 - A write is atomic: the new bytes go to a temporary file and replace the old one (`Data.write(.atomic)`), so a reader
   sees the old file or the new one, never half of one. A reader needs no lock and must not take one.
-- The agent writes after every read answer or refresh when the encoded bytes changed, and also when a rewrite is due (so
-  the file keeps moving even while the numbers are flat; the time the numbers were read is `updatedAt`, not the file's
-  modification time).
+- The agent writes whenever the encoded bytes change, and also after a read answer or a refresh asked for, even when
+  nothing changed. A write can come at any time; no cadence is promised. The time the numbers were read is `updatedAt`,
+  not the file's modification time.
 - After a write the agent posts a distributed notification, `local.usage-n-uf.status-changed`, with the profile id as
   its object. A reader may listen to it (`DistributedNotificationCenter`) to avoid polling the folder, but must still
   read the file: the notification carries no data and may be missed.
-- Default read interval is 5 minutes per profile (a profile may set 1 to 1440 minutes). A newly changed file therefore
-  appears at most about every `pollMinutes` minutes, sooner after a refresh or when something is wrong.
+- The agent reads each profile's usage every `pollMinutes` minutes (default 5; a profile may set 1 to 60), and sooner after
+  a refresh. That sets how old numbers get (section 5), not when the file is written.
 
 ## 3. Shape detection and versions
 
@@ -110,7 +113,8 @@ Window meaning, exactly:
   the last window. A reader must treat a number whose reset has passed as unknown (cl_audit's `Freshness.current`
   drops both the percent and the reset). A reset exactly equal to the current second counts as passed. A number with no
   reset time stays (idle 5-hour is 0 with no reset).
-- **Full.** A limit is full when its percent, rounded to a whole number, is 100 or more (99.5 is full, 99.4 is not).
+- **Full.** A limit is full when its percent, rounded to a whole number (half away from zero), is 100 or more (99.5 is
+  full, 99.4 is not).
   A full limit counts only while its reset is ahead (or unknown) and, to act on it (banner, alert), only when the
   numbers are fresh (section 5). A number older than fresh is "last known": show it, do not act on it.
 - **Which limit holds a profile back.** When both windows are full, the one that resets last holds it back; a tie goes to the
@@ -118,7 +122,8 @@ Window meaning, exactly:
 
 ### 4.3 Credits
 
-`credits`: `{ "enabled": bool, "used": number?, "cap": number?, "currency": string?, "out": bool, "spentAt": seconds? }`
+`credits`: `{ "enabled": bool, "used": number?, "cap": number?, "currency": string?, "out": bool }` (it also carries
+`spentAt`, when the agent last saw the amount go up; not part of the contract).
 
 - Amounts are in whole currency units (4.2 means 4.20 USD), already converted from Anthropic's minor units
   (`amount_minor` / 10^`exponent`; the `extra_usage` form uses `decimal_places` and is only converted when
@@ -126,7 +131,8 @@ Window meaning, exactly:
 - `enabled` false: the account's usage credits are off.
 - `out` true: out of credits (Anthropic's `disabled_reason` of `out_of_credits`, or the monthly limit was reached).
 - An absent `used` or `cap` is unknown, never 0.
-- `creditsAt`: when the credits were read. Credits read longer ago than the grey threshold (section 5) are old.
+- `creditsAt` (a key of the record, beside `credits`; seconds since 1970): when the credits were read. Credits read
+  longer ago than the grey threshold (section 5) are old. Absent: not judged.
 
 ### 4.4 Whose numbers they are (seat identity)
 
@@ -157,13 +163,14 @@ Rules for readers that count or merge profiles:
 ### 4.5 Other optional fields, not part of the contract
 
 `loginEmail`, `expectedEmail`, `renewNote`, `renewing`, `offersWeekResets`, `resolved`, `waiting`, `claudeStatus`,
-`limitMarks`, `noPlanSince`, `creditsAt`'s sibling `spentAt` inside `credits`. A reader may ignore all of these. See
-section 9.
+`limitMarks`, `noPlanSince`, and `spentAt` inside `credits`. A reader may ignore all of these. See section 9.
 
 ## 5. How old is too old
 
-All ages are measured from `updatedAt` to the reader's current time, with the profile's read interval (`pollMinutes`, from
-`accounts.json`, default 5, clamped to 1...1440):
+All ages are measured from `updatedAt` to the reader's current time, with the profile's read interval (`pollMinutes`, 1 to 60
+minutes, default 5). The interval is the one thing this contract promises from `accounts.json`: the profile's
+`accounts[].id` (the same id as the file's name) and `accounts[].pollMinutes`. A reader without `accounts.json`, or whose
+profile has no `pollMinutes`, uses 5:
 
 | Name | Rule | Default (5 min) |
 |---|---|---|
@@ -186,7 +193,7 @@ What a reader does with each state:
 - A limit whose reset has passed: show nothing for it (section 4.2).
 - `state` of `expired`, `noLogin` or `noPlan`: show no numbers, even if they were read a moment ago (they return
   after the next good read). For `noPlan`, also no plan name.
-- `ownerUnconfirmed` true: show numbers with their age; never full.
+- `ownerUnconfirmed` true: show numbers with their age; a full limit is left out (never shown as full, never acted on).
 - Credits older than the grey threshold are old.
 
 A stopped agent leaves the file as it was. A reader that wants to say "not updating" uses the age above, and may use
@@ -195,7 +202,7 @@ A stopped agent leaves the file as it was. A reader that wants to say "not updat
 ## 6. Pace (optional for readers)
 
 cl_audit works out a pace from its own log of readings: the rate of rise of a limit per hour by a least-squares line over
-recent readings, and from it the percent expected at the reset and when the limit would fill. The rules (at least 3
+the readings of the last 5 hours (the 5-hour limit) or the last 24 hours (the week), and from it the percent expected at the reset and when the limit would fill. The rules (at least 3
 readings; the newest at most 30 minutes old; a span of at least 15 minutes for the 5-hour window and 3 hours for the
 week; not already full; the reset ahead; only readings of the same window) are in the test cases (`pace.compute`,
 `pace.holds`). The pace itself is written in `limitMarks`, which is not part of the contract; a reader that wants a pace
@@ -230,7 +237,8 @@ and in the Keychain item Claude Code owns; the record's own type documents it as
 These are in the file today. Do not depend on them; they may change without notice, and most are private to the person.
 
 **Raw email addresses.** cl_audit's "Show emails" setting hides addresses on screen, but it does not change this file.
-These keys always hold the real address, in clear text, in a file any user on the Mac can read (0644):
+These keys always hold the real address, in clear text, in a file any process running as you can read (0644, under
+`~/Library`, which is 0700):
 
 - `loginEmail` (the address of the sign-in Claude Code is on) and `expectedEmail` (the address the profile's folder names),
 - `numbersOwner` (the address of the account the numbers were read for),
@@ -242,7 +250,7 @@ must not read these files, or must drop those keys on read. Changing cl_audit to
 write a second, address-free file, is a separate decision; it is not done here.
 
 **Free text and private details.** `problem`, `renewNote`, `resolved.line`, `plan` capitalisation and wording, `source`,
-the exact `state` text after `failed(`, `waiting[]` (session names, folder paths, the reason and time of each Claude Code
+the exact `state` text after `failed(`, `waiting[]` (the session, the folder's last name, the reason and time of each Claude Code
 session waiting on the person), `limitMarks` (pace data with the model or project that caused a jump), `claudeStatus`
 (cl_audit's copy of status.claude.com, which a reader should fetch itself or take from the test cases), `offersWeekResets`,
 `renewing`, `noPlanSince`, and the rest of `resolved` (`account`, `fromApp`, `differs`, `lit`, `readStale`,
@@ -252,9 +260,8 @@ to another account since the numbers were read; cl_audit then shows nothing. A r
 may honour it, but it is not promised.)
 
 **Other files in the folder.**
-- `accounts.json`: the profile list with names, folder paths, addresses and settings. Private. A reader that needs a profile's
-  read interval or name should ask the person, or use the status file's own data; its `accounts[].id`, `.name`,
-  `.pollMinutes` exist today but are not promised.
+- `accounts.json`: the profile list with names, folder paths, addresses and settings. Private. Only `accounts[].id` and
+  `accounts[].pollMinutes` are promised (section 5, for the age rules); everything else in it, names included, is not.
 - `capacity.json`: the drawn frames of the Capacity widget. A derived view with its own `version` key and mode 0600; it
   hides addresses when "Show emails" is off. Not part of this contract.
 - `widget.json`, `status/<id>.prev`, and any other file: not part of the contract.
@@ -269,6 +276,12 @@ reply parsing, plan facts, seat identity and counting, full/stale/pace verdicts,
 `Checks/run.sh contract` runs each case through cl_audit's own functions. A foreign reader passes when it gives the same
 answers. `Contract/README.md` explains the format.
 
+Two strengths of case. The **normative** ones (`usage.json`, `profile.json`, `verdicts.json`, and the seat cases of
+`seats.json`) are the rules for reading Anthropic's replies and this file: a reader that disagrees is wrong. The
+**informative** ones (`backoff.json`, `status.json`, and the `reader.script` cases) are cl_audit's own policy for when it
+asks again, how it holds a reading and what it says about Claude's status feed: a reader may do otherwise on purpose.
+cl_audit's own wording (the sentences it writes about a problem, the text after `failed(`) is not pinned by any case.
+
 ## 11. Future (proposed, not implemented)
 
 - **A `contract` key.** An integer in each status file (`"contract": 1`) that changes only when a documented rule
@@ -276,7 +289,8 @@ answers. `Contract/README.md` explains the format.
   then readers detect shape as in section 3.
 - **An address-free copy.** A second file, or a documented set of keys, that holds only what this contract calls
   contract (state, numbers, resets, ages, seat ids, plan), no addresses and no free text, readable by tools that must
-  not see the person's addresses; the full record would then move to mode 0600.
+  not see the person's addresses. (Only that address-free copy would be readable by others; if the full record were
+  ever moved to mode 0600, that would be a separate decision.)
 - **A seat key field.** Writing the seat key itself (`seat`: `"<account>/<organisation>"`, lower case) so a reader
   need not rebuild it.
 - **`updatedAt` for each window.** Today one time stands for both windows and the scoped weeks.
