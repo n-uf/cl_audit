@@ -1,5 +1,6 @@
 // PlanFacts: what Anthropic's profile reply says about the account's plan (the same reply the reader already asks for the
-// account's address, id and organisation), and what that means: a plan, no plan, or not clear.
+// account's address, id and organisation), and what that means: a plan, no plan, or not clear. The rules are the agent-usage
+// core's (Sources/UsageCore.swift: `parse`, `verdict`); this file keeps the facts as data and their words for the log.
 //
 // A fixed-term plan that ended leaves the account signed in with no plan: Claude Code's own record can still say "Max" for a
 // day (it refreshes it only when it runs), and the usage endpoint says "busy" or nothing, so the reader asks the profile
@@ -39,42 +40,7 @@ struct PlanFacts: Equatable {
         case unclear
     }
 
-    /// Organisation types that are no plan: empty, "free…", "none". Every other type is a paid one (claude_max, claude_pro,
-    /// claude_team, claude_enterprise and any a later Claude adds). The one place the rule is tuned.
-    static func isFreeType(_ type: String?) -> Bool {
-        let t = (type ?? "").trimmingCharacters(in: .whitespaces).lowercased()
-        return t.isEmpty || t.contains("free") || t == "none"
-    }
-
-    /// The organisation's type is a paid plan's.
-    var paidType: Bool { !Self.isFreeType(orgType) }
-
-    var verdict: Verdict {
-        if hasMax == true || hasPro == true || paidType { return .paid }
-        // neither flag is true and the type isn't a paid one. "No plan" needs the reply to SAY the organisation is a free one
-        // ("claude_free", "none"): a missing type is never free (a Team seat has false flags and a paid type; a reply that
-        // lost its type must not read as no plan), and at least one flag to say false (a reply with no flags settles nothing)
-        let flagsSayNo = hasMax == false || hasPro == false
-        return flagsSayNo && orgType != nil && Self.isFreeType(orgType) ? .none : .unclear
-    }
-
-    /// The facts out of a profile reply's bytes; nil when it isn't a JSON object.
-    static func parse(_ data: Data) -> PlanFacts? {
-        guard let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
-        let account = reply["account"] as? [String: Any] ?? [:]
-        let org = reply["organization"] as? [String: Any] ?? [:]
-        func flag(_ v: Any?) -> Bool? {
-            guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
-            return n.boolValue
-        }
-        func word(_ v: Any?) -> String? { (v as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        var f = PlanFacts()
-        f.orgType = word(org["organization_type"]); f.tier = word(org["rate_limit_tier"]); f.billing = word(org["billing_type"])
-        f.status = word(org["subscription_status"]); f.subscriptionCreatedAt = UsageParser.date(org["subscription_created_at"])
-        f.hasMax = flag(account["has_claude_max"]); f.hasPro = flag(account["has_claude_pro"])
-        f.accountKeys = account.keys.sorted(); f.organizationKeys = org.keys.sorted()
-        return f
-    }
+    // (the verdict and the reading of a profile reply are the core's: Sources/UsageCore.swift)
 
     // MARK: the log line
 

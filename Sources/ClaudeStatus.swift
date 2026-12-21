@@ -8,7 +8,8 @@
 // - `ClaudeStatus`: the overall indicator, the three components (Claude Code, claude.ai, the API that serves usage), the
 //   active incident and when it was fetched. Components are matched by name and defensively: a renamed or missing one is
 //   `.unknown`, never an outage.
-// - `ClaudeStatus.parse`: the feed's bytes in; nil for anything that isn't a summary (the poll then keeps its last state).
+// - `ClaudeStatus.parse`: the feed's bytes in; nil for anything that isn't a summary (the poll then keeps its last state). The
+//   agent-usage core reads the feed (Sources/UsageCore.swift), so that function is not in this file.
 // - `isStale`: a status not fetched for 30 minutes is old and no screen takes it for what is true now.
 // - `failureReason`: "Claude reports a problem: Elevated errors on Claude Code", the words a read that failed on the service's side
 //   gets while Claude Code, claude.ai or the API has a problem (OldNumbers says them, for those failures only).
@@ -166,94 +167,8 @@ struct ClaudeStatus: Codable, Equatable {
     /// The status page's address (the feed the poll fetches).
     static let feedURL = URL(string: "https://status.claude.com/api/v2/summary.json")!
 
-    /// The summary feed's bytes as a status fetched at `now`. nil when they aren't a summary at all (not JSON, or no `status`
-    /// object), which the poll treats as a failed fetch. Anything inside that is missing or odd is `.unknown`, so a renamed
-    /// component or a new field never makes a false outage.
-    static func parse(_ data: Data, now: Date = Date()) -> ClaudeStatus? {
-        guard data.count <= maxBytes, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let status = root["status"] as? [String: Any] else { return nil }
-        let overall: Level
-        switch (status["indicator"] as? String)?.lowercased() {
-        case "none": overall = .operational
-        case "minor": overall = .degraded
-        case "major": overall = .partialOutage
-        case "critical": overall = .majorOutage
-        case "maintenance": overall = .maintenance
-        default: overall = .unknown
-        }
-        var out = ClaudeStatus(overall: overall, overallText: status["description"].flatMap { $0 as? String }.flatMap { clean($0, 80) },
-                               claudeCode: .unknown, claudeAI: .unknown, api: .unknown, incident: nil, fetchedAt: now)
-        // components, matched by name (lower case); a part named by several entries takes the worst of them
-        var code: [Level] = [], ai: [Level] = [], api: [Level] = []
-        for c in (root["components"] as? [[String: Any]]) ?? [] {
-            guard c["group"] as? Bool != true, let name = c["name"] as? String else { continue }
-            let level = componentLevel(c["status"] as? String)
-            switch part(name) {
-            case .claudeCode: code.append(level)
-            case .claudeAI: ai.append(level)
-            case .api: api.append(level)
-            case nil: break
-            }
-        }
-        out.claudeCode = worst(code); out.claudeAI = worst(ai); out.api = worst(api)
-        let problem = Set([(Part.claudeCode, out.claudeCode), (.claudeAI, out.claudeAI), (.api, out.api)].filter { $0.1.isProblem }.map(\.0))
-        out.incident = activeIncident((root["incidents"] as? [[String: Any]]) ?? [], problem: problem)
-        return out
-    }
-
-    private enum Part { case claudeCode, claudeAI, api }
-
-    /// Which of the three a component's name is, or nil (platform.claude.com, Claude for Government…). By the name's words,
-    /// so a changed suffix or case still matches; anything that doesn't is not one of them.
-    private static func part(_ name: String) -> Part? {
-        let n = name.trimmingCharacters(in: .whitespaces).lowercased()
-        if n.hasPrefix("claude code") { return .claudeCode }
-        if n == "claude.ai" || n.hasPrefix("claude.ai ") || n.hasPrefix("claude.ai(") { return .claudeAI }
-        if n.contains("api.anthropic.com") || n == "claude api" || n.hasPrefix("claude api ") || n.hasPrefix("claude api(") || n == "api" { return .api }
-        return nil
-    }
-
-    private static func componentLevel(_ s: String?) -> Level {
-        switch s?.lowercased() {
-        case "operational": return .operational
-        case "degraded_performance": return .degraded
-        case "partial_outage": return .partialOutage
-        case "major_outage": return .majorOutage
-        case "under_maintenance": return .maintenance
-        default: return .unknown
-        }
-    }
-
-    /// The worst known level; unknown when none is known (no such component, or none with a status we know).
-    private static func worst(_ levels: [Level]) -> Level { levels.max { $0.rank < $1.rank } ?? .unknown }
-
-    /// The incident to name: among the unresolved ones, only one that touches a part that has a problem now (`problem`), the
-    /// worse impact first, then the newest. nil when none does: another incident (the Console, a cloud platform) is never named
-    /// for a part it doesn't touch, and the part's own words are used instead.
-    private static func activeIncident(_ list: [[String: Any]], problem: Set<Part>) -> Incident? {
-        struct Candidate { var incident: Incident; var impact: Int; var started: Date }
-        var best: [Candidate] = []
-        for i in list {
-            let status = (i["status"] as? String)?.lowercased() ?? ""
-            guard !["resolved", "postmortem", "completed"].contains(status), let name = (i["name"] as? String).flatMap({ clean($0, 120) }) else { continue }
-            let names = ((i["components"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-            guard names.contains(where: { part($0).map(problem.contains) == true }) else { continue }
-            let started = (i["started_at"] as? String).flatMap(date) ?? (i["created_at"] as? String).flatMap(date)
-            let impact = ["none": 0, "minor": 1, "major": 2, "critical": 3][(i["impact"] as? String)?.lowercased() ?? ""] ?? 0
-            best.append(Candidate(incident: Incident(name: name, status: status.isEmpty ? "investigating" : status, startedAt: started),
-                                  impact: impact, started: started ?? .distantPast))
-        }
-        return best.max { a, b in (a.impact, a.started) < (b.impact, b.started) }?.incident
-    }
-
-    /// Statuspage's times: ISO 8601 with fractional seconds and an offset ("2026-12-03T10:15:00.000-08:00"), or without.
-    private static func date(_ s: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
-    }
+    // (reading the feed is the agent-usage core's: `ClaudeStatus.parse` in Sources/UsageCore.swift, which the Dock tile plug-in and
+    // the widget, compiled with this file, do not link)
 
     /// Text from outside, made safe to draw on one line: control characters and runs of spaces become one space, cut at
     /// `limit` characters; nil when nothing is left.

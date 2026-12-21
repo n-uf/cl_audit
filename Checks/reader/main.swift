@@ -888,8 +888,8 @@ do {
     // a full limit: read again 2 s after its reset; past it, read again at once (at most once a minute)
     var full = machine()
     _ = full.handle(.numbers(use(week: 100, at: t0, resets: t0.addingTimeInterval(600)), now: t0))
-    check(full.resetReadAt(now: t0) == t0.addingTimeInterval(602) && ReaderMachine.resetPassed(full.usage!, now: t0.addingTimeInterval(601)),
-          "full: a read planned 2 s after the reset")
+    check(full.resetReadAt(now: t0) == t0.addingTimeInterval(602) && full.resetReadAt(now: t0.addingTimeInterval(601)) == nil,
+          "full: a read planned 2 s after the reset, none once it has passed")
     var p2 = machine()
     _ = tick(&p2, t0)                                                     // the first read: lastAsked t0
     _ = p2.handle(.signInRead(token, generation: 0, now: t0))

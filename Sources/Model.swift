@@ -277,7 +277,7 @@ extension Login {
     nonisolated(unsafe) static var runSecurity: ([String]) -> (Int32, Data) = { let r = KeychainSignIn.system($0); return (r.status, r.output) }
 }
 
-// (UsageParser's replies are in Sources/UsageParser.swift. The status line file is read here.)
+// (UsageParser's replies are read by the agent-usage library, through Sources/UsageCore.swift. The status line file is read here.)
 extension UsageParser {
     /// The file the status line script writes: {five_hour:{used_percentage,resets_at}, seven_day:{…}, updated_at}.
     /// Used only while it is fresh: written in the last 15 minutes (Freshness); otherwise it is ignored as if it weren't
