@@ -183,7 +183,7 @@ From the repository root:
 Checks/run.sh contract
 ```
 
-The suite loads every `cases/*.json`, runs each case through cl_audit's real Swift functions and fails on any mismatch.
+The suite loads every `cases/*.json`, runs each case through cl_audit's real functions (the usage, profile, status-feed and reader cases through the app's wrappers over the agent-usage library) and fails on any mismatch.
 It also checks (as "structural checks", counted apart from the cases) that case ids are unique, every `source` line
 exists, every operation above is used by at least one case, and that a word the suite does not know in an input (a
 `mode`, `limit`, `refusedOn`, `failure` or `event`, an `http:abc`, a step that goes back in time) fails the run instead of

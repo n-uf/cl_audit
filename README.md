@@ -58,6 +58,15 @@ copies a newer one; the copy is never edited here). `Checks/run.sh kit` runs cl_
 The look (the faces and controls the windows are drawn with) is [cl_ui](https://github.com/n-uf/cl_ui), vendored the same way
 (`scripts/vendor.sh ui <tag>`); `Checks/run.sh gallery` draws its controls.
 
+Usage parsing and read timing run in the open-source [agent-usage](https://github.com/n-uf/agent-usage) library (Rust), not in
+this repository's Swift: how Anthropic's usage reply, Claude Code's answer and the profile reply are read, how Claude's status page
+is read, and when the reader reads (its state machine: the sign-in, the account lookup, the busy backoff, no plan). It is vendored as
+a built static library: `Vendor/AGENT_USAGE` pins its version and the sha256 of its files, the header and module map are committed in
+`Vendor/agent-usage-<tag>/`, and `scripts/vendor.sh` fetches `libagent_usage.a` from that tag's release the first time (checking its
+sha256; `AGENT_USAGE_LIB=<path>` takes a local build instead), so builds after the first need no network. It is linked into the app only,
+never the widget or the Dock tile plug-in, and it reads no credential, file or clock: the Keychain read, the network requests and running
+`claude` stay here in Swift (`Sources/UsageCore.swift` and `Sources/ReaderMachine.swift` are the boundary).
+
 Then open **cl_audit**. On a Mac with no profile yet it opens **Set up cl_audit** (see [First run](#first-run)):
 Claude Code, then the account, then a name. After that, **New profile** in Settings adds more. With **Usage in the Dock** on,
 cl_audit installs "cl_audit &lt;profile&gt;" in `/Applications` and puts it in the Dock. The first time,

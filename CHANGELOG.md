@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+- **Usage parsing and read timing run in an open-source library**: how Anthropic's usage reply, Claude Code's answer, the profile
+  reply and Claude's status page are read, and when the reader reads, now live in
+  [agent-usage](https://github.com/n-uf/agent-usage) (Rust), which this app links in. Nothing you see changes. The library reads no
+  login, file or clock; the Keychain read, the network requests and running `claude` stay in the app.
 - **A tick for the time gone is on every limit bar**: the thin tick that shows how much of a limit's window has gone now
   sits across the 5-hour, weekly and model-scoped (Fable) bars in the menu bar menu's rows, the Dock icon's panel in every
   look, the dashboard cards' Glow and Numbers looks, Settings ▸ Accounts' boxes, the launcher's account rows, a card's other

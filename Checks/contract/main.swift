@@ -1,6 +1,9 @@
-// The contract cases (Contract/cases/*.json) run through cl_audit's own Swift functions. Each case is a language-neutral
+// The contract cases (Contract/cases/*.json) run through cl_audit's own functions. Each case is a language-neutral
 // input and the result another implementation must give; this suite loads every file, runs every case through the real code
 // (the same functions the app, the Dock tile plug-in and the widget use) and fails on any mismatch, so the JSON stays honest.
+// The usage replies, the profile reply, Claude's status feed and the reader's state machine are the agent-usage library's: those
+// cases go through the app's wrappers over it (Sources/UsageCore.swift, Sources/ReaderMachine.swift), so the cases prove the core
+// and the wrappers together; the rest (limits, the status file, seats, pace) are the app's and ProfileCore's own Swift.
 // Contract/README.md says what a case is and how to read `expected`.
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/contract/home (Checks/run.sh sets and guards it). Takes the
