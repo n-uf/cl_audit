@@ -16,13 +16,56 @@
 #   CL_UI_REPO=<url or path> ...           the same for https://github.com/n-uf/cl_ui.git
 # The pin is one line: <tag> <commit> <hash>. A pin with no hash (Vendor/CL_KIT before cl_ui) is made whole by vendoring its tag
 # again (the copy comes out the same; only the pin changes).
+#
+# agent-usage (the open-source Rust core of the usage logic, https://github.com/n-uf/agent-usage) is a third piece, vendored as a
+# built library, not as source: Vendor/AGENT_USAGE is one line `<tag> <sha256 of libagent_usage.a> <sha256 of agent_usage.h>
+# <sha256 of module.modulemap>`; the header and the module map are committed in Vendor/agent-usage-<tag>/, the library (about
+# 21 MB) is not (git-ignored): it is fetched from the release asset when missing, and its sha256 is checked either way.
+#   scripts/vendor.sh usage                the library is in Vendor/agent-usage-<tag>/ and is the pinned one (fetched when missing)
+#   scripts/vendor.sh --check [usage]      the header, the module map and the library are the pinned ones (the library is fetched
+#                                          when missing; a build runs this, so builds after the first need no network)
+#   AGENT_USAGE_LIB=<path> ...             take the library from this file instead of the release asset (its sha256 is still checked)
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 
 tmp="$(mktemp -d -t cl_vendor)"
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { sed -n '2,18p' "$0" >&2; exit 64; }
+usage() { sed -n '2,28p' "$0" >&2; exit 64; }
+
+# usage_ensure: Vendor/AGENT_USAGE is whole, the committed header and module map are the pinned ones, and Vendor/agent-usage-<tag>/
+# holds the pinned libagent_usage.a (fetched, or taken from $AGENT_USAGE_LIB, when it is missing or is another one). Says what it did.
+usage_ensure() {
+  local pin="$repo/Vendor/AGENT_USAGE" tag libsha hsha msha dir lib got src
+  [ -f "$pin" ] || { echo "FAIL: no Vendor/AGENT_USAGE" >&2; return 1; }
+  read -r tag libsha hsha msha _ < "$pin"
+  [ -n "${msha:-}" ] || { echo "FAIL: Vendor/AGENT_USAGE is <tag> <lib sha256> <header sha256> <module map sha256>" >&2; return 1; }
+  dir="$repo/Vendor/agent-usage-$tag"
+  [ -d "$dir" ] || { echo "FAIL: no Vendor/agent-usage-$tag (the header and the module map are committed there)" >&2; return 1; }
+  [ "$(shasum -a 256 "$dir/agent_usage.h" 2>/dev/null | cut -d' ' -f1)" = "$hsha" ] \
+    || { echo "FAIL: Vendor/agent-usage-$tag/agent_usage.h differs from what Vendor/AGENT_USAGE recorded (never edited here)" >&2; return 1; }
+  [ "$(shasum -a 256 "$dir/module.modulemap" 2>/dev/null | cut -d' ' -f1)" = "$msha" ] \
+    || { echo "FAIL: Vendor/agent-usage-$tag/module.modulemap differs from what Vendor/AGENT_USAGE recorded (never edited here)" >&2; return 1; }
+  lib="$dir/libagent_usage.a"
+  if [ -f "$lib" ] && [ "$(shasum -a 256 "$lib" | cut -d' ' -f1)" = "$libsha" ]; then
+    echo "vendor: Vendor/agent-usage-$tag matches its pin (library, header, module map)"; return 0
+  fi
+  rm -f "$lib"
+  src="${AGENT_USAGE_LIB:-}"
+  got="$tmp/libagent_usage.a"
+  if [ -n "$src" ]; then
+    [ -f "$src" ] || { echo "FAIL: AGENT_USAGE_LIB=$src is not a file" >&2; return 1; }
+    cp "$src" "$got"
+  else
+    src="https://github.com/n-uf/agent-usage/releases/download/$tag/libagent_usage.a"
+    echo "vendor: fetching $src"
+    curl -fsSL --retry 2 -o "$got" "$src" || { echo "FAIL: could not fetch $src (AGENT_USAGE_LIB=<path> takes a local build)" >&2; return 1; }
+  fi
+  [ "$(shasum -a 256 "$got" | cut -d' ' -f1)" = "$libsha" ] \
+    || { echo "FAIL: the library from $src is not the pinned one (sha256 $(shasum -a 256 "$got" | cut -d' ' -f1), Vendor/AGENT_USAGE says $libsha)" >&2; return 1; }
+  mv "$got" "$lib"
+  echo "vendor: Vendor/agent-usage-$tag/libagent_usage.a from $src, sha256 checked"
+}
 
 # side SIDE: what one library is called here (lib), where its pin and copies are, where it comes from, what a tag must hold
 side() {
@@ -64,7 +107,7 @@ tree_hash() {
 }
 
 # the sides --check and --check-remote look at: the ones named, or both
-sides_of() { if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else printf '%s\n' kit ui; fi; }
+sides_of() { if [ "$#" -gt 0 ]; then printf '%s\n' "$@"; else printf '%s\n' kit ui usage; fi; }
 
 mode="${1:-}"
 case "$mode" in
@@ -72,6 +115,7 @@ case "$mode" in
     shift
     bad=0
     for s in $(sides_of "$@"); do
+      if [ "$s" = usage ]; then usage_ensure || bad=1; continue; fi
       side "$s"
       if [ "$s" = ui ] && [ -n "${CL_UI_LOCAL:-}" ]; then
         echo "vendor: cl_ui is LOCAL (CL_UI_LOCAL=$CL_UI_LOCAL): its vendored copy isn't checked, and isn't what is built"; continue
@@ -92,6 +136,7 @@ case "$mode" in
     shift
     bad=0
     for s in $(sides_of "$@"); do
+      if [ "$s" = usage ]; then echo "vendor: agent-usage is a built release asset: --check (sha256) is its check"; continue; fi
       side "$s"
       [ -f "$pin" ] || { echo "FAIL: no ${pin#"$repo"/}" >&2; bad=1; continue; }
       read -r tag want _ < "$pin"
@@ -105,6 +150,7 @@ case "$mode" in
     done
     exit $bad ;;
   "" | -*) usage ;;
+  usage) usage_ensure; exit $? ;;
   kit | ui) side "$mode"; shift; tag="${1:?usage: scripts/vendor.sh $mode <tag>}" ;;
   *) side kit; tag="$mode" ;;      # the old form: scripts/vendor.sh <tag> is cl_kit's
 esac

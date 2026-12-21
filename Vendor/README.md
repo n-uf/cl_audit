@@ -47,3 +47,11 @@ and `--check` leaves the copy out meanwhile. Nothing that gets committed changes
 AddressPrivacy (`build_privacy` in `scripts/modules.sh`: cl_kit's `kit_build_privacy`; `privacy_link` its link flags), and cl_ui
 (`build_ui`: cl_ui's `ui_build`; its flags come with `local_modules_link`).
 `Checks/run.sh kit` runs cl_kit's own suites on the copy (`cl_kit-<tag>/Checks/run.sh`), AddressPrivacy's among them.
+
+## agent-usage, the usage logic (a built library)
+
+`agent-usage-<tag>/` holds a release of [n-uf/agent-usage](https://github.com/n-uf/agent-usage) (Rust): `agent_usage.h` and `module.modulemap`
+are committed; `libagent_usage.a` (about 21 MB) is not (it is in `.gitignore`). `AGENT_USAGE` is its pin: `<tag> <sha256 of the library> <sha256 of the
+header> <sha256 of the module map>`. `scripts/vendor.sh usage` fetches the library from that tag's release the first time and checks its sha256
+(`AGENT_USAGE_LIB=<path to a built libagent_usage.a>` takes a local build instead, checked the same); `scripts/vendor.sh --check usage` verifies the folder
+offline. Every build and every check run does this before linking. Only the app and the check programs link it, never the widget or the Dock tile plug-in.
