@@ -54,6 +54,8 @@ repo="$here"
 # New UI goes in Modules/audit_ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
 "$here/scripts/ui-guard.sh"
 . "$here/scripts/modules.sh"
+# the agent-usage library (the usage logic: Vendor/AGENT_USAGE; vendor.sh --check above has it in place): linked into the app, never the widget or the plug-in
+. "$here/scripts/agent-usage.sh"
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
 ent=(); while IFS= read -r f; do ent+=("$f"); done < <(dev_entitlements "$here")   # (none for an ad hoc build)
@@ -83,11 +85,11 @@ echo "compiling…"
 # itself is compiled on its own below, from its few sources and ProfileCore.
 mkdir -p "$out/obj"
 (cd "$out/obj" && swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
-  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods")
+  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods" "${usage_import[@]}")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)
 swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
-  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${frameworks[@]}"
+  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${usage_link[@]}" "${frameworks[@]}"
 # The Dock tile plug-in runs inside the Dock's shared process: it is built from its own few sources (what the tile draws
 # and its menu needs, each file saying so at its top) with ProfileCore and AppKit only, never the app's other code (no
 # sign-in, Keychain, process or network code is even linked in). A file here that reaches the app's other code fails this
@@ -106,7 +108,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-n
 plugin_id="$(otool -D "$out/DockTile" | tail -n 1)"
 plugin_libs="$(otool -L "$out/DockTile" | tail -n +2 | awk '{print $1}' | grep -vxF "$plugin_id" \
   | grep -vE '^(/System/Library/|/usr/lib/)' || true)"
-plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs|KeychainSignIn' || true)"
+plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs|KeychainSignIn|_au_eval|_au_reader_' || true)"
 if [ -n "$plugin_libs" ] || [ -n "$plugin_syms" ]; then
   echo "the Dock tile plug-in reaches more than it may:" >&2
   [ -n "$plugin_libs" ] && echo "  links: $plugin_libs" >&2
@@ -208,6 +210,8 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension 
   ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore "${privacy[@]}" \
   -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts -Xlinker -dead_strip -Xlinker -dead_strip_dylibs \
   -Xlinker -e -Xlinker _NSExtensionMain
+# (the widget reads the agent's status file and nothing else: the agent-usage library is not in it)
+if nm "$wx/Contents/MacOS/cl_audit-widget" | grep -qE '_au_eval|_au_reader_'; then echo "the widget links the agent-usage library" >&2; exit 1; fi
 cat > "$wx/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

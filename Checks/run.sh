@@ -111,6 +111,10 @@ frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Se
 # (scripts/modules.sh), built once per run like build.sh does, but with testing on, into one folder every app suite links
 repo="$APP"
 . "$APP/scripts/modules.sh" || exit 1
+# the agent-usage library the app's usage logic runs in (Vendor/AGENT_USAGE): fetched when missing, sha256 checked, then linked into every
+# program that compiles the app's sources (compile() below)
+"$APP/scripts/vendor.sh" --check usage >&2 || exit 1
+. "$APP/scripts/agent-usage.sh" || exit 1
 MODS="$WORK/kit-modules"
 core_lib=(-I "$MODS" -L "$MODS" -lProfileCore)
 runs_lib=(-I "$MODS" -L "$MODS" -lRuns)
@@ -167,7 +171,7 @@ compile() {
   [[ $build -eq 1 ]] || { [[ -x "$bin" ]] || { echo "no binary at $bin (run without --no-build)" >&2; return 1; }; return 0; }
   rm -f "$bin"
   /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 \
-    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" ${local_lib[@]+"${local_lib[@]}"} "${core_lib[@]}" "${auth_lib[@]}" "${addr_lib[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
+    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" ${local_lib[@]+"${local_lib[@]}"} "${core_lib[@]}" "${auth_lib[@]}" "${addr_lib[@]}" "${usage_import[@]}" "${usage_link[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
 }
 
