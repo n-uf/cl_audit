@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **A dashboard row's bars line up again beside a full limit**: since 26.12.1 the card with a full limit had slots a few
+  points shorter than its neighbours', so its second bar sat higher than theirs. A one-limit row's full box also has room
+  for its "back" line now.
 - **Usage parsing and read timing run in an open-source library**: how Anthropic's usage reply, Claude Code's answer, the profile
   reply and Claude's status page are read, and when the reader reads, now live in
   [agent-usage](https://github.com/n-uf/agent-usage) (Rust), which this app links in. Nothing you see changes. What the app calls

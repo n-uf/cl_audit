@@ -206,13 +206,16 @@ extension View {
     @ViewBuilder func cardSlot(_ slots: CardSlots?, design: PanelDesign) -> some View {
         if let slots {
             ZStack(alignment: .topLeading) {
-                // the samples give the slot its height only: never a width, so a narrow card keeps its narrow layout
+                // the samples give the slot its height only: never a width, so a narrow card keeps its narrow layout. Measured
+                // at their own width, so a narrow slot (beside the full box) doesn't shrink their one-line words and end up
+                // shorter than the slot beside it in the next card
                 Group {
                     LimitsView(limits: [Limit(id: "slot", title: "Week", name: "Week", p: 40, resets: Date().addingTimeInterval(86400),
                                               window: 7 * 86400)], design: design, large: false)
                     if slots.credits { CreditsRowView(row: CreditsRow.slotSample, design: design) }
                     if slots.fullRows { FullLimitsView.slotSample(design) }
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 0, maxWidth: .infinity).hidden()
                 frame(maxWidth: .infinity, alignment: .topLeading)
             }
