@@ -258,6 +258,11 @@ for p in "/Library/Application Support/ClaudeCode" "/Library/Managed Preferences
   if grep -q -F "(subpath \"$p\")" "$real"; then say ok "the real profile names $p"; else say BAD "the real profile doesn't name $p"; fi
 done
 
+# a program's temporary folder, handed to it as run.sh does: NSTemporaryDirectory lands in the run's own
+said="$(/usr/bin/sandbox-exec -f "$real" /usr/bin/env "DIRHELPER_USER_DIR_SUFFIX=cl_audit-checks-$id" "$probe" temp 2>/dev/null)"
+if [[ -n "$said" && "$(cd "$said" 2>/dev/null && pwd -P)" == "$rtemp" ]]; then say ok "works: a program's temporary folder is the run's own"
+else say BAD "doesn't work: a program's temporary folder isn't the run's own: ${said:-no answer}"; fi
+
 # preferences, as a suite's program meets them: a throwaway home, and made-up domains
 with_home() { CFFIXED_USER_HOME="$chome" HOME="$chome" /usr/bin/sandbox-exec -f "$real" /usr/bin/defaults "$@"; }
 present() { /usr/bin/defaults read "$1" probe >/dev/null 2>&1; }
