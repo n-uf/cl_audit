@@ -45,7 +45,8 @@ struct Limit: Identifiable {
 extension DetailsInfo {
     /// The full limit that holds the profile back now, or nil.
     var full: FullLimit? {
-        AtLimit.blocker(fiveHour: fiveHour, fiveHourResets: fiveHourResets, weekly: weekly, weeklyResets: weeklyResets)
+        AtLimit.blocker(fiveHour: fiveHour, fiveHourResets: fiveHourResets, weekly: weekly, weeklyResets: weeklyResets,
+                        now: ViewClock.now())
     }
 
     var limits: [Limit] {
