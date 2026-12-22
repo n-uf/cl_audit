@@ -42,8 +42,9 @@ enum FullLimits {
 
     /// One row, for the slots of a row of cards that has a full limit's card: a slot is at least this tall.
     @ViewBuilder static func slotSample(_ design: PanelDesign) -> some View {
-        let l = Limit(id: "wk", title: "Week", name: "Week", p: 100, resets: Date().addingTimeInterval(86400), window: 7 * 86400)
-        if let f = AtLimit.blocker([l]) { FullLimitsView.slotSample(row(l, design: design, full: f, now: Date())) }
+        let now = ViewClock.now()
+        let l = Limit(id: "wk", title: "Week", name: "Week", p: 100, resets: now.addingTimeInterval(86400), window: 7 * 86400)
+        if let f = AtLimit.blocker([l], now: now) { FullLimitsView.slotSample(row(l, design: design, full: f, now: now)) }
     }
 
     /// Under the name: "full" for the box's limit, "full · resets 15:28" for another full one, else "in 3 days".
@@ -73,8 +74,9 @@ extension View {
                 // at their own width, so a narrow slot (beside the full box) doesn't shrink their one-line words and end up
                 // shorter than the slot beside it in the next card
                 Group {
-                    LimitsView(limits: [Limit(id: "slot", title: "Week", name: "Week", p: 40, resets: Date().addingTimeInterval(86400),
-                                              window: 7 * 86400)], design: design, large: false)
+                    LimitsView(limits: [Limit(id: "slot", title: "Week", name: "Week", p: 40,
+                                              resets: ViewClock.now().addingTimeInterval(86400), window: 7 * 86400)],
+                               design: design, large: false)
                     if slots.credits { CreditsRowView(row: CreditsRow.slotSample, design: design) }
                     if slots.fullRows { FullLimits.slotSample(design) }
                 }
