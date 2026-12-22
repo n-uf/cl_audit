@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **The words beside a full limit no longer run into its bar**: on the dashboard's cards and the Dock icon's panels, each
+  row is now its name, bar and percentage on one line with the reset words ("in 47 h 59 min", "full · resets 13:35") under
+  them, and the bars of a card start and end together.
 - **A dashboard row's bars line up again beside a full limit**: since 26.12.1 the card with a full limit had slots a few
   points shorter than its neighbours', so its second bar sat higher than theirs. A one-limit row's full box also has room
   for its "back" line now.

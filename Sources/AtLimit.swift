@@ -42,12 +42,12 @@ struct FullLimitsView: View {
     /// One of its rows, for the slots of a row of cards that has a full limit's card: a slot is at least this tall.
     @ViewBuilder static func slotSample(_ design: PanelDesign) -> some View {
         let l = Limit(id: "wk", title: "Week", name: "Week", p: 100, resets: Date().addingTimeInterval(86400), window: 7 * 86400)
-        if let f = AtLimit.blocker([l]) { FullLimitsView(limits: [l], design: design, full: f).row(l, Self.narrow) }
+        if let f = AtLimit.blocker([l]) { FullLimitsView(limits: [l], design: design, full: f).row(l, Self.narrow, marked: false) }
     }
 
     private struct Metrics { var label: CGFloat; var pct: CGFloat; var gap: CGFloat; var box: CGFloat; var big: CGFloat; var bar: CGFloat }
     private static let wide = Metrics(label: 96, pct: 40, gap: 10, box: 172, big: 21, bar: 60)
-    private static let narrow = Metrics(label: 68, pct: 34, gap: 6, box: 128, big: 16, bar: 40)
+    private static let narrow = Metrics(label: 80, pct: 34, gap: 6, box: 128, big: 16, bar: 40)
 
     var body: some View {
         // the first that fits: the sketch's sizes, or the narrow ones (a card at its narrowest)
@@ -96,24 +96,29 @@ struct FullLimitsView: View {
         return (l.resets.map { "in " + DetailsFormat.short($0) } ?? " ", false)
     }
 
-    private func row(_ l: Limit, _ m: Metrics) -> some View {
+    /// `marked`: false for the slot's hidden sample, which the render's marks leave out.
+    private func row(_ l: Limit, _ m: Metrics, marked: Bool = true) -> some View {
         let (words, hot) = line(l)
-        return HStack(spacing: m.gap) {
-            VStack(alignment: .leading, spacing: 3) {
+        // the name, the bar and the percentage on one line, the words on the next, as wide as they need (under the bar too):
+        // they never run into it, and the name's column is one width, so every row's bar starts and ends with the others'
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: m.gap) {
                 Text(l.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(text).lineLimit(1).minimumScaleFactor(0.8)
-                Text(words).font(.system(size: 11.5)).foregroundStyle(hot ? rowRed : muted).lineLimit(1).fixedSize()
+                    .frame(width: m.label, alignment: .leading)
+                Group {
+                    if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 7) }
+                    else { LevelBar(p: l.p, height: 6, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 6) }
+                }
+                .fullRowMark(marked ? "bar" : nil)
+                .frame(minWidth: m.bar, idealWidth: m.bar, maxWidth: .infinity)
+                // (old numbers: hatched bars, the percent dimmed and semibold, as every row)
+                Text(Painter.pct(l.p)).font(.system(size: 12.5, weight: l.stale ? .semibold : .bold, design: .monospaced)).monospacedDigit()
+                    .foregroundStyle(l.p == nil || l.stale ? muted : face.levelColor(l.p))
+                    .lineLimit(1).fixedSize()
+                    .frame(width: m.pct, alignment: .trailing)
             }
-            .frame(minWidth: m.label, alignment: .leading)
-            Group {
-                if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 7) }
-                else { LevelBar(p: l.p, height: 6, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 6) }
-            }
-            .frame(minWidth: m.bar, idealWidth: m.bar, maxWidth: .infinity)
-            // (old numbers: hatched bars, the percent dimmed and semibold, as every row)
-            Text(Painter.pct(l.p)).font(.system(size: 12.5, weight: l.stale ? .semibold : .bold, design: .monospaced)).monospacedDigit()
-                .foregroundStyle(l.p == nil || l.stale ? muted : face.levelColor(l.p))
-                .lineLimit(1).fixedSize()
-                .frame(width: m.pct, alignment: .trailing)
+            Text(words).font(.system(size: 11.5)).foregroundStyle(hot ? rowRed : muted).lineLimit(1).fixedSize()
+                .fullRowMark(marked ? "words" : nil)
         }
     }
 
@@ -191,6 +196,23 @@ struct FullLimitsView: View {
         .frame(maxHeight: .infinity)
         .background(DisplayGlass(radius: 8))
         .preference(key: FullBoxWidth.self, value: m.box)     // the card's Switch account key, under it, takes its width
+    }
+}
+
+/// Offscreen renders only (CardSlots.marks): where each full-limit row's words ("words") and bar ("bar") are, so the
+/// render can see that they stay apart.
+struct FullRowMarks: PreferenceKey {
+    static var defaultValue: [String: [CGRect]] = [:]
+    static func reduce(value: inout [String: [CGRect]], nextValue: () -> [String: [CGRect]]) {
+        value.merge(nextValue()) { $0 + $1 }
+    }
+}
+
+extension View {
+    @ViewBuilder func fullRowMark(_ key: String?) -> some View {
+        if let key, CardSlots.marks {
+            background(GeometryReader { g in Color.clear.preference(key: FullRowMarks.self, value: [key: [g.frame(in: .global)]]) })
+        } else { self }
     }
 }
 
