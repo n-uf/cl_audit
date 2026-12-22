@@ -53,7 +53,6 @@ type Sources/AccountsView.swift SwitchStripLine
 type Sources/AddressSettings.swift AccountValue
 type Sources/AppIcon.swift AppIconPicker
 type Sources/AtLimit.swift CardLimits
-type Sources/AtLimit.swift FullLimitsView
 type Sources/CardParts.swift FaceKeyLabel
 type Sources/CardParts.swift FaceKeyStyle
 type Sources/CardParts.swift LineLink
