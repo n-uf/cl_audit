@@ -77,7 +77,7 @@
 # Safety: each suite runs with HOME and CFFIXED_USER_HOME at Checks/.work/<suite>/home, a throwaway folder it empties and
 # fills with sample accounts and sessions. Nothing here opens the app, the Dock or Terminal, and nothing reads the real
 # data. A suite (and this script) refuses to run when its home is anywhere else. Outside Checks/.work it only touches the
-# preference files named in clean_prefs below (it removes them).
+# preference files its own run made (clean_prefs below removes them).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -193,45 +193,56 @@ fresh_home() {
   rm -rf "$1"; mkdir -p "$1"
 }
 
-# The checks' preference suites land in the real ~/Library/Preferences whatever CFFIXED_USER_HOME says (cfprefsd writes them,
-# sometimes a moment after the run ends). Only these names are ever removed, and only when no run of ours is alive:
-#  - cl-audit-{signin,hide,switch,plan,surfaces,capacity}-test-<pid>.plist, when that pid is dead (the suites' own domains, pid in the name);
-#  - <binary name>.plist for the binaries this script builds (cl_audit-checks-signin, -backup, -surfaces, -docktile, -accounts, -firstrun, -retention, -setup, -window, -move, -resume, -sidefiles, -claudestatus, -contract, -render-pages,
-#    -render-firstrun, -scan): a process's name is its preference domain, and these names belong to no other program;
-#  - cl_audit-backwatch-test.plist and cl_audit-reader-switch-test.plist (named by the suites' own code, no pid), only when
-#    they were not there before this run.
-suite_prefs=(cl_audit-backwatch-test.plist cl_audit-reader-switch-test.plist)
-pref_before=()
-note_prefs() {
-  pref_before=()
-  for n in "${suite_prefs[@]}"; do [[ -e "$HOME/Library/Preferences/$n" ]] && pref_before+=("$n"); done
-}
-clean_prefs() {   # clean_prefs BIN
-  sleep 2
-  local f p n had b alive=0
-  pgrep -f "$WORK/[^ ]*/cl_audit-checks-" >/dev/null 2>&1 && alive=1
-  for f in "$HOME"/Library/Preferences/cl-audit-{signin,hide,switch,plan,surfaces,capacity}-test-*.plist; do
+# The checks' preference domains land in the real ~/Library/Preferences whatever CFFIXED_USER_HOME says (cfprefsd writes
+# them; a domain a suite removed again leaves an empty file). After a program, only what its own run made is removed, each
+# by its exact name, through cfprefsd (`defaults delete`) and then the file:
+#  - <binary name>: a process's name is its preference domain, and these names belong to no other program (when none of that
+#    name is alive);
+#  - a name that appeared during the run and carries the program's process ID (the suites put getpid() in their domains');
+#  - the few names with no process ID in them, when they appeared during the run and no check program is alive anywhere.
+# Anything else that appeared is named and left. What was there before a run is never touched (but for the first kind).
+PREFS="$HOME/Library/Preferences"
+fixed_domains=" cl_audit-backwatch-test cl_audit-reader-switch-test capwidget.check capwidget.check2 "
+check_domains() {   # the domains on disk that have a shape only a check gives one
+  local f
+  for f in "$PREFS"/cl-audit-*.plist "$PREFS"/cl_audit-*.plist "$PREFS"/capbar.*.plist "$PREFS"/capwidget.*.plist; do
     [[ -e "$f" ]] || continue
-    p="${f##*-}"; p="${p%.plist}"
-    [[ "$p" =~ ^[0-9]+$ ]] || continue
-    kill -0 "$p" 2>/dev/null || rm -f -- "$f"
+    f="${f##*/}"; printf '%s\n' "${f%.plist}"
   done
-  pgrep -f "$1" >/dev/null 2>&1 || rm -f -- "$HOME/Library/Preferences/$(basename "$1").plist"
-  [[ $alive -eq 0 ]] || return 0
-  for n in "${suite_prefs[@]}"; do
-    [[ -e "$HOME/Library/Preferences/$n" ]] || continue
-    had=0; for b in ${pref_before[@]+"${pref_before[@]}"}; do [[ "$b" == "$n" ]] && had=1; done
-    [[ $had -eq 1 ]] || rm -f -- "$HOME/Library/Preferences/$n"
-  done
+}
+drop_domain() {   # drop_domain NAME
+  /usr/bin/defaults delete "${1:?}" >/dev/null 2>&1
+  rm -f -- "${PREFS:?}/${1:?}.plist"
+}
+pref_before=""
+note_prefs() { pref_before=$'\n'"$(check_domains)"$'\n'; }
+clean_prefs() {   # clean_prefs BIN [PID of the program]
+  sleep 1
+  local name pid="${2:-}" d alive=0 with_pid
+  name="$(basename "$1")"
+  pgrep -f '/Checks/\.work/[^ ]*/cl_audit-checks-' >/dev/null 2>&1 && alive=1
+  with_pid="(^|[.-])${pid:-none}([.-]|\$)"
+  pgrep -f "/$name( |\$)" >/dev/null 2>&1 || { [[ ! -e "$PREFS/$name.plist" ]] || drop_domain "$name"; }
+  while IFS= read -r d; do
+    [[ -n "$d" && "$d" != "$name" && "$pref_before" != *$'\n'"$d"$'\n'* ]] || continue
+    if [[ -n "$pid" && "$d" =~ $with_pid ]]; then drop_domain "$d"
+    elif [[ "$fixed_domains" == *" $d "* && $alive -eq 0 ]]; then drop_domain "$d"
+    else echo "left in ~/Library/Preferences, not clearly this run's: $d.plist"
+    fi
+  done <<< "$(check_domains)"
 }
 
-run_binary() {  # run_binary SUITE-DIR BIN [args...]: in the throwaway home, with the prefs cleaned afterwards
+# run_binary SUITE-DIR BIN [args...]: in the throwaway home, with the preference domains it made removed afterwards
+run_binary() {
   local dir="$1" bin="$2"; shift 2
   fresh_home "$dir/home"
   note_prefs
-  local status=0
-  HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" "$bin" "$@" || status=$?
-  clean_prefs "$bin"
+  local status=0 pidfile="$dir/pid"
+  rm -f "$pidfile"
+  # (sh writes its process ID and becomes the program, so the ID is the program's)
+  HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$pidfile" \
+    "$bin" "$@" || status=$?
+  clean_prefs "$bin" "$(cat "$pidfile" 2>/dev/null)"
   return $status
 }
 
@@ -474,6 +485,7 @@ run_scan() {
   compile "$dir/cl_audit-checks-scan" "$HERE/tools/secretscan/main.swift" && [[ -x "$dir/cl_audit-checks-scan" ]] \
     || { echo "scan: the secretscan tool didn't build: the key check can't run (red)"; return 1; }
   local st=0
+  note_prefs
   (cd "$HERE" && find . -path ./.work -prune -o -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
   # (the contract's cases are made-up data that another program is told to copy: the same scan over them)
   [[ ! -d "$APP/Contract" ]] || (cd "$APP" && find Contract docs/contract -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
