@@ -8,6 +8,8 @@ the notes before updating.
 
 ## Unreleased
 
+- **A full limit's card takes its wide layout in two columns again**: in the Segmented and Pace looks, a dashboard card
+  as narrow as two columns make it at the window's smallest (448 pt) drew the narrow one, with a small box and countdown.
 - **The words beside a full limit no longer run into its bar**: on the dashboard's cards and the Dock icon's panels, each
   row is now its name, bar and percentage on one line with the reset words ("in 47 h 59 min", "full · resets 13:35") under
   them, and the bars of a card start and end together.
