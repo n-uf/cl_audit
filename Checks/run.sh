@@ -133,6 +133,21 @@ esac
 uuid_path='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 [[ ! "$physical" =~ $uuid_path ]] || echo "WARNING: this checkout's path holds a UUID, which accounts takes for a session ID: it goes red here. Use a checkout elsewhere."
 
+# What a run takes back, also when it is interrupted (Ctrl-C, TERM): the preference domains of the program that was
+# running, the backup suite's disk image, the programs' temporary folder and a copy of a word list
+running_bin=""; running_pidfile=""; mounted=""; suite_temp=""; words_copy=""
+at_exit() {
+  local status=$?
+  trap - EXIT; trap '' INT TERM HUP     # (a second Ctrl-C doesn't cut the cleaning short)
+  [[ -z "$running_bin" ]] || clean_prefs "$running_bin" "$(cat "$running_pidfile" 2>/dev/null)"
+  [[ -z "$mounted" ]] || WORK_BACKUP="$mounted" bash "$HERE/backup/vol.sh" down >/dev/null 2>&1 || true
+  [[ -z "$suite_temp" ]] || rm -rf "${suite_temp:?}"
+  [[ -z "$words_copy" ]] || rm -f -- "${words_copy:?}"
+  exit $status
+}
+trap at_exit EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+
 # The guard: its profiles made and proven once for the whole run, before anything is compiled or started
 GUARD="$WORK/guard/profiles"
 if [[ $unguarded -eq 1 ]]; then
@@ -299,10 +314,12 @@ run_binary() {
   note_prefs
   local status=0 pidfile="$dir/pid"
   rm -f "$pidfile"
+  running_bin="$bin"; running_pidfile="$pidfile"
   # (sh writes its process ID and becomes the program, sandbox-exec and all, so the ID is the program's)
   HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$pidfile" \
     ${guard[@]+"${guard[@]}"} "$bin" "$@" || status=$?
   clean_prefs "$bin" "$(cat "$pidfile" 2>/dev/null)"
+  running_bin=""
   return $status
 }
 
@@ -344,13 +361,11 @@ run_backup() {
   python3 -I -B "$HERE/backup/xz.py" "$dir/xz" || return 1
   local status=0
   if [[ $volume -eq 1 ]]; then
-    # the trap carries its own WORK_BACKUP (and the paths, expanded now: `dir` is gone when it runs), so an interrupted run
-    # still unmounts the image
-    trap "WORK_BACKUP='$dir' bash '$HERE/backup/vol.sh' down >/dev/null 2>&1 || true" EXIT
+    mounted="$dir"          # (at_exit unmounts the image, also after an interrupt)
     WORK_BACKUP="$dir" bash "$HERE/backup/vol.sh" up || return 1
     BK_VOL="$dir/vol" run_binary "$dir" "$dir/cl_audit-checks-backup" || status=$?
     WORK_BACKUP="$dir" bash "$HERE/backup/vol.sh" down || true
-    trap - EXIT
+    mounted=""
   else
     run_binary "$dir" "$dir/cl_audit-checks-backup" || status=$?
   fi
@@ -552,21 +567,34 @@ run_scan() {
   compile "$dir/cl_audit-checks-scan" "$HERE/tools/secretscan/main.swift" && [[ -x "$dir/cl_audit-checks-scan" ]] \
     || { echo "scan: the secretscan tool didn't build: the key check can't run (red)"; return 1; }
   local st=0
+  # a word list the person names may lie where the guard can't read: the scan gets a copy of it, removed after
+  if [[ -n "${LEAKWORDS:-}" && -f "${LEAKWORDS:-}" ]]; then
+    words_copy="$dir/leakwords"
+    cp -- "$LEAKWORDS" "$words_copy" || return 1
+    local -x LEAKWORDS="$words_copy"
+  fi
+  # as every suite's program: in the guard and a throwaway home (its python is the system's)
+  fresh_home "$dir/home"
+  local -x HOME="$dir/home" CFFIXED_USER_HOME="$dir/home"
+  local python=/usr/bin/python3
   guard_for "$part"
   note_prefs
+  running_bin="$dir/cl_audit-checks-scan"; running_pidfile=/dev/null
   (cd "$HERE" && find . -path ./.work -prune -o -type f -print0 | xargs -0 ${guard[@]+"${guard[@]}"} "$dir/cl_audit-checks-scan") || st=1
   # (the contract's cases are made-up data that another program is told to copy: the same scan over them)
   [[ ! -d "$APP/Contract" ]] \
     || (cd "$APP" && find Contract docs/contract -type f -print0 | xargs -0 ${guard[@]+"${guard[@]}"} "$dir/cl_audit-checks-scan") || st=1
   # real addresses, ids, personal paths and names too; the keys of these same files were the pass above's
   # (and the contract's cases and spec, made-up data that other programs are told to copy)
-  ${guard[@]+"${guard[@]}"} python3 -I -B "$HERE/tools/leakscan.py" "$HERE" "$APP/Contract" "$APP/docs/contract" --no-keys || st=1
+  ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" "$HERE" "$APP/Contract" "$APP/docs/contract" --no-keys || st=1
   # leakscan without the tool refuses to run (exit 2), and with it finds a key the engine knows (made here, never committed)
   local probe="$dir/probe"; rm -rf "$probe"; mkdir -p "$probe"
   printf 'token: %s\n' "ghp_$(printf 'a%.0s' {1..36})" > "$probe/k.txt"
-  local without=0; SECRETSCAN= ${guard[@]+"${guard[@]}"} python3 -I -B "$HERE/tools/leakscan.py" "$probe" >/dev/null 2>&1 || without=$?
-  local with=0; SECRETSCAN="$dir/cl_audit-checks-scan" ${guard[@]+"${guard[@]}"} python3 -I -B "$HERE/tools/leakscan.py" "$probe" >"$probe.out" 2>&1 || with=$?
+  local without=0; SECRETSCAN= ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" "$probe" >/dev/null 2>&1 || without=$?
+  local with=0; SECRETSCAN="$dir/cl_audit-checks-scan" ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" "$probe" >"$probe.out" 2>&1 || with=$?
   clean_prefs "$dir/cl_audit-checks-scan"
+  running_bin=""
+  [[ -z "$words_copy" ]] || { rm -f -- "${words_copy:?}"; words_copy=""; }
   if [[ $without -eq 2 && $with -eq 1 ]] && grep -q 'secret (github)' "$probe.out"; then
     echo "scan: leakscan.py refuses to run without the secretscan tool, and finds the engine's keys through it"
   else
