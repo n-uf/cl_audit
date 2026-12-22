@@ -3278,10 +3278,109 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading), "slots-card-min-\(name)-std", narrowest + 32, 560)
         if taken > narrowest + 0.5 { failed.append("card-min-\(name): takes \(taken) of \(Int(narrowest))") }
     }
+    failed += fullRowRenders()
     if !failed.isEmpty {
         failed.forEach { print("FAIL slots \($0)") }
         exit(1)
     }
+}
+
+// ==================================================================== a full limit's rows: the words clear of the bar
+// Everywhere they are drawn (the dashboard's card at its narrowest and at two columns, the Dock icon's panel large and
+// compact; the Switch page keeps the usual bars), every design, dark and light, with the longest words the app can put
+// there. Fails when a row's words come within 4 pt beside a bar and 3 pt above or below it (or cross it), when the bars
+// of one card don't share a column, or when a row is missing. Pictures slots-words-<where>-<limits>-<design>-<face>.png.
+final class RowMarksBox { var marks: [String: [CGRect]] = [:] }
+@MainActor func fullRowRenders() -> [String] {
+    let cy = Seat(account: uuid(54), organization: uuid(94), email: "cy@example.com")
+    var lab = AccountEntry(id: "slf", name: "Lab", label: "LAB", configDir: "~/.claude-slots-full"); lab.seat = cy
+    lab.claudeWindow = false; lab.iconHidden = true
+    sign(lab.configDir, cy)
+    let before = Store.load(), styleBefore = DashboardPrefs.shared.cardStyle, marksBefore = CardSlots.marks
+    defer { try? Store.save(before); Store.removeStatus(lab.id); DashboardPrefs.shared.cardStyle = styleBefore; CardSlots.marks = marksBefore }
+    try! Store.save([lab])
+    CardSlots.marks = true
+    let now = Date()
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    let panelActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
+    let day: TimeInterval = 86400
+    // (percent, seconds to the reset); "longest": a reset in another year, "full · resets 3 May 2028", beside "in 47 h 59 min"
+    let cases: [(name: String, five: (Double, TimeInterval), week: (Double, TimeInterval), fable: (Double, TimeInterval)?)] = [
+        ("two-full", (100, 3 * 3600 + 20 * 60), (100, 2 * day + 9 * 3600), nil),
+        ("weekday", (100, 3 * 3600 + 20 * 60), (100, 5 * day), (100, 3 * day)),
+        ("longest", (45, 47 * 3600 + 59 * 60 + 40), (100, 500 * day), (100, 400 * day)),
+    ]
+    var failed: [String] = []
+    /// `v` laid out at its own height: its rows' marks checked, its picture drawn when RENDER_ONLY picks it.
+    func look(_ v: some View, _ name: String, _ width: CGFloat, rows: Int, dark: Bool) {
+        let box = RowMarksBox()
+        let view = v.onPreferenceChange(FullRowMarks.self) { box.marks = $0 }.frame(width: width).padding(16)
+            .fixedSize(horizontal: false, vertical: true).background(Color(white: dark ? 0.1 : 0.86))
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(x: 0, y: 0, width: width + 32, height: 700)
+        let win = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        host.frame = NSRect(x: 0, y: 0, width: width + 32, height: host.fittingSize.height.rounded(.up))
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        let words = box.marks["words"] ?? [], bars = box.marks["bar"] ?? []
+        if words.count != rows || bars.count != rows { failed.append("\(name): \(words.count) words and \(bars.count) bars, want \(rows) of each") }
+        // how far apart two rects are side by side and above or below (under 0: they overlap that way)
+        var near: [(beside: CGFloat, over: CGFloat)] = []
+        for w in words {
+            for b in bars {
+                let beside: CGFloat = max(b.minX - w.maxX, w.minX - b.maxX)
+                let over: CGFloat = max(b.minY - w.maxY, w.minY - b.maxY)
+                if beside < 4 && over < 3 { near.append((beside, over)) }
+            }
+        }
+        if let n = near.first {
+            let beside = Int(n.beside.rounded(.down)), over = Int(n.over.rounded(.down))
+            failed.append("\(name): words touch a bar (\(near.count) time(s); beside by \(beside) pt, above or below by \(over) pt)")
+        }
+        let starts: [CGFloat] = bars.map { $0.minX }, widths: [CGFloat] = bars.map { $0.width }
+        let spread = { (v: [CGFloat]) -> CGFloat in (v.max() ?? 0) - (v.min() ?? 0) }
+        if spread(starts) > 1 || spread(widths) > 1 { failed.append("\(name): the bars don't share a column") }
+        if let only = ProcessInfo.processInfo.environment["RENDER_ONLY"], !only.split(separator: ",").contains(where: { name.hasPrefix($0) }) { return }
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/\(name).png"))
+    }
+    for c in cases {
+        var rec = StatusRecord(state: "ok"); rec.loginEmail = cy.email; rec.numbersOwner = cy.email; rec.expectedEmail = cy.email
+        rec.fiveHour = c.five.0; rec.fiveHourResets = now.addingTimeInterval(c.five.1)
+        rec.weekly = c.week.0; rec.weeklyResets = now.addingTimeInterval(c.week.1)
+        if let f = c.fable { rec.scoped = [ScopedLimit(name: "Fable", percent: f.0, resets: now.addingTimeInterval(f.1))] }
+        rec.plan = "Ultra"; rec.updatedAt = now.addingTimeInterval(-60); rec.source = "Anthropic"
+        rec.resolved = AccountResolver.resolve(lab, among: [lab], app: .unknown, code: cy, loginEmail: cy.email, names: [:], now: now)
+        _ = Store.writeStatus(lab.id, rec)
+        let rows = c.fable == nil ? 2 : 3
+        for d in PanelDesign.allCases {
+            DashboardPrefs.shared.cardStyle = d
+            let r = cardRow(lab, now: now)
+            for f in [Face.std, .silver] {
+                // 448: each of the two columns at the dashboard window's narrowest, where the rows take their wide sizes
+                for (place, width) in [("card", ProfileCards.minWidth), ("card-wide", CGFloat(448))] {
+                    look(AccountCard(row: r, actions: acts).environment(\.cardSlots, AccountCard.slots(r, now: now)).environment(\.face, FaceTheme.of(f)),
+                         "slots-words-\(place)-\(c.name)-\(d.rawValue)-\(f.rawValue)", width, rows: rows, dark: !f.isLight)
+                }
+            }
+            var info = DetailsInfo.of(ProfileShow.load(lab, now: now), name: "Lab", icon: r.icon, problem: nil)
+            info.design = d
+            for dark in [true, false] {
+                let mode = dark ? "dark" : "light"
+                look(DetailsView(info: info, actions: panelActs), "slots-words-panel-\(c.name)-\(d.rawValue)-\(mode)", 452, rows: rows, dark: dark)
+                look(CompactView(info: info), "slots-words-compact-\(c.name)-\(d.rawValue)-\(mode)", 358, rows: rows, dark: dark)
+            }
+        }
+    }
+    let bad = failed.count
+    print("slots words: \(cases.count * PanelDesign.allCases.count * 8) pictures looked at, \(bad) problems")
+    return failed
 }
 MainActor.assumeIsolated { slotsRenders() }
 if ProcessInfo.processInfo.environment["SLOTS_ONLY"] != nil { print("done"); exit(0) }
