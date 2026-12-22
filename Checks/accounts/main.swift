@@ -1821,30 +1821,46 @@ do {
     roundTrip(SessionsRestore.store, "restore", count: 1)
     roundTrip(SessionsRepoint.store, "re-point", count: 1)
     roundTrip(SideFiles.store, "side files", count: 1, mode: 0o600)
-    /// A move receipt's made profiles are profile records: since Open Claude they carry it instead of Click, Opens from and
-    /// With Dock icon (read once from them: Usage, then Claude with Opens from on is Open Claude on, its 3 s kept). Every
-    /// other byte stays, and the keys left out are ones 26.11.29 reads as missing (its defaults), so it still reads the file.
-    func openClaudeInstead(_ old: Data?) -> Data? {
+    /// A move receipt's made profiles are profile records, so it saves them as this cl_audit saves a profile. Since Open Claude
+    /// they carry it instead of Click, Opens from and With Dock icon (read once from them: Usage, then Claude with Opens from
+    /// on is Open Claude on, its 3 s kept). Since 26.12.1 each also carries Dock icon ▸ Time gone, Mark for a record without
+    /// it, which is what the Dock icon drew. Every other byte stays; the keys left out are ones 26.11.29 reads as missing
+    /// (its defaults) and the added one it ignores, so it still reads the file.
+    func profilesAsSavedNow(_ old: Data?) -> Data? {
         guard let old, let s = String(data: old, encoding: .utf8) else { return nil }
         var out: [String] = []
         for line in s.components(separatedBy: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             if ["\"clickAction\" :", "\"opensFromDock\" :", "\"windowFollowsDock\" :"].contains(where: { t.hasPrefix($0) }) { continue }
             if t.hasPrefix("\"dockRuns\" :") { out.append(String(line.prefix(while: { $0 == " " })) + "\"dockOpensClaude\" : true,") }
+            if t.hasPrefix("\"windowDot\" :") { out.append(String(line.prefix(while: { $0 == " " })) + "\"timeGone\" : \"mark\",") }
             // a member left out last: the one before it loses its comma
             if t.hasPrefix("}") || t.hasPrefix("]"), let last = out.last, last.hasSuffix(",") { out[out.count - 1] = String(last.dropLast()) }
             out.append(line)
         }
         return out.joined(separator: "\n").data(using: .utf8)
     }
-    check(openClaudeInstead(bytes(SessionsMove.store.url("20261114-165545-d800"))).map { String(decoding: $0, as: UTF8.self) }.map {
+    check(profilesAsSavedNow(bytes(SessionsMove.store.url("20261114-165545-d800"))).map { String(decoding: $0, as: UTF8.self) }.map {
         !$0.contains("clickAction") && !$0.contains("opensFromDock") && !$0.contains("windowFollowsDock")
             && $0.components(separatedBy: "\"dockOpensClaude\" : true,").count == 3
+            && $0.components(separatedBy: "\"timeGone\" : \"mark\",").count == 3
             && (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil } == true,
-          "move import: the expected file is JSON with Open Claude in both made profiles and no Click, Opens from or With Dock icon")
-    roundTrip(SessionsMove.store, "move import", count: 1, mode: 0o600, as: openClaudeInstead)
-    check(SessionsMove.store.load("20261114-165545-d800")?.made.allSatisfy { $0.entry.dockOpensClaude && $0.entry.peekSeconds == 3 && $0.entry.dockRuns == .atLogin } == true,
-          "move import: its made profiles read back with Open Claude on, 3 s and At login")
+          "move import: the expected file is JSON with Open Claude and Time gone Mark in both made profiles and no Click, Opens from or With Dock icon")
+    roundTrip(SessionsMove.store, "move import", count: 1, mode: 0o600, as: profilesAsSavedNow)
+    check(SessionsMove.store.load("20261114-165545-d800")?.made.allSatisfy { $0.entry.dockOpensClaude && $0.entry.peekSeconds == 3 && $0.entry.dockRuns == .atLogin && $0.entry.timeGone == .mark } == true,
+          "move import: its made profiles read back with Open Claude on, 3 s, At login and Time gone Mark")
+    // Undo takes back a made profile only while the profile here equals the receipt's: one as 26.11.29 made it (the fixture's
+    // own entries, with Click and Opens from and no Time gone) still does after this cl_audit saved the receipt again
+    let oldMove = bytes(fixtures.appendingPathComponent("moves/20261114-165545-d800/move.json"))
+    let oldMade = oldMove.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["made"] as? [[String: Any]] ?? []
+    let asReceipts = JSONDecoder()
+    asReceipts.dateDecodingStrategy = .iso8601      // (a standby account's date, as a receipt writes it)
+    let oldProfiles = oldMade.compactMap { made in
+        made["entry"].flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? asReceipts.decode(AccountEntry.self, from: $0) }
+    }
+    check(oldProfiles.count == 2 && oldProfiles.first?.standby.first?.addedAt != nil
+          && SessionsMove.store.load("20261114-165545-d800")?.made.map(\.entry) == oldProfiles,
+          "move import: the profiles as 26.11.29 made them still equal the saved receipt's, so Undo takes them back")
     roundTrip(DefaultProfile.store, "default-profile move", count: 1)
 
     // the flows read them as before
