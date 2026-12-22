@@ -17,7 +17,8 @@
 ; The rest of what the app's code reads of the person's or the machine's, outside the home (every absolute path named in
 ; Sources, Widget, DockTile, Modules and the kit; the others are programs and system folders): the managed Claude Code
 ; settings, and the shared temporary folder, where the live app keeps its Terminal scripts (its clean-up and Uninstall
-; list that folder and delete the usage-n-uf-* in it).
+; list that folder and delete the usage-n-uf-* in it). The /usr/bin shims (git, python3) keep a lookup cache there: they
+; can't write it from in here, say so on stderr ("couldn't create cache file") and carry on. Left that way on purpose.
 (deny file-read* file-write*
   (subpath "@ROOT@/Library/Application Support/ClaudeCode")
   (subpath "@ROOT@/Library/Managed Preferences"))
