@@ -283,12 +283,13 @@ struct ReaderMachine: Equatable {
     // MARK: events
 
     /// One event in; the actions to perform, in order. An event the library refuses (a bad input of ours: said on stderr) changes
-    /// nothing and has no actions, except an answer or the end of a renewal: those are a read or a renewal under way, so the
-    /// refusal is turned into the failure of that read or the end of that renewal and the reader never waits for what won't come.
+    /// nothing and has no actions, except an answer or the end of a renewal: those are a read or a renewal under way, so one
+    /// that stands for it goes in instead (`standIn`) and the reader never waits for what won't come.
     mutating func handle(_ event: Event) -> [Action] {
         if let actions = give(Self.wire(event), event) { return actions }
         guard let instead = Self.standIn(event, now: viewAt, generation: view.generation) else { return [] }
-        return give(Self.wire(instead), instead) ?? []
+        // (nothing was read for a stand-in, so there is no sign-in to keep: the refused one's is not stored in its name)
+        return give(Self.wire(instead), instead)?.filter { $0 != .keepSignIn } ?? []
     }
 
     /// One event's JSON to the library; its actions, or nil when it refuses it.
@@ -303,19 +304,31 @@ struct ReaderMachine: Equatable {
         return ((answer["actions"] as? [[String: Any]]) ?? []).compactMap(Self.action)
     }
 
-    /// What stands for an answer the library refused: the read it answered fails (with the same request), a lookup or a plan look
-    /// answers nothing, a renewal ends. nil for any other event (nothing waits for it). `now` is the last time the reader was
-    /// told, `generation` its current one.
+    /// What stands for an answer the library refused. nil for any other event (nothing waits for it). `now` is the last time the
+    /// reader was told, `generation` its current one.
+    ///
+    /// A usage answer or failure, a plan look and a renewal's end go in as an old generation's: the library ends the read or the
+    /// renewal under way and takes nothing from it (after a read it ticks at once). The refused event's own generation is not
+    /// used, as it may be why it was refused.
     private static func standIn(_ e: Event, now: Date, generation current: Int) -> Event? {
+        let old = current == 0 ? 1 : current - 1        // never the current one, and a number the library takes
+        /// The time it was asked at, when it is one the library takes.
+        func at(_ asked: Date) -> Date { asked.timeIntervalSince1970.isFinite ? asked : now }
         switch e {
-        case let .usageAnswer(_, key, asked, generation, _), let .usageFailed(_, asked, generation, _, key):
-            return .usageFailed(.unexpectedReply, asked: asked, generation: generation, now: now, key: key)
+        case let .usageAnswer(_, key, asked, _, _), let .usageFailed(_, asked, _, _, key):
+            return .usageFailed(.unexpectedReply, asked: at(asked), generation: old, now: now, key: key)
         case let .lookupAnswer(_, key, asked, generation, expected, _, _, _):
-            return .lookupAnswer(email: nil, key: key, asked: asked, generation: generation, expected: expected, now: now)
-        case let .planLooked(_, key, asked, generation, _):
-            return .planLooked(nil, key: key, asked: asked, generation: generation, now: now)
+            // (a lookup that answered nothing, under its own generation: an old lookup's answer is dropped before it can end the
+            // look of a profile with no plan)
+            return .lookupAnswer(email: nil, key: key, asked: at(asked), generation: generation, expected: expected, now: now)
+        case let .planLooked(_, key, asked, _, _):
+            return .planLooked(nil, key: key, asked: at(asked), generation: old, now: now)
+        case .signInRead:
+            // the current generation: a sign-in that could not be read, as a failed Keychain read is (looked for again after
+            // signInRetry)
+            return .signInRead(.unreadable, generation: current, now: now)
         case let .renewEnded(note, _):
-            return .renewEnded(note: note, generation: current)
+            return .renewEnded(note: note, generation: old)
         default:
             return nil
         }
