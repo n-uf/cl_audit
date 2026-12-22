@@ -20,7 +20,7 @@
 # agent-usage (the open-source Rust core of the usage logic, https://github.com/n-uf/agent-usage) is a third piece, vendored as a
 # built library, not as source: Vendor/AGENT_USAGE is one line `<tag> <sha256 of libagent_usage.a> <sha256 of agent_usage.h>
 # <sha256 of module.modulemap>`; the header and the module map are committed in Vendor/agent-usage-<tag>/, the library (about
-# 21 MB) is not (git-ignored): it is fetched from the release asset when missing, and its sha256 is checked either way.
+# 6 MB) is not (git-ignored): it is fetched from the release asset when missing, and its sha256 is checked either way.
 #   scripts/vendor.sh usage                the library is in Vendor/agent-usage-<tag>/ and is the pinned one (fetched when missing)
 #   scripts/vendor.sh --check [usage]      the header, the module map and the library are the pinned ones (the library is fetched
 #                                          when missing; a build runs this, so builds after the first need no network)

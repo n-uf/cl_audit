@@ -49,6 +49,14 @@ void au_free(char *s);
  * or the host's own word) as well; without them the call is "badInput". Returns the
  * operation's JSON result, or {"error": ..., "kind": "unknownOp" | "badInput"}. Never NULL;
  * release with au_free(). The operations are listed in docs/model.md.
+ *
+ * The operations on a reader take its au_reader_snapshot() text as "reader": "reader.view"
+ * (the view au_reader_view() answers), "reader.needs_sign_in_read" ({"reader", "now"}: whether
+ * the kept sign-in is to be read again, the rule the reader's tick applies) and, for tests and
+ * diagnostics only, "reader.inspect" ({"reader"}: the reader's inner fields). "reader.inspect"
+ * is not covered by this library's compatibility promises: its members may change with any
+ * release. "profile.parse" also answers "accountKeys" and "organizationKeys": the sorted member
+ * names, never the values, of the profile reply's account and organization objects.
  */
 char *au_eval(const char *op, const char *input_json);
 
@@ -67,7 +75,14 @@ typedef struct AuReader AuReader;
 /*
  * Makes a reader. `config_json`: { "firstFetch": <when the first read is due, required>,
  * "pollSeconds": 300, "linked": { "account", "organization", "email" },
- * "endpointSource": "endpoint" }. Returns the reader, to be released with au_reader_free();
+ * "endpointSource": "endpoint", "timing": { ... } }. "timing" is optional: an object with any of
+ * the reader's intervals, named as in au_reader_view()'s "timing" (poll, signInRetry,
+ * keptSignInRetry, expiresSoon, resetRereadFloor, backoffFloor, backoffCap, busyWaitCap,
+ * lookupRetry, lookupCap, noPlanRecheck, noPlanRetry, planCheckFloor, newSignInWindow,
+ * newSignInRetries, newSignInStep, renewSpacing, endpointSource), each optional and the library's
+ * value when absent; an unknown name or a value of the wrong kind is refused. "pollSeconds" and
+ * "endpointSource" remain; if "timing" gives "poll" or "endpointSource" too, "timing" wins.
+ * Returns the reader, to be released with au_reader_free();
  * or NULL when the config is not usable, with the error object in *error_json (release it
  * with au_free(); pass NULL for error_json to not ask for it). *error_json is set to NULL on
  * success.
@@ -125,7 +140,29 @@ char *au_reader_handle(AuReader *reader, const char *event_json);
  *     "inFlight": false,                a read is under way
  *     "onOtherAccount": false,          the folder signed in to another account
  *     "watchesSignIn": false,           the folder's record should be watched for a sign-in
- *     "resetReadAt": 1800007202 | null  when to read again for a full limit's reset }
+ *     "resetReadAt": 1800007202 | null, when to read again for a full limit's reset
+ *
+ *     the sign-in the reader keeps (never its token):
+ *     "loginEmail": "ann@example.com" | null,  the address the account lookup gave for it
+ *     "kept": { "kind": "token", "key": "74036f34", "expiresAt": 1800028800 | null,
+ *               "plan": "max" | null } | null,  the sign-in as last read; kind is token,
+ *                                       notFound, denied or unreadable, and key, expiresAt
+ *                                       and plan are null unless it is a token; the key is
+ *                                       the host's short identifier of the token (by default
+ *                                       the first 8 hex characters of its SHA-256)
+ *     "loginRejected": false,           the endpoint refused the kept sign-in
+ *     "lastLoginRead": 1800000000 | null,  when it was last read (null: never)
+ *     "rewriteDue": false,              the next save writes the record even if unchanged
+ *
+ *     "timing": { "poll": 300, "signInRetry": 60, "keptSignInRetry": 600, "expiresSoon": 60,
+ *                 "resetRereadFloor": 60, "backoffFloor": 120, "backoffCap": 600,
+ *                 "busyWaitCap": 600, "lookupRetry": 60, "lookupCap": 1800,
+ *                 "noPlanRecheck": 3600, "noPlanRetry": 300, "planCheckFloor": 600,
+ *                 "newSignInWindow": 300, "newSignInRetries": 4, "newSignInStep": 15,
+ *                 "renewSpacing": 1800, "endpointSource": "endpoint" } }
+ *                                       the intervals in effect, in seconds (the library's
+ *                                       defaults unless au_reader_new was given others; the
+ *                                       same names go in au_reader_new's "timing")
  */
 char *au_reader_view(const AuReader *reader, double now);
 

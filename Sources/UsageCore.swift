@@ -234,13 +234,12 @@ enum UsageParser {
 // MARK: - The plan facts
 
 extension PlanFacts {
-    /// The facts out of a profile reply's bytes; nil when it isn't a JSON object. (The core reads the plan; the key names the log
-    /// line carries are listed here, names only, never values.)
+    /// The facts out of a profile reply's bytes; nil when it isn't a JSON object. (The core reads the plan and names the keys the
+    /// reply's account and organisation objects have, names only, never values, for the log line.)
     static func parse(_ data: Data) -> PlanFacts? {
         guard let reply = UsageParser.profile(data), var f = UsageCore.facts(state: reply["plan"] as? [String: Any]) else { return nil }
-        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        f.accountKeys = ((body?["account"] as? [String: Any]) ?? [:]).keys.sorted()
-        f.organizationKeys = ((body?["organization"] as? [String: Any]) ?? [:]).keys.sorted()
+        f.accountKeys = reply["accountKeys"] as? [String] ?? []
+        f.organizationKeys = reply["organizationKeys"] as? [String] ?? []
         return f
     }
 

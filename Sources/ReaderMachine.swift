@@ -11,89 +11,36 @@
 // that state machine: the same `ReaderMachine`, `Event`, `Action`, `Failure`, `Request`, `Timing` and `State` the app and its checks
 // always used, converted to the library's JSON and back (UsageCore.swift has the conversions of the readings), and the machine's
 // state read through the library's view (`au_reader_view`: what a host shows of the reader, which is all the app asks of it). It is a
-// value like before: a copy is its own machine (the library's reader is made again from its snapshot, kept as opaque text, when two
-// Swift values share one and one of them moves on). Every question the app asks, `mayRenewByItself`, `renewsIn`, `belongs`,
-// `watchesSignIn`, `onOtherAccount`, `resetReadAt`, is the library's answer. What the view lacks (five facts the app asks of the
-// sign-in, and the reader's inner workings the check programs look at) is read out of the library's snapshot (`Inside`).
+// value like before: a copy is its own machine (the library's reader is made again from its snapshot, which is opaque text here:
+// kept, compared and handed back, never read, when two Swift values share one and one of them moves on). Every question the app
+// asks, `mayRenewByItself`, `renewsIn`, `belongs`, `watchesSignIn`, `onOtherAccount`, `resetReadAt`, is the library's answer. The
+// check programs (and only they, `CL_AUDIT_CHECKS`) also look at the reader's inner fields through the library's `reader.inspect`.
 
 import AgentUsage
 import Foundation
 import ProfileCore
 
 struct ReaderMachine: Equatable {
-    /// The reader's intervals: the library's values by default; `poll` is the profile's read interval. The defaults are the
-    /// library's own (read from a reader, never written here), so a change there is the app's with the next vendored tag.
+    /// What the app sets of the reader's intervals: the profile's read interval and how the app names the endpoint as a source.
+    /// Every other interval is the library's own (it keeps them, the reader's `timing` shows them), so a change there is the app's
+    /// with the next vendored tag. `signInRetry` is the one the app names itself (nil: the library's).
     struct Timing: Equatable {
         var poll: TimeInterval
-        /// No sign-in yet, or one in an unknown form: looked for again this often.
-        var signInRetry: TimeInterval
-        /// A rejected or expired sign-in is read again at most this often.
-        var keptSignInRetry: TimeInterval
-        /// A token that expires within this is read again.
-        var expiresSoon: TimeInterval
-        /// A full limit past its reset is read again at most this often.
-        var resetRereadFloor: TimeInterval
-        /// The endpoint busy: the backoff starts here, doubles, and stops at the cap.
-        var backoffFloor: TimeInterval
-        var backoffCap: TimeInterval
-        /// The endpoint busy: the whole wait to the next try (the interval plus the backoff) is at most this; a longer
-        /// interval of the profile's own is kept.
-        var busyWaitCap: TimeInterval
-        /// The account lookup failing: tried again after this, doubled each time, at most the cap.
-        var lookupRetry: TimeInterval
-        var lookupCap: TimeInterval
-        /// An account with no plan isn't read for numbers: its profile is looked at this often (and right after a sign-in
-        /// change), and a plan seen again reads at once.
-        var noPlanRecheck: TimeInterval
-        /// A profile look that failed while there is no plan is tried again after this.
-        var noPlanRetry: TimeInterval
-        /// The profile is looked at again for a failed read Claude Code had no limits for at most this often.
-        var planCheckFloor: TimeInterval
-        /// Right after the folder signed in to another account, the store can still hold the old sign-in: within this
-        /// window, a sign-in whose account isn't the folder's is read again, at most `newSignInRetries` times, `newSignInStep`
-        /// more seconds apart each time.
-        var newSignInWindow: TimeInterval
-        var newSignInRetries: Int
-        var newSignInStep: TimeInterval
-        /// At most one automatic renewal per this long.
-        var renewSpacing: TimeInterval
         /// How the app names the usage endpoint as a source (its numbers carry no credits of their own when it gave none).
         var endpointSource: String
+        /// No sign-in yet, or one in an unknown form: looked for again this often.
+        var signInRetry: TimeInterval?
 
         init(poll: TimeInterval, endpointSource: String) {
-            self = Self.libraryDefaults
             self.poll = poll; self.endpointSource = endpointSource
         }
 
-        private static let seconds: [(String, WritableKeyPath<Timing, TimeInterval>)] = [
-            ("poll", \.poll), ("signInRetry", \.signInRetry), ("keptSignInRetry", \.keptSignInRetry), ("expiresSoon", \.expiresSoon),
-            ("resetRereadFloor", \.resetRereadFloor), ("backoffFloor", \.backoffFloor), ("backoffCap", \.backoffCap),
-            ("busyWaitCap", \.busyWaitCap), ("lookupRetry", \.lookupRetry), ("lookupCap", \.lookupCap), ("noPlanRecheck", \.noPlanRecheck),
-            ("noPlanRetry", \.noPlanRetry), ("planCheckFloor", \.planCheckFloor), ("newSignInWindow", \.newSignInWindow),
-            ("newSignInStep", \.newSignInStep), ("renewSpacing", \.renewSpacing),
-        ]
-
-        /// From the library's own form of its intervals.
-        fileprivate init(library o: [String: Any]) {
-            poll = 0; signInRetry = 0; keptSignInRetry = 0; expiresSoon = 0; resetRereadFloor = 0; backoffFloor = 0; backoffCap = 0
-            busyWaitCap = 0; lookupRetry = 0; lookupCap = 0; noPlanRecheck = 0; noPlanRetry = 0; planCheckFloor = 0; newSignInWindow = 0
-            newSignInRetries = UsageCore.int(o["newSignInRetries"]) ?? 0; newSignInStep = 0; renewSpacing = 0
-            endpointSource = o["endpointSource"] as? String ?? ""
-            for (key, path) in Self.seconds { self[keyPath: path] = UsageCore.double(o[key]) ?? 0 }
-        }
-
-        /// The library's form of these intervals (what its snapshot carries as `timing`).
+        /// The library's form (`reader.new`'s `timing`: the members named as in the view's).
         fileprivate var wire: [String: Any] {
-            var o: [String: Any] = ["newSignInRetries": newSignInRetries, "endpointSource": endpointSource]
-            for (key, path) in Self.seconds { o[key] = UsageCore.n(self[keyPath: path]) }
+            var o: [String: Any] = ["poll": UsageCore.n(poll), "endpointSource": endpointSource]
+            if let signInRetry { o["signInRetry"] = UsageCore.n(signInRetry) }
             return o
         }
-
-        /// The library's values, asked of a reader once.
-        private static let libraryDefaults: Timing = {
-            let core = Core(config: ["firstFetch": 0, "pollSeconds": 300, "endpointSource": "endpoint"])
-            return Timing(library: (UsageCore.object(core.snapshot()) ?? [:])["timing"] as? [String: Any] ?? [:])
-        }()
     }
 
     /// A reading held until its token's account is known.
@@ -227,29 +174,13 @@ struct ReaderMachine: Equatable {
         case tick
     }
 
-    /// How a sign-in or a reading's account relates to the account the profile is linked to.
-    enum Belongs: Equatable {
-        /// The profile is linked to no account (or none is expected): nothing to compare.
-        case notLinked
-        /// What was read names no account.
-        case unknown
-        case same
-        case other
-    }
-
-    /// What names an account: a seat (the folder's record), or an address (the account lookup, the folder's address).
-    enum Clue: Equatable {
-        case seat(Seat?)
-        case address(String?)
-    }
-
     // MARK: the library's reader
 
     /// One reader of the library (`AuReader`), freed with its last owner. Calls on one are serialised by the library.
     private final class Core {
         let handle: OpaquePointer
 
-        /// A new reader (`au_reader_new`): `firstFetch`, `pollSeconds`, `linked`, `endpointSource`.
+        /// A new reader (`au_reader_new`): `firstFetch`, `linked`, `timing`.
         init(config: [String: Any]) {
             guard let text = UsageCore.json(config), let h = Self.make(text, restoring: false) else { fatalError("agent-usage: no reader for \(config)") }
             handle = h
@@ -299,24 +230,12 @@ struct ReaderMachine: Equatable {
     private var view: State
     /// The time of the last event: the view's times are judged against it.
     private var viewAt: Date
-    /// The rest of the reader's state, from its snapshot (see `Inside`).
-    private var inside: Inside
 
     init(timing: Timing, linked: Seat?, firstFetch: Date) {
-        var core = Core(config: ["firstFetch": UsageCore.t(firstFetch), "pollSeconds": UsageCore.n(timing.poll), "linked": UsageCore.seat(linked),
-                                 "endpointSource": timing.endpointSource])
-        var snapshot = core.snapshot()
-        #if CL_AUDIT_CHECKS
-        // (the library's reader takes the interval and the source; the checks' other intervals go in through its state)
-        if Timing(poll: timing.poll, endpointSource: timing.endpointSource) != timing, var o = UsageCore.object(snapshot) {
-            o["timing"] = timing.wire
-            if let patched = UsageCore.json(o) { core = Core(restoring: patched); snapshot = core.snapshot() }
-        }
-        #endif
-        self.core = core; self.snapshot = snapshot
+        let core = Core(config: ["firstFetch": UsageCore.t(firstFetch), "linked": UsageCore.seat(linked), "timing": timing.wire])
+        self.core = core; snapshot = core.snapshot()
         viewAt = firstFetch
         view = State(core.view(now: firstFetch))
-        inside = Inside(UsageCore.object(snapshot) ?? [:])
     }
 
     static func == (a: ReaderMachine, b: ReaderMachine) -> Bool { a.snapshot == b.snapshot }
@@ -373,7 +292,6 @@ struct ReaderMachine: Equatable {
         snapshot = core.snapshot()
         if let now = Self.now(of: event) { viewAt = now }
         view = State(core.view(now: viewAt))
-        inside = Inside(UsageCore.object(snapshot) ?? [:])
         return ((answer["actions"] as? [[String: Any]]) ?? []).compactMap(Self.action)
     }
 
@@ -395,22 +313,6 @@ struct ReaderMachine: Equatable {
     /// the folder is signed in to another account: its numbers show, labelled with it, but no alerts go out about them in this
     /// profile's name and no renewal runs.)
     var onOtherAccount: Bool { view.onOtherAccount }
-
-    /// The one "is it another account" rule: what a clue names, against the profile's account (the linked seat, by the one
-    /// owner rule), or against an expected address (any case). The library's rule (`reader.belongs`).
-    func belongs(_ clue: Clue, expected: String? = nil) -> Belongs {
-        let c: [String: Any]
-        switch clue {
-        case .seat(let s): c = ["seat": UsageCore.seat(s)]
-        case .address(let a): c = ["address": UsageCore.s(a), "expected": UsageCore.s(expected)]
-        }
-        switch UsageCore.word("reader.belongs", ["linked": UsageCore.seat(linked), "clue": c]) {
-        case "notLinked": return .notLinked
-        case "same": return .same
-        case "other": return .other
-        default: return .unknown
-        }
-    }
 
     /// A renewal may run in the folder as it is now (`folderNow`: the account its record names now): a profile linked to no
     /// account, or one signed in to the profile's own. Never another account's sign-in renewed in its name.
@@ -587,6 +489,11 @@ struct ReaderMachine: Equatable {
         var generation: Int
         var renewNote: String?
         var onOtherAccount: Bool, watchesSignIn: Bool
+        // the sign-in it keeps (never its token)
+        var loginEmail: String?
+        var kept: SignInRead?
+        var loginRejected: Bool, rewriteDue: Bool
+        var lastLoginRead: Date
 
         init(_ o: [String: Any]) {
             usage = UsageCore.usage(state: o["usage"] as? [String: Any])
@@ -617,21 +524,52 @@ struct ReaderMachine: Equatable {
             generation = UsageCore.int(o["generation"]) ?? 0
             renewNote = o["renewNote"] as? String
             onOtherAccount = UsageCore.bool(o["onOtherAccount"]) ?? false; watchesSignIn = UsageCore.bool(o["watchesSignIn"]) ?? false
+            loginEmail = o["loginEmail"] as? String
+            kept = ReaderMachine.signInOf(o["kept"])
+            loginRejected = UsageCore.bool(o["loginRejected"]) ?? false; rewriteDue = UsageCore.bool(o["rewriteDue"]) ?? false
+            lastLoginRead = UsageCore.date(o["lastLoginRead"]) ?? .distantPast
         }
     }
+
+    // the sign-in it keeps (never its token)
+    /// The address the account lookup gave for the kept sign-in.
+    var loginEmail: String? { view.loginEmail }
+    /// The sign-in kept: its key, when it lapses and its plan; nil before one was read.
+    var kept: SignInRead? { view.kept }
+    /// The kept sign-in was refused (rejected or expired) at the last read.
+    var loginRejected: Bool { view.loginRejected }
+    /// When the sign-in was last read; `.distantPast` for never.
+    var lastLoginRead: Date { view.lastLoginRead }
+    /// The next save writes the record even when nothing changed (a refresh asked for, every read's answer).
+    var rewriteDue: Bool { view.rewriteDue }
 }
 
-// MARK: - The rest of the state
+#if CL_AUDIT_CHECKS
+// MARK: - What only the checks look at
 
-/// The rest of the reader's state (the schedule's inner workings, the keys' tables, the plan facts, the sign-in kept), read out of the
-/// library's snapshot, which the library keeps private. The app asks only five things of it (`loginEmail`, `kept`, `loginRejected`,
-/// `lastLoginRead`, `rewriteDue`: the library's view has none of them, a gap in it); the rest is for the check programs
-/// (`CL_AUDIT_CHECKS`) alone.
+/// The reader's inner fields, as the library's `reader.inspect` answers them (for tests and diagnostics: the app never asks). A time
+/// the library does not know (never, or none planned) is `.distantPast` here.
 extension ReaderMachine {
+    /// How a sign-in or a reading's account relates to the account the profile is linked to.
+    enum Belongs: Equatable {
+        /// The profile is linked to no account (or none is expected): nothing to compare.
+        case notLinked
+        /// What was read names no account.
+        case unknown
+        case same
+        case other
+    }
+
+    /// What names an account: a seat (the folder's record), or an address (the account lookup, the folder's address).
+    enum Clue: Equatable {
+        case seat(Seat?)
+        case address(String?)
+    }
+
     struct Inside {
         var timing: Timing
         var linked: Seat?, seen: Seat?
-        var loginEmail: String?, loginAccount: String?, loginOrganization: String?, profileFor: String?
+        var loginAccount: String?, loginOrganization: String?, profileFor: String?
         var heldReads: Int
         var ownerByKey: [String: String], accountByKey: [String: String], organizationByKey: [String: String]
         var lookupFails: Int
@@ -641,14 +579,12 @@ extension ReaderMachine {
         var planCheckedAt: Date
         var claudeNoLimitsKey: String?
         var nextPlanCheck: Date
-        var kept: SignInRead?
-        var lastLoginRead: Date, expiredLineAt: Date
-        var loginRejected: Bool, forceLoginRead: Bool
+        var expiredLineAt: Date
+        var forceLoginRead: Bool
         var backoff: TimeInterval
         var askedKey: String?
         var fallingBackFrom: Failure?
         var lastAsked: Date
-        var rewriteDue: Bool
         var signInChangedAt: Date?
         var signInRetries: Int
 
@@ -656,9 +592,11 @@ extension ReaderMachine {
             func strings(_ v: Any?) -> [String: String] { (v as? [String: String]) ?? [:] }
             func seat(_ k: String) -> Seat? { UsageCore.seat(o[k] as? [String: Any]) }
             func date(_ k: String) -> Date { UsageCore.date(o[k]) ?? .distantPast }
-            timing = Timing(library: o["timing"] as? [String: Any] ?? [:])
+            let t = o["timing"] as? [String: Any] ?? [:]
+            timing = Timing(poll: UsageCore.double(t["poll"]) ?? 0, endpointSource: t["endpointSource"] as? String ?? "")
+            timing.signInRetry = UsageCore.double(t["signInRetry"])
             linked = seat("linked"); seen = seat("seen")
-            loginEmail = o["loginEmail"] as? String; loginAccount = o["loginAccount"] as? String
+            loginAccount = o["loginAccount"] as? String
             loginOrganization = o["loginOrganization"] as? String; profileFor = o["profileFor"] as? String
             heldReads = UsageCore.int(o["heldReads"]) ?? 0
             ownerByKey = strings(o["ownerByKey"]); accountByKey = strings(o["accountByKey"]); organizationByKey = strings(o["organizationByKey"])
@@ -667,32 +605,23 @@ extension ReaderMachine {
             planFacts = UsageCore.facts(state: o["planFacts"] as? [String: Any])
             planKey = o["planKey"] as? String; planCheckedAt = date("planCheckedAt")
             claudeNoLimitsKey = o["claudeNoLimitsKey"] as? String; nextPlanCheck = date("nextPlanCheck")
-            kept = ReaderMachine.signInOf(o["kept"])
-            lastLoginRead = date("lastLoginRead"); expiredLineAt = date("expiredLineAt")
-            loginRejected = UsageCore.bool(o["loginRejected"]) ?? false; forceLoginRead = UsageCore.bool(o["forceLoginRead"]) ?? false
+            expiredLineAt = date("expiredLineAt")
+            forceLoginRead = UsageCore.bool(o["forceLoginRead"]) ?? false
             backoff = UsageCore.double(o["backoff"]) ?? 0
             askedKey = o["askedKey"] as? String; fallingBackFrom = ReaderMachine.failureOf(o["fallingBackFrom"])
-            lastAsked = date("lastAsked"); rewriteDue = UsageCore.bool(o["rewriteDue"]) ?? false
+            lastAsked = date("lastAsked")
             signInChangedAt = UsageCore.date(o["signInChangedAt"])
             signInRetries = UsageCore.int(o["signInRetries"]) ?? 0
         }
     }
 
-    /// The address the account lookup gave for the kept sign-in.
-    var loginEmail: String? { inside.loginEmail }
-    /// The sign-in kept: its key, when it lapses and its plan; nil with none.
-    var kept: SignInRead? { inside.kept }
-    /// The kept sign-in was refused (rejected or expired) at the last read.
-    var loginRejected: Bool { inside.loginRejected }
-    /// When the sign-in was last read.
-    var lastLoginRead: Date { inside.lastLoginRead }
-    /// The next save writes the record even when nothing changed (a refresh asked for, every read's answer).
-    var rewriteDue: Bool { inside.rewriteDue }
+    private var inside: Inside {
+        Inside(UsageCore.eval("reader.inspect", ["reader": UsageCore.object(snapshot) ?? [:]]) ?? [:])
+    }
 
     /// The account the profile is linked to.
     var linked: Seat? { inside.linked }
-
-    #if CL_AUDIT_CHECKS
+    /// The reader's intervals in effect.
     var timing: Timing { inside.timing }
     /// The last account the folder's record named (the sign-in watch).
     var seen: Seat? { inside.seen }
@@ -719,16 +648,25 @@ extension ReaderMachine {
     var signInChangedAt: Date? { inside.signInChangedAt }
     var signInRetries: Int { inside.signInRetries }
 
-    /// The kept sign-in is read again only when needed: none yet, a refresh asked for, or one rejected, expired or about
-    /// to (then at most every `keptSignInRetry`; one not found or in an unknown form every `signInRetry`). (The library's
-    /// tick decides this itself; the checks ask it as a rule of the state.)
+    /// The kept sign-in is to be read again at `now`: the rule the library's own tick applies (`reader.needs_sign_in_read`).
     func needsSignInRead(now: Date) -> Bool {
-        var usable = false
-        if case let .token(_, expiresAt, _)? = kept {
-            usable = !loginRejected && (expiresAt ?? .distantFuture) > now.addingTimeInterval(timing.expiresSoon)
-        }
-        let wait: TimeInterval = kept == nil ? 0 : (kept?.waits ?? false) ? timing.signInRetry : timing.keptSignInRetry
-        return forceLoginRead || (!usable && now.timeIntervalSince(lastLoginRead) >= wait)
+        UsageCore.eval("reader.needs_sign_in_read", ["reader": UsageCore.object(snapshot) ?? [:], "now": UsageCore.t(now)])?["needsSignInRead"] as? Bool ?? false
     }
-    #endif
+
+    /// The one "is it another account" rule: what a clue names, against the profile's account (the linked seat, by the one
+    /// owner rule), or against an expected address (any case). The library's rule (`reader.belongs`).
+    func belongs(_ clue: Clue, expected: String? = nil) -> Belongs {
+        let c: [String: Any]
+        switch clue {
+        case .seat(let s): c = ["seat": UsageCore.seat(s)]
+        case .address(let a): c = ["address": UsageCore.s(a), "expected": UsageCore.s(expected)]
+        }
+        switch UsageCore.word("reader.belongs", ["linked": UsageCore.seat(linked), "clue": c]) {
+        case "notLinked": return .notLinked
+        case "same": return .same
+        case "other": return .other
+        default: return .unknown
+        }
+    }
 }
+#endif

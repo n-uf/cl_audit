@@ -64,8 +64,8 @@ is read, and when the reader reads (its state machine: the sign-in, the account 
 a built static library: `Vendor/AGENT_USAGE` pins its version and the sha256 of its files, the header and module map are committed in
 `Vendor/agent-usage-<tag>/`, and `scripts/vendor.sh` fetches `libagent_usage.a` from that tag's release the first time (checking its
 sha256; `AGENT_USAGE_LIB=<path>` takes a local build instead), so builds after the first need no network. It is linked into the app only,
-never the widget or the Dock tile plug-in, and it reads no credential, file or clock: the Keychain read, the network requests and running
-`claude` stay here in Swift (`Sources/UsageCore.swift` and `Sources/ReaderMachine.swift` are the boundary).
+never the widget or the Dock tile plug-in, and what the app calls of it reads no credential, file or clock: the Keychain read, the
+network requests and running `claude` stay here in Swift (`Sources/UsageCore.swift` and `Sources/ReaderMachine.swift` are the boundary).
 
 Then open **cl_audit**. On a Mac with no profile yet it opens **Set up cl_audit** (see [First run](#first-run)):
 Claude Code, then the account, then a name. After that, **New profile** in Settings adds more. With **Usage in the Dock** on,
