@@ -238,7 +238,7 @@ extension View {
                     if slots.fullRows { FullLimitsView.slotSample(design) }
                 }
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 0, maxWidth: .infinity).hidden()
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity).hidden()      // no width, ideal or least
                 frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .fixedSize(horizontal: false, vertical: true)

@@ -3290,7 +3290,7 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
 // compact; the Switch page keeps the usual bars), every design, dark and light, with the longest words the app can put
 // there. Fails when a row's words come within 4 pt beside a bar and 3 pt above or below it (or cross it), when the bars
 // of one card don't share a column, or when a row is missing. Pictures slots-words-<where>-<limits>-<design>-<face>.png.
-final class RowMarksBox { var marks: [String: [CGRect]] = [:] }
+final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFloat? }
 @MainActor func fullRowRenders() -> [String] {
     let cy = Seat(account: uuid(54), organization: uuid(94), email: "cy@example.com")
     var lab = AccountEntry(id: "slf", name: "Lab", label: "LAB", configDir: "~/.claude-slots-full"); lab.seat = cy
@@ -3311,10 +3311,12 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:] }
         ("longest", (45, 47 * 3600 + 59 * 60 + 40), (100, 500 * day), (100, 400 * day)),
     ]
     var failed: [String] = []
-    /// `v` laid out at its own height: its rows' marks checked, its picture drawn when RENDER_ONLY picks it.
-    func look(_ v: some View, _ name: String, _ width: CGFloat, rows: Int, dark: Bool) {
+    /// `v` laid out at its own height: its rows' marks checked, its picture drawn when RENDER_ONLY picks it. `fullBox`: the
+    /// full box's width there, 172 in the wide sizes and 128 in the narrow (so a width that should take the wide ones does).
+    func look(_ v: some View, _ name: String, _ width: CGFloat, rows: Int, dark: Bool, fullBox: CGFloat) {
         let box = RowMarksBox()
-        let view = v.onPreferenceChange(FullRowMarks.self) { box.marks = $0 }.frame(width: width).padding(16)
+        let view = v.onPreferenceChange(FullRowMarks.self) { box.marks = $0 }.onPreferenceChange(FullBoxWidth.self) { box.fullBox = $0 }
+            .frame(width: width).padding(16)
             .fixedSize(horizontal: false, vertical: true).background(Color(white: dark ? 0.1 : 0.86))
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingView(rootView: view)
@@ -3329,6 +3331,7 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:] }
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         let words = box.marks["words"] ?? [], bars = box.marks["bar"] ?? []
         if words.count != rows || bars.count != rows { failed.append("\(name): \(words.count) words and \(bars.count) bars, want \(rows) of each") }
+        if box.fullBox != fullBox { failed.append("\(name): the full box is \(box.fullBox.map { "\(Int($0))" } ?? "not there") pt wide, want \(Int(fullBox))") }
         // how far apart two rects are side by side and above or below (under 0: they overlap that way)
         var near: [(beside: CGFloat, over: CGFloat)] = []
         for w in words {
@@ -3364,17 +3367,17 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:] }
             let r = cardRow(lab, now: now)
             for f in [Face.std, .silver] {
                 // 448: each of the two columns at the dashboard window's narrowest, where the rows take their wide sizes
-                for (place, width) in [("card", ProfileCards.minWidth), ("card-wide", CGFloat(448))] {
+                for (place, width, fullBox) in [("card", ProfileCards.minWidth, CGFloat(128)), ("card-wide", CGFloat(448), CGFloat(172))] {
                     look(AccountCard(row: r, actions: acts).environment(\.cardSlots, AccountCard.slots(r, now: now)).environment(\.face, FaceTheme.of(f)),
-                         "slots-words-\(place)-\(c.name)-\(d.rawValue)-\(f.rawValue)", width, rows: rows, dark: !f.isLight)
+                         "slots-words-\(place)-\(c.name)-\(d.rawValue)-\(f.rawValue)", width, rows: rows, dark: !f.isLight, fullBox: fullBox)
                 }
             }
             var info = DetailsInfo.of(ProfileShow.load(lab, now: now), name: "Lab", icon: r.icon, problem: nil)
             info.design = d
             for dark in [true, false] {
                 let mode = dark ? "dark" : "light"
-                look(DetailsView(info: info, actions: panelActs), "slots-words-panel-\(c.name)-\(d.rawValue)-\(mode)", 452, rows: rows, dark: dark)
-                look(CompactView(info: info), "slots-words-compact-\(c.name)-\(d.rawValue)-\(mode)", 358, rows: rows, dark: dark)
+                look(DetailsView(info: info, actions: panelActs), "slots-words-panel-\(c.name)-\(d.rawValue)-\(mode)", 452, rows: rows, dark: dark, fullBox: 172)
+                look(CompactView(info: info), "slots-words-compact-\(c.name)-\(d.rawValue)-\(mode)", 358, rows: rows, dark: dark, fullBox: 128)
             }
         }
     }
