@@ -29,6 +29,9 @@ BackupPrefs.store = MemoryPrefs()          // never the real ~/Library/Preferenc
 var failures = 0, checks = 0
 func check(_ ok: Bool, _ what: String) { checks += 1; if !ok { failures += 1; print("FAIL:", what) } else { print("ok:", what) } }
 
+// the Keychain: a stand-in that finds no item, as for any made-up folder here; no block of this suite runs /usr/bin/security
+Login.runSecurity = { _ in (KeychainSignIn.notFoundStatus, Data()) }
+
 func seat(_ a: String, _ email: String) -> Seat { Seat(account: a, organization: "org-" + a, email: email) }
 func writeClaudeJSON(_ dir: String, _ s: Seat?) {
     try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
