@@ -3288,10 +3288,13 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
 }
 
 // ==================================================================== a full limit's rows: the words clear of the bar
-// Everywhere they are drawn (the dashboard's card at its narrowest and at two columns, the Dock icon's panel large and
-// compact; the Switch page keeps the usual bars), every design, dark and light, with the longest words the app can put
-// there. Fails when a row's words come within 4 pt beside a bar and 3 pt above or below it (or cross it), when the bars
-// of one card don't share a column, or when a row is missing. Pictures slots-words-<where>-<limits>-<design>-<face>.png.
+// Everywhere CardLimits draws them, each at its least width inside: the dashboard's card (at its narrowest and at two
+// columns), the Dock icon's panel large and compact, Settings ▸ Accounts' boxes and the preview under Settings ▸ Dock
+// icon ▸ Usage panel (both in a column of three at its narrowest); the Switch page keeps the usual bars. Every design,
+// dark and light, with the longest words and a long model name. Fails when a row's words come within 4 pt beside a bar
+// and 3 pt above or below it (or cross it) or within 4 pt of the full box, when anything reaches past its host, when a
+// name is cut, when the bars of one card don't share a column, or when a row is missing. Pictures
+// slots-words-<where>-<limits>-<design>-<face>.png.
 final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFloat? }
 @MainActor func fullRowRenders() -> [String] {
     let cy = Seat(account: uuid(54), organization: uuid(94), email: "cy@example.com")
@@ -3306,16 +3309,25 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
     let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
     let panelActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
     let day: TimeInterval = 86400
-    // (percent, seconds to the reset); "longest": a reset in another year, "full · resets 3 May 2028", beside "in 47 h 59 min"
-    let cases: [(name: String, five: (Double, TimeInterval), week: (Double, TimeInterval), fable: (Double, TimeInterval)?)] = [
-        ("two-full", (100, 3 * 3600 + 20 * 60), (100, 2 * day + 9 * 3600), nil),
-        ("weekday", (100, 3 * 3600 + 20 * 60), (100, 5 * day), (100, 3 * day)),
-        ("longest", (45, 47 * 3600 + 59 * 60 + 40), (100, 500 * day), (100, 400 * day)),
+    // (percent, seconds to the reset); "longest": a reset in another year, "full · resets 3 May 2028", beside "in 47 h 59 min";
+    // "long-name": a model name longer than any of today's
+    let cases: [(name: String, five: (Double, TimeInterval), week: (Double, TimeInterval), fable: (Double, TimeInterval)?,
+                 model: String)] = [
+        ("two-full", (100, 3 * 3600 + 20 * 60), (100, 2 * day + 9 * 3600), nil, "Fable"),
+        ("weekday", (100, 3 * 3600 + 20 * 60), (100, 5 * day), (100, 3 * day), "Fable"),
+        ("longest", (45, 47 * 3600 + 59 * 60 + 40), (100, 500 * day), (100, 400 * day), "Fable"),
+        ("long-name", (45, 3 * 3600 + 20 * 60), (100, 2 * day + 9 * 3600), (45, 3 * day), "Sonnet Extended 5.5"),
     ]
     var failed: [String] = []
-    /// `v` laid out at its own height: its rows' marks checked, its picture drawn when RENDER_ONLY picks it. `fullBox`: the
-    /// full box's width there, 172 in the wide sizes and 128 in the narrow (so a width that should take the wide ones does).
-    func look(_ v: some View, _ name: String, _ width: CGFloat, rows: Int, dark: Bool, fullBox: CGFloat) {
+    /// A limit's name at its whole width, as the full limit's rows print it.
+    func whole(_ name: String) -> CGFloat {
+        NSHostingView(rootView: Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()).fittingSize.width
+    }
+    /// `v` laid out at its own height: its rows' marks checked, its picture drawn when RENDER_ONLY picks it. `inset`: the
+    /// host's padding each side of the rows, so `width - 2 * inset` is all they may take. `fullBox`: the full box's width
+    /// there, 172 in the wide sizes and 128 in the narrow (so a width that should take the wide ones does); nil: not checked.
+    func look(_ v: some View, _ name: String, _ width: CGFloat, inset: CGFloat, names: [String], dark: Bool, fullBox: CGFloat?) {
+        let rows = names.count
         let box = RowMarksBox()
         let view = v.onPreferenceChange(FullRowMarks.self) { box.marks = $0 }.onPreferenceChange(FullBoxWidth.self) { box.fullBox = $0 }
             .frame(width: width).padding(16)
@@ -3333,7 +3345,27 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         let words = box.marks["words"] ?? [], bars = box.marks["bar"] ?? []
         if words.count != rows || bars.count != rows { failed.append("\(name): \(words.count) words and \(bars.count) bars, want \(rows) of each") }
-        if box.fullBox != fullBox { failed.append("\(name): the full box is \(box.fullBox.map { "\(Int($0))" } ?? "not there") pt wide, want \(Int(fullBox))") }
+        if let fullBox, box.fullBox != fullBox {
+            failed.append("\(name): the full box is \(box.fullBox.map { "\(Int($0))" } ?? "not there") pt wide, want \(Int(fullBox))")
+        }
+        let boxes = box.marks["box"] ?? []
+        if boxes.count != 1 { failed.append("\(name): \(boxes.count) full boxes") }
+        for w in words {
+            for b in boxes {
+                let apart: CGFloat = max(max(b.minX - w.maxX, w.minX - b.maxX), max(b.minY - w.maxY, w.minY - b.maxY))
+                if apart < 4 { failed.append("\(name): words \(Int(apart.rounded(.down))) pt from the full box") }
+            }
+        }
+        let all = box.marks.values.flatMap { $0 }
+        let left = all.map(\.minX).min() ?? 0, right = all.map(\.maxX).max() ?? 0
+        let past = max(16 + inset - left, right - (16 + width - inset))
+        if past > 0.5 {
+            failed.append("\(name): the rows take \(Int((right - left).rounded(.up))) pt and reach \(Int(past.rounded(.up))) pt past an edge of their \(Int(width - 2 * inset)) pt host")
+        }
+        for n in Set(names) {
+            let taken = box.marks["name:" + n]?.map(\.width).min() ?? 0, want = whole(n)
+            if taken < want - 0.5 { failed.append("\(name): “\(n)” is cut (\(Int(taken)) of \(Int(want.rounded(.up))) pt)") }
+        }
         // how far apart two rects are side by side and above or below (under 0: they overlap that way)
         var near: [(beside: CGFloat, over: CGFloat)] = []
         for w in words {
@@ -3359,32 +3391,58 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
         var rec = StatusRecord(state: "ok"); rec.loginEmail = cy.email; rec.numbersOwner = cy.email; rec.expectedEmail = cy.email
         rec.fiveHour = c.five.0; rec.fiveHourResets = now.addingTimeInterval(c.five.1)
         rec.weekly = c.week.0; rec.weeklyResets = now.addingTimeInterval(c.week.1)
-        if let f = c.fable { rec.scoped = [ScopedLimit(name: "Fable", percent: f.0, resets: now.addingTimeInterval(f.1))] }
+        if let f = c.fable { rec.scoped = [ScopedLimit(name: c.model, percent: f.0, resets: now.addingTimeInterval(f.1))] }
         rec.plan = "Ultra"; rec.updatedAt = now.addingTimeInterval(-60); rec.source = "Anthropic"
         rec.resolved = AccountResolver.resolve(lab, among: [lab], app: .unknown, code: cy, loginEmail: cy.email, names: [:], now: now)
         _ = Store.writeStatus(lab.id, rec)
-        let rows = c.fable == nil ? 2 : 3
+        let names = ["5-hour", "Week"] + (c.fable == nil ? [] : [c.model])
+        // a long model name takes the narrow hosts' box under the rows: its width isn't the check there
+        let long = c.name == "long-name"
         for d in PanelDesign.allCases {
             DashboardPrefs.shared.cardStyle = d
             let r = cardRow(lab, now: now)
+            let show = ProfileShow.load(lab, now: now)
+            var info = DetailsInfo.of(show, name: "Lab", icon: r.icon, problem: nil)
+            info.design = d
             for f in [Face.std, .silver] {
                 // 448: each of the two columns at the dashboard window's narrowest, where the rows take their wide sizes
                 for (place, width, fullBox) in [("card", ProfileCards.minWidth, CGFloat(128)), ("card-wide", CGFloat(448), CGFloat(172))] {
                     look(AccountCard(row: r, actions: acts).environment(\.cardSlots, AccountCard.slots(r, now: now)).environment(\.face, FaceTheme.of(f)),
-                         "slots-words-\(place)-\(c.name)-\(d.rawValue)-\(f.rawValue)", width, rows: rows, dark: !f.isLight, fullBox: fullBox)
+                         "slots-words-\(place)-\(c.name)-\(d.rawValue)-\(f.rawValue)", width, inset: 15, names: names, dark: !f.isLight,
+                         fullBox: long ? nil : fullBox)
                 }
+                // Settings' two hosts in a card of three columns at its narrowest (340): Accounts' box, 290 inside (the
+                // card's 14 and the box's 11 each side), and the Usage panel preview, 274 (the card's 14, SLooks' 7, 12)
+                let account = SCard(title: "Accounts") {
+                    AccountBox(lamp: FaceTheme.ledOn, badge: "In use", detail: "Ultra plan") {
+                        AccountBoxTitle(text: "cy@example.com", clickable: false)
+                    } content: {
+                        CardLimits(limits: Limit.card(Store.status(for: lab), entry: lab), design: d, credits: rec.credits)
+                    }
+                }
+                let preview = SCard(title: "Dock icon") {
+                    SRow(label: "Usage panel", stacked: true) {
+                        SLooks(options: PanelDesign.allCases, selection: .constant(d), title: { $0.shortTitle }) { d in
+                            CardLimits(limits: info.limits, design: d, credits: info.credits).padding(12).faceWindow(radius: 5)
+                        }
+                    }
+                }
+                look(account.environment(\.face, FaceTheme.of(f)), "slots-words-accounts-\(c.name)-\(d.rawValue)-\(f.rawValue)",
+                     340, inset: 25, names: names, dark: !f.isLight, fullBox: nil)
+                look(preview.environment(\.face, FaceTheme.of(f)), "slots-words-usagepanel-\(c.name)-\(d.rawValue)-\(f.rawValue)",
+                     340, inset: 33, names: names, dark: !f.isLight, fullBox: nil)
             }
-            var info = DetailsInfo.of(ProfileShow.load(lab, now: now), name: "Lab", icon: r.icon, problem: nil)
-            info.design = d
             for dark in [true, false] {
                 let mode = dark ? "dark" : "light"
-                look(DetailsView(info: info, actions: panelActs), "slots-words-panel-\(c.name)-\(d.rawValue)-\(mode)", 452, rows: rows, dark: dark, fullBox: 172)
-                look(CompactView(info: info), "slots-words-compact-\(c.name)-\(d.rawValue)-\(mode)", 358, rows: rows, dark: dark, fullBox: 128)
+                look(DetailsView(info: info, actions: panelActs), "slots-words-panel-\(c.name)-\(d.rawValue)-\(mode)",
+                     452, inset: 16, names: names, dark: dark, fullBox: long ? nil : 172)
+                look(CompactView(info: info), "slots-words-compact-\(c.name)-\(d.rawValue)-\(mode)",
+                     358, inset: 14, names: names, dark: dark, fullBox: long ? nil : 128)
             }
         }
     }
     let bad = failed.count
-    print("slots words: \(cases.count * PanelDesign.allCases.count * 8) pictures looked at, \(bad) problems")
+    print("slots words: \(cases.count * PanelDesign.allCases.count * 12) pictures looked at, \(bad) problems")
     return failed
 }
 MainActor.assumeIsolated { slotsRenders() }

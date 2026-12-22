@@ -104,6 +104,7 @@ struct FullLimitsView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: m.gap) {
                 Text(l.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(text).lineLimit(1).minimumScaleFactor(0.8)
+                    .fullRowMark(marked ? "name:" + l.name : nil)
                     .frame(width: m.label, alignment: .leading)
                 Group {
                     if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 7) }
@@ -195,12 +196,13 @@ struct FullLimitsView: View {
         .frame(width: m.box)
         .frame(maxHeight: .infinity)
         .background(DisplayGlass(radius: 8))
+        .fullRowMark("box")
         .preference(key: FullBoxWidth.self, value: m.box)     // the card's Switch account key, under it, takes its width
     }
 }
 
-/// Offscreen renders only (CardSlots.marks): where each full-limit row's words ("words") and bar ("bar") are, so the
-/// render can see that they stay apart.
+/// Offscreen renders only (CardSlots.marks): where each full-limit row's words ("words"), bar ("bar") and name
+/// ("name:<name>") and the box ("box") are, so the render can see that they stay apart, whole and inside their host.
 struct FullRowMarks: PreferenceKey {
     static var defaultValue: [String: [CGRect]] = [:]
     static func reduce(value: inout [String: [CGRect]], nextValue: () -> [String: [CGRect]]) {
