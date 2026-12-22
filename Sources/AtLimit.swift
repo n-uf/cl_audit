@@ -23,8 +23,11 @@ extension AtLimit {
 
 // MARK: - The card's layout while a limit is full
 
-/// The limits on the left (name, reset line, bar, percentage) and, on the right, one box for the full limit that holds
-/// the profile back: its title, how long until it's back (large) and when. In a narrow card the columns are narrower.
+/// The limits on the left (name, bar, percentage, the reset words under them) and, on the right, one box for the full
+/// limit that holds the profile back: its title, how long until it's back (large) and when. In a narrow host the columns
+/// are narrower, and where the box doesn't fit beside them it goes under them.
+/// Drawn by CardLimits: the dashboard's cards (322 pt inside at their narrowest), the panels by the Dock icon (420 large,
+/// 330 compact), Settings ▸ Accounts' boxes (290) and the preview under Settings ▸ Dock icon ▸ Usage panel (274).
 struct FullLimitsView: View {
     let limits: [Limit]
     let design: PanelDesign
@@ -45,15 +48,19 @@ struct FullLimitsView: View {
         if let f = AtLimit.blocker([l]) { FullLimitsView(limits: [l], design: design, full: f).row(l, Self.narrow, marked: false) }
     }
 
-    private struct Metrics { var label: CGFloat; var pct: CGFloat; var gap: CGFloat; var box: CGFloat; var big: CGFloat; var bar: CGFloat }
-    private static let wide = Metrics(label: 96, pct: 40, gap: 10, box: 172, big: 21, bar: 60)
-    private static let narrow = Metrics(label: 80, pct: 34, gap: 6, box: 128, big: 16, bar: 40)
+    /// `under`: the box under the rows, their full width, instead of beside them.
+    private struct Metrics { var pct: CGFloat; var gap: CGFloat; var box: CGFloat; var big: CGFloat; var bar: CGFloat; var under = false }
+    private static let wide = Metrics(pct: 40, gap: 10, box: 172, big: 21, bar: 60)
+    private static let narrow = Metrics(pct: 34, gap: 6, box: 128, big: 16, bar: 40)
+    private static let stacked = Metrics(pct: 34, gap: 6, box: 128, big: 16, bar: 40, under: true)
 
     var body: some View {
-        // the first that fits: the sketch's sizes, or the narrow ones (a card at its narrowest)
+        // the first that fits: the sketch's sizes, the narrow ones (a card at its narrowest), or those with the box under
+        // the rows (a long model name, or long reset words in a narrow host)
         ViewThatFits(in: .horizontal) {
             layout(Self.wide)
             layout(Self.narrow)
+            layout(Self.stacked)
         }
     }
 
@@ -64,7 +71,9 @@ struct FullLimitsView: View {
         }
         .frame(maxWidth: .infinity)
         return Group {
-            if slots == nil {
+            if m.under {
+                VStack(spacing: slots == nil ? 10 : CardSlots.spacing(design)) { rows; box(m) }
+            } else if slots == nil {
                 HStack(alignment: .center, spacing: m.gap + 2) { rows; box(m) }
             } else {
                 // on the dashboard the box spans the slots beside it in their height and never adds any (its words
@@ -96,16 +105,24 @@ struct FullLimitsView: View {
         return (l.resets.map { "in " + DetailsFormat.short($0) } ?? " ", false)
     }
 
+    private func name(_ n: String) -> some View {
+        Text(n).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+    }
+
     /// `marked`: false for the slot's hidden sample, which the render's marks leave out.
     private func row(_ l: Limit, _ m: Metrics, marked: Bool = true) -> some View {
         let (words, hot) = line(l)
         // the name, the bar and the percentage on one line, the words on the next, as wide as they need (under the bar too):
-        // they never run into it, and the name's column is one width, so every row's bar starts and ends with the others'
+        // they never run into it
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: m.gap) {
-                Text(l.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(text).lineLimit(1).minimumScaleFactor(0.8)
-                    .fullRowMark(marked ? "name:" + l.name : nil)
-                    .frame(width: m.label, alignment: .leading)
+                // as wide as the widest name shown (the others are there, hidden, to give it that width), so every row's
+                // bar starts and ends with the others' and no name is cut; the bar gives way first
+                ZStack(alignment: .leading) {
+                    ForEach(limits) { name($0.name).hidden() }
+                    name(l.name).foregroundStyle(text).fullRowMark(marked ? "name:" + l.name : nil)
+                }
+                .layoutPriority(1)
                 Group {
                     if design == .segments { SegmentBar(p: l.p, height: 7, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 7) }
                     else { LevelBar(p: l.p, height: 6, stale: l.stale).timeGoneMark(l.markElapsed, barHeight: 6) }
@@ -193,11 +210,12 @@ struct FullLimitsView: View {
             }
         }
         .padding(.horizontal, 8)
-        .frame(width: m.box)
-        .frame(maxHeight: .infinity)
+        .frame(width: m.under ? nil : m.box)
+        .frame(maxWidth: m.under ? .infinity : nil, maxHeight: .infinity)
         .background(DisplayGlass(radius: 8))
         .fullRowMark("box")
-        .preference(key: FullBoxWidth.self, value: m.box)     // the card's Switch account key, under it, takes its width
+        // the card's Switch account key, under a box beside the rows, takes its width
+        .preference(key: FullBoxWidth.self, value: m.under ? nil : m.box)
     }
 }
 

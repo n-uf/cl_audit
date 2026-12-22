@@ -10,9 +10,11 @@ the notes before updating.
 
 - **A full limit's card takes its wide layout in two columns again**: in the Segmented and Pace looks, a dashboard card
   as narrow as two columns make it at the window's smallest (448 pt) drew the narrow one, with a small box and countdown.
-- **The words beside a full limit no longer run into its bar**: on the dashboard's cards and the Dock icon's panels, each
-  row is now its name, bar and percentage on one line with the reset words ("in 47 h 59 min", "full · resets 13:35") under
-  them, and the bars of a card start and end together.
+- **The words beside a full limit no longer run into its bar**: on the dashboard's cards, the Dock icon's panels,
+  Settings ▸ Accounts' boxes and the preview under Settings ▸ Dock icon ▸ Usage panel, each row is now its name, bar and
+  percentage on one line with the reset words ("in 47 h 59 min", "full · resets 13:35") under them, and the bars start and
+  end together. The name's column is as wide as the widest name, so a long model name is shown whole; where the full box
+  then doesn't fit beside the rows, it goes under them. The Usage panel preview no longer spills past its card.
 - **A dashboard row's bars line up again beside a full limit**: since 26.12.1 the card with a full limit had slots a few
   points shorter than its neighbours', so its second bar sat higher than theirs. A one-limit row's full box also has room
   for its "back" line now.

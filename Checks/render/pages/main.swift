@@ -3428,9 +3428,9 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
                     }
                 }
                 look(account.environment(\.face, FaceTheme.of(f)), "slots-words-accounts-\(c.name)-\(d.rawValue)-\(f.rawValue)",
-                     340, inset: 25, names: names, dark: !f.isLight, fullBox: nil)
+                     340, inset: 25, names: names, dark: !f.isLight, fullBox: long ? nil : 128)
                 look(preview.environment(\.face, FaceTheme.of(f)), "slots-words-usagepanel-\(c.name)-\(d.rawValue)-\(f.rawValue)",
-                     340, inset: 33, names: names, dark: !f.isLight, fullBox: nil)
+                     340, inset: 33, names: names, dark: !f.isLight, fullBox: long ? nil : 128)
             }
             for dark in [true, false] {
                 let mode = dark ? "dark" : "light"
