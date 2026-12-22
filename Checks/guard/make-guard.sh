@@ -159,7 +159,8 @@ run_queue() {   # run_queue PROFILE
       # (a service this macOS doesn't have: the rule that names it is still asked about)
       [[ "$verb" == mach && "${outside[$i]:-}" == 2 ]] || say BAD "can't be probed (fails outside the guard too): ${q_what[$i]}"
     elif [[ "${inside[$i]:-}" == 1 ]]; then say ok "blocked: ${q_what[$i]}"
-    else say BAD "NOT BLOCKED: ${q_what[$i]}"; fi
+    elif [[ "${inside[$i]:-}" == 0 ]]; then say BAD "NOT BLOCKED: ${q_what[$i]}"
+    else say BAD "can't be probed (no answer inside the guard): ${q_what[$i]}"; fi
   done
   q_want=(); q_what=(); q_line=()
 }
@@ -231,8 +232,12 @@ for d in local.usage-n-uf local.usage-n-uf.agent local.n-uf.cl-quick com.anthrop
 done
 run_queue "$base"
 
-if /usr/bin/python3 -I -B "$here/netprobe.py" "$base" >/dev/null 2>&1; then say ok "blocked: the network (a loopback stand-in)"
-else say BAD "NOT PROVEN: the network"; fi
+/usr/bin/python3 -I -B "$here/netprobe.py" "$base" >/dev/null 2>&1
+case $? in
+  0) say ok "blocked: the network (a loopback stand-in)" ;;
+  1) say BAD "NOT BLOCKED: the network (a loopback stand-in)" ;;
+  *) say BAD "can't be probed: the network (no connection on loopback outside the sandbox either, or another failure)" ;;
+esac
 sleep 30 & other_pid=$!
 blocked "signals to a process outside" "$base" /bin/kill -0 "$other_pid"
 kill "$other_pid" 2>/dev/null; wait "$other_pid" 2>/dev/null; other_pid=""
@@ -293,19 +298,25 @@ if [[ -z "$pid" ]]; then say BAD "can't be probed: opening an app (the stand-in 
 else
   for i in {1..60}; do [[ -e "$stand/launched" ]] && break; sleep 0.05; done
   sleep 0.3
-  in_guard "$real" "$probe" force-quit "$pid"; rc=$?
-  if [[ $rc -eq 1 ]] && alive "$pid"; then say ok "blocked: forcing another app to quit"
-  else say BAD "NOT BLOCKED: forcing another app to quit (the stand-in)"; fi
-  in_guard "$real" "$probe" quit "$pid"; rc=$?
-  if [[ $rc -eq 1 ]] && alive "$pid"; then say ok "blocked: asking another app to quit"
-  else say BAD "NOT BLOCKED: asking another app to quit (the stand-in)"; fi
+  # quitting PROBE-ROLE WHAT: the stand-in is running, and still is after the role refused inside the guard
+  quitting() {
+    local rc
+    alive "$pid" || { say BAD "can't be probed (the stand-in is already gone): $2"; return; }
+    in_guard "$real" "$probe" "$1" "$pid"; rc=$?
+    if ! alive "$pid"; then say BAD "NOT BLOCKED: $2 (the stand-in)"
+    elif [[ $rc -eq 1 ]]; then say ok "blocked: $2"
+    else say BAD "can't be probed (no answer inside the guard): $2"; fi
+  }
+  quitting force-quit "forcing another app to quit"
+  quitting quit "asking another app to quit"
   # the positive control of both: outside, it quits
   if "$probe" quit "$pid" >/dev/null 2>&1; then say ok "works: the stand-in quits when asked from outside"
-  else say BAD "NOT PROVEN: the stand-in doesn't quit even from outside"; fi
+  else say BAD "can't be probed: the stand-in doesn't quit even from outside"; fi
   stop_stand_in; rm -f "$stand/launched"; sleep 0.2
   in_guard "$real" "$probe" launch "$app"; rc=$?
-  if [[ $rc -ne 0 && ! -e "$stand/launched" ]]; then say ok "blocked: opening an app"
-  else say BAD "NOT BLOCKED: opening an app (the stand-in)"; stop_stand_in; fi
+  if [[ $rc -eq 0 || -e "$stand/launched" ]]; then say BAD "NOT BLOCKED: opening an app (the stand-in)"; stop_stand_in
+  elif [[ $rc -eq 1 ]]; then say ok "blocked: opening an app"
+  else say BAD "can't be probed (no answer inside the guard): opening an app"; fi
 fi
 
 # ---- notices between programs

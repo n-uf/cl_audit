@@ -4,7 +4,8 @@
     python3 -I -B Checks/guard/mutate.py [text]     (all mutants, or those whose words hold `text`)
 
 Takes one thing out of a copy of the profile at a time (a deny rule; one operation of a rule that names several; one name
-or path of a rule that lists several) and runs make-guard.sh on the copy, which must fail. Every probe stays harmless
+or path of a rule that lists several) and runs make-guard.sh on the copy, which must end "NOT ok" with a probe that says
+"NOT BLOCKED". Every probe stays harmless
 when the guard lets it through (see make-guard.sh), so a broken copy touches nothing. It takes a few minutes; run.sh does
 not run it. Run it after any change to the profile or the probes.
 """
@@ -104,18 +105,23 @@ def main(argv):
         print("mutate: the profile as it is doesn't pass its self-test")
         return 1
     chosen = [(words, f) for words, f in mutants(forms) if not argv or argv[0] in words]
-    print(f"| # | Taken out | Self-test | First probe that went red |\n|---|---|---|---|")
+    print(f"| # | Taken out | Self-test | First probe that got through |\n|---|---|---|---|")
     survived = []
     for number, (words, mutant) in enumerate(chosen, 1):
         status, said = run(number, mutant)
-        red = [line[5:] for line in said.splitlines() if line.startswith("BAD: ")]
-        broken = any(line.startswith("doesn't work: the profile loads") for line in red)
-        if status == 0 or broken or not red:
+        lines = said.splitlines()
+        # proof is both: the self-test ran to its "guard: NOT ok" and a probe says something got through. A script that
+        # stopped, a probe that couldn't tell or one whose own allowed action failed proves nothing
+        through = [line[5:] for line in lines if line.startswith("BAD: NOT BLOCKED")]
+        broken = any(line.startswith("BAD: doesn't work: the profile loads") for line in lines)
+        finished = any(line.startswith("guard: NOT ok") for line in lines)
+        red = status != 0 and finished and bool(through) and not broken
+        if not red:
             survived.append(words)
-        result = "PROFILE BROKEN" if broken else "red" if status != 0 and red else "GREEN"
+        result = "red" if red else "PROFILE BROKEN" if broken else "NO PROOF"
         cell = lambda text: text.replace("|", "\\|")
-        more = f" (+{len(red) - 1})" if len(red) > 1 else ""
-        print(f"| {number} | `{cell(words)}` | {result} | {cell(red[0]) if red else ''}{more} |", flush=True)
+        more = f" (+{len(through) - 1})" if len(through) > 1 else ""
+        print(f"| {number} | `{cell(words)}` | {result} | {cell(through[0]) if through else ''}{more} |", flush=True)
     shutil.rmtree(MUTANTS, ignore_errors=True)
     print(f"\n{len(chosen)} taken out, {len(chosen) - len(survived)} turned the self-test red, {len(survived)} did not.")
     for words in survived:
