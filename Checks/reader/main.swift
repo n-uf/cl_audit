@@ -60,6 +60,35 @@ func dirs() -> Set<String> {
     }
     return out
 }
+/// The "Blur addresses" setting's domain as a dictionary.
+final class Prefs: AddressPrefs {
+    var d: [String: Bool] = [:]
+    func addressBool(_ key: String) -> Bool? { d[key] }
+    func setAddressBool(_ value: Bool, _ key: String) { d[key] = value }
+    func removeAddressKey(_ key: String) { d[key] = nil }
+}
+
+// The one check that needs notices between programs. The guard keeps every suite from them but this check, which run.sh
+// starts in a process of its own (--notice-only) that does nothing else (Checks/guard/exceptions.sh).
+func checkChangeNote() {
+    let note = "local.check.reader.addresses.changed.\(UUID().uuidString)"
+    let p = Prefs()
+    let store = AddressDefaultsStore(key: "showEmails", valueMeansShown: true, legacyKey: "blurEmails", changeNote: note, prefs: p)
+    let reader = AddressPrivacy(blur: true)
+    p.d["showEmails"] = true
+    store.observe(reader)
+    let shown = !reader.blur
+    p.d["showEmails"] = false
+    DistributedNotificationCenter.default().postNotificationName(Notification.Name(note), object: nil, userInfo: nil, deliverImmediately: true)
+    let until = Date().addingTimeInterval(4)
+    while reader.blur == false, Date() < until { spin(0.05) }
+    check(shown && reader.blur, "prefs: the change note reloads it (a distributed notification, as from another process)")
+}
+if CommandLine.arguments.contains("--notice-only") {
+    checkChangeNote()
+    print("reader checks, the notice apart: \(passed) passed, \(failed) failed")
+    exit(failed == 0 ? 0 : 1)
+}
 
 
 // ============ the account book and the tidy standby lists (StandbyTidy.apply) ============
@@ -1967,12 +1996,6 @@ do {
 // ============ the "Blur addresses" setting in a prefs domain (cl_kit's addressprivacy prefs block) ============
 // a key of the shown sense, an older inverted one, one change note; a dictionary, never a real domain
 do {
-    final class Prefs: AddressPrefs {
-        var d: [String: Bool] = [:]
-        func addressBool(_ key: String) -> Bool? { d[key] }
-        func setAddressBool(_ value: Bool, _ key: String) { d[key] = value }
-        func removeAddressKey(_ key: String) { d[key] = nil }
-    }
     let note = "local.check.reader.addresses.changed.\(UUID().uuidString)"
     let p = Prefs()
     let store = AddressDefaultsStore(key: "showEmails", valueMeansShown: true, legacyKey: "blurEmails", changeNote: note, prefs: p)
@@ -1988,16 +2011,11 @@ do {
     let other = AddressDefaultsStore(key: "blur", prefs: p)
     other.blurAddresses = false
     check(p.d["blur"] == false && !other.blurAddresses, "prefs: a key of the other sense (true = blur) reads and writes the value as it is")
-    // a reader in this process takes the value now, and again when the note arrives (another process's write)
+    // a reader in this process takes the value now; that it takes it again when the note arrives is checkChangeNote, run apart
     let reader = AddressPrivacy(blur: true)
     p.d["showEmails"] = true
     store.observe(reader)
     check(!reader.blur, "prefs: observe hands the setting over at once")
-    p.d["showEmails"] = false
-    DistributedNotificationCenter.default().postNotificationName(Notification.Name(note), object: nil, userInfo: nil, deliverImmediately: true)
-    let until = Date().addingTimeInterval(4)
-    while reader.blur == false, Date() < until { spin(0.05) }
-    check(reader.blur, "prefs: the change note reloads it (a distributed notification, as from another process)")
 }
 
 // ============ Waiting on you: cl_audit's side over cl_kit's Waiting (26.11.12) ============

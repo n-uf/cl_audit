@@ -1,0 +1,49 @@
+(version 1)
+; The sandbox every check suite's program runs in: the second layer under the throwaway homes, so a mistake in a suite
+; can't reach the real app, its agent or the Keychain. make-guard.sh fills in the @NAMES@ for this Mac and this checkout
+; and proves the result; what a suite gets beyond it is in exceptions.sh and nowhere else. The last matching rule wins.
+; It wraps the built program only, never the compile: swiftc's macro plug-ins start a sandbox of their own and fail inside one.
+(allow default)
+
+; the person's real data: not readable, not writable
+(deny file-read-data file-write*
+  (subpath "@HOME@/Library/Application Support/usage-n-uf")
+  (subpath "@HOME@/Library/Application Support/cl_quick")
+  (subpath "@HOME@/Library/Keychains")
+  (subpath "@HOME@/.ssh") (subpath "@HOME@/.config") (subpath "@HOME@/.codex")
+  (regex #"^@HOME_RE@/\.claude")
+  (regex #"^@HOME_RE@/Library/Application Support/Claude"))
+(deny file-write* (subpath "@HOME@") (subpath "/opt") (subpath "/Applications"))
+
+; this checkout, wherever it is, is read only but for Checks/.work and build/ (and there, not the guard's own files)
+(deny file-write* (subpath "@CHECKOUT@"))
+(allow file-write* (subpath "@WORK@") (subpath "@BUILD@"))
+(deny file-write* (subpath "@WORK@/guard"))
+(deny file-write-setugid)
+
+; programs that reach the Keychain, the agent, the screen, the clipboard or the sound, and every app
+(deny process-exec
+  (literal "/usr/bin/security") (literal "/bin/launchctl") (literal "/usr/bin/open") (literal "/usr/bin/osascript")
+  (literal "/usr/bin/killall") (literal "/usr/bin/pkill") (literal "/usr/bin/pbcopy") (literal "/usr/bin/afplay")
+  (subpath "/Applications") (subpath "/System/Applications"))
+; except Xcode's command line tools: /usr/bin/python3 and /usr/bin/git are shims into it
+(allow process-exec (subpath "@DEVTOOLS@"))
+
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd")
+  (global-name "com.apple.pasteboard.1")
+  (global-name "com.apple.audio.audiohald") (global-name "com.apple.audio.coreaudiod") (global-name "com.apple.audio.SystemSoundServer-OSX")
+  (global-name "com.apple.usernoted.client") (global-name "com.apple.usernotifications.usernotificationservice"))
+; notices between programs: the running cl_audit and its agent listen to some
+(deny mach-lookup (global-name-regex #"^com\.apple\.distributed_notifications"))
+
+; (cfprefsd refuses a program's write to a domain only when the domain's file is unwritable too, as the home rule makes it;
+;  the last name is a made-up one the self-test writes to, to see that this rule works)
+(deny user-preference-write
+  (preference-domain "com.apple.dock") (preference-domain "com.apple.Terminal") (preference-domain "local.usage-n-uf")
+  (preference-domain "@PROBE_DOMAIN@"))
+(deny network-outbound (remote ip))
+
+; signals only to processes of this run
+(deny signal)
+(allow signal (target same-sandbox))
