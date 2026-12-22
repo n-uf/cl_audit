@@ -47,22 +47,39 @@ renders (`render/pages/main.swift`, from the stage B1 render and its stage E blo
 ## The guard
 
 The throwaway homes below are the first layer. The second: `run.sh` starts every suite's program inside a macOS sandbox
-(`sandbox-exec`, profile `guard/guard.sb.in`), so a mistake in a suite can't reach the real app, its agent or the Keychain.
-Inside it the data folders of cl_audit, cl_quick, `~/.claude*` and the Claude app, the Keychains, `~/.ssh`, `~/.config` and
-`~/.codex` can't be read; nothing can be written under the home folder, `/opt`, `/Applications` or this checkout except its
-`Checks/.work/` and `build/`; and there is no `security`, `launchctl`, `open`, `osascript`, `killall`, `pkill`, clipboard,
-sound, notification, notice to other programs, network or signal to a process of another run. `security`'s Keychain
-services are closed too. The compiles are outside it (swiftc's macro plug-ins fail inside a sandbox), and so is `uiguard`,
-a shell script with no suite program. A program in it that runs a command by name finds only what it may read: a folder of
-the caller's `PATH` that lies under one of those closed places (`~/.claude*`, `~/.config`) gives "Operation not permitted".
+(`sandbox-exec`, profile `guard/guard.sb.in`), so a mistake in a suite can't reach the real app, its agent, other apps or the
+Keychain. Inside it:
 
-It is on by default. `guard/make-guard.sh` writes the profiles and proves them, once per `run.sh` call (about 2 s; a few more
-the first time, to build one small probe): if a probe is wrong, nothing runs. No probe touches anything real, also with a
-broken guard (stand-ins of the home, the checkout and the data in them, made-up preference domains and notice names, a
-listener on loopback; of the real home it only asks `test -w`). Run it on its own to see each line:
-`Checks/guard/make-guard.sh Checks/.work/guard/profiles`. `CL_AUDIT_UNGUARDED=1` turns the guard off, and the run says so at
-its start and end. `sandbox-exec` is marked deprecated by Apple: the self-test is what says it still works after a macOS
-update.
+- **Files**: nothing under the home folder is read (names, sizes and dates too) or written, but this checkout (read) and its
+  `Checks/.work/` and `build/` (written). So every path of the person's the app knows is closed: profiles and backups,
+  `~/.claude*`, the Claude app's folders and `~/Library/Logs/Claude`, the Keychains. Outside the home, the managed Claude Code
+  settings (`/Library/Application Support/ClaudeCode`, `/Library/Managed Preferences`) and the account's shared temporary
+  folder (where the live app keeps its Terminal scripts) are closed too; a program gets a temporary folder of the run's own.
+  Nothing is written under `/opt` or `/Applications`.
+- **Preference domains**: a program writes only its own (`cl-audit-*`, `cl_audit-*`, `capbar.*`, `capwidget.*`) and can't read
+  cl_audit's, another n-uf app's, Claude's, the Dock's or Terminal's.
+- **Other apps and programs**: no opening an app, a file or a link, no Apple event (so no quitting another app), no signal to
+  a process of another run; no `security`, `launchctl`, `open`, `osascript`, `killall`, `pkill`, `pbcopy`, `afplay`,
+  `lsregister` or app's program; no service of the Keychain, the clipboard, sound, notifications, notices between programs,
+  Apple events, LaunchServices' opening and database, login items (`smd`, background task management), widgets or the Dock.
+- **The network**: none.
+
+The compiles are outside it (swiftc's macro plug-ins fail inside a sandbox), and so is `uiguard`, a shell script with no
+suite program. A program in it gets a system `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`).
+
+It is on by default. `guard/make-guard.sh` writes the profiles and proves them, once per `run.sh` call (a few seconds): if a
+probe is wrong, nothing runs. No probe touches anything real, also with a broken guard: stand-ins of the home, the system
+folders, the temporary folder and the checkout; programs started suspended and killed before they run; services looked up
+without a word to them; made-up preference domains and notice names; a listener on loopback; a stand-in app of its own
+(background only) that it opens and quits. Of the real paths and names it only asks the kernel what the profile would say.
+Run it on its own to see each line: `Checks/guard/make-guard.sh Checks/.work/guard/profiles`.
+
+`python3 -I -B Checks/guard/mutate.py` is the check of the self-test itself: it takes each deny rule, operation and name out
+of a copy of the profile, one at a time, and fails unless the self-test goes red for every one. It takes a few minutes; run
+it after any change to the profile or the probes.
+
+`CL_AUDIT_UNGUARDED=1` turns the guard off, and the run says so at its start and end. `sandbox-exec` is marked deprecated by
+Apple: the self-test is what says it still works after a macOS update.
 
 What gets more than that, each listed with its reason in `guard/exceptions.sh`:
 
@@ -95,7 +112,7 @@ a UUID turns a check of `accounts` red; `run.sh` warns of both.
   `cl_audit-*`, `capbar.*` or `capwidget.*` domain that appeared during the run and carries the program's process ID; and the
   few with no ID in them (`cl_audit-backwatch-test`, `cl_audit-reader-switch-test`, `capwidget.check`, `capwidget.check2`)
   when they appeared during the run and no check program is alive. Anything else that appeared is named and left. Files left
-  by earlier runs are not touched.
+  by earlier runs are not touched. An interrupted run (Ctrl-C, TERM) does the same for the program that was running.
 - Every compile goes through `/usr/bin/lockf -k /private/tmp/cl_audit-build.lock`, the lock `build.sh` users share.
 - Fake keys and tokens (the suites check that exports leave them out, and that SecretScan finds them) are built at run time:
   in the sources each is cut by an empty string interpolation, so no committed file holds a whole key and GitHub's secret
@@ -106,7 +123,8 @@ a UUID turns a check of `accounts` red; `run.sh` warns of both.
 ```
 run.sh                  the entry point
 guard/                  the sandbox the suites' programs run in: its profile (guard.sb.in), the exceptions (exceptions.sh),
-                        make-guard.sh with its self-test and the two probes (note.swift, netprobe.py)
+                        make-guard.sh with its self-test and the two probes (probe.m, netprobe.py), mutate.py (the check of
+                        the self-test)
 accounts/main.swift     the one-folder model's suite
 signin/main.swift       the signin suite (its retired blocks fenced off with #if RETIRED_ONEFOLDER); signin/PROVENANCE.md, its lines'
                         origin, the port, and where each retired block's rule is checked now
