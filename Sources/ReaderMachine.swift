@@ -283,16 +283,42 @@ struct ReaderMachine: Equatable {
     // MARK: events
 
     /// One event in; the actions to perform, in order. An event the library refuses (a bad input of ours: said on stderr) changes
-    /// nothing and has no actions.
+    /// nothing and has no actions, except an answer or the end of a renewal: those are a read or a renewal under way, so the
+    /// refusal is turned into the failure of that read or the end of that renewal and the reader never waits for what won't come.
     mutating func handle(_ event: Event) -> [Action] {
-        guard let text = UsageCore.json(Self.wire(event)) else { return [] }
+        if let actions = give(Self.wire(event), event) { return actions }
+        guard let instead = Self.standIn(event, now: viewAt, generation: view.generation) else { return [] }
+        return give(Self.wire(instead), instead) ?? []
+    }
+
+    /// One event's JSON to the library; its actions, or nil when it refuses it.
+    private mutating func give(_ wire: [String: Any], _ event: Event) -> [Action]? {
+        guard let text = UsageCore.json(wire) else { return nil }
         if !isKnownUniquelyReferenced(&core) { core = Core(restoring: snapshot) }       // (a copy of this value is its own reader)
-        guard let answer = core.handle(text) else { return [] }
-        if let why = answer["error"] as? String { UsageCore.report("reader: \(why)"); return [] }
+        guard let answer = core.handle(text) else { return nil }
+        if let why = answer["error"] as? String { UsageCore.report("reader: \(why)"); return nil }
         snapshot = core.snapshot()
-        if let now = Self.now(of: event) { viewAt = now }
+        if let now = Self.now(of: event), now.timeIntervalSince1970.isFinite { viewAt = now }
         view = State(core.view(now: viewAt))
         return ((answer["actions"] as? [[String: Any]]) ?? []).compactMap(Self.action)
+    }
+
+    /// What stands for an answer the library refused: the read it answered fails (with the same request), a lookup or a plan look
+    /// answers nothing, a renewal ends. nil for any other event (nothing waits for it). `now` is the last time the reader was
+    /// told, `generation` its current one.
+    private static func standIn(_ e: Event, now: Date, generation current: Int) -> Event? {
+        switch e {
+        case let .usageAnswer(_, key, asked, generation, _), let .usageFailed(_, asked, generation, _, key):
+            return .usageFailed(.unexpectedReply, asked: asked, generation: generation, now: now, key: key)
+        case let .lookupAnswer(_, key, asked, generation, expected, _, _, _):
+            return .lookupAnswer(email: nil, key: key, asked: asked, generation: generation, expected: expected, now: now)
+        case let .planLooked(_, key, asked, generation, _):
+            return .planLooked(nil, key: key, asked: asked, generation: generation, now: now)
+        case let .renewEnded(note, _):
+            return .renewEnded(note: note, generation: current)
+        default:
+            return nil
+        }
     }
 
     /// The time an event carries, when it carries one.
@@ -621,6 +647,13 @@ extension ReaderMachine {
 
     /// The account the profile is linked to.
     var linked: Seat? { inside.linked }
+    /// Whether the library refuses this event as it is (asked of a copy: this reader is left alone). The checks of what stands for
+    /// a refused answer ask this first, so none of them can pass without a refusal.
+    func refuses(_ event: Event) -> Bool {
+        var copy = self
+        return copy.give(Self.wire(event), event) == nil
+    }
+
     /// The reader's intervals in effect.
     var timing: Timing { inside.timing }
     /// The last account the folder's record named (the sign-in watch).

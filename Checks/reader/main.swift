@@ -2359,5 +2359,85 @@ do {
     }
 }
 
+// --- an event the library refuses never leaves a read or a renewal waiting (a time that is not a number is one it refuses)
+do {
+    let mo = Seat(account: uuid(61), organization: uuid(71), email: "mo@example.com")
+    let token = SignInRead.token(key: "k1", expiresAt: t0.addingTimeInterval(8 * 3600), plan: "max")
+    let broken = Date(timeIntervalSince1970: .nan)
+    func machine() -> ReaderMachine {
+        ReaderMachine(timing: ReaderMachine.Timing(poll: 300, endpointSource: "endpoint"), linked: mo, firstFetch: t0)
+    }
+    func reading() -> Usage { Usage(fiveHour: nil, fiveHourResets: nil, weekly: 30, weeklyResets: t0.addingTimeInterval(86400), fetchedAt: t0, source: "endpoint") }
+    func reading(_ m: inout ReaderMachine) {
+        _ = m.handle(.tick(now: t0, statusLine: nil, folderThere: true))
+        _ = m.handle(.signInRead(token, generation: 0, now: t0))
+    }
+
+    // a refusal nothing waits for changes nothing and says nothing to do
+    var idle = machine()
+    let before = idle
+    check(idle.refuses(.tick(now: broken, statusLine: nil, folderThere: true)), "the library refuses a tick with no time")
+    check(idle.handle(.tick(now: broken, statusLine: nil, folderThere: true)) == [] && idle == before, "a refused tick: no actions, the reader unchanged")
+
+    // the endpoint's answer refused: the direct read fails (an unexpected reply, as if the body had been unreadable), so Claude
+    // Code is asked for the same numbers, as after any failed direct read; its answer refused too, the read ends, failed
+    var answered = machine()
+    reading(&answered)
+    check(answered.inFlight, "a read is under way (the sign-in kept, the usage asked)")
+    check(answered.refuses(.usageAnswer(reading(), key: "k1", asked: t0, generation: 0, now: broken)), "the library refuses the usage answer with no time")
+    let outcome = answered.handle(.usageAnswer(reading(), key: "k1", asked: t0, generation: 0, now: broken))
+    let asked = ReaderMachine.Request(key: "k1", generation: 0, asked: t0)
+    check(outcome == [.askThroughClaude(asked)] && answered.fallingBackFrom == .unexpectedReply && answered.usage == nil,
+          "the usage answer refused: a failed direct read, so Claude Code is asked (\(outcome))")
+    _ = answered.handle(.usageAnswer(reading(), key: "k1", asked: t0, generation: 0, now: broken))
+    check(!answered.inFlight && answered.failing && answered.fallingBackFrom == nil,
+          "…Claude Code's answer refused too: the read ends as failed, nothing stays in flight (\(answered.state))")
+    let next = answered.handle(.tick(now: t0.addingTimeInterval(301), statusLine: nil, folderThere: true))
+    check(next.contains(.fetchUsage(ReaderMachine.Request(key: "k1", generation: 0, asked: t0.addingTimeInterval(301)))),
+          "…and the next tick reads again (\(next))")
+
+    // the same for a failure refused
+    var failedRead = machine()
+    reading(&failedRead)
+    check(failedRead.inFlight && failedRead.refuses(.usageFailed(.http(500), asked: t0, generation: 0, now: broken)),
+          "a read under way, and the library refuses its failure with no time")
+    let first = failedRead.handle(.usageFailed(.http(500), asked: t0, generation: 0, now: broken))
+    check(first == [.askThroughClaude(ReaderMachine.Request(key: "k1", generation: 0, asked: t0))],
+          "the usage failure refused: still a failed direct read, so Claude Code is asked (\(first))")
+    _ = failedRead.handle(.usageFailed(.network("Claude Code gave no numbers"), asked: t0, generation: 0, now: broken))
+    check(!failedRead.inFlight && failedRead.failing, "…its failure refused too: the read ends as failed, not in flight (\(failedRead.state))")
+
+    // a lookup's answer refused: a lookup that answered nothing, tried again in a minute
+    var looked = machine()
+    reading(&looked)
+    let answer = ReaderMachine.Event.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: broken)
+    check(looked.lookupFails == 0 && looked.refuses(answer), "the library refuses the lookup's answer with no time")
+    _ = looked.handle(answer)
+    check(looked.lookupFails == 1 && looked.nextLookup == t0.addingTimeInterval(60) && looked.loginEmail == nil,
+          "the lookup's answer refused: a lookup that failed, nothing taken from it")
+
+    // a plan look's answer refused: a look that failed, not in flight for ever
+    var planless = machine()
+    reading(&planless)
+    var none = PlanFacts(); none.orgType = "claude_free"; none.hasMax = false; none.hasPro = false
+    _ = planless.handle(.planLooked(none, key: "k1", asked: t0, generation: 0, now: t0))
+    let atHour = t0.addingTimeInterval(3600)
+    _ = planless.handle(.tick(now: atHour, statusLine: nil, folderThere: true))
+    let facts = ReaderMachine.Event.planLooked(none, key: "k1", asked: atHour, generation: 0, now: broken)
+    check(planless.state == .noPlan && planless.inFlight && planless.refuses(facts),
+          "no plan, the profile being looked at, and the library refuses the answer with no time")
+    _ = planless.handle(facts)
+    check(!planless.inFlight && planless.state == .noPlan && planless.nextPlanCheck == atHour.addingTimeInterval(300),
+          "the plan look's answer refused: a look that failed, tried again in five minutes")
+
+    // a renewal's end refused (a generation that is no number): the renewal ends all the same
+    var renewed = machine()
+    _ = renewed.handle(.renewStarted(note: "renewing"))
+    check(renewed.renewing, "a renewal is under way")
+    check(renewed.refuses(.renewEnded(note: "renewed", generation: -1)), "the library refuses a renewal's end for generation -1")
+    _ = renewed.handle(.renewEnded(note: "renewed", generation: -1))
+    check(!renewed.renewing, "the renewal's end refused: it ends all the same, not renewing for ever")
+}
+
 print("reader checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
