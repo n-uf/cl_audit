@@ -380,7 +380,7 @@ MainActor.assumeIsolated {
     _ = git(old, ["worktree", "add", "-q", "-b", "claude/wt-forms", wt])
     _ = git(gone, ["init", "-q"]); write(gone + "/x.txt", "x\n"); _ = git(gone, ["add", "."]); _ = git(gone, ["commit", "-q", "-m", "x"])
     write(gone + "/y.txt", "y\n"); write(gone + "/z.txt", "z\n"); write(gone + "/x.txt", "changed\n")
-    let gitStatusBefore = git(old, ["status", "--porcelain"]).1
+    let gitStatusBefore = git(old, ["status", "--porcelain"])
     let indexBefore = mtime(old + "/.git/index")
 
     // ---- the profile and its sessions
@@ -428,7 +428,10 @@ MainActor.assumeIsolated {
           "export page: the warnings: \(warn)")
     check(CodeChecklist.summary(cl).hasSuffix("things to fix first (the list goes in the image)"), "export page: the Code row says the list goes in the image: \(CodeChecklist.summary(cl))")
     let indexAfter = mtime(old + "/.git/index")
-    check(indexAfter == indexBefore && git(old, ["status", "--porcelain"]).1 == gitStatusBefore, "git: reading wrote nothing into the repo (the index untouched)")
+    // (git's exit status too: one that fails and says nothing is not "no changes")
+    let gitStatusAfter = git(old, ["status", "--porcelain"])
+    check(indexAfter == indexBefore && gitStatusBefore.0 == 0 && gitStatusAfter.0 == 0 && gitStatusAfter.1 == gitStatusBefore.1,
+          "git: reading wrote nothing into the repo (the index untouched)")
     let none = CodeChecklist.gather(folders, git: nil)
     check(none.git == "git isn't on the old Mac" && none.projects.allSatisfy { !$0.git && $0.remote == nil } && none.projects.count == 4, "checklist without git: the folders only, and it says so")
     check(CodeChecklist.summary(none) == "4 projects: not read, git isn't on this Mac (the list of folders goes in the image)" && !CodeChecklist.summary(none).contains("all pushed"),
