@@ -102,7 +102,7 @@ struct FullLimitsView: View {
         if AtLimit.holding(l.p, l.resets, now: now) {
             return l.id == full.id ? ("full", true) : ("full · resets " + (l.resets.map { TimeWords.when($0, now: now) } ?? "?"), true)
         }
-        return (l.resets.map { "in " + DetailsFormat.short($0) } ?? " ", false)
+        return (l.resets.map { "in " + DetailsFormat.short($0, now: now) } ?? " ", false)
     }
 
     private func name(_ n: String) -> some View {
@@ -290,18 +290,19 @@ struct CardLimits: View {
     private var content: some View {
         TimelineView(.periodic(from: .now, by: 15)) { ctx in
             let slots = cardSlots?.on(design)
+            let now = ViewClock.now(ctx.date)
             // credits are spent only while a plan limit is full (the 5-hour, the week or a model's own week)
-            let row = credits?.row(limitFull: limits.contains { AtLimit.holding($0.p, $0.resets, now: ctx.date) })
+            let row = credits?.row(limitFull: limits.contains { AtLimit.holding($0.p, $0.resets, now: now) })
             let creditsStale = creditsOld || limits.contains { $0.stale }
             let own = limits.count + (row != nil ? 1 : 0)
             let spacing = slots == nil ? (large ? 10 : 8) : CardSlots.spacing(design)
-            let full = fullBox ? AtLimit.blocker(limits, now: ctx.date) : nil
+            let full = fullBox ? AtLimit.blocker(limits, now: now) : nil
             // Twin rings and Big numbers put Credits beside the limits; the bar looks, and every look at a limit, under them
             let beside = full == nil && (design == .rings || design == .numbers)
             VStack(alignment: .leading, spacing: spacing) {
               VStack(alignment: .leading, spacing: spacing) {
                 if let full {
-                    FullLimitsView(limits: limits, design: design, full: full, now: ctx.date, credits: row, creditsStale: creditsStale)
+                    FullLimitsView(limits: limits, design: design, full: full, now: now, credits: row, creditsStale: creditsStale)
                 } else if let slots {
                     ForEach(limits) { LimitsView(limits: [$0], design: design, large: large).cardSlot(slots, design: design) }
                 } else {

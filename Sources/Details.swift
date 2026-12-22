@@ -135,7 +135,7 @@ struct AgoButton: View {
         // "Updated 14:02 · 12 min ago" (OldNumbers, the menu's words), or the age alone where it's short of room
         ViewThatFits(in: .horizontal) {
             // never a bare "Not yet": before the first read, what is happening
-            label(refreshing ? Text("Updating…") : date.map { d in Text(OldNumbers.updated(d) + " · ") + age(d) }
+            label(refreshing ? Text("Updating…") : date.map { d in Text(OldNumbers.updated(d, now: ViewClock.now()) + " · ") + age(d) }
                   ?? Text(noNumbers ?? "Reading usage…"))
             label(refreshing ? Text("Updating…") : date.map(age) ?? Text(noNumbers ?? "Reading…"))
             Color.clear.frame(width: 0, height: 0)
@@ -144,7 +144,8 @@ struct AgoButton: View {
 
     /// "12 min ago", or old numbers' amber "43 min old".
     private func age(_ d: Date) -> Text {
-        old ? Text(OldNumbers.age(d)).foregroundColor(OldLook.amber(face, scheme)) : Text(OldNumbers.ago(d))
+        old ? Text(OldNumbers.age(d, now: ViewClock.now())).foregroundColor(OldLook.amber(face, scheme))
+            : Text(OldNumbers.ago(d, now: ViewClock.now()))
     }
 
     private func label(_ text: Text) -> some View {
@@ -391,8 +392,8 @@ struct LevelBar: View {
 
 enum DetailsFormat {
     /// "4 h 12 min" until the reset.
-    static func short(_ d: Date) -> String {
-        let m = max(0, Int(d.timeIntervalSinceNow / 60))
+    static func short(_ d: Date, now: Date = ViewClock.now()) -> String {
+        let m = max(0, Int(d.timeIntervalSince(now) / 60))
         return m < 60 ? "\(m) min" : m < 48 * 60 ? "\(m / 60) h \(m % 60) min" : "\(m / 1440) days"
     }
 
