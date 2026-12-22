@@ -75,10 +75,11 @@
 #                         (or no suite named) skips both and says so
 #   CL_AUDIT_UNGUARDED=1  no sandbox (below): the suites' programs run with the account's full access, and the run says so
 #
-# The guard (Checks/guard/): every suite's program runs in a sandbox (sandbox-exec) that keeps it from the real data, the
-# Keychain, the network, other programs and every write outside this checkout's Checks/.work and build/. It is made and tested
-# once per run (a few seconds); if that fails, nothing runs. What a part gets beyond it is in Checks/guard/exceptions.sh.
-# The compiles are outside it.
+# The guard (Checks/guard/): every suite's program runs in a sandbox (sandbox-exec) that keeps it from the whole home (but
+# this checkout) and the other real data, the Keychain, other apps and programs, the network, preference domains that aren't a
+# suite's and every write outside this checkout's Checks/.work, build/ and a temporary folder of the run's own. It is made
+# and tested once per run (a few seconds); if that fails, nothing runs. What a part gets beyond it is in
+# Checks/guard/exceptions.sh. The compiles are outside it.
 #
 # Every compile goes through the shared build lock. The suites are heavy: wrap the whole call in a heavy-work queue if your
 # machine has one. Never wrap run.sh itself in an outer lockf: its compiles take the lock themselves, so the outer one would hold it
@@ -119,7 +120,7 @@ for a in "$@"; do
     all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,90p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,91p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -161,6 +162,10 @@ else
     echo "the guard can't be made or its self-test failed: nothing runs. (To run without it, on purpose: CL_AUDIT_UNGUARDED=1.)" >&2
     exit 1
   fi
+  # the programs' own temporary folder: the guard closes the account's shared one, where the live app writes
+  temp="$(cd "$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" && pwd -P)" || exit 1
+  suite_temp="$temp/cl_audit-checks-$$"
+  mkdir -p "$suite_temp" || exit 1
 fi
 # guard_for PART: sets `guard` to what that part's program is started with (nothing: it runs unguarded, and why is said)
 guard_for() {
@@ -168,9 +173,14 @@ guard_for() {
   [[ $unguarded -eq 0 ]] || return 0
   local why profile="$GUARD/base.sb"
   if why="$(guard_outside_reason "$1")"; then echo "guard: $1 runs OUTSIDE it: $why"; return 0; fi
-  if [[ -f "$GUARD/$1.sb" ]]; then profile="$GUARD/$1.sb"; echo "guard: $1 has an exception (Checks/guard/exceptions.sh)"; fi
+  # (by the list of exceptions, never by what files happen to be there)
+  case " $guard_exception_parts " in
+    *" $1 "*) profile="$GUARD/$1.sb"; echo "guard: $1 has an exception (Checks/guard/exceptions.sh)" ;;
+  esac
   [[ -f "$profile" ]] || { echo "no guard profile at $profile: nothing runs" >&2; exit 1; }
-  guard=(/usr/bin/sandbox-exec -f "$profile")
+  # …and inside it, a system PATH (a folder of the caller's may be one the program can't read) and the run's temporary folder
+  guard=(/usr/bin/sandbox-exec -f "$profile" /usr/bin/env PATH=/usr/bin:/bin:/usr/sbin:/sbin
+         "DIRHELPER_USER_DIR_SUFFIX=cl_audit-checks-$$" "TMPDIR=$suite_temp/")
 }
 
 # the app's sources without its own main.swift, plus the widget views the app compiles in
