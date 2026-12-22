@@ -1,49 +1,113 @@
 (version 1)
 ; The sandbox every check suite's program runs in: the second layer under the throwaway homes, so a mistake in a suite
-; can't reach the real app, its agent or the Keychain. make-guard.sh fills in the @NAMES@ for this Mac and this checkout
-; and proves the result; what a suite gets beyond it is in exceptions.sh and nowhere else. The last matching rule wins.
-; It wraps the built program only, never the compile: swiftc's macro plug-ins start a sandbox of their own and fail inside one.
+; can't reach the real app, its agent, other apps or the Keychain. make-guard.sh fills in the @NAMES@ for this Mac and this
+; checkout and proves the result; what a suite gets beyond it is in exceptions.sh and nowhere else. The last matching rule
+; wins. It wraps the built program only, never the compile: swiftc's macro plug-ins start a sandbox of their own and fail
+; inside one.
+;
+; Each deny rule, operation and name below has a probe in make-guard.sh that goes red without it: Checks/guard/mutate.py
+; takes them out one at a time and shows it.
 (allow default)
 
-; the person's real data: not readable, not writable
-(deny file-read-data file-write*
-  (subpath "@HOME@/Library/Application Support/usage-n-uf")
-  (subpath "@HOME@/Library/Application Support/cl_quick")
-  (subpath "@HOME@/Library/Keychains")
-  (subpath "@HOME@/.ssh") (subpath "@HOME@/.config") (subpath "@HOME@/.codex")
-  (regex #"^@HOME_RE@/\.claude")
-  (regex #"^@HOME_RE@/Library/Application Support/Claude"))
-(deny file-write* (subpath "@HOME@") (subpath "/opt") (subpath "/Applications"))
+; ---- files
+; The whole home: nothing read (names, sizes and dates too), nothing written. So every path of the person's the app knows is
+; closed without being listed: its profiles and backups (Application Support/usage-n-uf), Claude Code's folders (~/.claude*),
+; the Claude app's (Application Support/Claude*, Logs/Claude: its account log), Keychains, claude-transplant, the caches.
+(deny file-read* file-write* (subpath "@HOME@"))
+; The rest of what the app's code reads of the person's or the machine's, outside the home (every absolute path named in
+; Sources, Widget, DockTile, Modules and the kit; the others are programs and system folders): the managed Claude Code
+; settings, and the shared temporary folder, where the live app keeps its Terminal scripts (its clean-up and Uninstall
+; list that folder and delete the usage-n-uf-* in it).
+(deny file-read* file-write*
+  (subpath "@ROOT@/Library/Application Support/ClaudeCode")
+  (subpath "@ROOT@/Library/Managed Preferences"))
+(deny file-read* file-write* (subpath "@TEMP@"))
+(deny file-write* (subpath "@ROOT@/opt") (subpath "@ROOT@/Applications"))
 
 ; this checkout, wherever it is, is read only but for Checks/.work and build/ (and there, not the guard's own files)
 (deny file-write* (subpath "@CHECKOUT@"))
+(allow file-read* (subpath "@CHECKOUT@"))
 (allow file-write* (subpath "@WORK@") (subpath "@BUILD@"))
+; a run's own temporary folder (run.sh points the programs at it)
+(allow file-read* file-write* (regex #"^@TEMP_RE@/cl_audit-checks-[0-9]+(/|$)"))
+(allow file-read* (subpath "@DEVTOOLS@"))
+; the folders that lead to what is allowed: each may be looked up (that it is there), none listed
+@UP@
 (deny file-write* (subpath "@WORK@/guard"))
-(deny file-write-setugid)
+; (no rule for the setuid bit: a sandbox strips it unless a rule grants it, and writing does not; the self-test sees that)
 
-; programs that reach the Keychain, the agent, the screen, the clipboard or the sound, and every app
+; ---- programs: those that reach the Keychain, the agent, the screen, the clipboard or the sound, and every app
 (deny process-exec
-  (literal "/usr/bin/security") (literal "/bin/launchctl") (literal "/usr/bin/open") (literal "/usr/bin/osascript")
-  (literal "/usr/bin/killall") (literal "/usr/bin/pkill") (literal "/usr/bin/pbcopy") (literal "/usr/bin/afplay")
-  (subpath "/Applications") (subpath "/System/Applications"))
-; except Xcode's command line tools: /usr/bin/python3 and /usr/bin/git are shims into it
+  (literal "/usr/bin/security")
+  (literal "/bin/launchctl")
+  (literal "/usr/bin/open")
+  (literal "/usr/bin/osascript")
+  (literal "/usr/bin/killall")
+  (literal "/usr/bin/pkill")
+  (literal "/usr/bin/pbcopy")
+  (literal "/usr/bin/afplay")
+  (regex #"/lsregister$")
+  (subpath "@ROOT@/Applications")
+  (subpath "@ROOT@/System/Applications"))
+; except the developer tools: /usr/bin/python3 and /usr/bin/git are shims into them
 (allow process-exec (subpath "@DEVTOOLS@"))
 
+; ---- other apps, without a program of ours in between: opening an app, a file or a link (NSWorkspace), Apple events
+; (NSRunningApplication.terminate, NSAppleEventDescriptor). forceTerminate is a signal, below.
+(deny lsopen)
+(deny appleevent-send)
+
+; ---- the services behind all of it
 (deny mach-lookup
-  (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd")
+  ; the Keychain, and its password dialog
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.secd")
+  (global-name-regex #"^com\.apple\.securityd")
+  (global-name "com.apple.security.agent")
+  ; the clipboard and the sound
   (global-name "com.apple.pasteboard.1")
-  (global-name "com.apple.audio.audiohald") (global-name "com.apple.audio.coreaudiod") (global-name "com.apple.audio.SystemSoundServer-OSX")
-  (global-name "com.apple.usernoted.client") (global-name "com.apple.usernotifications.usernotificationservice"))
-; notices between programs: the running cl_audit and its agent listen to some
-(deny mach-lookup (global-name-regex #"^com\.apple\.distributed_notifications"))
+  (global-name "com.apple.audio.audiohald")
+  (global-name "com.apple.audio.coreaudiod")
+  (global-name "com.apple.audio.SystemSoundServer-OSX")
+  ; notifications
+  (global-name-regex #"^com\.apple\.usernoted\.")
+  (global-name-regex #"^com\.apple\.usernotifications\.")
+  ; notices between programs: the running cl_audit and its agent listen to some
+  (global-name-regex #"^com\.apple\.distributed_notifications")
+  ; Apple events, opening, and LaunchServices' database (LSRegisterURL)
+  (global-name-regex #"^com\.apple\.coreservices\.appleevents")
+  (global-name "com.apple.lsd.open")
+  (global-name "com.apple.lsd.openurl")
+  (global-name "com.apple.lsd.modifydb")
+  ; login items and the agent (SMAppService)
+  (global-name "com.apple.xpc.smd")
+  (global-name-regex #"^com\.apple\.backgroundtaskmanagement")
+  ; the widgets (WidgetCenter) and the Dock
+  (global-name-regex #"^com\.apple\.chrono")
+  (global-name-regex #"^com\.apple\.dock\."))
 
-; (cfprefsd refuses a program's write to a domain only when the domain's file is unwritable too, as the home rule makes it;
-;  the last name is a made-up one the self-test writes to, to see that this rule works)
-(deny user-preference-write
-  (preference-domain "com.apple.dock") (preference-domain "com.apple.Terminal") (preference-domain "local.usage-n-uf")
+; ---- preference domains. cfprefsd heeds these rules only for a domain whose file is closed too, as the home rule makes
+; every real one (the self-test tries both on made-up domains).
+; A suite writes only its own: each name its code makes starts with one of these (a check program's process name is
+; cl_audit-checks-<suite>).
+(deny user-preference-write)
+(allow user-preference-write
+  (preference-domain-prefix "cl-audit-")
+  (preference-domain-prefix "cl_audit-")
+  (preference-domain-prefix "capbar.")
+  (preference-domain-prefix "capwidget."))
+; and no real app's is read (a throwaway home does not redirect them)
+(deny user-preference-read
+  (preference-domain "local.usage-n-uf")
+  (preference-domain-prefix "local.usage-n-uf.")
+  (preference-domain-prefix "local.n-uf.")
+  (preference-domain-prefix "com.anthropic.")
+  (preference-domain "com.apple.dock")
+  (preference-domain "com.apple.Terminal")
+  ; (a made-up name the self-test reads, to see that this rule works)
   (preference-domain "@PROBE_DOMAIN@"))
-(deny network-outbound (remote ip))
 
-; signals only to processes of this run
+; ---- the network, and signals only to processes of this run
+(deny network-outbound (remote ip))
 (deny signal)
 (allow signal (target same-sandbox))
