@@ -3061,10 +3061,11 @@ if ProcessInfo.processInfo.environment["CSTATUS_ONLY"] != nil { print("done"); e
         snapshot(framed(AccountCard(row: cardRow(withFinished, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
                  "waiting-filter-card-\(f.rawValue)", 372, 560)
     }
-    // the narrowest card (a dashboard column's minimum, CardGrid.minWidth): every segment's words whole
+    // the narrowest card the dashboard draws (ProfileCards.minWidth): every segment's words whole
     UserDefaults.standard.set(WaitingFilter.needsYou.rawValue, forKey: "waitingFilter.\(e.id)")
-    snapshot(framed(AccountCard(row: cardRow(withFinished, now: now), actions: acts).frame(width: 270).fixedSize(horizontal: false, vertical: true), 270),
-             "waiting-filter-card-narrow", 302, 560)
+    let least = ProfileCards.minWidth
+    snapshot(framed(AccountCard(row: cardRow(withFinished, now: now), actions: acts).frame(width: least).fixedSize(horizontal: false, vertical: true), least),
+             "waiting-filter-card-narrow", least + 32, 560)
     UserDefaults.standard.set(WaitingFilter.finished.rawValue, forKey: "waitingFilter.\(e.id)")   // (remembered, but not shown)
     snapshot(framed(AccountCard(row: cardRow(needsOnly, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340),
              "waiting-filter-card-notify-needsyou", 372, 560)
@@ -3179,8 +3180,9 @@ if ProcessInfo.processInfo.environment["WAITING_ONLY"] != nil { print("done"); e
 // ==================================================================== a dashboard row's slots (RENDER_ONLY=slots-)
 // Rows of three cards at 1080 pt (one row), Segmented: the sketch's (Main the week only and Waiting on you, Work the week and
 // Fable, Lab usage only with the week full beside Fable: two slots each, Main's second blank), Lab with two limits full, and
-// a one-limit plan with Lab's full (one slot each); then Main and Lab alone at 270 pt. Fails unless every row's slot tops, its
-// slots' feet and its keys' tops are level within 1 pt, and each 270 pt card takes no more than 270. Files slots-<case>-std.png. Sample
+// a one-limit plan with Lab's full (one slot each); then Main and Lab alone as narrow as the dashboard draws a card
+// (ProfileCards.minWidth). Fails unless every row's slot tops, its slots' feet and its keys' tops are level within 1 pt, and
+// each of the two takes no more than that width. Files slots-<case>-std.png. Sample
 // names and addresses only.
 final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
 @MainActor func slotsRenders() {
@@ -3263,18 +3265,18 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
     record(work, ben, week: 64, fable: nil)
     record(lab, cy, week: 100, fable: nil)
     checkRow("one-full", slots: 1)
-    // a card at 270 pt with its slots on: Main's two switches stack, Lab's usage-only line keeps its first words; the
-    // card takes no more than its 270 (Lab not full here: a full limit's rows and box are wider than 270 on their own)
+    // a card as narrow as the dashboard draws one, with its slots on: it takes no more than that width
     record(lab, cy, week: 30, fable: 19)
+    let narrowest = ProfileCards.minWidth
     for (name, e) in [("main", main), ("lab", lab)] {
         let r = cardRow(e, now: now)
         let card = AccountCard(row: r, actions: acts).environment(\.cardSlots, AccountCard.slots(r, now: now))
             .environment(\.face, FaceTheme.of(.std)).environment(\.colorScheme, .dark)
-        let taken = measured(card, in: 270).taken.width
-        print("slots card-270-\(name): takes \(taken) of 270")
-        snapshot(card.frame(width: 270).fixedSize(horizontal: false, vertical: true).padding(16).background(Color(white: 0.1))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading), "slots-card-270-\(name)-std", 302, 560)
-        if taken > 270.5 { failed.append("card-270-\(name): takes \(taken) of 270") }
+        let taken = measured(card, in: narrowest).taken.width
+        print("slots card-min-\(name): takes \(taken) of \(Int(narrowest))")
+        snapshot(card.frame(width: narrowest).fixedSize(horizontal: false, vertical: true).padding(16).background(Color(white: 0.1))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading), "slots-card-min-\(name)-std", narrowest + 32, 560)
+        if taken > narrowest + 0.5 { failed.append("card-min-\(name): takes \(taken) of \(Int(narrowest))") }
     }
     if !failed.isEmpty {
         failed.forEach { print("FAIL slots \($0)") }
