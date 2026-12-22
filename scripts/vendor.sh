@@ -63,7 +63,8 @@ usage_ensure() {
   fi
   [ "$(shasum -a 256 "$got" | cut -d' ' -f1)" = "$libsha" ] \
     || { echo "FAIL: the library from $src is not the pinned one (sha256 $(shasum -a 256 "$got" | cut -d' ' -f1), Vendor/AGENT_USAGE says $libsha)" >&2; return 1; }
-  mv "$got" "$lib"
+  mv "$got" "$lib" || { echo "FAIL: could not put the library at $lib" >&2; return 1; }
+  [ "$(shasum -a 256 "$lib" | cut -d' ' -f1)" = "$libsha" ] || { echo "FAIL: $lib is not the pinned library after the move" >&2; rm -f "$lib"; return 1; }
   echo "vendor: Vendor/agent-usage-$tag/libagent_usage.a from $src, sha256 checked"
 }
 
