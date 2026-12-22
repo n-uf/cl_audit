@@ -2338,5 +2338,26 @@ do {
           "waiting filter: its segments' words")
 }
 
+// --- Claude Code's output cut inside a character: only that last line is lost (a timeout or the output cap can cut anywhere)
+do {
+    func answer(_ rateLimits: String) -> Data {
+        Data((#"{"type":"control_response","response":{"subtype":"success","request_id":"u1","response":{"session":{},"rate_limits":\#(rateLimits)}}}"# + "\n").utf8)
+    }
+    let numbers = answer(#"{"seven_day":{"utilization":12,"resets_at":"2099-01-02T00:00:00Z"}}"#)
+    let noPlan = answer("null")
+    // "é" is C3 A9 and U+1F600 is F0 9F 98 80: the last line holds the first bytes of each, and nothing after
+    for (what, bytes) in [("é", [UInt8(0xC3)]), ("an emoji", [UInt8(0xF0), 0x9F, 0x98])] {
+        var cut = Data(#"{"type":"result","text":"x"#.utf8); cut.append(contentsOf: bytes)
+        check(String(data: cut, encoding: .utf8) == nil, "the cut line is not UTF-8 (inside \(what))")
+        let u = UsageParser.fromClaudeCode(numbers + cut, id: "u1", now: t0, source: "Claude Code")
+        check(u?.weekly == 12 && u?.source == "Claude Code", "Claude Code's output cut inside \(what): the numbers before the cut line count")
+        check(UsageParser.claudeCodeSaidNoLimits(noPlan + cut, id: "u1") && !UsageParser.claudeCodeSaidNoLimits(numbers + cut, id: "u1"),
+              "…and the \"no limits\" word before it too (and not without it)")
+        // the answer itself cut: that line is lost, and nothing else is made up
+        check(UsageParser.fromClaudeCode(Data(numbers.dropLast(8)) + Data([0xC3]), id: "u1", now: t0, source: "s") == nil,
+              "…while an answer that is itself the cut line gives nothing")
+    }
+}
+
 print("reader checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

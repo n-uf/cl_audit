@@ -211,7 +211,10 @@ enum UsageParser {
     }
 
     private static func claudeCode(_ output: Data, id: String, now: Date, source: String) -> [String: Any]? {
-        guard let text = UsageCore.text(output) else { return nil }
+        // (decoded one line at a time: an output cut inside a multi-byte character, by the ask's timeout or its size cap, loses that
+        // last line and nothing else, so the answer before it, and the "no limits" word, still count. The lines that decode go as
+        // one text, `output`, which the core splits and parses itself; its `lines` input takes parsed objects, not text)
+        let text = output.split(separator: 0x0A).compactMap { String(data: Data($0), encoding: .utf8) }.joined(separator: "\n")
         return UsageCore.eval("usage.claude_code", ["output": text, "requestId": id, "now": UsageCore.t(now), "source": source])
     }
 
