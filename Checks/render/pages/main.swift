@@ -3291,9 +3291,10 @@ final class SlotMarksBox { var marks: [String: [CGFloat]] = [:] }
 // Everywhere CardLimits draws them, each at its least width inside: the dashboard's card (at its narrowest and at two
 // columns), the Dock icon's panel large and compact, Settings ▸ Accounts' boxes and the preview under Settings ▸ Dock
 // icon ▸ Usage panel (both in a column of three at its narrowest); the Switch page keeps the usual bars. Every design,
-// dark and light, with the longest words and a long model name. Fails when a row's words come within 4 pt beside a bar
-// and 3 pt above or below it (or cross it) or within 4 pt of the full box, when anything reaches past its host, when a
-// name is cut, when the bars of one card don't share a column, or when a row is missing. Pictures
+// dark and light, with the longest words, the widest date the app can write and a long model name, all on a fixed date
+// (ViewClock.pinned), so it finds the same on any day. Fails when a row's words come within 4 pt beside a bar and 3 pt
+// above or below it (or cross it) or within 4 pt of the full box, when anything reaches past its host, when a name is
+// cut, when the bars of one card don't share a column, or when a row is missing. Pictures
 // slots-words-<where>-<limits>-<design>-<face>.png.
 final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFloat? }
 @MainActor func fullRowRenders() -> [String] {
@@ -3305,17 +3306,30 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
     defer { try? Store.save(before); Store.removeStatus(lab.id); DashboardPrefs.shared.cardStyle = styleBefore; CardSlots.marks = marksBefore }
     try! Store.save([lab])
     CardSlots.marks = true
-    let now = Date()
+    // a Wednesday, noon, in the Mac's own zone, so the written times are the same in any
+    let gregorian = Calendar(identifier: .gregorian)
+    let now = gregorian.date(from: DateComponents(year: 2031, month: 3, day: 12, hour: 12))!
+    let pinnedBefore = ViewClock.pinned
+    ViewClock.pinned = now
+    defer { ViewClock.pinned = pinnedBefore }
     let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
     let panelActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
     let day: TimeInterval = 86400
-    // (percent, seconds to the reset); "longest": a reset in another year, "full · resets 3 May 2028", beside "in 47 h 59 min";
-    // "long-name": a model name longer than any of today's
+    // the widest words a row can say: "full · resets 30 May 2034", the widest "d MMM yyyy" of 2026 to 2039 in the row's
+    // font (another year's form; the other forms, "Wed 04:44" among them, are narrower)
+    let widestDate = gregorian.date(from: DateComponents(year: 2034, month: 5, day: 30, hour: 12))!
+    let widestWords = NSHostingView(rootView: Text("full · resets 30 May 2034").font(.system(size: 11.5)).lineLimit(1).fixedSize())
+        .fittingSize.width
+    let widest = widestDate.timeIntervalSince(now)
+    // (percent, seconds to the reset); "longest": a reset in another year beside "in 47 h 59 min"; "widest": that widest
+    // date, which still stands beside the box in the narrowest host (274 pt), with under 2 pt to spare; "long-name": a
+    // model name longer than any of today's, which puts the box under the rows where it can't stand beside them
     let cases: [(name: String, five: (Double, TimeInterval), week: (Double, TimeInterval), fable: (Double, TimeInterval)?,
                  model: String)] = [
         ("two-full", (100, 3 * 3600 + 20 * 60), (100, 2 * day + 9 * 3600), nil, "Fable"),
         ("weekday", (100, 3 * 3600 + 20 * 60), (100, 5 * day), (100, 3 * day), "Fable"),
         ("longest", (45, 47 * 3600 + 59 * 60 + 40), (100, 500 * day), (100, 400 * day), "Fable"),
+        ("widest", (45, 47 * 3600 + 59 * 60 + 40), (100, widest), (100, widest), "Fable"),
         ("long-name", (45, 3 * 3600 + 20 * 60), (100, 2 * day + 9 * 3600), (45, 3 * day), "Sonnet Extended 5.5"),
     ]
     var failed: [String] = []
@@ -3345,6 +3359,9 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         let words = box.marks["words"] ?? [], bars = box.marks["bar"] ?? []
         if words.count != rows || bars.count != rows { failed.append("\(name): \(words.count) words and \(bars.count) bars, want \(rows) of each") }
+        if name.contains("-widest-"), (words.map(\.width).max() ?? 0) < widestWords - 0.5 {
+            failed.append("\(name): no row says the widest words (\(Int(widestWords.rounded(.up))) pt), so the case checks nothing")
+        }
         if let fullBox, box.fullBox != fullBox {
             failed.append("\(name): the full box is \(box.fullBox.map { "\(Int($0))" } ?? "not there") pt wide, want \(Int(fullBox))")
         }
@@ -3417,7 +3434,7 @@ final class RowMarksBox { var marks: [String: [CGRect]] = [:]; var fullBox: CGFl
                     AccountBox(lamp: FaceTheme.ledOn, badge: "In use", detail: "Ultra plan") {
                         AccountBoxTitle(text: "cy@example.com", clickable: false)
                     } content: {
-                        CardLimits(limits: Limit.card(Store.status(for: lab), entry: lab), design: d, credits: rec.credits)
+                        CardLimits(limits: Limit.card(Store.status(for: lab, now: now), entry: lab, now: now), design: d, credits: rec.credits)
                     }
                 }
                 let preview = SCard(title: "Dock icon") {

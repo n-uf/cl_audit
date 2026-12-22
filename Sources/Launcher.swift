@@ -193,7 +193,7 @@ struct AccountRow: Identifiable {
     /// The profile's tile, as its Dock icon draws it from the same value: grey when the numbers are old (three missed reads)
     /// or there are none, the warning for a sign-in on another account, the countdown for the full limit.
     var tile: TileModel {
-        let d = display, now = Date()
+        let d = display, now = ViewClock.now()
         return TileModel(label: entry.label.isEmpty ? "?" : entry.label, fiveHour: fiveHour, weekly: weekly,
                          stale: d.grey, style: entry.style, warn: d.otherAccount, tint: entry.color, frame: entry.frame,
                          fiveHourElapsed: windowElapsed(usage?.fiveHourResets, 5 * 3600),
@@ -204,7 +204,7 @@ struct AccountRow: Identifiable {
     var icon: NSImage { Painter.image(tile, pixels: 128) }
 
     /// The full limit that holds this profile back now (the value's, until its reset passes), or nil.
-    var full: FullLimit? { display.full(now: Date()) }
+    var full: FullLimit? { display.full(now: ViewClock.now()) }
 
     var limits: [Limit] {
         // old numbers (the stale tier): every row hatched and dimmed, as the Dock panel and the menu draw them

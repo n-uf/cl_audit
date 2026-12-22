@@ -204,7 +204,7 @@ struct PlanBadge: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
-            let c = color
+            let c = color, now = ViewClock.now(ctx.date)
             VStack(spacing: 1) {
                 Text(ended ? NoPlanWords.badgeTop : plan.map(Account.planWords) ?? "–").font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .tracking(1.4).foregroundStyle(c)
@@ -214,19 +214,19 @@ struct PlanBadge: View {
                     Text(NoPlanWords.badgeBottom(endedSince)).font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .tracking(0.8).foregroundStyle(c.opacity(0.55))
                 } else if let at = oldSince {
-                    Text(OldNumbers.age(at, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    Text(OldNumbers.age(at, now: now)).font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .tracking(0.8).foregroundStyle(OldLook.displayAmber(light: face.light))
                 } else if let at = updated {
                     // within the badge: "Updated Mon 14:02" when it fits, else the time alone ("Mon 14:02")
                     ViewThatFits(in: .horizontal) {
-                        Text(OldNumbers.updated(at, now: ctx.date))
-                        Text(OldNumbers.time(at, now: ctx.date))
+                        Text(OldNumbers.updated(at, now: now))
+                        Text(OldNumbers.time(at, now: now))
                     }
                     .font(.system(size: 8, weight: .semibold, design: .monospaced))
                     .tracking(0.8).foregroundStyle(c.opacity(0.55))
-                    .help(OldNumbers.ago(at, now: ctx.date))
+                    .help(OldNumbers.ago(at, now: now))
                 } else {
-                    Text(CardAgo.words(updated, now: ctx.date)).font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    Text(CardAgo.words(updated, now: now)).font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .tracking(0.8).foregroundStyle(c.opacity(0.55))
                 }
             }

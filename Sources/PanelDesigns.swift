@@ -12,7 +12,7 @@ import SwiftUI
 /// How much of a limit's window has already passed, in %, from its reset time.
 func windowElapsed(_ resets: Date?, _ window: TimeInterval) -> Double? {
     guard let resets else { return nil }
-    return min(max(1 - resets.timeIntervalSinceNow / window, 0), 1) * 100
+    return min(max(1 - resets.timeIntervalSince(ViewClock.now()) / window, 0), 1) * 100
 }
 
 /// One limit as the panels show it.
