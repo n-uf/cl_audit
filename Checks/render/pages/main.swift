@@ -558,9 +558,11 @@ func markColumns(_ rep: NSBitmapImageRep?, in xs: Range<CGFloat>, width: CGFloat
     guard let rep else { return -1 }
     let s = CGFloat(rep.pixelsWide) / width
     var n = 0
+    // (without `ys`, the whole height: a huge stand-in bound doesn't fit an Int and traps)
+    let top = Int((ys?.lowerBound ?? 0) * s), bottom = ys.map { min(Int($0.upperBound * s), rep.pixelsHigh) } ?? rep.pixelsHigh
     for px in Int(xs.lowerBound * s)..<min(Int(xs.upperBound * s), rep.pixelsWide) {
         var best = 0, cur = 0
-        for py in Int((ys?.lowerBound ?? 0) * s)..<min(Int((ys?.upperBound ?? .greatestFiniteMagnitude) * s), rep.pixelsHigh) {
+        for py in top..<bottom {
             if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB), c.alphaComponent > 0.99,
                c.redComponent > 0.85, c.greenComponent > 0.85, c.blueComponent > 0.85 { cur += 1; best = max(best, cur) } else { cur = 0 }
         }
