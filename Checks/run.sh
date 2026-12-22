@@ -70,6 +70,10 @@
 #   --no-build  run the binaries built by the last run
 #   APP=<worktree>  check another tree than the one this file is in
 #
+#   CL_AUDIT_DISTURB=1    surfaces and docktile may run now. They reach the person at the Mac (surfaces shows a real window,
+#                         docktile's notices reach a running cl_audit), so without it a run that names one is refused, and `all`
+#                         (or no suite named) skips both and says so
+#
 # Every compile goes through the shared build lock. The suites are heavy: wrap the whole call in a heavy-work queue if your
 # machine has one. Never wrap run.sh itself in an outer lockf: its compiles take the lock themselves, so the outer one would hold it
 # and every compile would wait on it for ever.
@@ -86,19 +90,41 @@ APP="${APP:-$REPO}"
 WORK="$HERE/.work"
 LOCK=/private/tmp/cl_audit-build.lock
 
+disturb=0; [[ "${CL_AUDIT_DISTURB:-}" != 1 ]] || disturb=1
+# the suites that reach the person at the Mac: why (and failing for every other suite)
+disturbs() {
+  case "$1" in
+    surfaces) echo "it shows a real cl_audit window on this screen" ;;
+    docktile) echo "the notices its children post reach a running cl_audit" ;;
+    *) return 1 ;;
+  esac
+}
+
 suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|render|scan|gallery|uiguard|audit_ui) suites+=("$a") ;;
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|render|scan|gallery|uiguard|audit_ui)
+      if [[ $disturb -eq 0 ]] && why="$(disturbs "$a")"; then
+        echo "refusing $a: $why. Set CL_AUDIT_DISTURB=1 when it may run now." >&2; exit 64
+      fi
+      suites+=("$a") ;;
     all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,80p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
 [[ ${#suites[@]} -gt 0 ]] || suites=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move claudestatus render scan uiguard audit_ui)
+
+# two places a checkout can be that turn checks red for no fault of the code's
+physical="$(cd "$REPO" && pwd -P)"
+case "$physical/" in
+  /private/tmp/*|/tmp/*) echo "WARNING: this checkout is under /tmp (a link to /private/tmp): move, resume and sidefiles go red here. Use a checkout elsewhere." ;;
+esac
+uuid_path='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+[[ ! "$physical" =~ $uuid_path ]] || echo "WARNING: this checkout's path holds a UUID, which accounts takes for a session ID: it goes red here. Use a checkout elsewhere."
 
 # the app's sources without its own main.swift, plus the widget views the app compiles in
 srcs=()
@@ -507,11 +533,16 @@ run_scan() {
   return $st
 }
 
-overall=0
+overall=0; skipped=""
 for s in "${suites[@]}"; do
+  # (a name that reaches here without CL_AUDIT_DISTURB came from `all`: naming one is refused above)
+  if [[ $disturb -eq 0 ]] && why="$(disturbs "$s")"; then
+    echo "=== $s SKIPPED: $why (CL_AUDIT_DISTURB=1 runs it)"; skipped="$skipped $s"; continue
+  fi
   echo "=== $s"
   "run_${s}"; st=$?
   echo "=== $s exit $st"
   [[ $st -eq 0 ]] || overall=1
 done
+[[ -z "$skipped" ]] || echo "skipped:$skipped"
 exit $overall
