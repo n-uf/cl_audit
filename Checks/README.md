@@ -44,6 +44,42 @@ rebuilt from the transcripts with `tools/replay` (and checked against an earlier
 renders (`render/pages/main.swift`, from the stage B1 render and its stage E block), the zlib probe zip generators
 (`backup/xz`), and `render/trim.py`. The first-run suite and its render come from a saved copy of the files.
 
+## The guard
+
+The throwaway homes below are the first layer. The second: `run.sh` starts every suite's program inside a macOS sandbox
+(`sandbox-exec`, profile `guard/guard.sb.in`), so a mistake in a suite can't reach the real app, its agent or the Keychain.
+Inside it the data folders of cl_audit, cl_quick, `~/.claude*` and the Claude app, the Keychains, `~/.ssh`, `~/.config` and
+`~/.codex` can't be read; nothing can be written under the home folder, `/opt`, `/Applications` or this checkout except its
+`Checks/.work/` and `build/`; and there is no `security`, `launchctl`, `open`, `osascript`, `killall`, `pkill`, clipboard,
+sound, notification, notice to other programs, network or signal to a process of another run. `security`'s Keychain
+services are closed too. The compiles are outside it (swiftc's macro plug-ins fail inside a sandbox), and so is `uiguard`,
+a shell script with no suite program. A program in it that runs a command by name finds only what it may read: a folder of
+the caller's `PATH` that lies under one of those closed places (`~/.claude*`, `~/.config`) gives "Operation not permitted".
+
+It is on by default. `guard/make-guard.sh` writes the profiles and proves them, once per `run.sh` call (about 2 s; a few more
+the first time, to build one small probe): if a probe is wrong, nothing runs. No probe touches anything real, also with a
+broken guard (stand-ins of the home, the checkout and the data in them, made-up preference domains and notice names, a
+listener on loopback; of the real home it only asks `test -w`). Run it on its own to see each line:
+`Checks/guard/make-guard.sh Checks/.work/guard/profiles`. `CL_AUDIT_UNGUARDED=1` turns the guard off, and the run says so at
+its start and end. `sandbox-exec` is marked deprecated by Apple: the self-test is what says it still works after a macOS
+update.
+
+What gets more than that, each listed with its reason in `guard/exceptions.sh`:
+
+| Part | What more |
+|---|---|
+| `backup` | the setuid bit under its own `Checks/.work/backup/`; `/bin/ps`, outside the sandbox |
+| `reader`, one check | the change note's notice between programs, in a process of its own (`--notice-only`) that does only that |
+| `kit` | runs outside the guard: the vendored cl_kit's own runner starts its suites itself and compiles as it goes (it has its own throwaway homes) |
+| `docktile` | runs outside the guard: its children start in sandboxes of their own, and sandboxes don't nest |
+
+The guard doesn't block windows, the mouse or the keyboard, and doesn't hide the process list. `surfaces` shows a real
+window and `docktile`'s notices reach a running cl_audit, so `run.sh` runs them only with `CL_AUDIT_DISTURB=1`: naming one
+without it is refused, and `all` skips both and says so.
+
+A checkout under `/tmp` turns `move`, `resume` and `sidefiles` red (it is a link to `/private/tmp`), and one whose path holds
+a UUID turns a check of `accounts` red; `run.sh` warns of both.
+
 ## Safety
 
 - The move suite also replaces cl_audit's Dock writer and its Keychain tool with stand-ins that count calls (both must stay at
@@ -54,11 +90,12 @@ renders (`render/pages/main.swift`, from the stage B1 render and its stage E blo
   there, and read nothing from the real `~/.claude*`, the Claude app's folders or the app's own data.
 - Nothing opens the app, Terminal or the Dock, or quits a window. Outside `Checks/.work/` only the preference files below are touched.
 - `cfprefsd` writes the checks' preference files to the real `~/Library/Preferences` whatever `CFFIXED_USER_HOME` says.
-  `run.sh` removes exactly these, and only when no run of ours is alive: `cl-audit-{signin,hide,switch,plan}-test-<pid>.plist`
-  when that pid is dead; `<binary>.plist` for the binaries it builds (`cl_audit-checks-signin`, `-backup`, `-firstrun`,
-  `-retention`, `-setup`, `-window`, `-move`, `-resume`, `-render-pages`, `-render-firstrun`, `-scan`), names no other program has; and `cl_audit-backwatch-test.plist` and
-  `cl_audit-reader-switch-test.plist` (named by the suites, no pid) only when they were not there before the run. No generic
-  name is ever removed.
+  After each program `run.sh` removes what that run made, each domain by its exact name (`defaults delete`, then the file):
+  `<binary>.plist` for the binary it ran (a name no other program has, when none of that name is alive); a `cl-audit-*`,
+  `cl_audit-*`, `capbar.*` or `capwidget.*` domain that appeared during the run and carries the program's process ID; and the
+  few with no ID in them (`cl_audit-backwatch-test`, `cl_audit-reader-switch-test`, `capwidget.check`, `capwidget.check2`)
+  when they appeared during the run and no check program is alive. Anything else that appeared is named and left. Files left
+  by earlier runs are not touched.
 - Every compile goes through `/usr/bin/lockf -k /private/tmp/cl_audit-build.lock`, the lock `build.sh` users share.
 - Fake keys and tokens (the suites check that exports leave them out, and that SecretScan finds them) are built at run time:
   in the sources each is cut by an empty string interpolation, so no committed file holds a whole key and GitHub's secret
@@ -68,6 +105,8 @@ renders (`render/pages/main.swift`, from the stage B1 render and its stage E blo
 
 ```
 run.sh                  the entry point
+guard/                  the sandbox the suites' programs run in: its profile (guard.sb.in), the exceptions (exceptions.sh),
+                        make-guard.sh with its self-test and the two probes (note.swift, netprobe.py)
 accounts/main.swift     the one-folder model's suite
 signin/main.swift       the signin suite (its retired blocks fenced off with #if RETIRED_ONEFOLDER); signin/PROVENANCE.md, its lines'
                         origin, the port, and where each retired block's rule is checked now

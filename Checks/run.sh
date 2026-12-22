@@ -73,6 +73,12 @@
 #   CL_AUDIT_DISTURB=1    surfaces and docktile may run now. They reach the person at the Mac (surfaces shows a real window,
 #                         docktile's notices reach a running cl_audit), so without it a run that names one is refused, and `all`
 #                         (or no suite named) skips both and says so
+#   CL_AUDIT_UNGUARDED=1  no sandbox (below): the suites' programs run with the account's full access, and the run says so
+#
+# The guard (Checks/guard/): every suite's program runs in a sandbox (sandbox-exec) that keeps it from the real data, the
+# Keychain, the network, other programs and every write outside this checkout's Checks/.work and build/. It is made and tested
+# once per run (a few seconds); if that fails, nothing runs. What a part gets beyond it is in Checks/guard/exceptions.sh.
+# The compiles are outside it.
 #
 # Every compile goes through the shared build lock. The suites are heavy: wrap the whole call in a heavy-work queue if your
 # machine has one. Never wrap run.sh itself in an outer lockf: its compiles take the lock themselves, so the outer one would hold it
@@ -91,6 +97,7 @@ WORK="$HERE/.work"
 LOCK=/private/tmp/cl_audit-build.lock
 
 disturb=0; [[ "${CL_AUDIT_DISTURB:-}" != 1 ]] || disturb=1
+unguarded=0; [[ "${CL_AUDIT_UNGUARDED:-}" != 1 ]] || unguarded=1
 # the suites that reach the person at the Mac: why (and failing for every other suite)
 disturbs() {
   case "$1" in
@@ -112,7 +119,7 @@ for a in "$@"; do
     all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,80p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,90p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -125,6 +132,31 @@ case "$physical/" in
 esac
 uuid_path='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 [[ ! "$physical" =~ $uuid_path ]] || echo "WARNING: this checkout's path holds a UUID, which accounts takes for a session ID: it goes red here. Use a checkout elsewhere."
+
+# The guard: its profiles made and proven once for the whole run, before anything is compiled or started
+GUARD="$WORK/guard/profiles"
+if [[ $unguarded -eq 1 ]]; then
+  echo "!!! THE GUARD IS OFF (CL_AUDIT_UNGUARDED=1): the suites' programs run with this account's full access. !!!"
+else
+  . "$HERE/guard/exceptions.sh" || exit 1
+  if said="$("$HERE/guard/make-guard.sh" "$GUARD" "$APP" 2>&1)"; then
+    tail -n 1 <<< "$said"
+  else
+    printf '%s\n' "$said"
+    echo "the guard can't be made or its self-test failed: nothing runs. (To run without it, on purpose: CL_AUDIT_UNGUARDED=1.)" >&2
+    exit 1
+  fi
+fi
+# guard_for PART: sets `guard` to what that part's program is started with (nothing: it runs unguarded, and why is said)
+guard_for() {
+  guard=()
+  [[ $unguarded -eq 0 ]] || return 0
+  local why profile="$GUARD/base.sb"
+  if why="$(guard_outside_reason "$1")"; then echo "guard: $1 runs OUTSIDE it: $why"; return 0; fi
+  if [[ -f "$GUARD/$1.sb" ]]; then profile="$GUARD/$1.sb"; echo "guard: $1 has an exception (Checks/guard/exceptions.sh)"; fi
+  [[ -f "$profile" ]] || { echo "no guard profile at $profile: nothing runs" >&2; exit 1; }
+  guard=(/usr/bin/sandbox-exec -f "$profile")
+}
 
 # the app's sources without its own main.swift, plus the widget views the app compiles in
 srcs=()
@@ -258,16 +290,18 @@ clean_prefs() {   # clean_prefs BIN [PID of the program]
   done <<< "$(check_domains)"
 }
 
-# run_binary SUITE-DIR BIN [args...]: in the throwaway home, with the preference domains it made removed afterwards
+# run_binary SUITE-DIR BIN [args...]: inside the guard (that of $part, the suite or a piece of it) and in the throwaway home,
+# with the preference domains it made removed afterwards
 run_binary() {
   local dir="$1" bin="$2"; shift 2
   fresh_home "$dir/home"
+  guard_for "$part"
   note_prefs
   local status=0 pidfile="$dir/pid"
   rm -f "$pidfile"
-  # (sh writes its process ID and becomes the program, so the ID is the program's)
+  # (sh writes its process ID and becomes the program, sandbox-exec and all, so the ID is the program's)
   HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$pidfile" \
-    "$bin" "$@" || status=$?
+    ${guard[@]+"${guard[@]}"} "$bin" "$@" || status=$?
   clean_prefs "$bin" "$(cat "$pidfile" 2>/dev/null)"
   return $status
 }
@@ -278,6 +312,7 @@ run_kit() {
   local args=(all)
   [[ $build -eq 1 ]] || args+=(--no-build)
   echo "cl_kit $modules_tag (Vendor/cl_kit-$modules_tag)"
+  guard_for kit   # (only says that it runs outside: there is nothing to wrap)
   "$modules_kit/Checks/run.sh" "${args[@]}"
 }
 
@@ -340,7 +375,12 @@ run_docktile() {
 run_reader() {
   local dir="$WORK/reader"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-reader" "$HERE/reader/main.swift" || return 1
-  run_binary "$dir" "$dir/cl_audit-checks-reader"
+  local status=0
+  run_binary "$dir" "$dir/cl_audit-checks-reader" || status=$?
+  # the one check that needs notices between programs, in a process of its own (Checks/guard/exceptions.sh)
+  part=reader-notice
+  run_binary "$dir" "$dir/cl_audit-checks-reader" --notice-only || status=$?
+  return $status
 }
 
 # Claude's service status on fixture JSON (Checks/claudestatus/main.swift): the app's sources, no network
@@ -486,7 +526,8 @@ run_gallery() {
   return $status
 }
 
-# the UI guard's own checks (Checks/uiguard.sh): plants views in a copy of Sources/, no compile and no home
+# the UI guard's own checks (Checks/uiguard.sh): plants views in a copy of Sources/, no compile and no home. It is a shell
+# script with no suite program, so it isn't in the sandbox
 run_uiguard() {
   "$HERE/uiguard.sh"
 }
@@ -511,19 +552,21 @@ run_scan() {
   compile "$dir/cl_audit-checks-scan" "$HERE/tools/secretscan/main.swift" && [[ -x "$dir/cl_audit-checks-scan" ]] \
     || { echo "scan: the secretscan tool didn't build: the key check can't run (red)"; return 1; }
   local st=0
+  guard_for "$part"
   note_prefs
-  (cd "$HERE" && find . -path ./.work -prune -o -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
+  (cd "$HERE" && find . -path ./.work -prune -o -type f -print0 | xargs -0 ${guard[@]+"${guard[@]}"} "$dir/cl_audit-checks-scan") || st=1
   # (the contract's cases are made-up data that another program is told to copy: the same scan over them)
-  [[ ! -d "$APP/Contract" ]] || (cd "$APP" && find Contract docs/contract -type f -print0 | xargs -0 "$dir/cl_audit-checks-scan") || st=1
-  clean_prefs "$dir/cl_audit-checks-scan"
+  [[ ! -d "$APP/Contract" ]] \
+    || (cd "$APP" && find Contract docs/contract -type f -print0 | xargs -0 ${guard[@]+"${guard[@]}"} "$dir/cl_audit-checks-scan") || st=1
   # real addresses, ids, personal paths and names too; the keys of these same files were the pass above's
   # (and the contract's cases and spec, made-up data that other programs are told to copy)
-  python3 -I -B "$HERE/tools/leakscan.py" "$HERE" "$APP/Contract" "$APP/docs/contract" --no-keys || st=1
+  ${guard[@]+"${guard[@]}"} python3 -I -B "$HERE/tools/leakscan.py" "$HERE" "$APP/Contract" "$APP/docs/contract" --no-keys || st=1
   # leakscan without the tool refuses to run (exit 2), and with it finds a key the engine knows (made here, never committed)
   local probe="$dir/probe"; rm -rf "$probe"; mkdir -p "$probe"
   printf 'token: %s\n' "ghp_$(printf 'a%.0s' {1..36})" > "$probe/k.txt"
-  local without=0; SECRETSCAN= python3 -I -B "$HERE/tools/leakscan.py" "$probe" >/dev/null 2>&1 || without=$?
-  local with=0; SECRETSCAN="$dir/cl_audit-checks-scan" python3 -I -B "$HERE/tools/leakscan.py" "$probe" >"$probe.out" 2>&1 || with=$?
+  local without=0; SECRETSCAN= ${guard[@]+"${guard[@]}"} python3 -I -B "$HERE/tools/leakscan.py" "$probe" >/dev/null 2>&1 || without=$?
+  local with=0; SECRETSCAN="$dir/cl_audit-checks-scan" ${guard[@]+"${guard[@]}"} python3 -I -B "$HERE/tools/leakscan.py" "$probe" >"$probe.out" 2>&1 || with=$?
+  clean_prefs "$dir/cl_audit-checks-scan"
   if [[ $without -eq 2 && $with -eq 1 ]] && grep -q 'secret (github)' "$probe.out"; then
     echo "scan: leakscan.py refuses to run without the secretscan tool, and finds the engine's keys through it"
   else
@@ -540,9 +583,11 @@ for s in "${suites[@]}"; do
     echo "=== $s SKIPPED: $why (CL_AUDIT_DISTURB=1 runs it)"; skipped="$skipped $s"; continue
   fi
   echo "=== $s"
+  part="$s"
   "run_${s}"; st=$?
   echo "=== $s exit $st"
   [[ $st -eq 0 ]] || overall=1
 done
 [[ -z "$skipped" ]] || echo "skipped:$skipped"
+[[ $unguarded -eq 0 ]] || echo "!!! THE GUARD WAS OFF for this run (CL_AUDIT_UNGUARDED=1) !!!"
 exit $overall
