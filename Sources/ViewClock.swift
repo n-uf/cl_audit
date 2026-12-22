@@ -5,8 +5,12 @@
 import Foundation
 
 enum ViewClock {
-    /// Offscreen renders only: the time the views show in place of the real one.
+    /// A render's seam: the time the views show in place of the real one (only a test build has it as a variable).
+    #if CL_AUDIT_TESTING
     nonisolated(unsafe) static var pinned: Date?
+    #else
+    static let pinned: Date? = nil
+    #endif
 
     /// `live`: the time to show while nothing is pinned (a timeline's date).
     static func now(_ live: Date = Date()) -> Date { pinned ?? live }
