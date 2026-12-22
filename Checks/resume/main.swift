@@ -344,7 +344,9 @@ func git(_ dir: String, _ args: [String]) -> (Int32, String) {
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
     p.arguments = ["-C", dir, "-c", "user.name=Sam", "-c", "user.email=sam@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"] + args
     p.environment = ["HOME": home, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CEILING_DIRECTORIES": code]
-    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+    // (its answer only: in the guard the /usr/bin/git shim can't write its lookup cache and warns on stderr, a new file name
+    // each time, which made two equal answers differ)
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
     try? p.run(); p.waitUntilExit()
     return (p.terminationStatus, String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
 }

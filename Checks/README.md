@@ -65,7 +65,9 @@ Keychain. Inside it:
 - **The network**: none.
 
 The compiles are outside it (swiftc's macro plug-ins fail inside a sandbox), and so is `uiguard`, a shell script with no
-suite program. A program in it gets a system `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`).
+suite program. A program in it gets a system `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`). A log may show `couldn't create cache
+file … xcrun_db` from Apple's `git` and `python3` shims: their lookup cache is in the shared temporary folder, which stays
+closed; they carry on without it.
 
 It is on by default. `guard/make-guard.sh` writes the profiles and proves them, once per `run.sh` call (a few seconds): if a
 probe is wrong, nothing runs. No probe touches anything real, also with a broken guard: stand-ins of the home, the system
