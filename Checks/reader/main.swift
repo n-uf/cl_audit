@@ -2380,13 +2380,12 @@ do {
     check(idle.refuses(.tick(now: broken, statusLine: nil, folderThere: true)), "the library refuses a tick with no time")
     check(idle.handle(.tick(now: broken, statusLine: nil, folderThere: true)) == [] && idle == before, "a refused tick: no actions, the reader unchanged")
 
-    // a usage answer or failure refused: the read ends as an old one's does. Nothing of it is taken, the reader ticks at once, and
-    // that tick reads again (a generation -1, then a time asked that is no number)
+    // a usage answer or failure refused under another generation (-1): the read ends as an old one's does. Nothing of it is taken,
+    // the reader ticks at once, and that tick reads again
     let soon = t0.addingTimeInterval(1)
     let again = ReaderMachine.Action.fetchUsage(ReaderMachine.Request(key: "k1", generation: 0, asked: soon))
     for (what, event) in [("usage answer, generation -1", ReaderMachine.Event.usageAnswer(reading(), key: "k1", asked: t0, generation: -1, now: t0)),
-                          ("usage failure, generation -1", .usageFailed(.http(500), asked: t0, generation: -1, now: t0)),
-                          ("usage answer, no time asked", .usageAnswer(reading(), key: "k1", asked: broken, generation: 0, now: t0))] {
+                          ("usage failure, generation -1", .usageFailed(.http(500), asked: t0, generation: -1, now: t0))] {
         var m = machine()
         reading(&m)
         check(m.inFlight && m.refuses(event), "a read under way, and the library refuses its \(what)")
@@ -2395,6 +2394,28 @@ do {
               "\(what) refused: the read ends, nothing taken, a tick at once (\(out), \(m.state))")
         let next = m.handle(.tick(now: soon, statusLine: nil, folderThere: true))
         check(next.contains(again) && m.inFlight, "\(what) refused: the next tick reads again (\(next))")
+    }
+
+    // refused under the current generation (no time asked, no time now): a failed read. Claude Code is asked, as after any failed
+    // direct read; its answer refused too, the read ends, failed, and the next one waits for its time: never at once again
+    for (what, event) in [("usage answer, no time asked", ReaderMachine.Event.usageAnswer(reading(), key: "k1", asked: broken, generation: 0, now: t0)),
+                          ("usage failure, no time", .usageFailed(.http(500), asked: t0, generation: 0, now: broken))] {
+        var m = machine()
+        reading(&m)
+        check(m.inFlight && m.refuses(event), "a read under way, and the library refuses its \(what)")
+        let out = m.handle(event)
+        check(out == [.askThroughClaude(ReaderMachine.Request(key: "k1", generation: 0, asked: t0))]
+              && m.fallingBackFrom == .unexpectedReply && m.usage == nil,
+              "\(what) refused: a failed direct read, so Claude Code is asked (\(out))")
+        check(m.refuses(event), "…and the library refuses Claude Code's answer too")
+        let ended = m.handle(event)
+        check(ended == [.save] && !m.inFlight && m.failing && m.fallingBackFrom == nil,
+              "\(what) refused twice: the read ends as failed, no tick at once (\(ended), \(m.state))")
+        let at = m.handle(.tick(now: soon, statusLine: nil, folderThere: true))
+        check(at == [.save], "\(what) refused: no read again at once (\(at))")
+        let onTime = m.handle(.tick(now: t0.addingTimeInterval(300), statusLine: nil, folderThere: true))
+        check(onTime.contains(.fetchUsage(ReaderMachine.Request(key: "k1", generation: 0, asked: t0.addingTimeInterval(300)))),
+              "…the next read at its time (\(onTime))")
     }
 
     // a refused sign-in read: as a Keychain read that failed, looked for again after signInRetry; nothing is kept in its name
@@ -2424,15 +2445,58 @@ do {
     check(unasked.refuses(timeless), "the library refuses a lookup's answer with no time asked")
     _ = unasked.handle(timeless)
     check(unasked.lookupFails == 1 && unasked.loginEmail == nil, "…it too is a lookup that failed")
+    var otherwise = machine()
+    reading(&otherwise)
+    let numberless = ReaderMachine.Event.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: -1, expected: nil, now: t0)
+    check(otherwise.refuses(numberless), "the library refuses a lookup's answer for generation -1")
+    _ = otherwise.handle(numberless)
+    check(otherwise.lookupFails == 1 && otherwise.nextLookup == t0.addingTimeInterval(60) && otherwise.loginEmail == nil,
+          "…a lookup that failed all the same, nothing taken from it")
 
-    // a plan look's answer refused: the look ends as an old one's does, not in flight for ever; the next one comes on time
-    var planless = machine()
-    reading(&planless)
-    _ = planless.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0))
+    // a profile with no plan, the hourly look under way. `known`: its account was looked up before, so the look is the plan look;
+    // else it is the account lookup
     var none = PlanFacts(); none.orgType = "claude_free"; none.hasMax = false; none.hasPro = false
-    _ = planless.handle(.planLooked(none, key: "k1", asked: t0, generation: 0, now: t0))
     let atHour = t0.addingTimeInterval(3600)
-    _ = planless.handle(.tick(now: atHour, statusLine: nil, folderThere: true))
+    func looking(known: Bool) -> (ReaderMachine, [ReaderMachine.Action]) {
+        var m = machine()
+        reading(&m)
+        if known { _ = m.handle(.lookupAnswer(email: "mo@example.com", key: "k1", asked: t0, generation: 0, expected: nil, now: t0)) }
+        _ = m.handle(.planLooked(none, key: "k1", asked: t0, generation: 0, now: t0))
+        let out = m.handle(.tick(now: atHour, statusLine: nil, folderThere: true))
+        return (m, out)
+    }
+    func isLook(_ a: ReaderMachine.Action) -> Bool {
+        switch a {
+        case .lookUp, .lookUpPlan: return true
+        default: return false
+        }
+    }
+
+    // the hourly lookup's answer refused: the look is over, tried again in five minutes
+    var (nameless, hourly) = looking(known: false)
+    let noName = ReaderMachine.Event.lookupAnswer(email: "mo@example.com", key: "k1", asked: atHour, generation: -1, expected: nil, now: atHour)
+    check(hourly.contains(.lookUp(ReaderMachine.Request(key: "k1", generation: 0, asked: atHour))) && nameless.state == .noPlan
+          && nameless.inFlight && nameless.refuses(noName), "no plan, the account being looked up, and the library refuses the answer for generation -1")
+    let dropped = nameless.handle(noName)
+    check(dropped == [.save] && !nameless.inFlight && nameless.state == .noPlan && nameless.loginEmail == nil
+          && nameless.nextPlanCheck == atHour.addingTimeInterval(300), "the hourly lookup's answer refused: the look is over (\(dropped))")
+    let retried = nameless.handle(.tick(now: atHour.addingTimeInterval(300), statusLine: nil, folderThere: true))
+    check(retried.contains(where: isLook) && nameless.inFlight, "…looked at again in five minutes (\(retried))")
+
+    // the plan look's answer refused under the current generation (no time asked): a failed look, on its usual retry
+    var (failedLook, _) = looking(known: true)
+    let untimed = ReaderMachine.Event.planLooked(none, key: "k1", asked: broken, generation: 0, now: atHour)
+    check(failedLook.state == .noPlan && failedLook.inFlight && failedLook.refuses(untimed),
+          "no plan, the profile being looked at, and the library refuses the answer with no time asked")
+    let failedOut = failedLook.handle(untimed)
+    check(failedOut == [.save] && !failedLook.inFlight && failedLook.nextPlanCheck == atHour.addingTimeInterval(300),
+          "the plan look's answer refused: a failed look, no tick at once (\(failedOut))")
+    let atOnce = failedLook.handle(.tick(now: atHour.addingTimeInterval(1), statusLine: nil, folderThere: true))
+    let fiveOn = failedLook.handle(.tick(now: atHour.addingTimeInterval(300), statusLine: nil, folderThere: true))
+    check(atOnce == [.save] && fiveOn.contains(where: isLook), "…looked at again in five minutes, not before (\(atOnce), \(fiveOn))")
+
+    // refused under another generation (-1): the look ends as an old one's does, not in flight for ever; the next one comes on time
+    var (planless, _) = looking(known: true)
     let facts = ReaderMachine.Event.planLooked(none, key: "k1", asked: atHour, generation: -1, now: atHour)
     check(planless.state == .noPlan && planless.inFlight && planless.refuses(facts),
           "no plan, the profile being looked at, and the library refuses the answer for generation -1")

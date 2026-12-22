@@ -307,22 +307,24 @@ struct ReaderMachine: Equatable {
     /// What stands for an answer the library refused. nil for any other event (nothing waits for it). `now` is the last time the
     /// reader was told, `generation` its current one.
     ///
-    /// A usage answer or failure, a plan look and a renewal's end go in as an old generation's: the library ends the read or the
-    /// renewal under way and takes nothing from it (after a read it ticks at once). The refused event's own generation is not
-    /// used, as it may be why it was refused.
+    /// A usage answer or failure, or a plan look, refused under the current generation is a failed one: the usual failure and
+    /// retry (never a read again at once, which a refusal that repeats would turn into a tight loop). Refused under any other
+    /// generation (an old one, or no number the library takes), it and a renewal's end go in as an old generation's: the library
+    /// ends the read or the renewal under way and takes nothing from it. A lookup's answer is always a lookup that answered
+    /// nothing under the current generation, as an old one's would not end the look of a profile with no plan.
     private static func standIn(_ e: Event, now: Date, generation current: Int) -> Event? {
         let old = current == 0 ? 1 : current - 1        // never the current one, and a number the library takes
+        /// The generation a refused read's stand-in goes in under.
+        func like(_ refused: Int) -> Int { refused == current ? current : old }
         /// The time it was asked at, when it is one the library takes.
         func at(_ asked: Date) -> Date { asked.timeIntervalSince1970.isFinite ? asked : now }
         switch e {
-        case let .usageAnswer(_, key, asked, _, _), let .usageFailed(_, asked, _, _, key):
-            return .usageFailed(.unexpectedReply, asked: at(asked), generation: old, now: now, key: key)
-        case let .lookupAnswer(_, key, asked, generation, expected, _, _, _):
-            // (a lookup that answered nothing, under its own generation: an old lookup's answer is dropped before it can end the
-            // look of a profile with no plan)
-            return .lookupAnswer(email: nil, key: key, asked: at(asked), generation: generation, expected: expected, now: now)
-        case let .planLooked(_, key, asked, _, _):
-            return .planLooked(nil, key: key, asked: at(asked), generation: old, now: now)
+        case let .usageAnswer(_, key, asked, generation, _), let .usageFailed(_, asked, generation, _, key):
+            return .usageFailed(.unexpectedReply, asked: at(asked), generation: like(generation), now: now, key: key)
+        case let .lookupAnswer(_, key, asked, _, expected, _, _, _):
+            return .lookupAnswer(email: nil, key: key, asked: at(asked), generation: current, expected: expected, now: now)
+        case let .planLooked(_, key, asked, generation, _):
+            return .planLooked(nil, key: key, asked: at(asked), generation: like(generation), now: now)
         case .signInRead:
             // the current generation: a sign-in that could not be read, as a failed Keychain read is (looked for again after
             // signInRetry)
