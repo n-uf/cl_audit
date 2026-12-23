@@ -64,8 +64,11 @@ is read, and when the reader reads (its state machine: the sign-in, the account 
 a built static library: `Vendor/AGENT_USAGE` pins its version and the sha256 of its files, the header and module map are committed in
 `Vendor/agent-usage-<tag>/`, and `scripts/vendor.sh` fetches `libagent_usage.a` from that tag's release the first time (checking its
 sha256; `AGENT_USAGE_LIB=<path>` takes a local build instead), so builds after the first need no network. It is linked into the app only,
-never the widget or the Dock tile plug-in, and what the app calls of it reads no credential, file or clock: the Keychain read, the
-network requests and running `claude` stay here in Swift (`Sources/UsageCore.swift` and `Sources/ReaderMachine.swift` are the boundary).
+never the widget or the Dock tile plug-in, and it is never given a credential: the Keychain read, the network requests and running
+`claude` stay here in Swift (`Sources/UsageCore.swift` and `Sources/ReaderMachine.swift` are the boundary). The one part of it that
+touches files is the [readings shared on this Mac](#readings-shared-on-this-mac). `AGENT_USAGE_LOCAL=<a folder with a built
+agent-usage>` builds against that one instead, to try a library no tag has yet; such a build says so loudly and is never installed
+(`./build.sh` refuses without `--no-install`).
 
 Then open **cl_audit**. On a Mac with no profile yet it opens **Set up cl_audit** (see [First run](#first-run)):
 Claude Code, then the account, then a name. After that, **New profile** in Settings adds more. With **Usage in the Dock** on,
@@ -135,7 +138,12 @@ status page, `status.claude.com/api/v2/summary.json`: with no cookies, no login 
 at most every 5 minutes (and once after a failed usage read), and never when Settings ▸ General ▸ Privacy ▸ **Show
 Claude's status problems** is off. There is no cl_audit server, no analytics and no sign-up, and nothing else goes over
 the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt when the saved access key has
-run out, so Claude Code fetches a fresh one itself; cl_audit never writes it.
+run out, so Claude Code fetches a fresh one itself; cl_audit never writes it. The one exception is your own choice: with
+Antigravity on this Mac and **Show limits** pressed on the Dashboard (see [Other AI tools](#other-ai-tools-on-this-mac)),
+cl_audit runs Antigravity's own command, which asks Google with its own sign-in.
+
+**What it shares on this Mac: percents and times, never who you are.** Other programs of yours can read what cl_audit
+measured, from files in its own folder; see [Readings shared on this Mac](#readings-shared-on-this-mac).
 
 **What it doesn't change.** Any app running under your macOS user can read Claude Code's saved login the
 same way; that is how Claude Code stores it. cl_audit makes it neither safer nor more exposed, so install
@@ -331,6 +339,20 @@ with each reset and what it brings back), the next changes, what you use and whe
 number, how many are full, and "Covered" or the next reset or when it is short. Its words are the card's. A click on it
 opens the Dashboard (only that exact address does; a Dock icon's own copy of cl_audit never claims it). Settings ▸
 General ▸ Capacity has a line saying it exists and where to add it.
+
+### Other AI tools on this Mac
+
+With another AI tool signed in on this Mac, the Dashboard has one more card, **Other tools**: its limits, read only, each
+dated when it was measured. With Claude alone there is no such card and no trace of one. These limits are in no total, no
+alert and no profile of yours.
+
+- **Codex:** read from the session files Codex already wrote, about every 5 minutes: only the limits its server sent after a
+  turn, nothing else of a conversation. Nothing is started, so a number is as old as Codex's last use. Codex counts as signed
+  in while its `~/.codex/auth.json` is there (looked for by name, never opened); a Codex that keeps its sign-in in the Keychain
+  isn't shown.
+- **Antigravity:** its limits come only from its own command, so it is offered first (**Show limits** / **Not now**) and its
+  `agy usage --json` runs every 15 minutes only after you say yes; **Stop** ends it. To be offered again after Not now or Stop:
+  `defaults delete local.usage-n-uf otherProduct.antigravity`.
 
 ### Which account is in use
 
@@ -1136,6 +1158,11 @@ cancellation is quick to fix. The accounts come from the profiles you have signe
 - **The month's total** sits under the rows: "December $520 plans + $12 extra credits". A note under it names the
   accounts that have no price yet, no renewal day yet or credits cl_audit can't tell this month ("Credits unknown this
   month: Work."), so a missing figure is said, never counted as $0.
+- **What you say is kept with its history:** each price, date and cancellation is also a dated entry in a private file on this
+  Mac (`~/Library/Application Support/usage-n-uf/billing/`, taken over from your settings the first time, with a copy of them as
+  they were), so a cancellation today and a plan that runs until next month are two facts, and nothing is assumed: a billing switch
+  you never touched is no promise to renew. An amber line under a row says when something recorded contradicts itself (a price
+  changed in two versions of cl_audit at once, say); setting it again settles it. Nothing here changes your subscription.
 - **The same fields** are on each account's own page (Settings ▸ the profile ▸ Accounts), and open in place from a click
   on the account's payment in the Capacity card's list. Edit in any of the places and the others change at once.
 
@@ -1924,24 +1951,56 @@ signed out; to watch its limits at the same time, give it a profile of its own (
 ### Uninstalling
 
 Uninstall cl_audit (Settings ▸ General ▸ About ▸ the **Uninstall cl_audit** key, or the cl_audit menu's **Uninstall
-cl_audit…**) always removes every Dock icon app and its pin
-(your other pins stay), the agent and its background item, saved usage, settings, caches and preferences, the
-Terminal scripts cl_audit wrote, and then moves cl_audit itself to the Trash. Per profile, off by default, it can
-also delete its Claude Code folder (signed out first) and its own Claude window's data; `~/.claude` and the standard
-window are never offered, a folder another profile shares items from goes only together with that profile's, and
-Claude must be closed first where it uses a folder that goes. A note at the end lists what was kept.
+cl_audit…**) stops the agent and unregisters its background item, then moves what is cl_audit's **to the Trash**, where it can
+be put back from: every Dock icon app (its pin goes; your other pins stay), its data folder
+`~/Library/Application Support/usage-n-uf` with the settings, saved usage, billing register, shared readings and session
+backups, and last cl_audit itself. In a backups folder you chose yourself only the backups cl_audit made go (known by their own
+manifest); the folder and anything else in it stay. Caches, preferences and the Terminal scripts cl_audit wrote are deleted. Per
+profile, off by default, it can also delete its Claude Code folder (signed out first) and its own Claude window's data;
+`~/.claude` and the standard window are never offered, a folder another profile shares items from goes only together with that
+profile's, and Claude must be closed first where it uses a folder that goes. A note at the end lists what was kept.
+
+Something that can't be moved to the Trash (a disk without one, a file in use) is never deleted instead: it stays where it is, the
+note names it with the reason, and **Try Again** moves only what is left. cl_audit itself stays until everything else is gone.
 
 From Terminal: `/Applications/cl_audit.app/Contents/MacOS/UsageDock --uninstall` lists what would go; add `--yes`
-to do it, and `--delete-folders=work,starpay` (profile ids) for those profiles' folders.
+to do it, and `--delete-folders=work,starpay` (profile ids) for those profiles' folders. It ends with 1 when something couldn't
+be moved; the same command tries again.
 
-Dragged cl_audit to the Trash instead? While its agent still runs (it does until you log out), it offers once to
-remove the Dock icon apps, the agent and the settings; later, the first Dock icon you open does. It never deletes
-a folder. macOS can't start the agent again from the Trash, so nothing of cl_audit keeps reading after that.
+Dragged cl_audit to the Trash instead? While its agent still runs (it does until you log out), it stops reading at once and
+waits 5 seconds to see whether the app comes back (an update replaces it for a moment; Put Back brings it back). If it stays
+away, it asks: **Move Data to Trash** or **Keep Data**. Either way the background agent is unregistered and ends, and no Claude
+folder is touched; put cl_audit back while the question stands and it goes away by itself. Dragged away after you logged out or
+quit the agent, nothing of cl_audit runs to notice: the first Dock icon you open asks instead, and with no Dock icon the data
+stays in the folder above. To remove it then, move that folder to the Trash, or install cl_audit again and uninstall it.
 
 Profiles are saved on this Mac only, in `~/Library/Application Support/usage-n-uf/accounts.json`
 (format: `accounts.example.json`). Only the cl_audit window edits it (and the agent, to record a Dock icon
 dragged out by hand), through one locked write. When cl_audit starts it brings the Dock icon apps up to
 date; the agent starts the ones that should run.
+
+## Readings shared on this Mac
+
+Several programs of yours may want the same limits: cl_audit, cl_quick, a script using the library's own command. So that they
+don't each ask Anthropic, and all show the same number, each keeps what it measured in a folder of its own and may look into the
+others'. There is no server, no shared folder and nothing to set up; a program that isn't there simply has no readings.
+
+- **What cl_audit writes:** one small file per account in
+  `~/Library/Application Support/usage-n-uf/readings/v2/`, readable by you alone (folders 0700, files 0600): each limit's percent
+  and reset time, usage credits, when it was measured and from where, and the latest check of each source. The account is an
+  opaque key (`s-` and 16 hex digits). **Never** an address, a name, a profile, a path, a prompt, an account id or a token. Only a
+  reading whose account and organisation are known for certain is written.
+- **What it reads:** the same kind of file in cl_quick's folder (`~/Library/Application Support/cl_quick`) and in the temporary
+  folder of the library's command, only for an account a profile here is signed in to. It never makes those folders. A newer
+  reading found there is shown with its own time and source ("numbers from Claude Code"); it sends no alert, enters no history and
+  is never passed on as cl_audit's.
+- **A busy Anthropic is left alone together:** when it told one of them to wait, the others wait too, at **Refresh now** as well
+  (for at most 10 minutes on another program's word).
+- After writing, cl_audit says "look again" to your other programs, a notice with nothing in it.
+
+The format is the library's ([agent-usage](https://github.com/n-uf/agent-usage), `contract/v2`). The profiles' own records
+(`status/`) stay private to cl_audit's screens and are never shared. To remove the readings, delete the `readings` folder;
+uninstalling takes it along.
 
 ## How it works
 
