@@ -3572,7 +3572,7 @@ do {
     } else { check(false, "waiting: binding found") }
     // (the card's layout and Details' line are the render suite's: pictures and a click on the line)
     let uninstall = text("Uninstall.swift")
-    if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "try? fm.removeItem(at: Store.folder)") {
+    if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "folder: Store.folder, places:") {
         check(c.lowerBound < f.lowerBound && c.lowerBound < s.lowerBound, "waiting: Uninstall takes the entries out before the folders and cl_audit's own folder go")
     } else { check(false, "waiting: Uninstall's steps found") }
     check(text("Removal.swift").contains("Waiting on you: cl_audit's helper in its Claude Code settings"), "waiting: the Remove sheet lists it under what always goes")

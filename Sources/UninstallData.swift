@@ -1,0 +1,127 @@
+// UninstallData: how Uninstall takes cl_audit's own things away: to the Trash, where they can be put back from, each with an outcome
+// of its own. What couldn't be moved is said and can be tried again; nothing is deleted in its place.
+//
+// Only what is provably cl_audit's goes: its data folder (settings, saved usage, the readings it shares, its billing register, its
+// backups), its Dock icon apps, and in a backups folder the person chose the backups whose own manifest says they are cl_audit's. The
+// chosen folder itself, anything else in it and anything behind a link stay.
+
+import Foundation
+
+extension Uninstall {
+    /// One thing Uninstall was to take away, and what came of it.
+    struct Item: Equatable {
+        enum Outcome: Equatable {
+            /// In the Trash.
+            case trashed
+            /// It wasn't there.
+            case absent
+            /// Still where it was, and why.
+            case failed(String)
+        }
+        var what: String
+        var url: URL
+        var outcome: Outcome
+        var failed: Bool { if case .failed = outcome { return true }; return false }
+
+        /// "cl_audit's data folder (~/Library/…): you don't have permission": for the note at the end.
+        var words: String {
+            guard case .failed(let why) = outcome else { return what }
+            return "\(what) (\(tilde(url.path))): \(why)"
+        }
+    }
+
+    /// How an uninstall ended: every item's outcome, and what was kept on purpose, in words.
+    struct Report {
+        var items: [Item] = []
+        var kept: [String] = []
+        /// cl_audit.app, left in its place because something couldn't be moved: it is what tries again.
+        var app: URL?
+        var failed: [Item] { items.filter(\.failed) }
+        var complete: Bool { failed.isEmpty }
+
+        /// What to say when it isn't: each thing left, and how to go on.
+        var problem: String? {
+            guard !complete else { return nil }
+            return "Couldn't be moved to the Trash: " + failed.map(\.words).joined(separator: "; ")
+                + ". Try again, or move them to the Trash yourself." + (app == nil ? "" : " cl_audit itself stays until they are gone.")
+        }
+    }
+
+    /// Moves one thing to the Trash. A check gives its own: none touches the person's.
+    nonisolated(unsafe) static var toTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
+    /// `url` to the Trash (a link itself, never what it points at); looked at again afterwards, so "moved" means it is gone from here.
+    static func trash(_ url: URL, _ what: String) -> Item {
+        guard there(url) else { return Item(what: what, url: url, outcome: .absent) }
+        do { try toTrash(url) } catch { return Item(what: what, url: url, outcome: .failed(PlainWords.why(error))) }
+        return Item(what: what, url: url, outcome: there(url) ? .failed("it is still there") : .trashed)
+    }
+
+    /// The Dock icon apps, the backups in a folder the person chose, then cl_audit's own folder (last: what says which backups are its
+    /// own is read from it). Each on its own: one that fails holds up no other.
+    static func moveData(apps: [URL], folder: URL, places: [URL]) -> [Item] {
+        apps.map { trash($0, $0.deletingPathExtension().lastPathComponent) }
+            + places.flatMap { placedBackups($0, own: folder) }.map { trash($0, "Backups of cl_audit") }
+            + [trash(folder, "cl_audit's data folder, with its backups")]
+    }
+
+    /// Where the person has cl_audit keep its backups (Settings ▸ General ▸ Backups), as the app's own preferences say it: the agent and
+    /// a Dock icon app have preferences of their own, which don't.
+    static func backupsPlace(_ defaults: UserDefaults = CapacityPrefsStore.defaults) -> URL {
+        let p = defaults.string(forKey: BackupPrefs.placeKey) ?? ""
+        return p.isEmpty ? BackupPrefs.defaultPlace : URL(fileURLWithPath: expand(p))
+    }
+
+    /// What in a chosen backups folder is cl_audit's: a profile's folder whole when it holds verified backups and nothing else, else
+    /// each verified backup in it. None for its own folder's backups (they go with it), and never the chosen folder itself.
+    static func placedBackups(_ place: URL, own: URL) -> [URL] {
+        let mine = FolderKey.canonical(own.path), here = FolderKey.canonical(place.path)
+        guard here != mine, !here.hasPrefix(mine + "/") else { return [] }
+        let fm = FileManager.default
+        return ((try? fm.contentsOfDirectory(atPath: place.path)) ?? []).sorted().flatMap { profile -> [URL] in
+            let dir = place.appendingPathComponent(profile)
+            guard plainFolder(dir) else { return [] }
+            // (a manifest that reads, names this profile and this backup: SessionsBackup.load)
+            let verified = SessionsBackup.list(profile: profile, place: place).map(\.id).filter { plainFolder(dir.appendingPathComponent($0)) }
+            guard !verified.isEmpty else { return [] }
+            let others = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).subtracting(verified).subtracting([".DS_Store"])
+            return others.isEmpty ? [dir] : verified.sorted().map { dir.appendingPathComponent($0) }
+        }
+    }
+
+    /// Only what failed, once more; then cl_audit itself, when nothing is left in the way.
+    static func retry(_ r: Report) -> Report {
+        var out = r
+        out.items = r.items.map { $0.failed ? trash($0.url, $0.what) : $0 }
+        if out.complete, let app = r.app { out.app = nil; out.items.append(trash(app, "cl_audit")) }
+        return out
+    }
+
+    private static func there(_ url: URL) -> Bool { var st = stat(); return lstat(url.path, &st) == 0 }
+    private static func plainFolder(_ url: URL) -> Bool { var st = stat(); return lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR }
+
+    // MARK: cl_audit.app in the Trash: the answer
+
+    enum TrashAnswer: Equatable {
+        /// Move Data to Trash.
+        case move
+        /// Keep Data.
+        case keep
+        /// The app came back while the question stood: nothing is done.
+        case cameBack
+    }
+
+    /// Does what the person answered. Either answer ends the background agent for good and leaves with 0 (launchd starts an agent again
+    /// only after another exit); an app that came back changes nothing, and the caller goes on.
+    static func finish(_ answer: TrashAnswer, move: () -> Report, tell: (Report) -> Void, unregister: () -> Void, leave: (Int32) -> Void) {
+        switch answer {
+        case .cameBack: return
+        case .move:
+            let r = move()
+            if !r.complete { tell(r) }
+        case .keep: break
+        }
+        unregister()
+        leave(0)
+    }
+}

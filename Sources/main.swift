@@ -212,8 +212,8 @@ if args.count >= 2, args[1] == "--agent-register" {
 }
 
 if args.count >= 2, args[1] == "--agent-unregister" {
-    do { try Agent.service.unregister(); print("unregistered") } catch { print("couldn't unregister: \(error.localizedDescription)") }
-    exit(0)
+    // (also run from cl_audit.app in the Trash by its agent, which asks whether it worked: Agent.unregister(inside:))
+    do { try Agent.service.unregister(); print("unregistered"); exit(0) } catch { print("couldn't unregister: \(error.localizedDescription)"); exit(1) }
 }
 
 // Three roles: the agent (the helper inside cl_audit.app), a profile's Dock icon (UsageAccountID in its
