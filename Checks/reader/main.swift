@@ -2636,6 +2636,11 @@ do {
     check(SafeFiles.replace(link.path, with: Data("new".utf8)) && mode(link) == 0o600 && (try? String(contentsOf: outside, encoding: .utf8)) == "x",
           "a write over a link: the link replaced, its target untouched")
     check(!SafeFiles.replace("\(home)/no-such-folder/x.json", with: Data("new".utf8)), "no folder: not written, and said so")
+    let was = fm.currentDirectoryPath, bare = folder.appendingPathComponent("mode-bare.json")
+    check(fm.changeCurrentDirectoryPath(folder.path) && SafeFiles.replace("mode-bare.json", with: Data("new".utf8)) && mode(bare) == 0o600,
+          "a bare name: written in the current folder")
+    _ = fm.changeCurrentDirectoryPath(was)
+    try? fm.removeItem(at: bare)
     [other, outside, link].forEach { try? fm.removeItem(at: $0) }
     Store.removeStatus(id)
     Store.announceStatus = ownAnnounce

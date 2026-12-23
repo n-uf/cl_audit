@@ -2,8 +2,8 @@
 # requires.capabilities.
 #
 # cl_audit is a macOS app, so only what reads the repository runs here (scripts/static-gates.sh: bash, git, awk, python3):
-#   - ui: new views stay out of Sources/, and scripts/ui-legacy.txt only shrinks against main's (the runner's clone holds one commit,
-#     so main's newest is fetched from GitHub);
+#   - ui: new views stay out of Sources/, and scripts/ui-legacy.txt holds no stale line. The runner's clone is one commit and nothing is
+#     fetched, so that the list only shrinks against main's is judged by ci.yml's static job, which has the whole history;
 #   - leaks: no real address, id or personal path in the checks, the contract and its docs;
 #   - launcher: the agent's launcher is the pinned source;
 #   - ci: the CI workflow runs every suite that needs no screen.

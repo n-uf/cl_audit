@@ -27,7 +27,8 @@ enum SafeFiles {
     /// written, and what was there is as it was.
     @discardableResult
     static func replace(_ path: String, with data: Data, mode: mode_t = 0o600) -> Bool {
-        let folder = (path as NSString).deletingLastPathComponent
+        let named = (path as NSString).deletingLastPathComponent
+        let folder = named.isEmpty ? "." : named        // (a bare name lies in the current folder, not in /)
         guard let temp = try? CreateOnly.Temp("\(folder)/.\(UUID().uuidString).tmp", mode: mode) else { return false }
         defer { temp.discard() }            // (after the rename its name is gone: nothing to take away)
         guard fchmod(temp.fd, mode) == 0, CreateOnly.writeAll(temp.fd, data) else { return false }
@@ -40,7 +41,7 @@ enum SafeFiles {
     static func ownerOnly(_ path: String) {
         var st = stat()
         guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), st.st_mode & 0o077 != 0 else { return }
-        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return }
         defer { close(fd) }
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return }

@@ -25,6 +25,22 @@ make "$launcher" && make "$work/again/cl_audit-agent"; check $? "it compiles and
 cmp -s "$launcher" "$work/again/cl_audit-agent"; check $? "two builds of it are the same file, byte for byte"
 "$repo/scripts/launcher-pin.sh" "$launcher"; check $? "the built one: the pinned file, or made with another Xcode"
 
+# what isn't validly signed fails the pin on its own, whichever Xcode made it
+refused() {   # refused FILE WHY WHAT
+  local out st; out="$("$repo/scripts/launcher-pin.sh" "$1" 2>&1)"; st=$?
+  [ "$st" = 1 ] && grep -q "^FAIL launcher: $2" <<< "$out"; check $? "$3: refused (exit $st)"
+}
+bad="$work/bad"; mkdir -p "$bad/bin"
+cp "$launcher" "$bad/unsigned" && codesign --remove-signature "$bad/unsigned"; refused "$bad/unsigned" "no valid signature" "one with no signature"
+cp "$launcher" "$bad/changed" && printf 'X' | dd of="$bad/changed" bs=1 seek=4096 conv=notrunc 2>/dev/null
+refused "$bad/changed" "no valid signature" "one changed after it was signed"
+head -c 2000 "$launcher" > "$bad/cut"; refused "$bad/cut" "no valid signature" "one cut short"
+# (a stand-in codesign, for certificates this Mac needn't have)
+printf '#!/bin/sh\n[ "$1" = --verify ] || echo "Authority=$SIGNER"\n' > "$bad/bin/codesign"; chmod +x "$bad/bin/codesign"
+PATH="$bad/bin:$PATH" SIGNER="Apple Development: Somebody" refused "$launcher" "signed neither" "one signed with another certificate"
+PATH="$bad/bin:$PATH" SIGNER="Developer ID Application: Somebody" "$repo/scripts/launcher-pin.sh" "$bad/unsigned" > "$bad/out" 2>&1 && grep -q "not compared" "$bad/out"
+check $? "one signed with a Developer ID: known by its team, its bytes not compared"
+
 # the made-up app's agent, at the one path the launcher may start
 agent="$app/Contents/Library/LoginItems/cl_audit Agent.app/Contents/MacOS/UsageDock"
 stand_in() {   # stand_in FILE WORD
