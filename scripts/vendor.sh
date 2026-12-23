@@ -25,18 +25,23 @@
 #   scripts/vendor.sh --check [usage]      the header, the module map and the library are the pinned ones (the library is fetched
 #                                          when missing; a build runs this, so builds after the first need no network)
 #   AGENT_USAGE_LIB=<path> ...             take the library from this file instead of the release asset (its sha256 is still checked)
+#   AGENT_USAGE_LOCAL=<dir> ...            the build uses that folder's library instead (scripts/agent-usage.sh): both forms leave the
+#                                          vendored copy out and say so, as --check does for a cl_ui that CL_UI_LOCAL points elsewhere
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 
 tmp="$(mktemp -d -t cl_vendor)"
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { sed -n '2,28p' "$0" >&2; exit 64; }
+usage() { sed -n '2,30p' "$0" >&2; exit 64; }
 
 # usage_ensure: Vendor/AGENT_USAGE is whole, the committed header and module map are the pinned ones, and Vendor/agent-usage-<tag>/
 # holds the pinned libagent_usage.a (fetched, or taken from $AGENT_USAGE_LIB, when it is missing or is another one). Says what it did.
 usage_ensure() {
   local pin="$repo/Vendor/AGENT_USAGE" tag libsha hsha msha dir lib got src
+  if [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
+    echo "vendor: agent-usage is LOCAL (AGENT_USAGE_LOCAL=$AGENT_USAGE_LOCAL): its vendored copy isn't checked, and isn't what is built"; return 0
+  fi
   [ -f "$pin" ] || { echo "FAIL: no Vendor/AGENT_USAGE" >&2; return 1; }
   read -r tag libsha hsha msha _ < "$pin"
   [ -n "${msha:-}" ] || { echo "FAIL: Vendor/AGENT_USAGE is <tag> <lib sha256> <header sha256> <module map sha256>" >&2; return 1; }
