@@ -64,6 +64,42 @@ enum ClaudeUsageAsk {
         guard FolderGuard.folderReady(folder.path), let claude = ClaudeCLI.find() else { return (nil, false) }
         guard let ran = Runs.Runner.run(program(claude: claude, folder: folder, base: ProcessInfo.processInfo.environment)) else { return (nil, false) }
         let usage = UsageParser.fromClaudeCode(ran.output, id: requestID, now: now(), source: source)
+        if let usage { note(refusals(in: ran.output), at: usage.fetchedAt) }
         return (usage, usage == nil && UsageParser.claudeCodeSaidNoLimits(ran.output, id: requestID))
+    }
+
+    // MARK: limits Claude refuses to go past
+
+    /// The limits the answer says are locked now (`locked_reason`), with its word for why: for the shared record only
+    /// (UsageExchange); the app's own numbers don't carry them.
+    static func refusals(in output: Data) -> [UsageExchange.Refusal] {
+        for line in output.split(separator: 0x0A) {
+            guard let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any], o["type"] as? String == "control_response",
+                  let r = o["response"] as? [String: Any], r["request_id"] as? String == requestID,
+                  let limits = (r["response"] as? [String: Any])?["rate_limits"] as? [String: Any] else { continue }
+            var out: [UsageExchange.Refusal] = []
+            func add(_ id: String, _ scope: String, _ w: [String: Any]) {
+                guard !out.contains(where: { $0.id == id && $0.scope == scope }) else { return }
+                if let why = (w["locked_reason"] as? String)?.trimmingCharacters(in: .whitespaces), !why.isEmpty { out.append(.init(id: id, scope: scope, reason: why)) }
+                else if UsageCore.bool(w["locked_reason"]) == true { out.append(.init(id: id, scope: scope, reason: nil)) }
+            }
+            if let w = limits["five_hour"] as? [String: Any] { add("five_hour", "all", w) }
+            if let w = limits["seven_day"] as? [String: Any] { add("weekly", "all", w) }
+            for w in limits["limits"] as? [[String: Any]] ?? [] where w["kind"] as? String == "weekly_scoped" {
+                let model = (w["scope"] as? [String: Any])?["model"] as? [String: Any]
+                if let name = model?["display_name"] as? String ?? model?["id"] as? String, let scope = UsageExchange.modelScope(name) { add("weekly", scope, w) }
+            }
+            return out
+        }
+        return []
+    }
+
+    /// The last answer's refusals, known by the reading's own time.
+    nonisolated(unsafe) private static var last: (at: Date, refusals: [UsageExchange.Refusal])?
+    private static let lastLock = NSLock()
+    private static func note(_ r: [UsageExchange.Refusal], at: Date) { lastLock.lock(); last = (at, r); lastLock.unlock() }
+    static func refusals(at: Date) -> [UsageExchange.Refusal] {
+        lastLock.lock(); defer { lastLock.unlock() }
+        return last.flatMap { abs($0.at.timeIntervalSince(at)) < 0.001 ? $0.refusals : nil } ?? []
     }
 }

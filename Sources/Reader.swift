@@ -10,7 +10,8 @@
 // The reading's logic and state are ReaderMachine's (Sources/ReaderMachine.swift): events in, actions out. This
 // class is its driver: it keeps the timers, looks at the folder's sign-in record (ClaudeAuth's watch), reads the Keychain
 // (the token stays here, never in the machine), asks the endpoints, reads the status line file, feeds what comes back to
-// the machine, and performs its actions in order (the alerts, the saved record, the read at a reset).
+// the machine, and performs its actions in order (the alerts, the saved record, the read at a reset). Readings are also shared with
+// other programs of this user through files (UsageExchange.swift): its own go out, a peer's newer one is shown as the peer's.
 
 import AppKit
 import ClaudeAuth
@@ -106,6 +107,10 @@ final class UsageReader {
             case let .numbersTaken(u, before, now):
                 // a reading taken for its confirmed account: the one another profile on the same seat reuses (SharedReads)
                 SharedReads.note(u, owner: machine.numbersAccount, organization: machine.numbersOrganization)
+                // …and the one other programs of this user may show (UsageExchange): only what this reader itself measured comes here
+                if let seat = numbersSeat {
+                    UsageExchange.live?.publish(u, seat: seat, folder: expand(account.configDir), creditsRead: machine.creditsAt == u.fetchedAt)
+                }
                 alertGate(u, before: before, now: now)
             case .planResetRead(let at): planResetRead(at)
             case .startedOver:
@@ -208,6 +213,7 @@ final class UsageReader {
         let dir = account.configDir
         send(.tick(now: Date(), statusLine: UsageParser.fromStatusLine(account),
                    folderThere: Account.isDefault(configDir: dir) || FolderGuard.isFolder(dir)))
+        lookAtPeers()
     }
 
     /// While a limit is full, a read the moment it resets (2 s after), so the cards, the Dock icon and the "back"
@@ -315,11 +321,87 @@ final class UsageReader {
             send(.usageAnswer(u, key: req.key, asked: req.asked, generation: req.generation, now: now))
             return
         }
-        URLSession.shared.dataTask(with: Self.request("usage", token: token)) { [weak self] data, resp, err in
-            DispatchQueue.main.async {
-                self?.finish(data: data, response: resp as? HTTPURLResponse, error: err, asked: req.asked, gen: req.generation, key: req.key)
+        whenAllowed(.direct, req) { me in
+            // (the kept sign-in can have gone while the shared records were looked at)
+            guard me.token(for: req) != nil else {
+                me.send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: Date(), key: req.key))
+                return
             }
-        }.resume()
+            Self.usageSeam(token) { [weak me] data, resp, err in
+                DispatchQueue.main.async {
+                    me?.finish(data: data, response: resp as? HTTPURLResponse, error: err, asked: req.asked, gen: req.generation, key: req.key)
+                }
+            }
+        }
+    }
+
+    /// How the usage endpoint is asked (the kept sign-in's token; its answer on any thread): a check that counts the asks gives its own.
+    nonisolated(unsafe) static var usageSeam: (_ token: String, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void = { token, done in
+        URLSession.shared.dataTask(with: request("usage", token: token), completionHandler: done).resume()
+    }
+
+    // MARK: readings shared with other programs of this user (UsageExchange)
+
+    /// Until when the provider asked to be left alone, as this reader last met it.
+    private var blockedUntil: Date?
+
+    /// Runs `ask` unless the provider told this Mac's user (this app, or another program) to wait: a scheduled read and Refresh now
+    /// alike. Then the read ends with nothing changed: no failure, no other source asked in its place, the next one at the usual pace.
+    /// Without an exchange (a check build) it runs at once.
+    private func whenAllowed(_ source: UsageExchange.Source, _ req: ReaderMachine.Request, _ ask: @escaping (UsageReader) -> Void) {
+        guard let exchange = UsageExchange.live else { ask(self); return }
+        exchange.blocked(source, seat: seat(for: req.key), folder: expand(account.configDir)) { [weak self] until in
+            guard let self else { return }
+            // (the scheduled read is the direct one: Claude Code's own deadline says nothing about when it comes next)
+            if source == .direct { self.blockedUntil = until }
+            guard let until else { ask(self); return }
+            agentLog.log("reader \(self.id, privacy: .public): the provider asked to wait until \(until, privacy: .public); \(source.rawValue, privacy: .public) isn't asked")
+            self.send(.usageAnswer(nil, key: req.key, asked: req.asked, generation: req.generation, now: Date()))
+            self.lookAtPeers()
+        }
+    }
+
+    /// The seat the numbers were read for, by both its ids (the token's own account lookup): what may be shared and compared. nil while
+    /// it isn't confirmed.
+    private var numbersSeat: Seat? {
+        guard !machine.unconfirmed, let account = machine.numbersAccount, !account.isEmpty,
+              let organization = machine.numbersOrganization, !organization.isEmpty else { return nil }
+        return Seat(account: account, organization: organization)
+    }
+    private func seat(for key: String?) -> Seat? { key != nil && machine.numbersKey == key ? numbersSeat : nil }
+
+    /// Tells the others that asking gave nothing, under the seat the sign-in is known to be of (none known: nothing is said).
+    private func share(_ failed: UsageExchange.Failed, _ source: UsageExchange.Source, key: String?, now: Date) {
+        guard let seat = seat(for: key) else { return }
+        UsageExchange.live?.publish(failed, source: source, seat: seat, folder: expand(account.configDir), at: now)
+    }
+
+    /// Another program's newer reading of these same numbers, shown in their place (save) with its own time and source. Never the
+    /// machine's: no alert, no history, no schedule and no record of cl_audit's own comes from it.
+    private var peer: (usage: Usage, seat: Seat, generation: Int)?
+    private var looking = false, lookAgain = false
+
+    /// Looks at what the other programs wrote: when one says so, and at every tick (a notice can be lost).
+    func lookAtPeers() {
+        guard !looking else { lookAgain = true; return }
+        guard let exchange = UsageExchange.live, !machine.stopped, let own = machine.usage, let seat = numbersSeat else { return }
+        looking = true
+        let generation = machine.generation
+        exchange.fresher(than: own, seat: seat, folder: expand(account.configDir)) { [weak self] found in
+            guard let self else { return }
+            self.looking = false
+            let before = self.peerUsage
+            if self.machine.generation == generation { self.peer = found.map { ($0, seat, generation) } }
+            if self.peerUsage != before { self.save() }
+            if self.lookAgain { self.lookAgain = false; self.lookAtPeers() }
+        }
+    }
+
+    /// The peer's reading while it still stands: the same folder and seat, and newer than this reader's own.
+    private var peerUsage: Usage? {
+        guard let p = peer, p.generation == machine.generation, let now = numbersSeat, now.account == p.seat.account,
+              now.organization == p.seat.organization, let own = machine.usage, p.usage.fetchedAt > own.fetchedAt else { return nil }
+        return p.usage
     }
 
     /// The direct read failed: Claude Code, signed in to the same folder, is asked for the same numbers (ClaudeUsageAsk: one
@@ -341,6 +423,10 @@ final class UsageReader {
             guard let self else { return false }
             return !self.machine.stopped && self.machine.generation == req.generation && self.keptSignInHolds(req.key)
         }
+        whenAllowed(.claudeCode, req) { me in me.askThroughClaude(req, wanted: wanted) }
+    }
+
+    private func askThroughClaude(_ req: ReaderMachine.Request, wanted: @escaping () -> Bool) {
         Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage, noLimits in
             guard let self else { return }
             let now = Date()
@@ -358,9 +444,11 @@ final class UsageReader {
                 // answered, with no limits at all, for a folder that has this sign-in: the direct failure stands, and the profile's
                 // plan is looked at (no plan says exactly this)
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code answered with no limits")
+                self.share(.init(outcome: "empty"), .claudeCode, key: req.key, now: now)
                 self.send(.usageFailed(.noLimits, asked: req.asked, generation: req.generation, now: now, key: req.key))
             } else {
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code gave no numbers either")
+                self.share(.init(outcome: "unavailable", stage: "ask"), .claudeCode, key: req.key, now: now)
                 self.send(.usageFailed(.network(Self.claudeFailure), asked: req.asked, generation: req.generation, now: now, key: req.key))
             }
         }
@@ -583,7 +671,25 @@ final class UsageReader {
             case let code: failure = .http(code)
             }
         }
+        // (a reply for a folder or account this reader has moved on from says nothing about the numbers' seat now)
+        if gen == machine.generation, let failed = Self.shared(failure, retryAfter: response?.value(forHTTPHeaderField: "Retry-After"), now: now) {
+            share(failed, .direct, key: key, now: now)
+            if let until = failed.notBefore { blockedUntil = until }
+        }
         send(.usageFailed(failure, asked: asked, generation: gen, now: now, key: key))
+    }
+
+    /// A direct read's failure as the shared records say it (UsageExchange); nil: nothing was asked. Only the provider's own Retry-After
+    /// is a deadline for the others: this reader's back-off is its own.
+    static func shared(_ f: ReaderMachine.Failure, retryAfter: String?, now: Date) -> UsageExchange.Failed? {
+        switch f {
+        case .rateLimited: return .init(outcome: "busy", stage: "http", notBefore: UsageExchange.retryAfter(retryAfter, now: now))
+        case .signInRejected: return .init(outcome: "access_denied", stage: "http")      // (filed for others as "unavailable")
+        case .http: return .init(outcome: "unavailable", stage: "http")
+        case .unexpectedReply: return .init(outcome: "invalid_response", stage: "parse")
+        case .network(let why): return why == OldNumbers.offline ? .init(outcome: "offline") : .init(outcome: "unavailable", stage: "network")
+        case .signInGone, .noLimits: return nil
+        }
     }
 
     /// A good reading: keep it, send what alerts it calls for, and plan the read at the next reset (saving is the
@@ -986,7 +1092,8 @@ final class UsageReader {
     /// Writes status/<id>.json when what this reader sees changed, and always after a refresh asked for or a read
     /// (`rewriteDue`); the write posts the "changed" notice. The agent is the record's one writer.
     func save() {
-        let m = machine, usage = m.usage, state = m.state
+        // (what is shown: this reader's own numbers, or another program's newer reading of them, with that one's time and source)
+        let m = machine, usage = peerUsage ?? m.usage, state = m.state
         guard !m.stopped else { return }
         noteSignIn()
         var status = StatusRecord(state: "\(state)")
@@ -1011,7 +1118,9 @@ final class UsageReader {
         // the sessions waiting on the person (Waiting on you): every surface draws them from here, none reads Claude Code's files
         status.waiting = waitWatch.lines.isEmpty ? nil : WaitingLines(Array(waitWatch.lines.prefix(WaitingLines.cap)))
         // when it reads next, for old numbers' "next try in 2 min" (none while it waits for something else: read at once)
-        status.nextTry = m.nextFetch > Date() && m.nextFetch < .distantFuture ? m.nextFetch : nil
+        // (never sooner than the provider allows)
+        let next = max(m.nextFetch, blockedUntil ?? .distantPast)
+        status.nextTry = next > Date() && next < .distantFuture ? next : nil
         // Claude's own service status, from the agent's one poll (ClaudeStatusPoller): the same for every profile, so the
         // app, the Dock tile and the widget read it from the record they already read
         // (the same value until its content changes or 15 minutes pass: a record isn't rewritten at every fetch)
