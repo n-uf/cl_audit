@@ -2,6 +2,7 @@
 """Looks for what must never be committed to this public repo: secrets, real addresses, real ids, personal paths and names.
 
   python3 -I -B leakscan.py ROOT [--skip DIR]... [--no-keys]
+  python3 -I -B leakscan.py --self-test        the word check's own rule, on made-up words
 
 Refuses (exit 1, one line per hit) on:
   - keys and tokens: the app's own SecretScan finds them (Sources/SecretScan.swift, the engines' one secret scan: no pattern
@@ -11,9 +12,11 @@ Refuses (exit 1, one line per hit) on:
   - an e-mail address whose domain is not example.com/.org/.net, *.invalid, *.test, *.example or a single word (x);
   - a UUID that is not one of the obviously synthetic fixtures (000...-4000-8000-..., aaaaaaaa-1111-..., abcdef01-...);
   - a path /Users/<anyone>;
-  - a personal or business word: the list is a local file, one word per line, never committed: $LEAKWORDS, or
-    Checks/.work/leakwords (the folder git ignores). Without that file the word check is skipped, and the first line of the
-    output says so.
+  - a personal or business word, also inside a longer one and in any case: the list is a local file, one word per line ("#" starts
+    a comment), never committed: $LEAKWORDS, or Checks/.work/leakwords (the folder git ignores). Without that file the word
+    check is skipped, and the first line of the output says so. Nor is a hash of the words committed, salted or not: they are
+    short, and a public hash of a short word is soon the word again. The one thing that isn't a hit is a word that only two
+    camel-case words side by side seem to spell (`borrowed`): "carolWay" doesn't hold "olWay", but "myCarol" holds "Carol".
 """
 import os, re, subprocess, sys, tempfile
 
@@ -63,6 +66,14 @@ def load_words(here):
 
 NAMES = None
 
+def borrowed(text, start, end):
+    """Whether text[start:end], a hit of the word list, is no word of the text's: it starts inside a camel-case word, takes only
+    its last letter or two, and goes on over the capital that starts the next one. Any other hit counts: at a word's start, in
+    one case throughout, or with three letters or more before the capital."""
+    if start == 0 or not (text[start - 1].isalpha() and text[start].islower()): return False
+    hump = next((i for i in range(start + 1, end) if text[i - 1].islower() and text[i].isupper()), None)
+    return hump is not None and hump - start <= 2
+
 def scan_text(text, keys=True):
     """The hits in a text: (line, what). Keys through the app's own SecretScan (the text goes to it as a file of its own)."""
     hits = []
@@ -78,7 +89,8 @@ def scan_text(text, keys=True):
         if not OK_UUID.match(m.group(0).lower()): hits.append((at(m.start()), f'id {m.group(0)}'))
     for m in PATHS.finditer(text): hits.append((at(m.start()), f'path {m.group(0)}'))
     if NAMES:
-        for m in NAMES.finditer(text): hits.append((at(m.start()), 'word ' + m.group(0)[:2] + '...'))
+        for m in NAMES.finditer(text):
+            if not borrowed(text, m.start(), m.end()): hits.append((at(m.start()), 'word ' + m.group(0)[:2] + '...'))
     return hits
 
 def main(argv):
@@ -113,5 +125,24 @@ def main(argv):
     print(f'leak scan: {files} files, {total} hits' + (f' (skipped: {", ".join(skip)})' if skip else ''))
     return 1 if total else 0
 
+def self_test():
+    """The word check on made-up words: what counts and the one thing that doesn't (`borrowed`)."""
+    global NAMES
+    bad = 0
+    def expect(word, text, hits):
+        nonlocal bad
+        global NAMES
+        NAMES = re.compile(re.escape(word), re.I)
+        got = sum(1 for _, what in scan_text(text, keys=False) if what.startswith('word '))
+        if got != hits: bad += 1; print(f'self-test: "{word}" in "{text}": {got} hits, not {hits}')
+    for text in ('carol', 'Carol', 'CAROL', 'myCarol', 'carolWay', 'xcarolx', 'my_carol', 'a@carol.example', 'xCAROLx', 'mycarOl'):
+        expect('carol', text, 1)                        # a word, alone or in a longer one, in any case
+    for text in ('let carolWay = 1', 'carolWay carolWay'): expect('olway', text, 0)      # …rol + Way: no word of the text's
+    for text in ('olWay', 'my olWay', 'OlWay', 'myOlWay', 'carolway', 'CAROLWAY', 'carol_way olway'): expect('olway', text, 1)
+    for text in ('mycarolWay', 'aCarolWay'): expect('carolway', text, 1)                  # three letters or more: a hit
+    NAMES = None
+    print('leak scan self-test: ' + ('ok' if not bad else f'{bad} wrong'))
+    return 1 if bad else 0
+
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(self_test() if sys.argv[1:] == ['--self-test'] else main(sys.argv[1:]))

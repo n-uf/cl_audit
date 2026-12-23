@@ -64,7 +64,9 @@
 #   removal   Uninstall's moves to the Trash (a stand-in folder) with an outcome each and another try, a chosen backups folder, the
 #             5 s wait before anything is asked and Put Back in it, what either answer does. `Uninstall.run` itself never runs
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
-#   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
+#   scan      the app's own SecretScan over every file in Checks/ (zero hits expected), then tools/leakscan.py: real addresses, ids and
+#             paths, and the personal and business words of a list kept out of the repository (LEAKWORDS=<file>, or Checks/.work/leakwords:
+#             one a line; with none the word check is skipped, and it says so)
 #   gallery   the look library's own pictures (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree): every
 #             main control of cl_ui in Std, Black and Silver, into Checks/.work/gallery/out. It builds only cl_ui (Checks/.work/gallery/
 #             modules, the same stamped recipe) and the gallery program, no kit module and no app source, so it takes seconds.
@@ -647,6 +649,7 @@ run_scan() {
 overall=0; skipped=""
 for s in "${suites[@]}"; do
   # (a name that reaches here without CL_AUDIT_DISTURB came from `all`: naming one is refused above)
+  ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" --self-test || st=1
   if [[ $disturb -eq 0 ]] && why="$(disturbs "$s")"; then
     echo "=== $s SKIPPED: $why (CL_AUDIT_DISTURB=1 runs it)"; skipped="$skipped $s"; continue
   fi
