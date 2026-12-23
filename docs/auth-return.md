@@ -41,11 +41,11 @@ cl_audit's** in the way back; the only address cl_audit answers is `cl-audit://d
 - A login is not taken for ended in its first 25 seconds (Terminal and `claude auth login` take a moment to show).
 - The end is known by: the sign-in window ending (S1, S2a, S4), the switch, first-run and default-profile pages seeing the account
   (S2b, S3, S5, S6), or a look every 3 seconds in the settings app while a return is pending at whether the login still runs
-  (any start); a Dock icon app deciding on a click looks once, at that time.
+  (any start); the agent, deciding on a Dock icon's click, looks once, at that time.
 
 ## Deciding who returns where (profile Dock icons)
 
-A profile's own Dock icon (IconApp, not the settings app) starts a sign-in from its details panel (S10). Its click normally
+A profile's own Dock icon (its click is answered by the agent, DockIconPanel) starts a sign-in from its details panel (S10). Its click normally
 shows the usage peek or the details panel. While that profile's sign-in is **waited for** (its Terminal login still runs) and
 within **2 minutes of the start**, the click instead asks cl_audit to land on the place the sign-in left: for most starts
 Settings ▸ that profile ▸ Accounts card, where the result shows; for one started from a Dashboard card (S7) the Dashboard. The panel
@@ -104,7 +104,7 @@ Not starts of a browser sign-in: the Claude app's own sign-in (done in the Claud
 | R5 | The sign-in finishing on its own: the window's end, the switch / first-run / default-profile page seeing the account, the login no longer running | `AuthReturn.endedNote` | the result line appears on whichever page is shown | nothing moves: a window on the place shows the result itself; a closed window stays closed; another page is left as it is |
 | R6 | The agent saving the account's record | `Store.statusChanged` | the cards update where they are | as R5 |
 | R7 | Settings… in the menu bar, a Dock icon's menu, ⌘, | `showSettingsWindow` | Settings ▸ General (`openDefault`), the place lost | the place (for another profile's page or card: that page, the return ends) |
-| R8 | Click on the profile's own Dock icon | `IconApp` reopen | the usage peek or the details panel | the place, through cl_audit, while its Terminal login runs and within 2 minutes of the start; after that the peek again |
+| R8 | Click on the profile's own Dock icon | `IconHost` reopen, `DockIconPanels` | the usage peek or the details panel | the place, through cl_audit, while its Terminal login runs and within 2 minutes of the start; after that the peek again |
 | R9 | Dashboard from its own key, the Window ▸ Dashboard item (⌘0), the Dock menu's Dashboard, the menu bar's Dashboard, the launcher's ⌘D; the Launcher menu item; the page keys; the Capacity widget (`cl-audit://dashboard`) | `showMain`, `openLauncher`, `application(_:open:)` | that page | that page: **the choice ends the pending return** |
 | R10 | Another Settings page, a link to another card | selection change, `showMain` with a profile | that page | that page; the return ends |
 | R11 | cl_audit started by the Dock click (it wasn't running); started by "Settings…" of a Dock icon's menu (`--settings`) | launch | the Dashboard; Settings ▸ General | the place (the same as R7 for `--settings`); started by the Capacity widget's link: the Dashboard (R9) |

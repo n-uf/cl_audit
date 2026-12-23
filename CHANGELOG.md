@@ -8,6 +8,13 @@ the notes before updating.
 
 ## Unreleased
 
+- **The Dock icon apps are small programs of their own**: each was a whole copy of cl_audit; now it is a program of under 1 MB that
+  draws the icon and hears the click, with no sign-in, Keychain, network or program-running code in it and no entitlement. The panels a
+  click opens are shown by cl_audit's background agent, and look and work as before; if the agent isn't running, a click opens cl_audit.
+  cl_audit makes the icon apps again once, by itself, after the update.
+- **The shared libraries are the 2.0 ones** (cl_kit, cl_ui, agent-usage's consumer library): nothing you see changes. A sign-in's token
+  now sits in a type that can't be printed, logged or saved, and numbers read directly from Anthropic are shared with your other programs
+  only when Anthropic's own reply for that sign-in named the account.
 - **Your programs share what they measured**: cl_audit keeps each account's limits in a small file of its own that other
   programs of yours can read, and shows a newer reading of theirs (cl_quick's, once its matching update is out) with its own time and
   source. The files hold percents, times and an opaque key: never an address, a name, a path or a token, and nothing leaves the

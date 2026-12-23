@@ -3,16 +3,18 @@
 cl_audit's own internal modules, one folder each (`Modules/<name>/*.swift`), built as static libraries before the app by
 the generic recipe in `scripts/modules.sh` (`build_module`), in the order of its `module_order`:
 
-- `audit_ui`: the screens. It holds `Feed` and takes the app's new UI (see `CLAUDE.md`); it may import `cl_ui` and the kit's
-  ProfileCore, AddressPrivacy and MenuRows. The build's UI guard, `scripts/ui-guard.sh`, fails when a view type lands in
+- `audit_ui`: the screens. It takes the app's new UI (see `CLAUDE.md`); it may import cl_ui's `CLUI` and `CLUITokens` and the kit's
+  ProfileCore (whose `Feed` carries a live value), AddressPrivacy and MenuRows. The build's UI guard, `scripts/ui-guard.sh`, fails when a view type lands in
   `Sources/` instead (its baseline is `scripts/ui-legacy.txt`).
 
-The look library, `cl_ui`, is not here: it is its own repository, [n-uf/cl_ui](https://github.com/n-uf/cl_ui), vendored in
-`Vendor/cl_ui-<tag>/` like the kit (its controls in every face: `Checks/run.sh gallery`).
+The look library, cl_ui, is not here: it is its own repository, [n-uf/cl_ui](https://github.com/n-uf/cl_ui), vendored in
+`Vendor/cl_ui-<tag>/` like the kit (its controls in every face: `Checks/run.sh gallery`). It is three modules: `CLUITokens` (the look
+as values, no SwiftUI: what the Dock tile plug-in and the Dock icon apps link), `CLUI` (the views over it) and `cl_ui`, which only
+passes `CLUI` on under its old name.
 
 - Each module is linted before it compiles: `module_rules` in `scripts/modules.sh` says what it may import and what it must
   not contain. A folder with no rules there, or not in `module_order`, fails the build. (cl_ui is linted by its own recipe,
-  `ui_build` in the vendored copy's `scripts/modules.sh`.)
+  `ui_lint` in its `scripts/modules.sh`.)
 - Each module is skipped while nothing it's built from changed: its content stamp (sources, flags, the recipe — the target,
   `scripts/modules.sh`, the kit's and cl_ui's `modules.sh` — `swiftc --version`, the stamps of what it imports) sits beside its
   library in `build/modules/` (the app) and `Checks/.work/kit-modules/` (the checks, built at `-Onone -enable-testing`, so

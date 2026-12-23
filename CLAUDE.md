@@ -7,8 +7,8 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   `cl_*`, as `cl_ui`). Never a new view, panel, window, button style or AppKit view in `Sources/`, and no new file there that
   imports SwiftUI. The name is the one variable `ui_module_name` in `scripts/ui-module.sh`.
 - A view in the module takes values and closures, never a singleton and never a whole app model: the app passes in what it
-  shows and what to do (`Feed<Value>` carries a live value, `Modules/audit_ui/Feed.swift`). The module may import SwiftUI,
-  AppKit, Foundation, Charts and the kit's ProfileCore, AddressPrivacy and MenuRows only; no Runs, ClaudeAuth,
+  shows and what to do (`Feed<Value>`, ProfileCore's, carries a live value). The module may import SwiftUI,
+  AppKit, Foundation, Charts, cl_ui's CLUI and CLUITokens, and the kit's ProfileCore, AddressPrivacy and MenuRows only; no Runs, ClaudeAuth,
   UserDefaults, FileManager, Process, NSWorkspace, open/save panels, `DispatchQueue.global`, `.shared`;
   `module_rules` in `scripts/modules.sh` is the lint, and it fails the build before the module compiles.
 - To add a type: put it in `Modules/audit_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
@@ -26,6 +26,9 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   is not counted; review catches it, not the build. It still belongs in `audit_ui`.
 - Not scanned, exempt: `Widget/WidgetViews.swift` and `DockTile/Plugin.swift`. They are separate targets (the widget
   extension, the Dock tile plug-in that runs in the Dock's process) and can't take `audit_ui` views.
+- `DockTile/` (the plug-in) and `IconHost/` (the program of every profile's Dock icon app) take no SwiftUI at all, and nothing that
+  reads a sign-in, runs a program or asks the network. Their sources are the short lists in `scripts/dock-programs.sh`; what they
+  hold is checked on the built files (`scripts/isolation.sh`, by `scripts/app-report.sh` and `Checks/run.sh docktile`).
 - The shared look files (`Faces.swift`, `Style.swift`, `Settings.swift`, `SettingsLayout.swift`) are being cut down for the
   shared UI library (cl_ui): check with the hub before editing them.
 
@@ -35,4 +38,6 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   modules; a module whose sources, flags and imports are unchanged is skipped). Never plain `./build.sh`.
 - Suites: `~/.claude/bin/heavy.sh -- Checks/run.sh <suite>`, one at a time; never a full render run (`RENDER_ONLY=<prefix>`
   for pictures). `Checks/run.sh audit_ui` checks the UI module on its own, `uiguard` the guard.
+- cl_kit, cl_ui and agent-usage can each be a local checkout for a try: `CL_KIT_LOCAL`, `CL_UI_LOCAL`, `AGENT_USAGE_LOCAL`
+  (`scripts/modules.sh`, `scripts/agent-usage.sh`). Such a build is never installed or released.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.
