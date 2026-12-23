@@ -7,7 +7,8 @@
 // core as JSON and come back as the same types, and the names the rest of the app and the checks always used (UsageParser,
 // PlanFacts.parse, ClaudeStatus.parse) are kept, each one a call. The core never reads a credential, a file or a clock: every
 // call here carries its `now`. Reader.swift still does the Keychain read, the HTTP requests and running `claude`; it hands the
-// bodies and answers to the core.
+// bodies and answers to the core. The one part that does touch files is `AIUsage` below: the readings shared with other programs of
+// this user (UsageExchange.swift), never on the main thread and never with a token.
 //
 // Times cross as seconds since 1970 (a Date's own `timeIntervalSince1970`, so a time that went through the core comes back to the
 // same second and fraction it was given); an unbounded time in the core's state is the words "distantPast" / "distantFuture".
@@ -258,6 +259,254 @@ extension PlanFacts {
         case "none": return .none
         default: return .unclear
         }
+    }
+}
+
+// MARK: - The v2 exchange (readings shared with other programs of this user)
+
+/// The library's v2 calls, typed. What a program measured is a record in a folder of its own, and any of them may read the others'
+/// (the library's contract/v2/README.md); `UsageExchange` is what cl_audit does with it.
+///
+/// Every call reads or writes files, and a refresh waits for a program, so none runs on the main thread: called there it does
+/// nothing and says `.mainThread`. Every text the library hands back is copied and freed here (`au_free`), in the one `call`.
+/// Times cross as UTC text, percents and amounts as exact decimal text, both as the contract writes them.
+enum AIUsage {
+    struct Failure: Error, Equatable {
+        /// The library's own kinds, and the one this facade adds.
+        enum Kind: String { case badInput, unknownOp, noTransport, unsupported, `internal`, mainThread }
+        var kind: Kind
+        var words: String
+    }
+    typealias Answer<T> = Result<T, Failure>
+
+    /// An opaque seat ("anthropic/s-…", "openai/local-…"). It says two readings are of one seat and nothing about who sent them.
+    struct SeatKey: RawRepresentable, Hashable {
+        var rawValue: String
+        /// Known only as this Mac's own profile: never compared with another program's readings, never shared.
+        var isLocal: Bool { rawValue.contains("/local-") }
+    }
+
+    /// What names a seat.
+    enum Subject: Equatable {
+        /// The vendor's stable ids (Claude needs both).
+        case account(vendor: String, account: String, organization: String?)
+        /// This Mac's profile of a product that names no account.
+        case local(vendor: String, product: String, profile: String)
+    }
+
+    struct Provider: Equatable {
+        var vendor: String, product: String, source: String
+        /// Reading it starts no program.
+        var passive: Bool
+        var verifiedIdentity: Bool
+    }
+
+    /// A product found on this Mac, from its files alone. `folder` can hold a private name: for this Mac's eyes, never in a record.
+    struct Found: Equatable {
+        var provider: Provider
+        var folder: String
+        var seat: SeatKey?
+    }
+
+    /// One meter as the selection shows it: the winning observation, with its own time.
+    struct Meter: Equatable {
+        var id: String, scope: String
+        var state: String                       // active, idle, inapplicable
+        var unit: String
+        var used: String?, limit: String?, remaining: String?
+        var refusal: String?
+        var resetsAt: Date?
+        var observedAt: Date
+        var source: String
+        var fresh: Bool
+        /// Its end isn't known: shown with its date, never acted on.
+        var displayOnly: Bool
+        var usedPercent: Double? { unit == "percent" ? used.flatMap(Double.init) : nil }
+    }
+
+    /// The latest result of asking one source.
+    struct Check: Equatable {
+        var source: String, outcome: String
+        var checkedAt: Date
+        var failureStage: String?
+        /// The provider's busy deadline in force (a peer's word for it counts for ten minutes at most: the library's rule).
+        var nextTryAt: Date?
+        var wholeQuota: Bool
+    }
+
+    struct Reading: Equatable {
+        var seat: SeatKey?
+        var product: String
+        /// nil: nothing can be shown (the checks say why).
+        var meters: [Meter]?
+        var checks: [Check]
+        var refresh: String
+        var published: Bool
+        var degraded: String?
+        var conflict: String?
+    }
+
+    /// The one source a refresh may ask.
+    enum Source: Equatable {
+        case codexSessions(folder: String)
+        case antigravity(agy: String)
+
+        fileprivate func wire(home: String) -> [String: Any] {
+            switch self {
+            case .codexSessions(let folder): return ["kind": "codex_sessions", "folder": folder, "home": home]
+            case .antigravity(let agy): return ["kind": "antigravity_cli", "agy": agy, "home": home]
+            }
+        }
+    }
+
+    /// How the host knows whose a record is; the library looks again right before the file takes its place.
+    enum Proof: Equatable {
+        /// The host verified it itself (the token's own account).
+        case verified(SeatKey)
+        /// The Claude Code folder must still name the seat as the record is written.
+        case claudeFolder(String, home: String)
+    }
+
+    // MARK: the calls
+
+    static func providers() -> Answer<[Provider]> {
+        call({ _ in au_providers() }, [:]).map { ($0["providers"] as? [[String: Any]] ?? []).compactMap(provider) }
+    }
+
+    /// What there is of the products on this Mac (`home`): files looked at, nothing started.
+    static func discover(home: String) -> Answer<[Found]> {
+        call(au_discover, ["home": home]).map { o in
+            (o["sources"] as? [[String: Any]] ?? []).compactMap { s in
+                guard let p = provider(s), let folder = s["folder"] as? String else { return nil }
+                return Found(provider: p, folder: folder, seat: (s["seatKey"] as? String).map(SeatKey.init(rawValue:)))
+            }
+        }
+    }
+
+    static func seatKey(_ subject: Subject) -> Answer<SeatKey> {
+        let request: [String: Any]
+        switch subject {
+        case let .account(vendor, account, organization):
+            request = ["vendor": vendor, "accountId": account, "organizationId": UsageCore.s(organization)]
+        case let .local(vendor, product, profile):
+            request = ["kind": "local", "vendor": vendor, "product": product, "profile": profile]
+        }
+        return call(au_v2_seat_key, request).flatMap(key)
+    }
+
+    /// The seat a Claude Code folder is signed in to, by its own record; nil: it names none (whole).
+    static func claudeFolderSeat(_ configDir: String, home: String) -> Answer<SeatKey?> {
+        call(au_claude_folder_identity, ["configDir": configDir, "home": home]).map { ($0["seatKey"] as? String).map(SeatKey.init(rawValue:)) }
+    }
+
+    /// What is known now: files only, no lock, nothing asked, nothing made.
+    static func peek(_ seat: SeatKey, product: String, now: Date, maxAge: TimeInterval, owner: URL?, peers: [URL]) -> Answer<Reading> {
+        var request: [String: Any] = ["now": UsageCore.t(now), "seatKey": seat.rawValue, "product": product, "maxAgeSecs": UsageCore.n(maxAge),
+                                      "peerRoots": peers.map(\.path)]
+        if let owner { request["ownerRoot"] = owner.path }
+        return call(au_v2_peek, request).map(reading)
+    }
+
+    /// Publishes a measurement this program already has (`record`: the contract's own form). true: written. false with the
+    /// library's word when it was not.
+    static func observe(_ record: [String: Any], proof: Proof, now: Date, owner: URL) -> Answer<(published: Bool, reason: String?)> {
+        let identity: [String: Any]
+        switch proof {
+        case .verified(let seat): identity = ["verifiedSeatKey": seat.rawValue]
+        case let .claudeFolder(dir, home): identity = ["claudeConfigDir": dir, "home": home]
+        }
+        return call(au_v2_observe, ["now": UsageCore.t(now), "ownerRoot": owner.path, "record": record, "identity": identity])
+            .map { ($0["published"] as? Bool ?? false, $0["reason"] as? String) }
+    }
+
+    /// Asks one source, once among all of this user's programs that want the same seat.
+    static func refresh(_ source: Source, now: Date, maxAge: TimeInterval, manual: Bool = false, timeout: TimeInterval = 30, owner: URL,
+                        home: String) -> Answer<Reading> {
+        call(au_v2_refresh, ["now": UsageCore.t(now), "ownerRoot": owner.path, "maxAgeSecs": UsageCore.n(maxAge), "manual": manual,
+                             "timeoutSecs": UsageCore.n(timeout), "source": source.wire(home: home)]).map(reading)
+    }
+
+    /// What a register's purchase resolves to (`subscription.resolve`: contract/v2/subscription.schema.json in, its result out).
+    static func resolveSubscription(_ register: [String: Any]) -> Answer<[String: Any]> {
+        call({ au_eval("subscription.resolve", $0) }, register)
+    }
+
+    // MARK: the one way over
+
+    private static func call(_ f: (UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?, _ request: [String: Any]) -> Answer<[String: Any]> {
+        guard !Thread.isMainThread else { return .failure(Failure(kind: .mainThread, words: "called on the main thread")) }
+        guard let text = UsageCore.json(request) else { return .failure(Failure(kind: .badInput, words: "a request that is not JSON")) }
+        guard let raw = f(text) else { return .failure(Failure(kind: .internal, words: "no answer")) }
+        defer { au_free(raw) }
+        guard let o = UsageCore.object(String(cString: raw)) else { return .failure(Failure(kind: .internal, words: "an answer that is not JSON")) }
+        if let why = o["error"] as? String {
+            return .failure(Failure(kind: (o["kind"] as? String).flatMap(Failure.Kind.init(rawValue:)) ?? .internal, words: why))
+        }
+        return .success(o)
+    }
+
+    private static func key(_ o: [String: Any]) -> Answer<SeatKey> {
+        (o["seatKey"] as? String).map { .success(SeatKey(rawValue: $0)) } ?? .failure(Failure(kind: .internal, words: "no seat key"))
+    }
+
+    private static func provider(_ o: [String: Any]) -> Provider? {
+        guard let vendor = o["vendor"] as? String, let product = o["product"] as? String, let source = o["source"] as? String else { return nil }
+        return Provider(vendor: vendor, product: product, source: source, passive: o["passive"] as? Bool ?? false,
+                        verifiedIdentity: o["verifiedIdentity"] as? Bool ?? false)
+    }
+
+    private static func reading(_ o: [String: Any]) -> Reading {
+        let meters = (o["snapshot"] as? [String: Any]).map { ($0["windows"] as? [[String: Any]] ?? []).compactMap(meter) }
+        return Reading(seat: (o["seatKey"] as? String).map(SeatKey.init(rawValue:)), product: o["product"] as? String ?? "", meters: meters,
+                       checks: (o["checks"] as? [[String: Any]] ?? []).compactMap(check), refresh: o["refresh"] as? String ?? "",
+                       published: o["published"] as? Bool ?? false, degraded: o["degraded"] as? String, conflict: o["conflict"] as? String)
+    }
+
+    private static func meter(_ w: [String: Any]) -> Meter? {
+        guard let id = w["id"] as? String, let scope = w["scope"] as? String, let state = w["state"] as? String, let unit = w["unit"] as? String,
+              let source = w["source"] as? String, let at = (w["observedAt"] as? String).flatMap(date) else { return nil }
+        return Meter(id: id, scope: scope, state: state, unit: unit, used: w["used"] as? String, limit: w["limit"] as? String,
+                     remaining: w["remaining"] as? String, refusal: w["refusal"] as? String, resetsAt: (w["resetsAt"] as? String).flatMap(date),
+                     observedAt: at, source: source, fresh: w["freshness"] as? String == "fresh", displayOnly: w["displayOnly"] as? Bool ?? false)
+    }
+
+    private static func check(_ c: [String: Any]) -> Check? {
+        guard let source = c["source"] as? String, let outcome = c["outcome"] as? String, let at = (c["checkedAt"] as? String).flatMap(date) else { return nil }
+        return Check(source: source, outcome: outcome, checkedAt: at, failureStage: c["failureStage"] as? String,
+                     nextTryAt: (c["nextTryAt"] as? String).flatMap(date), wholeQuota: c["throttleScope"] as? String == "quota_domain")
+    }
+
+    // MARK: times as the contract writes them
+
+    /// A moment as UTC text to the microsecond ("2026-12-23T09:00:00Z"); nil for one the contract can't write.
+    static func instant(_ d: Date) -> String? {
+        let t = d.timeIntervalSince1970
+        guard t.isFinite, abs(t) < 200_000_000_000 else { return nil }
+        let micros = Int64((t * 1_000_000).rounded())
+        var secs = time_t(micros / 1_000_000), rest = micros % 1_000_000
+        if rest < 0 { rest += 1_000_000; secs -= 1 }
+        var c = tm()
+        guard gmtime_r(&secs, &c) != nil, (0...9999).contains(Int(c.tm_year) + 1900) else { return nil }
+        let head = String(format: "%04d-%02d-%02dT%02d:%02d:%02d", Int(c.tm_year) + 1900, Int(c.tm_mon) + 1, Int(c.tm_mday), Int(c.tm_hour), Int(c.tm_min), Int(c.tm_sec))
+        guard rest != 0 else { return head + "Z" }
+        var tail = String(format: "%06d", Int(rest))
+        while tail.hasSuffix("0") { tail.removeLast() }
+        return head + "." + tail + "Z"
+    }
+
+    /// The moment such a text names.
+    static func date(_ text: String) -> Date? {
+        guard text.hasSuffix("Z") else { return nil }
+        let parts = text.dropLast().split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let head = parts.first else { return nil }
+        let n = head.split(whereSeparator: { "-T:".contains($0) }).compactMap { Int32($0) }
+        guard n.count == 6 else { return nil }
+        var c = tm()
+        c.tm_year = n[0] - 1900; c.tm_mon = n[1] - 1; c.tm_mday = n[2]; c.tm_hour = n[3]; c.tm_min = n[4]; c.tm_sec = n[5]
+        let whole = Double(timegm(&c))
+        guard parts.count == 2 else { return Date(timeIntervalSince1970: whole) }
+        guard let fraction = Double("0." + parts[1]) else { return nil }
+        return Date(timeIntervalSince1970: whole + fraction)
     }
 }
 
