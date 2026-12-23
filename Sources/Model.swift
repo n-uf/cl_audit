@@ -263,22 +263,12 @@ extension FetchState {
     }
 }
 
-// (Login's cases are cl_kit's ClaudeAuth: Auth/StoredSignIn.swift. Reading the Keychain item and parsing its text
-// (Login.parse) are cl_audit's own: Sources/Keychain.swift.)
-extension Login {
-    /// Reads the login with Apple's `security` tool, the same way Claude Code reads it (KeychainSignIn.read): a token;
-    /// no item at all, or one Claude Code emptied (`.notFound`: signed out); an item that was refused or timed out (`.denied`); an item whose text isn't the
-    /// expected shape (`.unreadable`). Each with its own words.
-    static func read(_ account: Account) -> Login {
-        KeychainSignIn.read(account.authFolder, tool: { let r = runSecurity($0); return (r.0, r.1) })
-    }
-
-    /// The check's seam: what runs `security` (arguments in, exit status and output out).
-    nonisolated(unsafe) static var runSecurity: ([String]) -> (Int32, Data) = { let r = KeychainSignIn.system($0); return (r.status, r.output) }
-}
-
-// (UsageParser's replies are read by the agent-usage library, through Sources/UsageCore.swift. The status line file is read here.)
+// (Reading a profile's sign-in is Sources/Keychain.swift's. The usage and profile replies are read by the agent-usage library, through
+// Sources/UsageReplies.swift; the status line file is read here.)
 extension UsageParser {
+    private struct StatusLine: Decodable { var five_hour: JSONValue?, seven_day: JSONValue?, updated_at: JSONValue? }
+
+
     /// The file the status line script writes: {five_hour:{used_percentage,resets_at}, seven_day:{…}, updated_at}.
     /// Used only while it is fresh: written in the last 15 minutes (Freshness); otherwise it is ignored as if it weren't
     /// there (Claude Code writes it only while it runs, so an old one is old numbers). A limit whose reset has passed is
@@ -287,11 +277,11 @@ extension UsageParser {
         let url = URL(fileURLWithPath: account.configDir).appendingPathComponent("usage.json")
         // bounded and never blocking (a FIFO named usage.json returns at once): this runs on the agent's main-thread tick
         guard let data = SafeRead.whole(url.path, max: SafeRead.recordMax),
-              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let updated = date(j["updated_at"]), Freshness.isFresh(updated, now: now) else { return nil }
+              let j = try? JSONDecoder().decode(StatusLine.self, from: data),
+              let updated = date(j.updated_at), Freshness.isFresh(updated, now: now) else { return nil }
         var u = Usage(fetchedAt: updated, source: "Claude Code status line")
-        if let w = j["five_hour"] as? [String: Any] { u.fiveHour = percent(w); u.fiveHourResets = date(w["resets_at"]) }
-        if let w = j["seven_day"] as? [String: Any] { u.weekly = percent(w); u.weeklyResets = date(w["resets_at"]) }
+        if let w = j.five_hour?.object { u.fiveHour = percent(w); u.fiveHourResets = date(w["resets_at"]) }
+        if let w = j.seven_day?.object { u.weekly = percent(w); u.weeklyResets = date(w["resets_at"]) }
         u = u.current(now: now)
         return (u.fiveHour == nil && u.weekly == nil) ? nil : u
     }

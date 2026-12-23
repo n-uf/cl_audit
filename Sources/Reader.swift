@@ -2,7 +2,7 @@
 //
 // The sign-in is kept in memory and the Keychain is read only when it's needed: at the start, when the kept sign-in
 // has expired or was refused (then at most every 10 minutes), or on Refresh now. Reads go through /usr/bin/security,
-// the way Claude Code reads it, so they don't prompt (Login.read in Model.swift). The usage comes from Anthropic's
+// the way Claude Code reads it, so they don't prompt (KeychainSignIn, Keychain.swift). The usage comes from Anthropic's
 // usage endpoint, with the status line file as a fallback while it is fresh (written in the last 15 minutes, no reset
 // passed); the account check from its profile endpoint.
 // What a reader sees is saved to status/<id>.json (no secrets) for the Dock icons and the cl_audit window.
@@ -11,10 +11,13 @@
 // class is its driver: it keeps the timers, looks at the folder's sign-in record (ClaudeAuth's watch), reads the Keychain
 // (the token stays here, never in the machine), asks the endpoints, reads the status line file, feeds what comes back to
 // the machine, and performs its actions in order (the alerts, the saved record, the read at a reset). Readings are also shared with
-// other programs of this user through files (UsageExchange.swift): its own go out, a peer's newer one is shown as the peer's.
+// other programs of this user through files (SharedReadings.swift): its own go out, a peer's newer one is shown as the peer's.
 
+import AgentUsageDirect
+import AgentUsageExchange
 import AppKit
 import ClaudeAuth
+import ClaudeHooks
 import ProfileCore
 import Runs
 import UserNotifications
@@ -26,8 +29,8 @@ final class UsageReader {
 
     /// The reading's state and rules (whose numbers, the held reading, the schedule, the kept sign-in without its token).
     private(set) var machine: ReaderMachine
-    /// The kept sign-in with its token: here only. The machine knows it by its key (Account.sha8).
-    private var cachedLogin: Login?
+    /// The kept sign-in with its token: here only. The machine knows it by its key (`keyHash8`).
+    private var credential: DirectCredential?
     private var lastStatus: Data?
     private var alerting: Set<String> = []       // alerts being handed to macOS
     private let limitMarker = LimitMarker()      // the paces and the newest jump for the card (LimitHistory.swift)
@@ -93,7 +96,7 @@ final class UsageReader {
             switch action {
             case .readSignIn(let gen): readSignIn(gen: gen)
             case .keepSignIn: keep?()
-            case .forgetSignIn: cachedLogin = nil; forgetSignInWords()
+            case .forgetSignIn: credential = nil; forgetSignInWords()
             case .lookUp(let req): lookUpEmail(req)
             case .fetchUsage(let req): fetchUsage(req)
             case .lookUpPlan(let req): lookUpPlan(req)
@@ -107,10 +110,10 @@ final class UsageReader {
             case let .numbersTaken(u, before, now):
                 // a reading taken for its confirmed account: the one another profile on the same seat reuses (SharedReads)
                 SharedReads.note(u, owner: machine.numbersAccount, organization: machine.numbersOrganization)
-                // …and the one other programs of this user may show (UsageExchange): only what this reader itself measured comes here
-                // (numbers a coordinated ask of Claude Code gave are in the records already, or mustn't be: askClaude)
-                if let seat = numbersSeat, notToShare.map({ abs($0.timeIntervalSince(u.fetchedAt)) < 0.001 }) != true {
-                    UsageExchange.live?.publish(u, seat: seat, folder: expand(account.configDir), creditsRead: machine.creditsAt == u.fetchedAt)
+                // …and the one other programs of this user may show (SharedReadings): only what this reader itself read from Anthropic
+                // goes there (numbers Claude Code gave are in the records already, or mustn't be: askClaude)
+                if u.source == Self.endpointSource, let seat = numbersSeat, let key = machine.numbersKey {
+                    SharedReadings.live?.publish(u, seat: seat, key: key, creditsRead: machine.creditsAt == u.fetchedAt)
                 }
                 alertGate(u, before: before, now: now)
             case .planResetRead(let at): planResetRead(at)
@@ -275,41 +278,38 @@ final class UsageReader {
         // before a sign-in or a switch never counts for the account after it
         let recordGeneration = Account.codeRecord(configDir: acct.configDir).generation
         DispatchQueue.global(qos: .utility).async {
-            let login = Login.read(acct)
+            let found = KeychainSignIn.read(acct)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 // (read for a folder or account it no longer reads: dropped, read again; else kept, then asked with)
-                self.send(.signInRead(Self.described(login), generation: gen, now: Date())) {
-                    self.cachedLogin = login
+                self.send(.signInRead(Self.described(found), generation: gen, now: Date())) {
+                    self.credential = nil
                     self.loginStamp = stamp
-                    if case let .token(token, _, _) = login { self.keptSignIn = (Account.sha8(token), acct.configDir, recordGeneration) }
+                    if case .signedIn(let c) = found { self.credential = c; self.keptSignIn = (c.keyHash8, acct.configDir, recordGeneration) }
                 }
             }
         }
     }
 
     /// A sign-in as the machine knows it: without its token, by the token's short hash.
-    static func described(_ login: Login) -> SignInRead {
-        switch login {
-        case let .token(token, expiresAt, plan): return .token(key: Account.sha8(token), expiresAt: expiresAt, plan: plan)
+    static func described(_ found: DirectSignIn) -> SignInRead {
+        switch found {
+        case .signedIn(let c): return .token(key: c.keyHash8, expiresAt: c.expiresAt, plan: c.plan)
         case .notFound: return .notFound
         case .denied: return .denied
         case .unreadable: return .unreadable
         }
     }
 
-    /// The kept sign-in's token, for the request the machine asked for (made with its key).
-    private func token(for req: ReaderMachine.Request) -> String? {
-        guard case let .token(token, _, _)? = cachedLogin, Account.sha8(token) == req.key else { return nil }
-        return token
-    }
+    /// The kept sign-in, for the request the machine asked for (made with its key).
+    private func credential(for key: String) -> DirectCredential? { credential.flatMap { $0.keyHash8 == key ? $0 : nil } }
 
     /// The usage, asked with the kept sign-in; the answer goes to `finish`. A seat another profile shares (SharedReads) that
     /// profile's reader read within this one's interval is answered with that reading instead: one read per seat per cycle.
     /// Never for a read asked for now (Refresh now, a read at a reset, another interval: `forceFresh`).
     private func fetchUsage(_ req: ReaderMachine.Request) {
         // (no kept sign-in for its key: never asked, but answered as a failure, so the read under way ends)
-        guard let token = token(for: req) else {
+        guard let kept = credential(for: req.key) else {
             send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: Date(), key: req.key))
             return
         }
@@ -323,15 +323,15 @@ final class UsageReader {
             send(.usageAnswer(u, key: req.key, asked: req.asked, generation: req.generation, now: now))
             return
         }
-        whenAllowed(.direct, req) { me in
+        whenAllowed(.subscriptionAPI, req) { me in
             me.unlessCovered(req, fresh: fresh) { me in
                 // (the kept sign-in can have gone while the shared records were looked at)
-                guard me.token(for: req) != nil else {
+                guard me.credential(for: req.key) != nil else {
                     me.send(.usageFailed(.signInGone, asked: req.asked, generation: req.generation, now: Date(), key: req.key))
                     return
                 }
                 me.leftOut = 0
-                Self.usageSeam(token) { [weak me] data, resp, err in
+                Self.usageSeam(kept) { [weak me] data, resp, err in
                     DispatchQueue.main.async {
                         me?.finish(data: data, response: resp as? HTTPURLResponse, error: err, asked: req.asked, gen: req.generation, key: req.key)
                     }
@@ -340,12 +340,12 @@ final class UsageReader {
         }
     }
 
-    /// How the usage endpoint is asked (the kept sign-in's token; its answer on any thread): a check that counts the asks gives its own.
-    nonisolated(unsafe) static var usageSeam: (_ token: String, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void = { token, done in
-        URLSession.shared.dataTask(with: request("usage", token: token), completionHandler: done).resume()
+    /// How the usage endpoint is asked (the kept sign-in; its answer on any thread): a check that counts the asks gives its own.
+    nonisolated(unsafe) static var usageSeam: (_ with: DirectCredential, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void = { credential, done in
+        URLSession.shared.dataTask(with: request("usage", credential), completionHandler: done).resume()
     }
 
-    // MARK: readings shared with other programs of this user (UsageExchange)
+    // MARK: readings shared with other programs of this user (SharedReadings)
 
     /// A deadline of the provider's, for the folder and account read when it was met (the machine's generation): another account's says
     /// nothing about this one. A sign-in renewed in between is still the same account's.
@@ -365,18 +365,19 @@ final class UsageReader {
     /// Runs `ask` unless the provider told this Mac's user (this app, or another program) to wait: a scheduled read and Refresh now
     /// alike. Then the read ends with nothing changed: no failure, no other source asked in its place, the next one at the usual pace.
     /// Without an exchange (a check build) only this reader's own deadline counts.
-    private func whenAllowed(_ source: UsageExchange.Source, _ req: ReaderMachine.Request, _ ask: @escaping (UsageReader) -> Void) {
+    private func whenAllowed(_ source: UsageSource, _ req: ReaderMachine.Request, _ ask: @escaping (UsageReader) -> Void) {
+        let direct = source == .subscriptionAPI
         let decide: (UsageReader, Date?) -> Void = { me, shared in
             guard me.stillFor(req) else { return }
             // (the scheduled read is the direct one: Claude Code's own deadline says nothing about when it comes next)
-            let until = source == .direct ? [shared, me.live(me.ownDeadline)].compactMap { $0 }.max() : shared
-            if source == .direct { me.directDeadline = until.map { Deadline(until: $0, generation: req.generation) } }
+            let until = direct ? [shared, me.live(me.ownDeadline)].compactMap { $0 }.max() : shared
+            if direct { me.directDeadline = until.map { Deadline(until: $0, generation: req.generation) } }
             guard let until else { ask(me); return }
             agentLog.log("reader \(me.id, privacy: .public): the provider asked to wait until \(until, privacy: .public); \(source.rawValue, privacy: .public) isn't asked")
             me.endUnchanged(req)
         }
-        guard let exchange = UsageExchange.live else { decide(self, nil); return }
-        exchange.blocked(source, seat: seat(for: req.key)?.seat, folder: expand(account.configDir)) { [weak self] until in
+        guard let shared = SharedReadings.live else { decide(self, nil); return }
+        shared.blocked(source, seat: seat(for: req.key), folder: account.authFolder) { [weak self] until in
             if let self { decide(self, until) }
         }
     }
@@ -406,8 +407,8 @@ final class UsageReader {
     /// Runs `ask` unless this is a scheduled read (`fresh`: one asked for now) and another program read the seat's plan limits within
     /// this reader's interval: then the read ends, and that program's numbers show as its own (lookAtPeers).
     private func unlessCovered(_ req: ReaderMachine.Request, fresh: Bool, _ ask: @escaping (UsageReader) -> Void) {
-        guard !fresh, leftOut < Self.leftOutAtMost, let exchange = UsageExchange.live, let seat = seat(for: req.key)?.seat else { ask(self); return }
-        exchange.covered(seat, folder: expand(account.configDir), within: Self.timing(entry).poll, noFiveHour: machine.usage?.noFiveHour ?? false) { [weak self] yes in
+        guard !fresh, leftOut < Self.leftOutAtMost, let shared = SharedReadings.live, let seat = seat(for: req.key) else { ask(self); return }
+        shared.covered(seat, folder: account.authFolder, within: Self.timing(entry).poll, noFiveHour: machine.usage?.noFiveHour ?? false) { [weak self] yes in
             guard let self, self.stillFor(req) else { return }
             guard yes else { ask(self); return }
             self.leftOut += 1
@@ -441,17 +442,17 @@ final class UsageReader {
     }
 
     /// The seat a sign-in is of: the token's own lookup's; before that came, the folder's word, while the folder has named nobody else
-    /// since the sign-in was read (`byFolder`: it is checked again as something is written under it). nil: not known.
-    private func seat(for key: String?) -> (seat: Seat, byFolder: Bool)? {
+    /// since the sign-in was read (it is checked again as something is written under it). nil: not known.
+    private func seat(for key: String?) -> Seat? {
         guard let key else { return nil }
-        if let seat = (machine.numbersKey == key ? numbersSeat : nil) ?? lookedUp[key] { return (seat, false) }
-        return keptSignInHolds(key) ? folderSeat.map { ($0, true) } : nil
+        if let seat = (machine.numbersKey == key ? numbersSeat : nil) ?? lookedUp[key] { return seat }
+        return keptSignInHolds(key) ? folderSeat : nil
     }
 
     /// Tells the others that asking gave nothing, under the seat the sign-in is known to be of (none known: nothing is said).
-    private func share(_ failed: UsageExchange.Failed, _ source: UsageExchange.Source, key: String?, now: Date) {
-        guard let (seat, byFolder) = seat(for: key) else { return }
-        UsageExchange.live?.publish(failed, source: source, seat: seat, byFolder: byFolder, folder: expand(account.configDir), at: now)
+    private func share(_ failed: SharedReadings.Failed, _ source: UsageSource, key: String?, now: Date) {
+        guard let seat = seat(for: key) else { return }
+        SharedReadings.live?.publish(failed, source: source, seat: seat, key: key, folder: account.authFolder, at: now)
     }
 
     /// What the other programs' readings are set beside: this reader's own numbers with their seat, or, when it has none to show (the
@@ -481,7 +482,7 @@ final class UsageReader {
 
     /// What the other programs' records held for that basis, as last looked at. Never the machine's: no alert, no history, no schedule
     /// and no record of cl_audit's own comes from it.
-    private var peer: (seen: UsageExchange.Seen, basis: Basis)?
+    private var peer: (seen: SharedReadings.Seen, basis: Basis)?
     private var looking = false, lookAgain = false
     /// One look has come back in this run.
     private var looked = false
@@ -491,10 +492,10 @@ final class UsageReader {
     /// Looks at what the other programs wrote: when one says so, and at every tick (a notice can be lost).
     func lookAtPeers() {
         guard !looking else { lookAgain = true; return }
-        guard let exchange = UsageExchange.live, let basis else { lookedFor = nil; return }
+        guard let shared = SharedReadings.live, let basis else { lookedFor = nil; return }
         looking = true; lookedFor = basis
-        exchange.look(Seat(account: basis.account, organization: basis.organization), folder: expand(account.configDir),
-                      peersOnly: basis.peersOnly) { [weak self] found in
+        shared.look(Seat(account: basis.account, organization: basis.organization), folder: account.authFolder,
+                    peersOnly: basis.peersOnly) { [weak self] found in
             guard let self else { return }
             self.looking = false
             let before = self.shownWithPeers()
@@ -506,14 +507,14 @@ final class UsageReader {
         }
     }
 
-    /// The numbers to show when another program saw some of them later (UsageExchange.merged): each limit's newest, the reader's own
+    /// The numbers to show when another program saw some of them later (SharedReadings.merged): each limit's newest, the reader's own
     /// where there is no newer one. nil: the reader's own stand as they are.
-    private func shownWithPeers(now: Date = Date()) -> UsageExchange.Shown? {
+    private func shownWithPeers(now: Date = Date()) -> SharedReadings.Shown? {
         guard let p = peer, let basis, p.basis == basis else { return nil }
-        return UsageExchange.merged(p.seen, over: basis.alone ? nil : machine.usage, creditsAt: basis.alone ? nil : machine.creditsAt, now: now)
+        return SharedReadings.merged(p.seen, over: basis.alone ? nil : machine.usage, creditsAt: basis.alone ? nil : machine.creditsAt, now: now)
     }
 
-    /// The direct read failed: Claude Code, signed in to the same folder, is asked for the same numbers (ClaudeUsageAsk: one
+    /// The direct read failed: Claude Code, signed in to the same folder, is asked for the same numbers (SharedReadings.ask: one
     /// run at a time across profiles, off the main thread). Its answer goes to the machine as the direct one does, under
     /// the request's key and generation (dropped there when the folder or account read has moved on since); numbers it
     /// couldn't give are a failure, which lets the direct failure's backoff apply. No token is involved.
@@ -535,8 +536,8 @@ final class UsageReader {
             return !self.machine.stopped && self.machine.generation == req.generation && self.keptSignInHolds(req.key)
         }
         whenAllowed(.claudeCode, req) { me in
-            if let exchange = UsageExchange.live, let seat = me.seat(for: req.key)?.seat, let claude = Self.claudeForAll {
-                me.askTogether(req, exchange, seat: seat, claude: claude, wanted: wanted)
+            if let shared = SharedReadings.live, let seat = me.seat(for: req.key), let claude = Self.claudeForAll {
+                me.askTogether(req, shared, seat: seat, claude: claude, wanted: wanted)
             } else { me.askThroughClaude(req, wanted: wanted) }
         }
     }
@@ -549,11 +550,11 @@ final class UsageReader {
     nonisolated(unsafe) static var claudeForAll: (() -> String?)? = { ClaudeCLI.find() }
 #endif
 
-    /// The seat's numbers asked of Claude Code under the lock every program of this user takes for it (UsageExchange.askClaude), so two
+    /// The seat's numbers asked of Claude Code under the lock every program of this user takes for it (SharedReadings.askClaude), so two
     /// of them never run a `claude` each for one seat. Its own answer is this reader's reading, as from the ask alone; what another
     /// program found meanwhile shows as that one's, and the direct failure stands. The library files the outcome itself.
-    private func askTogether(_ req: ReaderMachine.Request, _ exchange: UsageExchange, seat: Seat, claude: @escaping () -> String?, wanted: @escaping () -> Bool) {
-        ClaudeUsageAsk.ask(with: exchange, seat: seat, folder: account.authFolder, claude: claude, stillWanted: wanted) { [weak self] asked in
+    private func askTogether(_ req: ReaderMachine.Request, _ shared: SharedReadings, seat: Seat, claude: @escaping () -> String?, wanted: @escaping () -> Bool) {
+        shared.ask(seat: seat, folder: account.authFolder, claude: claude, stillWanted: wanted) { [weak self] asked in
             guard let self else { return }
             let now = Date()
             func failed(_ f: ReaderMachine.Failure) { self.send(.usageFailed(f, asked: req.asked, generation: req.generation, now: now, key: req.key)) }
@@ -564,7 +565,6 @@ final class UsageReader {
             }
             switch asked {
             case .numbers(let usage):
-                self.notToShare = usage.fetchedAt
                 self.send(.usageAnswer(usage, key: req.key, asked: req.asked, generation: req.generation, now: now))
             case .noLimits:
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code answered with no limits")
@@ -578,8 +578,6 @@ final class UsageReader {
             }
         }
     }
-    /// The time of the numbers a coordinated ask gave last: not this reader's to share (they are, or can't be).
-    private var notToShare: Date?
 
     private func askThroughClaude(_ req: ReaderMachine.Request, wanted: @escaping () -> Bool) {
         Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage, noLimits in
@@ -599,11 +597,11 @@ final class UsageReader {
                 // answered, with no limits at all, for a folder that has this sign-in: the direct failure stands, and the profile's
                 // plan is looked at (no plan says exactly this)
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code answered with no limits")
-                self.share(.init(outcome: "empty"), .claudeCode, key: req.key, now: now)
+                self.share(.init(outcome: .empty), .claudeCode, key: req.key, now: now)
                 self.send(.usageFailed(.noLimits, asked: req.asked, generation: req.generation, now: now, key: req.key))
             } else {
                 agentLog.log("reader \(self.id, privacy: .public): Claude Code gave no numbers either")
-                self.share(.init(outcome: "unavailable", stage: "ask"), .claudeCode, key: req.key, now: now)
+                self.share(.init(outcome: .unavailable, stage: "ask"), .claudeCode, key: req.key, now: now)
                 self.send(.usageFailed(.network(Self.claudeFailure), asked: req.asked, generation: req.generation, now: now, key: req.key))
             }
         }
@@ -619,15 +617,18 @@ final class UsageReader {
         return Account.codeRecord(configDir: account.configDir).generation == kept.generation
     }
 
-    /// How Claude Code is asked (the folder, whether the ask is still wanted; its numbers, or nil, on the main thread): a check
-    /// build never runs `claude` (CL_AUDIT_CHECKS: no numbers, at once), and a check gives its own.
+    /// How Claude Code is asked for a folder whose seat isn't known (the folder, whether the ask is still wanted; its numbers, or nil, on
+    /// the main thread): a check build never runs `claude` (CL_AUDIT_CHECKS: no numbers, at once), and a check gives its own.
     /// (`done`'s `noLimits`: Claude Code answered, successfully, with no limits at all.)
     typealias ClaudeUsageSeam = (_ folder: AuthFolder, _ stillWanted: @escaping () -> Bool, _ done: @escaping (Usage?, _ noLimits: Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
     nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { _, _, done in done(nil, false) }
 #else
     nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { folder, wanted, done in
-        ClaudeUsageAsk.ask(folder: folder, source: claudeSource, stillWanted: wanted, done: done)
+        guard let shared = SharedReadings.live else { done(nil, false); return }
+        shared.ask(seat: nil, folder: folder, claude: { ClaudeCLI.find() }, stillWanted: wanted) { asked in
+            if case .numbers(let u) = asked { done(u, false) } else { done(nil, asked == .noLimits) }
+        }
     }
 #endif
 
@@ -713,9 +714,9 @@ final class UsageReader {
         send(.signInRecordChanged(now: Date(), floor: Self.watchFloor))
     }
 
-    static func request(_ path: String, token: String) -> URLRequest {
+    static func request(_ path: String, _ credential: DirectCredential) -> URLRequest {
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/\(path)")!)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        credential.withAccessToken { req.setValue("Bearer \($0)", forHTTPHeaderField: "Authorization") }
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("usage-dock/0.1", forHTTPHeaderField: "User-Agent")
@@ -727,20 +728,21 @@ final class UsageReader {
     /// another folder or account is read since, or it was the old account's sign-in).
     private func lookUpEmail(_ req: ReaderMachine.Request) {
         // (no kept sign-in for its key: never asked, but answered as a failed lookup, tried again later)
-        guard let token = token(for: req) else {
+        guard let kept = credential(for: req.key) else {
             send(.lookupAnswer(email: nil, key: req.key, asked: req.asked, generation: req.generation, expected: expectedEmail, now: Date()))
             return
         }
-        Self.profileSeam(token) { [weak self] data, ok in
-            let email = ok ? data.flatMap(UsageParser.email) : nil
-            // (the reply's account id too: whose the numbers are, known by the id where the folder's record has no address)
-            let account = ok ? data.flatMap(UsageParser.accountID) : nil
-            // (and its organisation's: one login's personal and Team seats are told apart by it)
-            let organization = ok ? data.flatMap(UsageParser.organizationID) : nil
-            // (and its name: a running claude names its organisation by name only, so the short ask's word is compared by it)
-            let organizationName = ok ? data.flatMap(Self.organizationName) : nil
+        Self.profileSeam(kept) { [weak self] data, ok in
+            // (whose the numbers are published as is told by this very reply: SharedReadings.identify)
+            if ok, let data { SharedReadings.live?.identify(kept, reply: data) }
+            let reply = ok ? data.flatMap(UsageParser.profile) : nil
+            let email = reply?.email
+            // (the reply's account id too: whose the numbers are, known by the id where the folder's record has no address; its
+            // organisation's: one login's personal and Team seats are told apart by it; and that one's name: a running claude names its
+            // organisation by name only, so the short ask's word is compared by it)
+            let account = reply?.accountId, organization = reply?.organizationId, organizationName = reply?.organizationName
             // (and its plan: no plan is told from this reply, PlanFacts)
-            let plan = ok ? data.flatMap(PlanFacts.parse) : nil
+            let plan = reply.flatMap { PlanFacts($0) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 if ok { self.readingOrganizationName = (req.key, organizationName) }      // (a failed lookup changes nothing)
@@ -771,23 +773,21 @@ final class UsageReader {
     /// The profile reply looked at for the plan alone (no plan: about every hour; a failed read Claude Code had no limits for).
     /// Answered as `.planLooked`, nil when it failed (also when there is no kept sign-in for the key).
     private func lookUpPlan(_ req: ReaderMachine.Request) {
-        guard let token = token(for: req) else { planSeen(nil, req); return }
-        Self.profileSeam(token) { [weak self] data, ok in
-            let plan = ok ? data.flatMap(PlanFacts.parse) : nil
-            let address = ok ? data.flatMap(UsageParser.email) : nil
+        guard let kept = credential(for: req.key) else { planSeen(nil, req); return }
+        Self.profileSeam(kept) { [weak self] data, ok in
+            let reply = ok ? data.flatMap(UsageParser.profile) : nil
             // (another account's reply counts as a look that failed)
-            DispatchQueue.main.async { guard let self else { return }; self.planSeen(self.isFoldersAccount(address) ? plan : nil, req) }
+            DispatchQueue.main.async { guard let self else { return }; self.planSeen(self.isFoldersAccount(reply?.email) ? reply.flatMap { PlanFacts($0) } : nil, req) }
         }
     }
 
-    /// How the profile endpoint is asked (the kept sign-in's token; its body and whether it was a 200, on any thread): a check
-    /// gives its own.
-    typealias ProfileSeam = (_ token: String, _ done: @escaping (Data?, Bool) -> Void) -> Void
+    /// How the profile endpoint is asked (the kept sign-in; its body and whether it was a 200, on any thread): a check gives its own.
+    typealias ProfileSeam = (_ with: DirectCredential, _ done: @escaping (Data?, Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
     nonisolated(unsafe) static var profileSeam: ProfileSeam = { _, done in done(nil, false) }      // (a check build never asks the network)
 #else
-    nonisolated(unsafe) static var profileSeam: ProfileSeam = { token, done in
-        URLSession.shared.dataTask(with: request("profile", token: token)) { data, resp, _ in
+    nonisolated(unsafe) static var profileSeam: ProfileSeam = { credential, done in
+        URLSession.shared.dataTask(with: request("profile", credential)) { data, resp, _ in
             done(data, (resp as? HTTPURLResponse)?.statusCode == 200)
         }.resume()
     }
@@ -831,21 +831,21 @@ final class UsageReader {
         }
         // (a reply for a folder or account this reader has moved on from says nothing about the numbers' seat now)
         if gen == machine.generation, let failed = Self.shared(failure, retryAfter: response?.value(forHTTPHeaderField: "Retry-After"), now: now) {
-            share(failed, .direct, key: key, now: now)
+            share(failed, .subscriptionAPI, key: key, now: now)
             if let until = failed.notBefore { ownDeadline = Deadline(until: until, generation: gen); directDeadline = ownDeadline }
         }
         send(.usageFailed(failure, asked: asked, generation: gen, now: now, key: key))
     }
 
-    /// A direct read's failure as the shared records say it (UsageExchange); nil: nothing was asked. Only the provider's own Retry-After
+    /// A direct read's failure as the shared records say it (SharedReadings); nil: nothing was asked. Only the provider's own Retry-After
     /// is a deadline for the others: this reader's back-off is its own.
-    static func shared(_ f: ReaderMachine.Failure, retryAfter: String?, now: Date) -> UsageExchange.Failed? {
+    static func shared(_ f: ReaderMachine.Failure, retryAfter: String?, now: Date) -> SharedReadings.Failed? {
         switch f {
-        case .rateLimited: return .init(outcome: "busy", stage: "http", notBefore: UsageExchange.retryAfter(retryAfter, now: now))
-        case .signInRejected: return .init(outcome: "access_denied", stage: "http")      // (filed for others as "unavailable")
-        case .http: return .init(outcome: "unavailable", stage: "http")
-        case .unexpectedReply: return .init(outcome: "invalid_response", stage: "parse")
-        case .network(let why): return why == OldNumbers.offline ? .init(outcome: "offline") : .init(outcome: "unavailable", stage: "network")
+        case .rateLimited: return .init(outcome: .busy, stage: "http", notBefore: SharedReadings.retryAfter(retryAfter, now: now))
+        case .signInRejected: return .init(outcome: .accessDenied, stage: "http")      // (filed for others as "unavailable")
+        case .http: return .init(outcome: .unavailable, stage: "http")
+        case .unexpectedReply: return .init(outcome: .invalidResponse, stage: "parse")
+        case .network(let why): return why == OldNumbers.offline ? .init(outcome: .offline) : .init(outcome: .unavailable, stage: "network")
         case .signInGone, .noLimits: return nil
         }
     }
@@ -1372,7 +1372,7 @@ final class UsageReader {
     }
     /// For the checks: a kept sign-in with its token (its key the token's short hash), as readSignIn keeps it.
     func keepForChecks(token: String) {
-        cachedLogin = .token(token, expiresAt: nil, plan: nil)
+        credential = DirectCredential(token)
         keepForChecks(key: Account.sha8(token))
     }
     /// For the checks: one event to the machine, its actions performed as the reader performs them (a sign-in read without
@@ -1381,12 +1381,7 @@ final class UsageReader {
 #endif
 
     /// The organisation's name in Anthropic's profile reply (organization.name), when it gives one.
-    static func organizationName(_ data: Data) -> String? {
-        guard let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let n = (j["organization"] as? [String: Any])?["name"] as? String else { return nil }
-        let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? nil : t
-    }
+    static func organizationName(_ data: Data) -> String? { UsageParser.profile(data)?.organizationName }
 
     /// The reading's own account as Anthropic's reply named it (the profile lookup for its token: the account and its
     /// organisation by id, and by name when the reply gave one); nil: no reading of this run (none, the status line's, or
@@ -1502,10 +1497,10 @@ final class UsageReader {
         let look = Account.codeRecord(configDir: account.configDir)
         guard let word = standingWord(look), word.organizationName != nil, let r = readingAccount, r.organizationName == nil,
               r.match(word) == .seatNotKnown, let key = machine.numbersKey, let readAt = machine.usage?.fetchedAt,
-              nameFetchedFor != readAt, case let .token(token, _, _)? = cachedLogin, Account.sha8(token) == key else { return }
+              nameFetchedFor != readAt, let kept = credential(for: key) else { return }
         nameFetchedFor = readAt
         let dir = account.configDir
-        Self.nameSeam(token) { [weak self] data in
+        Self.nameSeam(kept) { [weak self] data in
             let name = data.flatMap(Self.organizationName)
             DispatchQueue.main.async {
                 guard let self, !self.machine.stopped, self.account.configDir == dir, self.machine.numbersKey == key else { return }
@@ -1520,10 +1515,10 @@ final class UsageReader {
     /// How the reply's organisation name is fetched (the profile endpoint with the kept sign-in; its data, or nil on a
     /// failure): a check build never goes to the network, and a check gives its own.
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var nameSeam: (_ token: String, _ done: @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
+    nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
 #else
-    nonisolated(unsafe) static var nameSeam: (_ token: String, _ done: @escaping (Data?) -> Void) -> Void = { token, done in
-        URLSession.shared.dataTask(with: UsageReader.request("profile", token: token)) { data, resp, _ in
+    nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { credential, done in
+        URLSession.shared.dataTask(with: UsageReader.request("profile", credential)) { data, resp, _ in
             done((resp as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
         }.resume()
     }

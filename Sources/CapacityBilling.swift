@@ -28,11 +28,12 @@
 //
 // Foundation and the module's values only (no view).
 
+import AgentUsageDirect
 import audit_ui
 import Foundation
 import ProfileCore
 
-final class CapacityBilling {
+@MainActor final class CapacityBilling {
     #if CL_AUDIT_CHECKS
     /// A check build never touches the app's own preferences or the Mac's profiles: its own per-process domain and nothing gathered.
     static let shared: CapacityBilling = {
@@ -325,7 +326,7 @@ final class CapacityBilling {
     /// Said after the choices are saved. The app's one object tells the agent at once (the agent draws the menu bar item from these choices;
     /// it would take them at its next look, within 30 s, anyway); a check's own says nothing to a real agent.
     var saved: () -> Void = {}
-    static func tellAgent() {
+    nonisolated static func tellAgent() {
         DistributedNotificationCenter.default().postNotificationName(CapacityBarItem.changeNote, object: nil, userInfo: nil, deliverImmediately: true)
     }
 
@@ -446,16 +447,15 @@ final class CapacityBilling {
     }
 
     /// The fields each account's statements disagree about (the library's `subscription.resolve`; off the main thread).
-    static func disputed(_ b: SubscriptionRegister, payments: [String: Capacity.Payment], now: Date) -> [String: [String]] {
+    nonisolated static func disputed(_ b: SubscriptionRegister, payments: [String: Capacity.Payment], now: Date) -> [String: [String]] {
         b.purchases.reduce(into: [:]) { out, e in
             guard !e.value.facts.isEmpty else { return }
             let estimates = payments[e.key].map { SubscriptionRegister.estimate($0, now: now) } ?? []
-            switch AIUsage.resolveSubscription(e.value.register(asOf: now, purpose: "coverage", estimates: estimates)) {
-            case .success(let r):
-                let fields = (r["needsReview"] as? [[String: Any]] ?? []).compactMap { $0["field"] as? String }
-                if !fields.isEmpty { out[e.key] = fields }
-            case .failure(let f): UsageCore.report("a purchase couldn't be resolved: \(f.words)")
+            guard let input = e.value.register(asOf: now, purpose: .coverage, estimates: estimates) else {
+                reportUsage("a purchase has a statement the library can't be given"); return
             }
+            let fields = usageAnswer("subscription.resolve") { try UsageRules.resolve(input) }?.needsReview.map(\.field) ?? []
+            if !fields.isEmpty { out[e.key] = fields }
         }
     }
 
@@ -468,7 +468,7 @@ final class CapacityBilling {
         }
     }
 
-    static func words(_ r: SubscriptionRegister.Review, calendar: Calendar) -> String? {
+    nonisolated static func words(_ r: SubscriptionRegister.Review, calendar: Calendar) -> String? {
         let field = r.field == "price" ? "price" : r.field == "renewal" ? "date" : "billing choice"
         func day(_ t: String?) -> String? {
             t.flatMap(Double.init).map { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = calendar.timeZone; f.dateFormat = "d MMM yyyy"
@@ -502,14 +502,14 @@ final class CapacityBilling {
     // MARK: pure: values for the views
 
     /// Where the Dashboard shows the capacity card, from the card's choices (one the app has no name for is the default: the top).
-    static func placement(_ c: CapacityChoices) -> Capacity.Placement { Capacity.Placement(rawValue: c.placement) ?? .top }
+    nonisolated static func placement(_ c: CapacityChoices) -> Capacity.Placement { Capacity.Placement(rawValue: c.placement) ?? .top }
 
-    static func choices(_ p: CapacityPrefs) -> CapacityChoices {
+    nonisolated static func choices(_ p: CapacityPrefs) -> CapacityChoices {
         CapacityChoices(compared: p.compared.rawValue, placement: p.placement.rawValue, menuBar: p.menuBar.rawValue,
                         menuBarBelow: p.menuBarBelow, launcher: p.launcherBlock, planSizes: Capacity.planSizesLine(compared: p.compared))
     }
 
-    static var options: CapacityOptions {
+    nonisolated static var options: CapacityOptions {
         CapacityOptions(compare: Capacity.ComparedPlan.allCases.map { ChoiceOption(id: $0.rawValue, title: $0.title) },
                         placement: Capacity.Placement.allCases.map { ChoiceOption(id: $0.rawValue, title: $0.title) },
                         menuBar: Capacity.MenuBarItem.allCases.map { ChoiceOption(id: $0.rawValue, title: $0.title) },
@@ -522,7 +522,7 @@ final class CapacityBilling {
     /// the end was worked out or read from the record, its fields when the person typed it (so it can be undone). A price field is
     /// there only while the plan pays this month (`paysThisMonth`), which is what puts it in the total.
     /// `review`: a line for an account whose recorded facts need a look (`reviewWords`).
-    static func rows(_ m: Capacity.Model, prefs: CapacityPrefs, review: [String: String] = [:]) -> [BillingAccount] {
+    nonisolated static func rows(_ m: Capacity.Model, prefs: CapacityPrefs, review: [String: String] = [:]) -> [BillingAccount] {
         m.lines.compactMap { l in
             let pay = l.payment
             var kind: BillingKind
@@ -557,7 +557,7 @@ final class CapacityBilling {
 
     /// The month's line: the plans paying this month and the extra credits, with the paying accounts that have no price told and
     /// those whose credits aren't known this month (the last reading with credits is older: never $0).
-    static func total(_ m: Capacity.Model, rows: [BillingAccount]) -> BillingTotal? {
+    nonisolated static func total(_ m: Capacity.Model, rows: [BillingAccount]) -> BillingTotal? {
         guard !rows.isEmpty else { return nil }
         func names(_ keys: [String]) -> [String] { keys.compactMap { k in m.lines.first { $0.key == k }?.label } }
         // a priced plan with no renewal day yet pays nothing this month (nothing to go by): said, not left silent

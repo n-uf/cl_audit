@@ -9,7 +9,7 @@
 //   active incident and when it was fetched. Components are matched by name and defensively: a renamed or missing one is
 //   `.unknown`, never an outage.
 // - `ClaudeStatus.parse`: the feed's bytes in; nil for anything that isn't a summary (the poll then keeps its last state). The
-//   agent-usage core reads the feed (Sources/UsageCore.swift), so that function is not in this file.
+//   agent-usage library reads the feed (Sources/UsageReplies.swift), so that function is not in this file.
 // - `isStale`: a status not fetched for 30 minutes is old and no screen takes it for what is true now.
 // - `failureReason`: "Claude reports a problem: Elevated errors on Claude Code", the words a read that failed on the service's side
 //   gets while Claude Code, claude.ai or the API has a problem (OldNumbers says them, for those failures only).
@@ -167,8 +167,8 @@ struct ClaudeStatus: Codable, Equatable {
     /// The status page's address (the feed the poll fetches).
     static let feedURL = URL(string: "https://status.claude.com/api/v2/summary.json")!
 
-    // (reading the feed is the agent-usage core's: `ClaudeStatus.parse` in Sources/UsageCore.swift, which the Dock tile plug-in and
-    // the widget, compiled with this file, do not link)
+    // (reading the feed is the agent-usage library's: `ClaudeStatus.parse` in Sources/UsageReplies.swift, which the Dock tile plug-in, the
+    // Dock icon host and the widget, compiled with this file, do not link)
 
     /// Text from outside, made safe to draw on one line: control characters and runs of spaces become one space, cut at
     /// `limit` characters; nil when nothing is left.

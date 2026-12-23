@@ -3,30 +3,29 @@
 // Claude Code stores the item through that tool, so the item already trusts it: no prompt, and no new Keychain
 // permission for the app (reading it through the Keychain API needs "Always Allow", which is lost every time Claude Code
 // saves a renewed sign-in). Read only: never written, copied, moved or deleted here (sign-out is Claude Code's own
-// `claude auth logout`). The text read stays in memory: only Login's named fields come out (Login.parse, below),
-// and nothing of it is printed or logged.
+// `claude auth logout`). The text read stays in memory: only the sign-in's named fields come out (DirectSignIn.parse, below), the
+// token inside a DirectCredential (cl_kit's AgentUsageDirect: it has no text, no JSON and no equality), and nothing of it is printed or
+// logged.
 //
-// The one file that touches the Keychain: cl_kit's ClaudeAuth reaches the store only through StoredSignInReader, which
-// cl_audit wires to `KeychainSignInReader` here (`AuthTools.systemWithKeychain`); the kit itself holds no Keychain code.
+// The one file that touches the Keychain, and the app's one CredentialSource: ClaudeAuth reaches the store through the same reader, without
+// the token (StoredCredential; `AuthTools.systemWithKeychain`); the kit itself holds no Keychain code.
 
+import AgentUsageDirect
 import ClaudeAuth
 import Foundation
 import ProfileCore
 import Runs
 
-// The item's text, parsed (cl_audit's own since cl_kit 26.11.11, as it was in the kit's Core/Login.swift; Login the type is
-// ClaudeAuth's, Auth/StoredSignIn.swift). Never logs or keeps the text.
-extension Login {
-    /// What `security -w` printed for an item that was read: the token; `.notFound` when the item is there but holds no
-    /// sign-in any more (signed out, `emptied`); else `.unreadable`. Never logs or keeps the text.
-    static func parse(_ out: Data) -> Login {
-        guard let data = decode(out),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return .unreadable }
-        guard let oauth = json["claudeAiOauth"] as? [String: Any], let token = oauth["accessToken"] as? String, !token.isEmpty
+// The item's text, parsed. Never logs or keeps the text.
+extension DirectSignIn {
+    /// What `security -w` printed for an item that was read: the sign-in; `.notFound` when the item is there but holds no
+    /// sign-in any more (signed out, `emptied`); else `.unreadable` (a token that couldn't go in a request among them).
+    static func parse(_ out: Data) -> DirectSignIn {
+        guard let json = decode(out).flatMap(JSONValue.parse)?.object else { return .unreadable }
+        guard let oauth = json["claudeAiOauth"]?.object, let token = oauth["accessToken"]?.string, !token.isEmpty
         else { return emptied(json) ? .notFound : .unreadable }
-        let expires = (oauth["expiresAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
-        return .token(token, expiresAt: expires, plan: oauth["subscriptionType"] as? String)
+        let expires = oauth["expiresAt"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) }
+        return DirectCredential(token, expiresAt: expires, plan: oauth["subscriptionType"]?.string).map(DirectSignIn.signedIn) ?? .unreadable
     }
 
     /// What Claude Code keeps in the item beside the sign-in (its connectors' and plugins' own), which stays when it signs out.
@@ -39,10 +38,10 @@ extension Login {
     /// again. Either the access token is there by name and blank, with no refresh token; or no access token is named at all, and
     /// then only when every name in the item is one listed above: an unknown one could be a sign-in in a new form, never called
     /// signed out. (The lists are by hand: a name Claude Code adds later makes such an item "can't be read yet" again.)
-    private static func emptied(_ json: [String: Any]) -> Bool {
-        func blank(_ v: Any?) -> Bool { v == nil || v is NSNull || (v as? String)?.isEmpty == true }
+    private static func emptied(_ json: [String: JSONValue]) -> Bool {
+        func blank(_ v: JSONValue?) -> Bool { v == nil || v == .null || v?.string?.isEmpty == true }
         let held = json["claudeAiOauth"]
-        guard let oauth = held is NSNull || held == nil ? [:] : held as? [String: Any],
+        guard let oauth = held == nil || held == .null ? [:] : held?.object,
               blank(oauth["accessToken"]), blank(oauth["refreshToken"]) else { return false }
         if oauth["accessToken"] != nil { return true }
         return Set(oauth.keys).isSubset(of: signInFacts) && Set(json.keys).isSubset(of: besideSignIn.union(["claudeAiOauth"]))
@@ -66,18 +65,20 @@ extension Login {
     }
 }
 
-/// The Keychain as the stored sign-in (StoredSignIn.swift): `security` run by `tool` (the checks pass a fake).
-struct KeychainSignInReader: StoredSignInReader {
-    var tool: KeychainSignIn.Tool
-    init(tool: @escaping KeychainSignIn.Tool = KeychainSignIn.system) { self.tool = tool }
-    func read(_ folder: AuthFolder, user: String) -> Login { KeychainSignIn.read(folder, user: user, tool: tool) }
+/// The Keychain as the app's store of sign-ins: `security` run by `tool` (the checks pass a fake). `@unchecked`: the tool is given
+/// once, and the real one starts a program of its own each time.
+struct KeychainSignInReader: CredentialSource, @unchecked Sendable {
+    let tool: KeychainSignIn.Tool
+    let user: String
+    init(user: String = NSUserName(), tool: @escaping KeychainSignIn.Tool = KeychainSignIn.system) { self.user = user; self.tool = tool }
+    func credential(for folder: AuthFolder) -> DirectSignIn { KeychainSignIn.read(folder, user: user, tool: tool) }
 }
 
 extension AuthTools {
     /// The real Mac's tools with the Keychain reader (cl_audit's).
     static var systemWithKeychain: AuthTools {
         var t = AuthTools.system
-        t.stored = KeychainSignInReader()
+        t.stored = StoredCredential(KeychainSignInReader())
         return t
     }
 }
@@ -89,10 +90,10 @@ enum KeychainSignIn {
     /// `security`'s exit status for "no such item".
     static let notFoundStatus: Int32 = 44
 
-    /// The folder's sign-in: a token (with its expiry and plan), no item at all or only emptied ones (`.notFound`), an item
+    /// The folder's sign-in: a credential (with its expiry and plan), no item at all or only emptied ones (`.notFound`), an item
     /// refused or that timed out (`.denied`), or an item whose text isn't a sign-in in a known form (`.unreadable`). Each item name the
     /// folder may have (AuthFolder.keychainItems), first under the user's own account name, then under any.
-    static func read(_ folder: AuthFolder, user: String = NSUserName(), tool: Tool = system) -> Login {
+    static func read(_ folder: AuthFolder, user: String = NSUserName(), tool: Tool = system) -> DirectSignIn {
         for service in folder.keychainItems {
             for account in [user as String?, nil] {
                 var args = ["find-generic-password", "-s", service, "-w"]
@@ -100,13 +101,21 @@ enum KeychainSignIn {
                 let (status, out) = tool(args)
                 if status == notFoundStatus { continue }
                 if status != 0 { return .denied }
-                let login = Login.parse(out)
-                if case .notFound = login { continue }      // an emptied one: the sign-in may be under the next name
-                return login
+                let found = DirectSignIn.parse(out)
+                if case .notFound = found { continue }      // an emptied one: the sign-in may be under the next name
+                return found
             }
         }
         return .notFound
     }
+
+    /// Reads a profile's sign-in, the same way Claude Code reads it: a credential; no item at all, or one Claude Code emptied
+    /// (`.notFound`: signed out); an item that was refused or timed out (`.denied`); an item whose text isn't the expected shape
+    /// (`.unreadable`). Each with its own words (FetchState.menuText).
+    static func read(_ account: Account) -> DirectSignIn { read(account.authFolder, tool: runSecurity) }
+
+    /// The check's seam: what runs `security` for a profile (arguments in, exit status and output out).
+    nonisolated(unsafe) static var runSecurity: Tool = system
 
     /// The real tool: /usr/bin/security, its output kept in memory only; a locked Keychain can keep it waiting, so after
     /// `timeout` seconds it is stopped and the read counts as refused.
