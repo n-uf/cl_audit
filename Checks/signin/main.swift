@@ -2875,6 +2875,8 @@ do {
         private(set) var opened: [URL] = []
         private(set) var shells: [Process] = []
         var conf = ""                         // the stand-in login's settings for the next window
+        var stuck = false                     // the next windows are asked for and don't show: their commands are held
+        private var held: [String] = []
         let home: String, prefs: Prefs
         init(home: String, prefs: Prefs) { self.home = home; self.prefs = prefs }
         func open(_ url: URL) -> Bool {
@@ -2884,14 +2886,22 @@ do {
                   let p = (try? PropertyListSerialization.propertyList(from: d, format: nil)) as? [String: Any],
                   let cmd = p["CommandString"] as? String else { return false }
             prefs.keep(file: url, plist: p)
+            if stuck { held.append(cmd); return true }
+            return shell(cmd) != nil
+        }
+        /// The window's command run as Terminal's login shell would; the lock is held.
+        private func shell(_ cmd: String) -> Process? {
             let sh = Process()
             sh.executableURL = URL(fileURLWithPath: "/bin/sh"); sh.arguments = ["-c", cmd]
             sh.environment = ["PATH": "/usr/bin:/bin", "HOME": home, "TERM": "dumb", "CL_LOGIN_CONF": conf, "ANTHROPIC_API_KEY": "made-up-key"]
             sh.standardInput = Pipe(); sh.standardOutput = FileHandle.nullDevice; sh.standardError = FileHandle.nullDevice
-            guard (try? sh.run()) != nil else { return false }
+            guard (try? sh.run()) != nil else { return nil }
             shells.append(sh)
-            return true
+            return sh
         }
+        var heldCommands: [String] { lock.lock(); defer { lock.unlock() }; return held }
+        /// A held window showing only now.
+        func show(_ cmd: String) -> Process? { lock.lock(); defer { lock.unlock() }; return shell(cmd) }
         var count: Int { lock.lock(); defer { lock.unlock() }; return opened.count }
         var last: URL? { lock.lock(); defer { lock.unlock() }; return opened.last }
         func killAll() { lock.lock(); let all = shells; lock.unlock(); for s in all where s.isRunning { kill(s.processIdentifier, SIGKILL) } }
@@ -3378,12 +3388,71 @@ do {
         term.killAll()
     }
 
+    // ── a window asked of Terminal that hasn't shown when its sign-in ends: what is left behind ──
+    // Terminal may still open the script it was asked to run, so the kit puts a closing script at its path until the late
+    // wait is over (`startGrace` after the start, at least 5 s after the end). The script as asked holds the address, the
+    // folder and the login; what is left holds none of them, and goes with the wait.
+    do {
+        let work = SignInWindow.work.path
+        /// The sign-in scripts in cl_audit's work folder, and every file there that holds the address, the folder or the login.
+        func scripts() -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: work)) ?? []).filter { $0.hasPrefix("sign-in-") && $0.hasSuffix(".command") }.map { work + "/" + $0 }
+        }
+        func text(_ path: String) -> String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+        func holding(_ words: [String]) -> [String] {
+            ((try? fm.contentsOfDirectory(atPath: work)) ?? []).filter { f in words.contains { text(work + "/" + f).contains($0) } }
+        }
+        /// The script a window's command names: `exec '<path>'`.
+        func named(_ cmd: String) -> String { String(cmd.dropFirst("exec '".count).dropLast()) }
+        let f = folder("set-late"), e = f.entry(ann)
+        let secret = [ann.email!, f.path, "auth login"]
+        setList([e])
+        SignInWindow.wordSeam = { _ in server(ann) }
+        term.stuck = true
+
+        // Terminal never runs it: the sign-in ends "Terminal didn't open."
+        SignInWindow.timing.startGrace = 1.5
+        _ = conf(login(as: ann))
+        m.startSignIn(fakeClaude, entry: e, email: ann.email)
+        spin({ term.heldCommands.count == 1 })
+        let first = term.heldCommands.last.map(named) ?? ""
+        check(secret.allSatisfy { text(first).contains($0) },
+              "stage G: the script Terminal is asked to run holds the address, the folder and the login (what must not stay)")
+        settle(e.id)
+        check(shown(e.id)?.kind == .failed && shown(e.id)?.text == "Terminal didn't open.",
+              "stage G: a window that never shows: the sign-in ends “Terminal didn't open.”: \(String(describing: shown(e.id)?.text))")
+        check(scripts() == [first] && !text(first).isEmpty && holding(secret).isEmpty,
+              "stage G: …what is left at its path is the closing script: nothing in the work folder holds the address, the folder or the login: scripts \(scripts().count), holding \(holding(secret))")
+        spin({ scripts().isEmpty }, 12)
+        check(scripts().isEmpty, "stage G: …and once the late wait is over no sign-in script is left: \(scripts().count)")
+
+        // Cancel before it shows, and Terminal opens it only then
+        SignInWindow.timing.startGrace = 10
+        let c = conf(login(as: ann))
+        m.startSignIn(fakeClaude, entry: e, email: ann.email)
+        spin({ term.heldCommands.count == 2 })
+        let cmd = term.heldCommands.last ?? "", second = named(cmd)
+        check(secret.allSatisfy { text(second).contains($0) }, "stage G: …a second window's script holds them too")
+        m.cancelSignIn(e.id)
+        spin({ holding(secret).isEmpty }, 8)
+        check(scripts() == [second] && !text(second).isEmpty && holding(secret).isEmpty,
+              "stage G: Cancel before the window shows leaves only the closing script, holding none of them: holding \(holding(secret))")
+        let late = term.show(cmd)
+        spin({ late?.isRunning == false }, 8)
+        check(late?.isRunning == false && late?.terminationStatus == 0 && !fm.fileExists(atPath: c + ".pid") && !fm.fileExists(atPath: second),
+              "stage G: …the window Terminal opens late ends cleanly, starts no login and takes its script with it: status \(late.map { $0.isRunning ? -1 : $0.terminationStatus } ?? -2)")
+        term.stuck = false
+        term.killAll()
+    }
+
     // ── the sweep, and what Terminal keeps ──
     do {
         let work = SignInWindow.work.path
         let sweepPrefs = Prefs()
         sweepPrefs.put("cl_audit sign-in", command: "exec '\(work)/sign-in-aaaaaaaa.command'")
         sweepPrefs.put("cl_audit sign-in 1", command: "exec '\(work)/sign-in-bbbbbbbb.command'")
+        // (a script is each run's own since cl_kit 26.12.5: the folder's key, then the run)
+        sweepPrefs.put("cl_audit sign-in 2", command: "exec '\(work)/sign-in-dddddddd-eeeeeeee.command'")
         sweepPrefs.put("Basic", command: "/bin/zsh -l")
         sweepPrefs.put("Other app sign-in", command: "exec '\(home)/other/sign-in-cccccccc.command'")
         SignInWindow.terminalProfiles = sweepPrefs.tool

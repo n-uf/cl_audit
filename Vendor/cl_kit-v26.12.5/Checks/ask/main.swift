@@ -311,23 +311,67 @@ final class Proc {
     }
     func signal(_ sig: Int32) { if p.isRunning { kill(pid, sig) } }
 }
+/// A program in a session of its own (posix_spawn with POSIX_SPAWN_SETSID, which Foundation's Process can't ask for), so it
+/// has no controlling terminal whatever the suite is run from. Its streams are /dev/null; `pid` is the program's own.
+final class OwnSession {
+    private(set) var pid: Int32 = 0
+    private var reaped = false
+    static var all: [OwnSession] = []
+    init(_ command: [String]) {
+        var attr: posix_spawnattr_t?, files: posix_spawn_file_actions_t?
+        // nothing is spawned with a session or a stream that couldn't be set up: `pid` stays 0
+        guard posix_spawnattr_init(&attr) == 0 else { return }
+        defer { posix_spawnattr_destroy(&attr) }
+        guard posix_spawn_file_actions_init(&files) == 0 else { return }
+        defer { posix_spawn_file_actions_destroy(&files) }
+        guard posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else { return }
+        for fd: Int32 in 0...2 { guard posix_spawn_file_actions_addopen(&files, fd, "/dev/null", O_RDWR, 0) == 0 else { return } }
+        let argv = command.map { strdup($0) } + [nil], envp = [strdup("PATH=/usr/bin:/bin"), nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var child: pid_t = 0
+        guard posix_spawn(&child, command[0], &files, &attr, argv, envp) == 0 else { return }
+        pid = child
+        OwnSession.all.append(self)
+    }
+    /// Signals it by its pid while it is still ours (not reaped, so the pid can't be another's); a killed one is reaped.
+    func signal(_ sig: Int32) {
+        guard pid > 0, !reaped else { return }
+        if wait(WNOHANG) != 0 { reaped = true; return }
+        kill(pid, sig)
+        if sig == SIGKILL { _ = wait(0); reaped = true }
+    }
+    /// `waitpid` on it, again while a signal interrupts the call: an interrupted one says nothing about the process.
+    private func wait(_ options: Int32) -> pid_t {
+        var status: Int32 = 0
+        while true {
+            let r = waitpid(pid, &status, options)
+            if r != -1 || errno != EINTR { return r }
+        }
+    }
+}
 /// A stand-in claude: a process that only sleeps. Its pid is what the helper is told. With a tty (the default) it runs under
 /// `script`, which gives it a pseudo-terminal of its own as its controlling terminal (nothing on the real screen or keyboard):
-/// the helper asks only for a session on a terminal. Without one it is a plain `sleep` and has none.
+/// the helper asks only for a session on a terminal. Without one it is a `sleep` in a session of its own, so it has none even
+/// when the suite runs in a terminal (a plain child would inherit that one).
 final class FakeClaude {
-    let holder: Proc
+    private let holder: Proc?, alone: OwnSession?
     private(set) var pid: Int32 = 0
     /// `command`: what it runs instead of `sleep 300` (its arguments are what `ps` shows: a stand-in for `claude -p`).
     init(tty: Bool = true, command: [String] = ["/bin/sleep", "300"]) {
-        if !tty { holder = Proc(command[0], Array(command.dropFirst())); pid = holder.pid; return }
-        holder = Proc("/usr/bin/script", ["-q", "/dev/null"] + command, keepStdin: true, quiet: true)
+        if !tty { let s = OwnSession(command); holder = nil; alone = s; pid = s.pid; return }
+        let script = Proc("/usr/bin/script", ["-q", "/dev/null"] + command, keepStdin: true, quiet: true)
+        holder = script; alone = nil
         let end = now() + 5
         while pid == 0 && now() < end {
-            let r = Proc("/usr/bin/pgrep", ["-P", String(holder.pid)]).finish(3)
+            let r = Proc("/usr/bin/pgrep", ["-P", String(script.pid)]).finish(3)
             if let n = Int32((r?.out ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first ?? "") { pid = n } else { pause(0.05) }
         }
     }
-    func signal(_ sig: Int32) { if pid > 0 { kill(pid, sig) }; if holder.running { holder.signal(SIGKILL) } }
+    func signal(_ sig: Int32) {
+        if let alone { alone.signal(sig); return }
+        if pid > 0 { kill(pid, sig) }
+        if holder?.running == true { holder?.signal(SIGKILL) }
+    }
 }
 func fakeClaude(tty: Bool = true, command: [String] = ["/bin/sleep", "300"]) -> FakeClaude { FakeClaude(tty: tty, command: command) }
 
@@ -347,7 +391,7 @@ struct Ask {
         write(t, "\(getpid())\n")
         rename(t, hb)
         // renewed as the listener does it: its time touched when it is this user's plain file (one stat and one call), written
-        // new when it isn't. Kept this cheap on purpose: the permission cases below beat in loops of a hundred passes against a cap
+        // new when it isn't. Kept this cheap on purpose: the permission cases below beat in tight loops for seconds at a time
         if questions {
             var st = stat()
             let touched = lstat(self.qs, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == geteuid() && utimes(self.qs, nil) == 0
@@ -382,7 +426,45 @@ func perm(_ extra: [String: Any] = [:], transcript: String? = nil) -> String {
 }
 let allowJSON = #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
 let denyJSON = #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from cl_quick"}}}"#
-func askHelper(_ ask: Ask, input: String, claude: Int32?, folder: String = home + "/cf-none", cap: Int = 20, env: [String: String] = [:]) -> Proc {
+/// The cap of every case that isn't about the cap: more than a case's own work can take on the slowest runner (its waits,
+/// its pauses, a helper slow to start), so the cap never ends a request before the case has had its say. A case about
+/// the cap gives its own short one.
+let roomy = 300
+/// The app beating for `seconds` by the clock: a window in which the helper is to do nothing. (A count of passes would
+/// take as long as the machine likes.)
+func beat(_ a: Ask, for seconds: Double) { let end = now() + seconds; while now() < end { a.beat(); pause(0.02) } }
+/// Whether `path` has been read since it was last written: the first read after a write moves the access time past the
+/// modification time (APFS as it comes).
+func readSinceWritten(_ path: String) -> Bool {
+    var s = stat()
+    guard stat(path, &s) == 0 else { return false }
+    return (s.st_atimespec.tv_sec, s.st_atimespec.tv_nsec) > (s.st_mtimespec.tv_sec, s.st_mtimespec.tv_nsec)
+}
+/// Makes `path` unread again, its bytes as they are.
+func unread(_ path: String) {
+    var t = [timeval(tv_sec: 0, tv_usec: 0), timeval()]          // read in 1970, written now
+    gettimeofday(&t[1], nil)
+    utimes(path, &t)
+}
+/// Whether this volume shows a read that way; on one that doesn't, `looked` can only wait.
+let readsShow: Bool = {
+    let p = home + "/reads-probe"
+    write(p, "x\n"); unread(p)
+    _ = Proc("/bin/cat", [p]).finish(5)
+    return readSinceWritten(p)
+}()
+/// The helper has read `path` as it now is, then `window` s more for what it does with that: "the request stays" says
+/// something only about a helper that has looked. Where a read doesn't show, 2.5 s (several of its 0.3 s polls).
+func looked(_ a: Ask, at path: String, then window: Double = 1) {
+    guard readsShow else { beat(a, for: max(window, 2.5)); return }
+    let end = now() + 15
+    while !readSinceWritten(path), now() < end { a.beat(); pause(0.02) }
+    check(readSinceWritten(path), "the helper read \((path as NSString).lastPathComponent) after it changed")
+    beat(a, for: window)
+}
+/// The same for a session's status file, which the helper reads on every pass: any read from now on counts.
+func lookedAtStatus(_ a: Ask, _ path: String) { unread(path); looked(a, at: path) }
+func askHelper(_ ask: Ask, input: String, claude: Int32?, folder: String = home + "/cf-none", cap: Int = roomy, env: [String: String] = [:]) -> Proc {
     // as Claude Code runs it: the pid, and the terminal CLI's entrypoint (an empty value stands for none)
     var e = ["CLAUDE_CODE_ENTRYPOINT": "cli"].merging(env) { $1 }
     if let claude { e["CLAUDE_PID"] = String(claude) }
@@ -466,6 +548,10 @@ do {
     // ---- only the terminal CLI, on a terminal: the entrypoint and a tty
     do {
         let a = newAsk(), tty = fakeClaude(), plain = fakeClaude(tty: false)
+        // first, so a stand-in that got a terminal is named here and not by the cases that rely on it having none
+        let ps = Proc("/bin/ps", ["-o", "tty=", "-p", String(plain.pid)]).finish(3)
+        let plainTTY = ps?.out.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        check(ps?.status == 0 && plainTTY == "??", "the stand-in claude without a tty has no controlling terminal (ps: \(plainTTY))")
         func refused(_ what: String, claude: FakeClaude, env: [String: String], folder: String = home + "/cf-none") {
             let t = now()
             let r = askHelper(a, input: perm(), claude: claude.pid, folder: folder, env: env).finish(5)
@@ -513,7 +599,7 @@ do {
         let file = text(a.req + "/" + id)
         if what == "allow" {
             let hd = header(a, id)
-            check(hd.count == 7 && hd[0] == "a1" && hd[1] == id && hd[3] == String(h.pid) && hd[4] == String(c.pid) && hd[6] == "20", "the header: id, the helper's and claude's pid, the cap: \(hd)")
+            check(hd.count == 7 && hd[0] == "a1" && hd[1] == id && hd[3] == String(h.pid) && hd[4] == String(c.pid) && hd[6] == String(roomy), "the header: id, the helper's and claude's pid, the cap: \(hd)")
             check(hd[2] == String(id.split(separator: "-")[0]) && abs(Double(hd[2])! / 1000 - now()) < 10, "the time in ms")
             check(hd[5].hasPrefix("tty"), "the terminal's name: \(hd[5])")
             check(mode(a.req + "/" + id) == 0o600, "the request file is owner only")
@@ -599,7 +685,7 @@ do {
     }
 
     // ---- it stops early, prints nothing, and leaves its word
-    func early(_ what: String, end: String, within: Double = 6, cap: Int = 20, folder: String = home + "/cf-none", prepare: (Ask, FakeClaude, String) -> Void = { _, _, _ in },
+    func early(_ what: String, end: String, within: Double = 6, cap: Int = roomy, folder: String = home + "/cf-none", prepare: (Ask, FakeClaude, String) -> Void = { _, _, _ in },
                beats: Bool = true, trigger: (Ask, FakeClaude, String, String) -> Void, transcript: String? = nil) {
         let a = newAsk(), c = fakeClaude()
         let tp = transcript ?? home + "/transcript-\(askN).jsonl"
@@ -644,10 +730,10 @@ do {
             let f = home + "/cf-status/sessions/\(c.pid).json"
             // set before the request began (an earlier busy), and a waiting one set after: neither moves it on
             write(f, #"{"sessionId":"sess-1","status":"busy","statusUpdatedAt":\#(Int((now() - 30) * 1000))}"#)
-            for _ in 0..<130 { a.beat(); pause(0.02) }
+            lookedAtStatus(a, f)
             check(a.requests().count == 1, "a busy status older than the request, and one still waiting: the request stays")
             write(f, #"{"sessionId":"sess-1","status":"waiting","statusUpdatedAt":\#(Int((now() + 2) * 1000))}"#)
-            for _ in 0..<130 { a.beat(); pause(0.02) }
+            lookedAtStatus(a, f)
             check(a.requests().count == 1, "a waiting status set after the request: the request stays")
             write(f, #"{"sessionId":"sess-1","status":"busy","statusUpdatedAt":\#(Int((now() + 2) * 1000))}"#)
         })
@@ -659,11 +745,11 @@ do {
         let h = askHelper(a, input: perm(transcript: tp), claude: c.pid)
         if let id = a.waitRequest() {
             if let f = FileHandle(forWritingAtPath: tp) { f.seekToEndOfFile(); f.write(Data((#"{"type":"attachment","attachment":{"type":"hook_success"}}"# + "\n" + #"{"type":"system","text":"user"}"# + "\n").utf8)); try? f.close() }
-            for _ in 0..<60 { a.beat(); pause(0.02) }
+            looked(a, at: tp)
             check(h.running && a.requests() == [id], "bookkeeping lines in the transcript don't end the request")
             // a user line alone (a subagent's, a parallel tool's, an injected message): the status isn't known to have left waiting
             if let f = FileHandle(forWritingAtPath: tp) { f.seekToEndOfFile(); f.write(Data((#"{"type":"user","message":{"role":"user","content":"a message"}}"# + "\n").utf8)); try? f.close() }
-            for _ in 0..<60 { a.beat(); pause(0.02) }
+            looked(a, at: tp)
             check(h.running && a.requests() == [id], "a user line alone, with no status file saying the session left waiting, doesn't end the request")
             reply(a, id, "allow")
             check(h.finish(5, tick: a.beat)?.out == allowJSON, "and the answer is still delivered")
@@ -679,11 +765,11 @@ do {
         let h = askHelper(a, input: perm(transcript: tp), claude: c.pid, folder: cf)
         if let id = a.waitRequest() {
             if let f = FileHandle(forWritingAtPath: tp) { f.seekToEndOfFile(); f.write(Data((#"{"type":"user","message":{"role":"user","content":"a subagent's result"}}"# + "\n").utf8)); try? f.close() }
-            for _ in 0..<60 { a.beat(); pause(0.02) }
+            looked(a, at: tp)
             check(h.running && a.requests() == [id], "a user line while the status is still waiting: the request stays clickable")
             // a tool_result line is gated like a user line: while the status says waiting (a parallel tool's result) it stays
             if let f = FileHandle(forWritingAtPath: tp) { f.seekToEndOfFile(); f.write(Data((#"{"type":"user","message":{"content":[{"type":"tool_result","content":"another tool"}]}}"# + "\n").utf8)); try? f.close() }
-            for _ in 0..<60 { a.beat(); pause(0.02) }
+            looked(a, at: tp)
             check(h.running && a.requests() == [id], "a tool_result line while the status is still waiting: the request stays clickable")
             // the status leaves waiting for busy, its statusUpdatedAt older than the request: waiting was seen, so it ends
             write(cf + "/sessions/\(c.pid).json", #"{"sessionId":"sess-1","status":"busy","statusUpdatedAt":\#(Int((now() - 120) * 1000))}"#)
@@ -711,7 +797,7 @@ do {
         let h2 = askHelper(a2, input: perm(), claude: c2.pid, folder: cf2)
         if let id = a2.waitRequest() {
             write(cf2 + "/sessions/\(c2.pid).json", #"{"sessionId":"sess-1","status":"busy","statusUpdatedAt":\#(Int(now() * 1000))}"#)
-            for _ in 0..<60 { a2.beat(); pause(0.02) }
+            lookedAtStatus(a2, cf2 + "/sessions/\(c2.pid).json")
             check(h2.running && a2.requests() == [id], "waiting never seen, a busy inside the 1.5 s margin: the request stays")
             reply(a2, id, "allow")
             check(h2.finish(5, tick: a2.beat)?.out == allowJSON, "and an answer is delivered")
@@ -726,7 +812,7 @@ do {
         if let id = a.waitRequest() {
             func append(_ s: String) { if let f = FileHandle(forWritingAtPath: tp) { f.seekToEndOfFile(); f.write(Data(s.utf8)); try? f.close() } }
             append(#"{"type":"user","message":{"content":[{"type":"tool_result","content":"o"#)
-            for _ in 0..<40 { a.beat(); pause(0.02) }
+            looked(a, at: tp)
             check(h.running, "half a line isn't a line: the request stays")
             append("k\"}]}}" + "\n")
             let r = h.finish(8, tick: a.beat)
@@ -736,13 +822,19 @@ do {
     }
     // ... and the long line's own end does not hide the line after it
     do {
-        let a = newAsk(), c = fakeClaude(), tp = home + "/transcript-long.jsonl"
+        let a = newAsk(), c = fakeClaude(), tp = home + "/transcript-long.jsonl", cf = home + "/cf-long"
         write(tp, #"{"type":"assistant"}"# + "\n")
-        let h = askHelper(a, input: perm(transcript: tp), claude: c.pid)
+        // a status file that says no status (nothing counts differently for it): the helper reads it at the start of every
+        // pass, so a read of it after the chunk was read means the pass that took the chunk is over
+        try? fm.removeItem(atPath: cf); mkdir(cf + "/sessions", 0o755)
+        let status = cf + "/sessions/\(c.pid).json"
+        write(status, "{}")
+        let h = askHelper(a, input: perm(transcript: tp), claude: c.pid, folder: cf)
         if let id = a.waitRequest() {
             func append(_ s: String) { if let f = FileHandle(forWritingAtPath: tp) { f.seekToEndOfFile(); f.write(Data(s.utf8)); try? f.close() } }
             append(String(repeating: "y", count: 4_500_000))
-            for _ in 0..<60 { a.beat(); pause(0.02) }
+            looked(a, at: tp, then: 0)          // the first chunk has been read…
+            lookedAtStatus(a, status)           // …and dealt with: the helper is on a later pass
             check(h.running, "a long line with no end: the request stays")
             append("\n" + #"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"# + "\n")
             let r = h.finish(8, tick: a.beat)
@@ -916,7 +1008,7 @@ do {
             let input = home + "/hook-input-\(n).json"
             write(input, perm())
             let setting = pidWord.map { "CLAUDE_PID=\(SignInScript.q($0)) " } ?? ""
-            let run = "\(setting)\(SignInScript.q(helper)) \(SignInScript.q(a.dir)) \(SignInScript.q(home + "/cf-none")) 20 < \(SignInScript.q(input)); exit 0"
+            let run = "\(setting)\(SignInScript.q(helper)) \(SignInScript.q(a.dir)) \(SignInScript.q(home + "/cf-none")) \(roomy) < \(SignInScript.q(input)); exit 0"
             let s = Proc("/usr/bin/script", ["-q", "/dev/null", "/usr/bin/time", "/bin/sh", "-c", run], env: ["CLAUDE_CODE_ENTRYPOINT": "cli"], keepStdin: true, quiet: true)
             if let id = a.waitRequest() {
                 let pid = header(a, id)[4]
@@ -1101,7 +1193,7 @@ do {
 
     // a request, end to end: the helper asks, the listener sees it, the app answers, the helper delivers
     let c = fakeClaude()
-    let h = Proc(helper, [dir, home + "/cf-none", "20"], input: perm(), env: ["CLAUDE_PID": String(c.pid), "CLAUDE_CODE_ENTRYPOINT": "cli"])
+    let h = Proc(helper, [dir, home + "/cf-none", String(roomy)], input: perm(), env: ["CLAUDE_PID": String(c.pid), "CLAUDE_CODE_ENTRYPOINT": "cli"])
     var req: Waiting.Ask.Request?
     do { let end = now() + 6; while now() < end, req == nil { req = feed().last?.requests.first; spin(0.05) } }
     check(req?.session == "sess-1" && req?.tool == "Bash" && req?.claudePid == c.pid && feed().last?.requests.count == 1, "the feed shows the request")
@@ -1638,7 +1730,7 @@ do {
                 let l = Waiting.Ask.Listener(folder: dir, includesQuestions: opt)
                 _ = l.start(every: 0.05, beatQueue: q, onChange: { _ in })
                 let c = fakeClaude()
-                let h = Proc(helper, [dir, home + "/cf-none", "20"], input: questionInput(q1), env: ["CLAUDE_PID": String(c.pid), "CLAUDE_CODE_ENTRYPOINT": "cli"])
+                let h = Proc(helper, [dir, home + "/cf-none", String(roomy)], input: questionInput(q1), env: ["CLAUDE_PID": String(c.pid), "CLAUDE_CODE_ENTRYPOINT": "cli"])
                 if opt {
                     var id: String?
                     let end = now() + 6; while now() < end, id == nil { id = names(dir + "/req").first { !$0.hasPrefix(".") }; pause(0.02) }
@@ -1798,5 +1890,6 @@ do {
 }
 
 for p in Proc.all where p.running { kill(p.pid, SIGKILL) }   // only what this suite started, by pid
+for s in OwnSession.all { s.signal(SIGKILL) }
 print("ask: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

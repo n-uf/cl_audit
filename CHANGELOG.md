@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **A sign-in you stopped no longer leaves a stuck Terminal window behind, or gets in the way of the next one**: if you
+  cancelled (or it timed out) before its window appeared, the window could open later, say "no such file" and stay open. It
+  now closes itself without starting a sign-in (cl_kit 26.12.5; cl_quick needs its matching update).
 - **A full limit's card takes its wide layout in two columns again**: in the Segmented and Pace looks, a dashboard card
   as narrow as two columns make it at the window's smallest (448 pt) drew the narrow one, with a small box and countdown.
 - **The words beside a full limit no longer run into its bar**: on the dashboard's cards, the Dock icon's panels,
