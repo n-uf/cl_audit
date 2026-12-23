@@ -3,27 +3,12 @@
 // gets its own colour from its own level. Same 64×64, y-down space as the other styles.
 
 import AppKit
+import CLUITokens
 import ProfileCore
 
 extension Painter {
-    // Deeper level colours, so white text on them stays readable.
-    static let deepGreen = TileColor.hex(0x16a34a)
-    static let deepAmber = TileColor.hex(0xd97706)
-    static let deepRed = TileColor.hex(0xdc2626)
-    /// Crimson with white text on it: a little deeper than `crimson` (white on #eb445b is 3.8:1), still bluish beside deepRed.
-    static let deepCrimson = NSColor(displayP3Red: 0xd6/255, green: 0x30/255, blue: 0x4f/255, alpha: 1)
-    static let deepGrey = TileColor.hex(0x52525b)
-
-    /// A limit's level (ProfileCore's Level) in the deeper colours.
-    static func level(_ p: Double?, stale: Bool) -> NSColor {
-        switch Level.of(p, stale: stale) {
-        case .none: return deepGrey
-        case .green: return deepGreen
-        case .amber: return deepAmber
-        case .red: return deepRed
-        case .crimson: return deepCrimson
-        }
-    }
+    /// A limit's level (ProfileCore's Level) in the palette's deeper colours for a filled tile, so white text on them stays readable.
+    static func level(_ p: Double?, stale: Bool) -> NSColor { LevelPalette.nsColor(tone(p, stale: stale), role: .tile) }
 
     static var tileRect: NSRect { NSRect(x: 2, y: 2, width: 60, height: 60) }
 

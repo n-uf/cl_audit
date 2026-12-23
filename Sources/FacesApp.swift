@@ -3,7 +3,7 @@
 
 import AddressPrivacy
 import ProfileCore
-import cl_ui
+import CLUI
 import SwiftUI
 
 extension LevelTone {

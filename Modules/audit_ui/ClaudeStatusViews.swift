@@ -6,7 +6,7 @@
 // Colours: amber (the face's caution) for a problem, red (its danger) for an outage, muted for a resolved one, the same on every
 // face. Where there is no face (the menu bar's menu, the Dock panel) the plain amber and red of the light or dark appearance.
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// How the status reads: amber a problem, red an outage, muted a resolved one.

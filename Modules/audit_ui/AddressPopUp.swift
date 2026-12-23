@@ -1,6 +1,6 @@
 // audit_ui · an address's pop-up: a title that is a Menu, whose address can still be clicked while it is hidden.
 import AddressPrivacy
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// A title that opens a pop-up Menu (an account box's address with its ⌃⌄), drawn so a hidden address can be shown.

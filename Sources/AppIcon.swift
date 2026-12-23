@@ -4,7 +4,7 @@
 
 import AppKit
 import audit_ui
-import cl_ui
+import CLUI
 import SwiftUI
 
 enum AppIconStyle: String, CaseIterable, Identifiable {

@@ -1,7 +1,7 @@
 // audit_ui · a card's layout while a limit is full: the limits as rows and, beside or under them, one box for the full limit
 // that holds the profile back. Nothing here reads anything or tells the time: the app hands in the words, what each colour
 // means and each row's bar.
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// One limit as a full limit's row shows it: its name, bar and percentage, and the words under them.

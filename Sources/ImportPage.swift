@@ -13,7 +13,7 @@
 
 import AddressPrivacy
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 import UniformTypeIdentifiers
 

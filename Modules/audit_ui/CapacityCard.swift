@@ -4,7 +4,8 @@
 // under the timeline. It draws the value the app hands in (`Feed<CapacityCardValue>`) and works nothing out; when there is nothing to
 // add up it says so in words, never as a number.
 import AddressPrivacy
-import cl_ui
+import CLUI
+import ProfileCore
 import SwiftUI
 
 /// Whether a name in the list is on show now (a hidden address a click has shown): its row lets it take the bar's room while it is.

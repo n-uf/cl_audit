@@ -3,7 +3,8 @@
 //
 // The app hands in the rows as words and percents, and says what the two keys do. A tool whose limits can only be had by starting
 // its own command is offered first (`offer`), and read after Show limits.
-import cl_ui
+import CLUI
+import ProfileCore
 import SwiftUI
 
 /// One tool as the card shows it.

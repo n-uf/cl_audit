@@ -3,7 +3,8 @@
 // and the plan sizes in a line. Choices only: what you pay lives in Billing. The app hands in the choices as a feed and says what a
 // change does; the Dashboard's card, the launcher's block and the menu bar item (with the line in each profile's menu) follow them.
 import AppKit
-import cl_ui
+import CLUI
+import ProfileCore
 import SwiftUI
 
 /// One choice in a pop-up: an id the app knows, and the words.

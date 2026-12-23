@@ -5,7 +5,7 @@
 //                   folder.
 //   SideExportRow   Export ▸ Move to another Mac: what goes in, the keys found in it, Rewind as a row of its own with its size (off).
 
-import cl_ui
+import CLUI
 import SwiftUI
 
 struct SideRows: View {

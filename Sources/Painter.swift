@@ -1,4 +1,5 @@
 import AppKit
+import CLUITokens
 import ProfileCore
 
 // MARK: - Drawing
@@ -160,67 +161,46 @@ struct TileModel {
 }
 
 enum Painter {
-    static let green = NSColor(srgbRed: 0x22/255, green: 0xc5/255, blue: 0x5e/255, alpha: 1)
-    static let amber = NSColor(srgbRed: 0xf5/255, green: 0x9e/255, blue: 0x0b/255, alpha: 1)
-    static let red = NSColor(srgbRed: 0xef/255, green: 0x44/255, blue: 0x44/255, alpha: 1)
-    /// The fourth level, 95 % and up (a full limit included). Display P3, not sRGB: the operator's reference (#eb445b) was
-    /// sampled from a screenshot, which holds the display's own values, so this colour *shows* as #eb445b there.
-    static let crimson = NSColor(displayP3Red: 0xeb/255, green: 0x44/255, blue: 0x5b/255, alpha: 1)
-    static let grey = NSColor(srgbRed: 0x6b/255, green: 0x72/255, blue: 0x80/255, alpha: 1)
+    // The level colours are cl_ui's (CLUITokens.LevelPalette), here in the panels' role; the filled tiles' deeper ones: StatusStyles.
+    static let green = LevelPalette.nsColor(.green)
+    static let amber = LevelPalette.nsColor(.amber)
+    static let red = LevelPalette.nsColor(.red)
+    /// The fourth level, 95 % and up (a full limit included).
+    static let crimson = LevelPalette.nsColor(.crimson)
+    static let grey = LevelPalette.nsColor(.grey)
     static let tileBg = NSColor(srgbRed: 0x1c/255, green: 0x1c/255, blue: 0x1f/255, alpha: 1)
     static let track = NSColor(srgbRed: 0x3f/255, green: 0x3f/255, blue: 0x46/255, alpha: 1)
     static let orange = NSColor(srgbRed: 0xd9/255, green: 0x77/255, blue: 0x57/255, alpha: 1)
     static let faint = NSColor(srgbRed: 0x9c/255, green: 0xa3/255, blue: 0xaf/255, alpha: 1)
 
     /// A limit's colour: its level (ProfileCore's Level: crimson from the 95 the person reads), in the panels' colours.
-    static func color(_ p: Double?, stale: Bool) -> NSColor {
+    static func color(_ p: Double?, stale: Bool) -> NSColor { LevelPalette.nsColor(tone(p, stale: stale)) }
+
+    /// A limit's level as the palette names it.
+    static func tone(_ p: Double?, stale: Bool) -> LevelTone {
         switch Level.of(p, stale: stale) {
-        case .none: return grey
-        case .green: return green
-        case .amber: return amber
-        case .red: return red
-        case .crimson: return crimson
+        case .none: return .grey
+        case .green: return .green
+        case .amber: return .amber
+        case .red: return .red
+        case .crimson: return .crimson
         }
     }
 
     static func pct(_ p: Double?) -> String { p.map { "\(Int($0.rounded()))%" } ?? "–" }
 
-    /// Old numbers' fill (the stale tier): diagonal stripes, light and dark grey, in place of a level's colour, so a bar
-    /// reads "don't trust this" and not a style. One style for every bar: the icons draw it into their shapes (`fill`), the
-    /// app's bars paint its tile (`hatchTile`, OldLook.hatch). `light`: the stripes for a light plate.
-    static func hatchColors(light: Bool) -> (stripe: NSColor, ground: NSColor) {
-        light ? (NSColor(srgbRed: 0xc6/255, green: 0xc6/255, blue: 0xcc/255, alpha: 1), NSColor(srgbRed: 0x7e/255, green: 0x7e/255, blue: 0x86/255, alpha: 1))
-              : (NSColor(srgbRed: 0xa3/255, green: 0xa3/255, blue: 0xad/255, alpha: 1), NSColor(srgbRed: 0x5e/255, green: 0x5e/255, blue: 0x66/255, alpha: 1))
-    }
+    // Old numbers' fill (the stale tier): diagonal stripes, light and dark grey, in place of a level's colour, so a bar
+    // reads "don't trust this" and not a style. One style for every bar, cl_ui's (CLUITokens.HatchSpec): the icons draw it into their
+    // shapes (`fill`), the app's bars paint its tile (`hatchTile`, OldLook.hatch).
 
-    /// Fills `path` with the stripes, `period` units for a light and a dark stripe across. `ink`: stripes in one colour on
-    /// a clear ground instead (the menu bar icon in the system's colours, a template macOS colours itself).
+    /// Fills `path` with the stripes, `period` units for a light and a dark stripe across. `light`: the stripes for a light plate.
+    /// `ink`: stripes in one colour on a clear ground instead (the menu bar icon in the system's colours, a template macOS colours itself).
     static func hatch(_ path: NSBezierPath, period: CGFloat = 8, light: Bool = false, ink: NSColor? = nil) {
-        let (stripe, ground) = ink.map { ($0, NSColor.clear) } ?? hatchColors(light: light)
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        path.addClip()
-        let r = path.bounds
-        ground.setFill(); r.fill()
-        stripe.setFill()
-        // each stripe at 45°, half the period wide, from the left of the shape (less its height) to past its right
-        var x = r.minX - r.height - period
-        while x < r.maxX + period {
-            let s = NSBezierPath()
-            s.move(to: NSPoint(x: x, y: r.minY)); s.line(to: NSPoint(x: x + period / 2, y: r.minY))
-            s.line(to: NSPoint(x: x + period / 2 + r.height, y: r.maxY)); s.line(to: NSPoint(x: x + r.height, y: r.maxY))
-            s.close(); s.fill()
-            x += period
-        }
+        (ink.map { HatchSpec.ink(TokenColor($0), period: period) } ?? HatchSpec.stale(light: light, period: period)).fill(path)
     }
 
     /// The stripes as a square tile that repeats without a seam (the app's SwiftUI bars paint it).
-    static func hatchTile(light: Bool, period: CGFloat = 8) -> NSImage {
-        NSImage(size: NSSize(width: period, height: period), flipped: true) { r in
-            hatch(NSBezierPath(rect: r), period: period, light: light)
-            return true
-        }
-    }
+    static func hatchTile(light: Bool, period: CGFloat = 8) -> NSImage { HatchSpec.stale(light: light, period: period).tile() }
 
     /// Draws in a 64×64, y-down space (the context must be flipped), scaled to fit `rect`.
     static func draw(_ m: TileModel, in rect: NSRect) {

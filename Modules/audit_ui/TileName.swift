@@ -1,7 +1,7 @@
 // audit_ui · the name under a choice tile (the icon choices, the App icon designs): drawn whole, on two lines when it must, and the
 // same height whichever tile is chosen. The chosen tile's name is semibold and wider than the others', so a hidden semibold copy
 // decides the wrapping and the height for all of them; the name itself is drawn over it in its own weight. Never shrunk or cut.
-import cl_ui
+import CLUI
 import SwiftUI
 
 public struct TileName: View {

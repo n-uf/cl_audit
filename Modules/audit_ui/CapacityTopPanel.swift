@@ -5,7 +5,8 @@
 // keeps the total: first the line gets shorter, then the two lines go, then the line, then the label, and last the total alone. A click
 // opens the whole card.
 import AddressPrivacy
-import cl_ui
+import CLUI
+import ProfileCore
 import SwiftUI
 
 public struct CapacityTopPanel: View {
