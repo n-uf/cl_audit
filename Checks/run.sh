@@ -8,7 +8,7 @@
 #
 #   kit       the shared modules' own suites (ProfileCore, Runs, ClaudeAuth, ClaudeSignIn, AddressPrivacy: how a hidden address is
 #             drawn, spoken and put in a sentence, and MenuRows): the vendored cl_kit tag's Checks/run.sh, on Vendor/cl_kit-<tag>/
-#             itself (Vendor/CL_KIT names the tag)
+#             itself (Vendor/CL_KIT names the tag; CL_KIT_LOCAL's own suites, written in that checkout, while it is set)
 #   reader    what cl_audit took back from cl_kit (26.11.10): the reader as a state machine, the status record, its codec and the
 #             small picture, the usage replies, the account book and the tidy standby lists, finding accounts on this Mac and
 #             the Keychain item read with a fake `security`
@@ -17,7 +17,8 @@
 #             no screen reading the sign-in files itself
 #   docktile  the Dock tile plug-in (DockTile/) in a sandbox that kills it on a sign-in, Keychain, program, network or standby
 #             read: every entry point, broken and absurd records, a broken profile list, no bundle, an update (it leaves). The notices it
-#             posts and hears have names of this run's own (CL_AUDIT_NOTICE_PREFIX=test.<pid>.), so no running cl_audit hears them
+#             posts and hears have names of this run's own (CL_AUDIT_NOTICE_PREFIX=test.<pid>.), so no running cl_audit hears them. Then what
+#             the plug-in and the Dock icon apps' own program (IconHost/) hold, read from builds of the two (scripts/isolation.sh)
 #   accounts  the one-folder model: an older profiles file's kept folders as leftovers (offered to the Trash, their Keychain item named,
 #             never touched), the folder's account followed by itself, the account book, the switch's watch, the sign-in script,
 #             Add account, the menus' lines, the old standby files cleaned, old switches read only
@@ -56,7 +57,7 @@
 #             usage endpoint's parsing, the profile reply's plan facts, seats and the one owner rule, the reader's backoff and its
 #             held readings, the stale / full / pace verdicts, the status file's decoding, Claude's status feed; every case's source
 #             line must exist, and no file of the Mac is read
-#   exchange  the readings shared with other programs of this user (Sources/UsageExchange.swift): what a record holds and never holds, its
+#   exchange  the readings shared with other programs of this user (Sources/SharedReadings.swift): what a record holds and never holds, its
 #             file's modes, a peer's newer reading shown with its own time and never one's own, a busy provider left alone by the
 #             schedule and Refresh now, the reader with a peer beside it; the other AI tools (Sources/OtherProducts.swift) on made-up homes
 #   register  the subscription register (Sources/SubscriptionRegister.swift): the billing settings taken over with nothing lost or made up,
@@ -84,6 +85,9 @@
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
 #   APP=<worktree>  check another tree than the one this file is in
+#
+#   CL_KIT_LOCAL=<a cl_kit checkout>, CL_UI_LOCAL=<a cl_ui checkout>, AGENT_USAGE_LOCAL=<a folder with a built agent-usage>
+#                         build against those instead of the vendored tags, and say so (scripts/modules.sh, scripts/agent-usage.sh)
 #
 #   CL_AUDIT_DISTURB=1    surfaces may run now. It reaches the person at the Mac (it shows a real window), so without it a run that
 #                         names it is refused, and `all` (or no suite named) skips it and says so
@@ -203,40 +207,45 @@ srcs+=("$APP/Widget/WidgetViews.swift" "$APP/Widget/CapacityWidgetFeed.swift")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
             -framework UserNotifications -framework WidgetKit)
 
-# The shared modules (ProfileCore, Runs, ClaudeAuth), AddressPrivacy and MenuRows from the vendored cl_kit tag
-# (scripts/modules.sh), built once per run like build.sh does, but with testing on, into one folder every app suite links
+# The shared modules from the vendored cl_kit and cl_ui tags, or CL_KIT_LOCAL's and CL_UI_LOCAL's checkouts (scripts/modules.sh), built
+# once per run like build.sh does, but with testing on, into one folder every app suite links
 repo="$APP"
 . "$APP/scripts/modules.sh" || exit 1
+. "$APP/scripts/dock-programs.sh"
+. "$APP/scripts/isolation.sh"
 # the agent-usage library the app's usage logic runs in (Vendor/AGENT_USAGE): fetched when missing, sha256 checked, then linked into every
 # program that compiles the app's sources (compile() below). AGENT_USAGE_LOCAL=<dir>: that build instead, said loudly (scripts/agent-usage.sh)
 "$APP/scripts/vendor.sh" --check usage >&2 || exit 1
 . "$APP/scripts/agent-usage.sh" || exit 1
 MODS="$WORK/kit-modules"
-core_lib=(-I "$MODS" -L "$MODS" -lProfileCore)
-runs_lib=(-I "$MODS" -L "$MODS" -lRuns)
-auth_lib=(-I "$MODS" -L "$MODS" -lClaudeAuth "${runs_lib[@]}")
-# (MenuRows before AddressPrivacy, as cl_kit says; ProfileCore is earlier on the compile line, which Apple's linker takes:
-# it searches every static library given for what's still missing)
-addr_lib=(); while IFS= read -r f; do addr_lib+=("$f"); done < <(menurows_link "$MODS"; privacy_link "$MODS")   # (with its frameworks)
+# what the app's sources link: every kit module and agent-usage's library, each before the ones it needs (scripts/modules.sh, app_link)
+app_lib=(); while IFS= read -r f; do app_lib+=("$f"); done < <(app_link "$MODS" "$usage_lib")
+# and what the screens module alone needs
+screens_lib=(); while IFS= read -r f; do screens_lib+=("$f"); done < <(menurows_link "$MODS"; privacy_link "$MODS")
+screens_lib+=(-lProfileCore)
 # The modules are kept between runs: each is skipped while its content stamp matches (scripts/modules.sh), so a run builds
 # only what changed. cl_ui (the vendored tag, or CL_UI_LOCAL's worktree) is built at -Onone -enable-testing and, as it is the
 # look only, with no -D flag of an app's; cl_audit's own modules (Modules/<name>/) at -Onone -enable-testing with the suites'
 # -D flags: so a suite can reach their internals with @testable import.
 build_kit() {
-  [[ $build -eq 1 ]] || { [[ -f "$MODS/libClaudeAuth.a" && -f "$MODS/libAddressPrivacy.a" && -f "$MODS/libMenuRows.a" ]] || { echo "no modules at $MODS (run without --no-build)" >&2; return 1; }; return 0; }
+  local m kit_modules=(ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks AppLifecycle AgentUsageExchange AgentUsageDirect AddressPrivacy MenuRows CLUITokens CLUI cl_ui)
+  if [[ $build -eq 0 ]]; then
+    for m in "${kit_modules[@]}"; do [[ -f "$MODS/lib$m.a" ]] || { echo "no $m at $MODS (run without --no-build)" >&2; return 1; }; done
+    return 0
+  fi
   local t0 st=0; t0="$(date +%s)"
   if [[ $clean -eq 1 ]]; then echo "removing the built modules ($MODS)…"; /usr/bin/lockf -k "$LOCK" rm -rf "$MODS"; fi
   /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" || exit 1
     build_modules "$2" -Onone -enable-testing || exit 1
+    build_direct "$2" -Onone -enable-testing || exit 1
     build_privacy "$2" -Onone -enable-testing || exit 1
     build_menurows "$2" -Onone -enable-testing || exit 1
     build_ui "$2" -Onone -enable-testing || exit 1
     build_local_modules "$2" -Onone -enable-testing -D STAGE3 -D CL_AUDIT_CHECKS -D CL_AUDIT_TESTING' _ "$APP" "$MODS" 2>&1 \
     | grep -E "error|skipped|compiling|lint|imports|not in module_order|no rules|LOCAL" || true
-  [[ -f "$MODS/libProfileCore.a" && -f "$MODS/libRuns.a" && -f "$MODS/libClaudeAuth.a" ]] || { echo "compile failed: the shared modules" >&2; st=1; }
-  [[ -f "$MODS/libAddressPrivacy.a" ]] || { echo "compile failed: AddressPrivacy" >&2; st=1; }
-  [[ -f "$MODS/libMenuRows.a" ]] || { echo "compile failed: MenuRows" >&2; st=1; }
-  local n; for n in cl_ui $(local_modules); do [[ -f "$MODS/lib$n.a" && -f "$MODS/$n.stamp" ]] || { echo "compile failed: $n" >&2; st=1; }; done
+  # (a recipe that failed leaves no stamp, whatever library an earlier run left)
+  for m in kit direct privacy menurows cl_ui $(local_modules); do [[ -f "$MODS/$m.stamp" ]] || { echo "compile failed: the modules of $m" >&2; st=1; }; done
+  for m in "${kit_modules[@]}" $(local_modules); do [[ -f "$MODS/lib$m.a" ]] || { echo "compile failed: $m" >&2; st=1; }; done
   echo "modules ready in $(( $(date +%s) - t0 )) s"
   return $st
 }
@@ -267,7 +276,7 @@ compile() {
   [[ $build -eq 1 ]] || { [[ -x "$bin" ]] || { echo "no binary at $bin (run without --no-build)" >&2; return 1; }; return 0; }
   rm -f "$bin"
   /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 \
-    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" ${local_lib[@]+"${local_lib[@]}"} "${core_lib[@]}" "${auth_lib[@]}" "${addr_lib[@]}" "${usage_import[@]}" "${usage_link[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
+    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" ${local_lib[@]+"${local_lib[@]}"} "${app_lib[@]}" "${usage_link[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
 }
 
@@ -347,11 +356,12 @@ run_binary() {
 }
 
 # the kit suite: the shared modules' own suites, cl_kit's Checks/run.sh in the vendored copy (core, runs, auth, claudesignin,
-# nokeychain, addressprivacy, menurows). It takes its own build lock and throwaway homes (Vendor/cl_kit-<tag>/Checks/.work, git-ignored)
+# nokeychain, addressprivacy, menurows). It takes its own build lock and throwaway homes (Vendor/cl_kit-<tag>/Checks/.work, git-ignored;
+# with CL_KIT_LOCAL that checkout's own suites, which write in that checkout)
 run_kit() {
   local args=(all)
   [[ $build -eq 1 ]] || args+=(--no-build)
-  echo "cl_kit $modules_tag (Vendor/cl_kit-$modules_tag)"
+  echo "cl_kit $modules_describe ($modules_kit)"
   guard_for kit   # (only says that it runs outside: there is nothing to wrap)
   "$modules_kit/Checks/run.sh" "${args[@]}"
 }
@@ -409,7 +419,33 @@ run_docktile() {
   # it runs outside the guard and its children post real notices: under names of this run's own, which nothing else on the Mac hears
   # (NoticeNames, Sources/PluginProfile.swift). The suite refuses to start without
   local -x CL_AUDIT_NOTICE_PREFIX="test.$$." CL_AUDIT_EXCHANGE_NOTICE_PREFIX="test.$$."
-  run_binary "$dir" "$dir/cl_audit-checks-docktile"
+  local status=0
+  run_binary "$dir" "$dir/cl_audit-checks-docktile" || status=$?
+  dock_programs_hold "$dir" || status=1
+  return $status
+}
+
+# What the two small programs that draw a Dock icon hold, on their own builds here (build.sh's recipe, scripts/dock-programs.sh): neither
+# has a view, a sign-in, the Keychain, a program runner, the network or agent-usage in it. Read from the files (scripts/isolation.sh);
+# neither is started. The suite's own program, which has all of it, must be refused for each: a check that sees nothing proves nothing.
+dock_programs_hold() {
+  local dir="$1" out="$1/programs" what bad=0
+  if [[ $build -eq 1 ]]; then
+    rm -rf "$out"; mkdir -p "$out"
+    /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" && . "$1/scripts/dock-programs.sh" || exit 1
+      build_dock_tile "$2" "$3" && build_icon_host "$2" "$3" && dsymutil -o "$2/AuditIconHost.dSYM" "$2/AuditIconHost" && strip -S -x "$2/AuditIconHost" 2>/dev/null \
+        && codesign --force --sign - "$2/AuditIconHost"' _ "$APP" "$out" "$MODS" 2>&1 | grep -E "error" || true
+  fi
+  [[ -f "$out/DockTile" && -d "$out/AuditIconHost.dSYM" ]] || { echo "compile failed: the Dock tile plug-in and the Dock icon host" >&2; return 1; }
+  isolated DockTile "$out/DockTile" "" usage swiftui charts keychain runs auth network foreign || bad=1
+  isolated AuditIconHost "$out/AuditIconHost" "$out/AuditIconHost.dSYM" entitlements usage keychain runs auth network charts swiftui foreign || bad=1
+  for what in usage swiftui charts keychain runs auth network; do
+    if isolated "the suite's own program" "$dir/cl_audit-checks-docktile" "" "$what" >/dev/null 2>&1; then
+      echo "FAIL isolation: \"$what\" isn't seen in a program that has it" >&2; bad=1
+    fi
+  done
+  [[ $bad -ne 0 ]] || echo "isolation: the Dock tile plug-in and the Dock icon host hold none of it, and the same look finds each in a program that does"
+  return $bad
 }
 
 # what cl_audit took back from cl_kit (Checks/reader/main.swift): the app's sources and the kit's modules, as the other suites
@@ -587,7 +623,7 @@ run_gallery() {
   local bin="$dir/cl_audit-checks-gallery"
   [[ -f "$ui_root/Gallery/main.swift" ]] || { echo "no Gallery/main.swift in $ui_root" >&2; return 1; }
   if [[ $build -eq 1 ]]; then
-    local ui_flags=(); while IFS= read -r f; do ui_flags+=("$f"); done < <(ui_link "$MODS")
+    local ui_flags=(); while IFS= read -r f; do ui_flags+=("$f"); done < <(printf '%s\n' -L "$MODS" -lcl_ui; ui_views_link "$MODS")
     rm -f "$bin"
     # (at the apps' target, macOS 13, as cl_ui itself is built: a control needing macOS 14 fails here)
     /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target "$kit_target" -o "$bin" "$ui_root/Gallery/main.swift" \
@@ -619,7 +655,7 @@ run_audit_ui() {
   if [[ $build -eq 1 ]]; then
     rm -f "$bin"
     /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 -o "$bin" "$HERE/audit_ui/main.swift" \
-      ${local_lib[@]+"${local_lib[@]}"} "${core_lib[@]}" "${addr_lib[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
+      ${local_lib[@]+"${local_lib[@]}"} "${screens_lib[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
   fi
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
   run_binary "$dir" "$bin"

@@ -5,6 +5,7 @@
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/removal/home (Checks/run.sh sets and guards it). The Trash is a folder of
 // this home (Uninstall.toTrash's stand-in): nothing of the person's is touched, no agent is stopped and `Uninstall.run` never runs.
 import AppKit
+import AppLifecycle
 import Foundation
 import ProfileCore
 
@@ -38,13 +39,13 @@ func emptyBin() { try? fm.removeItem(atPath: bin) }
 do {
     let s: UInt64 = 1_000_000_000
     var w = TrashWatch()
-    check(w.look(gone: false, uptime: 100 * s) == .idle && !w.active, "the app is there: nothing")
-    check(w.look(gone: true, uptime: 101 * s) == .waiting && w.active, "it is away: a wait begins")
+    check(w.look(gone: false, uptime: 100 * s) == .idle && !w.isActive, "the app is there: nothing")
+    check(w.look(gone: true, uptime: 101 * s) == .waiting && w.isActive, "it is away: a wait begins")
     check(w.look(gone: true, uptime: 106 * s - 1) == .waiting, "a nanosecond short of 5 seconds: still waiting")
     check(w.look(gone: true, uptime: 106 * s) == .ask, "5 seconds of awake time: ask")
     w = TrashWatch()
     _ = w.look(gone: true, uptime: 200 * s)
-    check(w.look(gone: false, uptime: 204 * s) == .back && !w.active, "back before that (an update, Put Back): the wait gives itself up")
+    check(w.look(gone: false, uptime: 204 * s) == .back && !w.isActive, "back before that (an update, Put Back): the wait gives itself up")
     check(w.look(gone: false, uptime: 205 * s) == .idle, "…and it is as if nothing had been")
     check(w.look(gone: true, uptime: 210 * s) == .waiting && w.look(gone: true, uptime: 214 * s) == .waiting && w.look(gone: true, uptime: 215 * s) == .ask, "away again: a whole new wait")
     w = TrashWatch()
@@ -84,32 +85,44 @@ do {
 
 // MARK: 3. the wait at work
 do {
-    var time: UInt64 = 0, gone = true, looks = 0, back = 0, asked = 0
-    func watcher() -> TrashWatcher { TrashWatcher(uptime: { time }, gone: { looks += 1; return gone }, back: { back += 1 }, ask: { asked += 1 }) }
+    nonisolated(unsafe) var time: UInt64 = 0, gone = true, looks = 0, back = 0, asked = 0
+    // (it looks by its own timer, on the main queue: here every 20 ms, by a clock the check moves)
+    func watcher() -> TrashWatcher { TrashWatcher(every: 0.02, uptime: { time }, gone: { looks += 1; return gone }) }
+    func begin(_ w: TrashWatcher) { w.begin { if $0 == .ask { asked += 1 } else { back += 1 } } }
+    /// Until it has looked a few times more.
+    func look() { let to = looks + 3, end = Date().addingTimeInterval(1); while looks < to, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) } }
     let s: UInt64 = 1_000_000_000
     var w = watcher()
-    w.begin()
-    check(w.active && asked == 0, "away: it waits, and whoever holds it reads nothing (active)")
-    w.begin()
-    check(looks == 1, "asked again while it waits: nothing more")
-    time = 3 * s; w.step(); gone = false; time = 4 * s; w.step()
-    check(back == 1 && asked == 0 && !w.active, "Put Back within the wait: on as before, and nothing is asked")
-    time = 60 * s; w.step()
+    begin(w); look()
+    check(w.isActive && asked == 0, "away: it waits")
+    time = 3 * s; begin(w); look()
+    time = 4 * s; look()
+    check(w.isActive && asked == 0, "asked again while it waits: the same wait goes on")
+    gone = false; look()
+    check(back == 1 && asked == 0 && !w.isActive, "Put Back within the wait: on as before, and nothing is asked")
+    time = 60 * s; look()
     check(back == 1 && asked == 0, "…nor later")
-    gone = true; w = watcher(); w.begin(); time += 5 * s; w.step()
-    check(asked == 1 && w.active, "away for the whole wait: asked, once, and still nothing is read while the question stands")
-    w.end()
-    check(!w.active, "answered by the app's return: on as before")
-    gone = false; w = watcher(); w.begin()
-    check(!w.active && back == 1 && asked == 1, "there at the first look (a new copy beside the one in the Trash): no wait at all")
-    // by its own timer, on the real clock
+    gone = true; w = watcher(); begin(w); look(); time += 5 * s; look()
+    check(asked == 1 && back == 1 && !w.isActive, "away for the whole wait: asked, once")
+    gone = false; w = watcher(); begin(w); look()
+    check(!w.isActive && back == 1 && asked == 1, "there at the first look (a new copy beside the one in the Trash): no wait at all, and no word")
+    // on the real clock
     gone = true; asked = 0
-    let real = TrashWatcher(gone: { gone }, back: { back += 1 }, ask: { asked += 1 })
-    let from = Date(); real.begin()
+    let real = TrashWatcher(gone: { gone })
+    let from = Date(); begin(real)
     while asked == 0, Date().timeIntervalSince(from) < 9 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     let took = Date().timeIntervalSince(from)
     check(asked == 1 && took >= 4.9 && took < 7, "on the real clock it asks after 5 seconds (\(took))")
-    real.end()
+}
+
+// MARK: 3b. waiting for what needs the main thread, from the main thread
+do {
+    nonisolated(unsafe) var got: Bool?
+    // (as the agent asks: a watcher's word comes in a block of the main queue, the question in one of the run loop's)
+    DispatchQueue.main.async { RunLoop.main.perform { got = Uninstall.waited { await Task { @MainActor in true }.value } } }
+    let end = Date().addingTimeInterval(5)
+    while got == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(got == true, "the clean-up's steps that need the main thread get it while it waits for them")
 }
 
 // MARK: 4. either answer
@@ -162,16 +175,19 @@ do {
     """)
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dev + "/.local/bin/agy")
     let suite = "cl-audit-removal-tools-\(getpid())", d = UserDefaults(suiteName: suite)!
-    let tools = OtherProducts(owner: Store.folder, home: dev, defaults: d, announce: {})
-    tools.show(OtherProducts.antigravity)
+    // (as Uninstall does: the exchange and the app's own gate, both closed before the folder goes)
+    let gate = LifecycleGate()
+    let tools = MainActor.assumeIsolated { OtherProducts(owner: Store.folder, home: dev, defaults: d, prefix: "test.\(getpid()).n-uf", gate: gate) }
+    MainActor.assumeIsolated { tools.show(OtherProducts.antigravity) }
     let from = Date()
-    while !there(ran), Date().timeIntervalSince(from) < 10 { usleep(20_000) }
+    while !there(ran), Date().timeIntervalSince(from) < 10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     check(there(ran) && !there(readings), "its command is running, nothing written yet")
-    tools.close()
+    Uninstall.waited { _ = await DataRemoval([.init("the other tools' readings") { await tools.close() }]).run(gate: gate) }
     check(there(readings), "close waits for the round under way: what it writes is there before the folder goes")
     check(Uninstall.moveData(apps: apps, folder: Store.folder, places: []).allSatisfy { $0.outcome == .trashed } && !there(Store.folder.path), "then the data goes to the Trash")
-    tools.collect(); tools.show(OtherProducts.antigravity)
-    usleep(2_500_000)
+    MainActor.assumeIsolated { tools.show(OtherProducts.antigravity) }
+    check(!Uninstall.waited { await tools.collectNow() }, "a round after that writes nothing")
+    RunLoop.main.run(until: Date().addingTimeInterval(2.5))
     check(!there(Store.folder.path) && (try? String(contentsOfFile: ran, encoding: .utf8)) == "run\n", "…and no late write makes the folder again, nor is anything started after")
     d.removePersistentDomain(forName: suite)
 }
@@ -232,14 +248,17 @@ do {
     func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
     let u = text("Uninstall.swift")
     check(!u.isEmpty && !u.contains("removeItem(at: Store.folder)") && !u.contains("removeItem(at: url)"), "Uninstall deletes neither the data folder nor a Dock icon app")
-    if let close = u.range(of: "UsageExchange.live?.close()"), let tools = u.range(of: "OtherProducts.shared.close()"), let move = u.range(of: "moveData(apps:") {
+    if let close = u.range(of: "SharedReadings.live?.close()"), let tools = u.range(of: "OtherProducts.shared.close()"), let move = u.range(of: "moveData(apps:") {
         check(max(close.lowerBound, tools.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
     }
     else { check(false, "Uninstall's steps found") }
     for f in ["Agent.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
         check(!text(f).contains("urlForApplication(withBundleIdentifier: Installer.managerID)"), "\(f) never asks LaunchServices where cl_audit is")
     }
-    check(text("TrashWatch.swift").contains("clock_gettime_nsec_np(CLOCK_UPTIME_RAW)") && !text("TrashWatch.swift").contains("Date()"), "the wait knows no wall clock")
+    // (the wait's clock is the kit's, tried in 1) the question comes from the run loop: asked inside the watcher's block of the main queue,
+    // the clean-up would wait for ever for work that needs that queue
+    let agent = text("Agent.swift")
+    check(agent.contains("RunLoop.main.perform { [weak self] in self?.askAboutTrash() }") && agent.components(separatedBy: "askAboutTrash()").count == 3, "the agent asks from the run loop, and from nowhere else")
     check(u.contains("Move Data to Trash") && u.contains("Keep Data") && u.contains("NSApp.abortModal()"), "the question has its two answers and takes itself back")
 }
 

@@ -1,13 +1,14 @@
 // The audit_ui suite: the screens module (Modules/audit_ui/) compiled against alone, without the app's sources. A screen that
-// takes only values is checked and rendered here, which is the quick loop for screens as they move into the module; for now
-// the module holds Feed, so this checks its rule (assigning an equal value publishes nothing).
+// takes only values is checked and rendered here, which is the quick loop for screens as they move into the module. First the two
+// things its screens lean on from the libraries: ProfileCore's Feed (assigning an equal value publishes nothing) and CLUI's pace tick.
 //   Checks/run.sh audit_ui
 import AddressPrivacy
 import AppKit
 import Combine
 import Foundation
+import ProfileCore
 import SwiftUI
-import cl_ui
+@testable import CLUI
 @testable import audit_ui
 
 var failures = 0
@@ -18,18 +19,20 @@ func check(_ ok: Bool, _ what: String) {
 
 struct Sample: Equatable { var name: String; var percent: Int }
 
-let feed = Feed(Sample(name: "a", percent: 10))
-var published = 0
-let sub = feed.objectWillChange.sink { _ in published += 1 }
+MainActor.assumeIsolated {
+    let feed = Feed(Sample(name: "a", percent: 10))
+    var published = 0
+    let sub = feed.objectWillChange.sink { _ in published += 1 }
 
-check(feed.value == Sample(name: "a", percent: 10), "a feed holds the value it was made with")
-feed.value = Sample(name: "a", percent: 10)
-check(published == 0, "assigning an equal value publishes nothing")
-feed.value = Sample(name: "a", percent: 11)
-check(published == 1 && feed.value.percent == 11, "assigning a different value publishes once and keeps it")
-feed.value = Sample(name: "a", percent: 11)
-check(published == 1, "assigning the same value again publishes nothing more")
-sub.cancel()
+    check(feed.value == Sample(name: "a", percent: 10), "a feed holds the value it was made with")
+    feed.value = Sample(name: "a", percent: 10)
+    check(published == 0, "assigning an equal value publishes nothing")
+    feed.value = Sample(name: "a", percent: 11)
+    check(published == 1 && feed.value.percent == 11, "assigning a different value publishes once and keeps it")
+    feed.value = Sample(name: "a", percent: 11)
+    check(published == 1, "assigning the same value again publishes nothing more")
+    sub.cancel()
+}
 
 // the pace tick: where it sits and when it is red
 check(PaceTick.position(61) == 0.61 && PaceTick.position(130) == 1 && PaceTick.position(-5) == 0, "the pace tick sits at the projected percent, held inside the bar")
@@ -391,7 +394,7 @@ check(vs.firstIndex { $0.spark == 60 && $0.lines }! < vs.firstIndex { !$0.lines 
 check(CapacityTopPanel.widest == 560 && CapacityTopPanel.height <= 40, "the panel is no wider than the sketch's and no taller than the header's row")
 
 // ---- the launcher's capacity block (Modules/audit_ui/CapacityLauncherBlock.swift): what it says to VoiceOver and in its tooltip, never a name
-do {
+MainActor.assumeIsolated {
     check(CapacityLauncherValue().phase == .loading && CapacityLauncherValue().isShown && CapacityLauncherValue(phase: .ready).isShown
           && !CapacityLauncherValue(phase: .nothing).isShown, "the launcher's block: not read yet it says so, with no profile it takes no place")
     check(CapacityLauncherBlock.label(CapacityLauncherValue()) == "Capacity: reading", "VoiceOver: the block not read yet says 'Capacity: reading'")
@@ -601,7 +604,7 @@ do {
 
 // ---- other AI tools (Modules/audit_ui/OtherProductsCard.swift) and a billing row that needs a look (BillingReview): the words, and pictures
 // of both at a regular and a narrow width into Checks/.work/audit_ui/out
-do {
+MainActor.assumeIsolated {
     check(OtherProduct.percent(38.4) == "38%" && OtherProduct.percent(nil) == "–" && OtherProduct.fill(130) == 1 && OtherProduct.fill(-2) == 0 && OtherProduct.fill(nil) == 0, "another tool's percent and its bar, held inside it")
     /// The size a view takes and its picture, in one face.
     func draw(_ v: some View, _ name: String?, face: FaceTheme, width: CGFloat) -> CGSize {
@@ -635,7 +638,7 @@ do {
         }
     }
     // with no other tool the Dashboard is exactly what it was: no card, no gap where one would be
-    func page(_ card: Bool, _ list: [OtherProduct]) -> some View {
+    @MainActor func page(_ card: Bool, _ list: [OtherProduct]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Color.gray.frame(height: 40)
             if card { OtherProductsCard(feed: Feed(list), show: { _ in }, hide: { _ in }) }

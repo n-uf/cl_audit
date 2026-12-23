@@ -1,7 +1,7 @@
 import AddressPrivacy
 import AppKit
 import audit_ui
-import cl_ui
+import CLUI
 import MenuRows
 import ProfileCore
 import SwiftUI
@@ -2115,9 +2115,9 @@ struct AtlasMenu: View {
         }
         snapshot(framed(menuBar, 460), "atlas-\(row)-menubar-std", 492, 1400)
 
-        // the Dock icon (its face), its menu and its usage panel, as the Dock app draws them from the profile's one value
-        // (IconApp: model(), profileMenu(), detailsInfo())
-        let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = ProfileShow.load(e, now: now)
+        // the Dock icon (its face), its menu and its usage panel, as they are drawn from the profile's one value
+        // (DockIconPanel: model(), profileMenu(), detailsInfo())
+        let dockApp = DockIconPanel(e); dockApp.show = ProfileShow.load(e, now: now)
         let tile = dockApp.model(), panel = dockApp.detailsInfo()
         let dock = VStack(alignment: .leading, spacing: 10) {
             Image(nsImage: Painter.image(tile, pixels: 128)).resizable().frame(width: 96, height: 96)
@@ -2425,7 +2425,7 @@ if ProcessInfo.processInfo.environment["ATLAS_SWITCH"] != nil {
     let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
     // the Dock icon's face and panel, and the menu bar's item, as the apps draw them from the one value (ProfileShow)
     let show = ProfileShow.load(e, now: now)
-    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+    let dockApp = DockIconPanel(e); dockApp.show = show
     let tile = dockApp.model(), panel = dockApp.detailsInfo()
     let profileItem = MenuBarItems.Profile(show: show)
     let glyph = MenuBarGlyph(look: e.menuBarLook, item: MenuBarItems.item(profileItem, now: now)).image(dark: true)
@@ -2470,7 +2470,7 @@ if ProcessInfo.processInfo.environment["ATLAS_SWITCH"] != nil {
     var unread = rec; unread.updatedAt = nil; unread.weekly = nil; unread.weeklyResets = nil; unread.loginEmail = nil; unread.numbersOwner = nil
     unread.resolved = AccountResolver.resolve(e, among: [e], app: AppSignIn.cached(for: e), code: mo, loginEmail: nil, names: [:], now: now)
     _ = Store.writeStatus("main", unread)
-    let unreadApp = AppDelegate(); unreadApp.entry = e; unreadApp.show = ProfileShow.load(e, now: now)
+    let unreadApp = DockIconPanel(e); unreadApp.show = ProfileShow.load(e, now: now)
     let unreadPanel = unreadApp.detailsInfo()
     print("split never read:", unreadApp.show?.display.split != nil ? "split" : "no split", "| age line:", unreadPanel.noNumbers ?? "Reading usage…")
     snapshot(framed(DetailsView(info: unreadPanel, actions: DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})).fixedSize(), 340),
@@ -2528,7 +2528,7 @@ if ProcessInfo.processInfo.environment["SPLIT_ONLY"] != nil {
     snapshot(framed(MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: 330), 460),
              "twonames-menubar-std-w460", 492, 300)
     // the Dock icon's panel in the split, as its app builds it (the window open, as the sketch draws it)
-    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+    let dockApp = DockIconPanel(e); dockApp.show = show
     var panel = dockApp.detailsInfo(); panel.windowOpen = true
     snapshot(framed(DetailsView(info: panel, actions: DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})).fixedSize(), 460),
              "twonames-dock-std-w460", 492, 600)
@@ -2647,7 +2647,7 @@ MainActor.assumeIsolated {
                 snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 340).fixedSize(horizontal: false, vertical: true), 340, f),
                          "credits-card-\(d.rawValue)-\(f.rawValue)-\(name)", 372, 600)
             }
-            let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+            let dockApp = DockIconPanel(e); dockApp.show = show
             var panel = dockApp.detailsInfo(); panel.design = d
             snapshot(framed(DetailsView(info: panel, actions: dockActs).fixedSize(), 460), "credits-dock-\(d.rawValue)-\(name)", 492, 680)
             if name == "spending" {
@@ -2720,7 +2720,7 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
                      "stale-card-\(d.rawValue)-\(f.rawValue)", 384, 560)
         }
     }
-    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+    let dockApp = DockIconPanel(e); dockApp.show = show
     let dockActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
     for dark in [true, false] {
         let mode = dark ? "dark" : "light"
@@ -2743,7 +2743,7 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         print("\(name) numbers:", s.numbersLine(now: now).map { "\($0.old ? "old" : "muted") | \($0.text)" } ?? "no line")
         snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, .std),
                  "stale-card-\(name)-segments-std", 384, 560)
-        let app = AppDelegate(); app.entry = e; app.show = s
+        let app = DockIconPanel(e); app.show = s
         snapshot(plain(DetailsView(info: app.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: true), "stale-dock-\(name)-dark", 392, 640)
         snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: 330), 330, dark: true), "stale-menubar-\(name)-dark", 362, 260)
     }
@@ -2762,7 +2762,7 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
             snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, f),
                      "stale-card-\(name)-\(f.rawValue)", 384, 560)
         }
-        let app = AppDelegate(); app.entry = e; app.show = s
+        let app = DockIconPanel(e); app.show = s
         snapshot(plain(DetailsView(info: app.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: true), "stale-dock-\(name)-dark", 392, 640)
         snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: 330), 330, dark: true), "stale-menubar-\(name)-dark", 362, 260)
     }
@@ -2829,7 +2829,7 @@ if ProcessInfo.processInfo.environment["STALE_ONLY"] != nil { print("done"); exi
         snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, f),
                  "ended-card-segments-\(f.rawValue)", 384, 460)
     }
-    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+    let dockApp = DockIconPanel(e); dockApp.show = show
     let dockActs = DetailsActions(openClaude: {}, refresh: {}, settings: {}, logIn: {})
     for dark in [true, false] {
         let mode = dark ? "dark" : "light"
@@ -3637,12 +3637,12 @@ if ProcessInfo.processInfo.environment["DOCKPREVIEW_ONLY"] != nil {
     let face = FaceTheme.of(.std)
     for (name, r) in cases {
         _ = Store.writeStatus(e.id, r)
-        // as the agent and the Dock app build them (Agent's MenuBarItems.Profile, IconApp's face, menu and panel)
+        // as the agent and the Dock app build them (Agent's MenuBarItems.Profile, DockIconPanel's face, menu and panel)
         let show = ProfileShow.load(e, now: now)
         let profile = MenuBarItems.Profile(show: show)
         let items = MenuBarItems(profiles: { [profile] }, refresh: { _ in })
         let barMenu = NSMenu(title: e.id); items.menuNeedsUpdate(barMenu)
-        let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = show
+        let dockApp = DockIconPanel(e); dockApp.show = show
         let tile = dockApp.model(), panel = dockApp.detailsInfo(), dockMenu = dockApp.profileMenu()
         func glyph(_ colours: MenuBarColours) -> NSImage {
             var look = e.menuBarLook; look.colours = colours; look.style = .barsNumber
@@ -3845,7 +3845,7 @@ if ProcessInfo.processInfo.environment["CARD3B_ONLY"] != nil {
         snapshot(framed(panels, 760), "show3c-\(name)-panel-std", 792, 700)
         // the menu bar row and the Dock icon's menu, as the agent and the Dock app build them from the same value
         let show = ProfileShow.load(p, now: now)
-        let dockApp = AppDelegate(); dockApp.entry = p; dockApp.show = show
+        let dockApp = DockIconPanel(p); dockApp.show = show
         let barProfile = MenuBarItems.Profile(show: show)
         let barMenu = NSMenu(title: p.id); MenuBarItems(profiles: { [barProfile] }, refresh: { _ in }).menuNeedsUpdate(barMenu)
         let menus = VStack(alignment: .leading, spacing: 8) {
