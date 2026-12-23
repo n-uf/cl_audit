@@ -22,8 +22,8 @@
 // (SIGTERM to the group, SIGKILL a second later, and nothing more waited for); the whole list within 60 seconds and stopped with the
 // Export page (the projects left are "not read"). A field git couldn't read is said ("couldn't read the files not committed"), never
 // taken for clean. Its output is data: one line, control characters out, at most 300 characters. The git used is the person's own:
-// /usr/bin/git when the Command Line Tools are there (`xcode-select -p`, which never asks to install them), else the first git on PATH,
-// /opt/homebrew/bin or /usr/local/bin; none: the checklist says so and lists the folders only.
+// <developer-dir>/usr/bin/git (falling back to /usr/bin/git) when the Command Line Tools or Xcode are there (`xcode-select -p`, which never
+// asks to install them), else the first git on PATH, /opt/homebrew/bin or /usr/local/bin; none: the checklist says so and lists the folders only.
 //
 // The Export page warns before the export ("garden-app: 3 commits not pushed: push them before you move"). The list travels only in the
 // encrypted image (code.json beside export.json); the Import page shows it per project: where to clone it from, where it was, the
@@ -94,8 +94,17 @@ enum CodeChecklist {
     static func locateGit() -> String? {
         let fm = FileManager.default
         if fm.isExecutableFile(atPath: "/usr/bin/git"), fm.isExecutableFile(atPath: "/usr/bin/xcode-select"),
-           let r = Tool.run("/usr/bin/xcode-select", ["-p"]), r.status == 0, !r.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "/usr/bin/git"
+           let r = Tool.run("/usr/bin/xcode-select", ["-p"]), r.status == 0 {
+            let dev = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dev.isEmpty {
+                if dev.hasPrefix("/") {
+                    let candidate = (dev as NSString).appendingPathComponent("usr/bin/git")
+                    let real = URL(fileURLWithPath: candidate).resolvingSymlinksInPath().path
+                    var st = stat()
+                    if stat(real, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, fm.isExecutableFile(atPath: real) { return real }
+                }
+                return "/usr/bin/git"
+            }
         }
         let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
         for d in path + ["/opt/homebrew/bin", "/usr/local/bin"] where d.hasPrefix("/") && d != "/usr/bin" {
