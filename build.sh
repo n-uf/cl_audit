@@ -89,12 +89,27 @@ echo "compiling…"
 # One compile for the app (its Dock tile plug-in's sources included, so the app and the checks have its code too); the plug-in
 # itself is compiled on its own below, from its few sources and ProfileCore.
 mkdir -p "$out/obj"
-(cd "$out/obj" && swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
+# (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file below, not for the app)
+(cd "$out/obj" && swiftc -O -wmo -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
   "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods" "${usage_import[@]}")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)
 swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
-  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${usage_link[@]}" "${frameworks[@]}"
+  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${usage_link[@]}" "${frameworks[@]}" \
+  -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
+# Every Dock icon app is a copy of this program, so it carries no more than it runs: code nothing reaches is left out (above), and
+# the symbols go into build/UsageDock.dSYM, which stays here (it names this build's by its UUID, for reading a crash report:
+# atos -o build/UsageDock.dSYM/Contents/Resources/DWARF/UsageDock -l <load address> <address>), then out of the program.
+# Changing a program undoes its signature, and Apple silicon starts none without one: signed again here, as the linker had (each
+# copy in the bundles is signed with its own identifier below).
+linked="$(stat -f %z "$out/UsageDock")"
+dsymutil -o "$out/UsageDock.dSYM" "$out/UsageDock"
+strip -S -x "$out/UsageDock" 2>/dev/null
+codesign --force --sign - "$out/UsageDock" 2>/dev/null
+[ -n "$(dwarfdump --uuid "$out/UsageDock" | awk '{ print $2 }')" ] \
+  && [ "$(dwarfdump --uuid "$out/UsageDock" | awk '{ print $2 }')" = "$(dwarfdump --uuid "$out/UsageDock.dSYM" | awk '{ print $2 }')" ] \
+  || { echo "build/UsageDock.dSYM isn't this build's: its UUID differs" >&2; exit 1; }
+echo "UsageDock: $linked bytes linked, $(stat -f %z "$out/UsageDock") without its symbols"
 # The Dock tile plug-in runs inside the Dock's shared process: it is built from its own few sources (what the tile draws
 # and its menu needs, each file saying so at its top) with ProfileCore and AppKit only, never the app's other code (no
 # sign-in, Keychain, process or network code is even linked in). A file here that reaches the app's other code fails this
@@ -193,7 +208,8 @@ cat > "$app/Contents/Library/LaunchAgents/local.usage-n-uf-agent.plist" <<PLIST
 </plist>
 PLIST
 # What launchd starts: a tiny launcher (Launcher/main.c) that hands over to the agent. Built the same way it comes
-# out byte for byte the same, so an update doesn't change it and macOS goes on accepting it without a new notice.
+# out byte for byte the same, so an update doesn't change it and macOS goes on accepting it without a new notice
+# (Launcher/PIN holds its hash; scripts/launcher-pin.sh compares it, and Checks/run.sh launcher tries it).
 # (Under a Developer ID macOS knows it by its team instead, so that holds across updates too.)
 # The signing below goes inside out, in scripts/signing.sh's sign_plan order (the order --check-signing prints): the
 # launcher, the agent, the widget, the Dock tile plug-in, then the app. A new nested piece goes into both.
@@ -259,6 +275,9 @@ cat > "$tile/Contents/Info.plist" <<PLIST
 PLIST
 sign "$tile"
 sign "$app" ${ent[@]+"${ent[@]}"}
+# what came out: the plug-in and the widget without the agent-usage library, the macOS each starts on, the signature, the launcher
+# byte for byte the pinned one (Launcher/PIN), each program's size
+"$here/scripts/app-report.sh" "$app"
 echo "built $name $version ($build)"
 [ -z "${CL_UI_LOCAL:-}" ] || echo "cl_ui: LOCAL $ui_root $ui_describe: this build is a try, not installable"
 [ -z "${AGENT_USAGE_LOCAL:-}" ] || echo "agent-usage: LOCAL ${usage_ident#local }: this build is a try, not installable"
