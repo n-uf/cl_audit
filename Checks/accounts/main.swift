@@ -1840,11 +1840,16 @@ do {
         }
         return out.joined(separator: "\n").data(using: .utf8)
     }
-    check(profilesAsSavedNow(bytes(SessionsMove.store.url("20261114-165545-d800"))).map { String(decoding: $0, as: UTF8.self) }.map {
-        !$0.contains("clickAction") && !$0.contains("opensFromDock") && !$0.contains("windowFollowsDock")
-            && $0.components(separatedBy: "\"dockOpensClaude\" : true,").count == 3
-            && $0.components(separatedBy: "\"timeGone\" : \"mark\",").count == 3
-            && (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil } == true,
+    let savedMoveBytes = profilesAsSavedNow(bytes(SessionsMove.store.url("20261114-165545-d800")))
+    let savedMoveText = savedMoveBytes.map { String(decoding: $0, as: UTF8.self) }
+    let savedMoveOK: Bool = savedMoveText.map { text in
+        let noLegacy = !text.contains("clickAction") && !text.contains("opensFromDock") && !text.contains("windowFollowsDock")
+        let hasOpen = text.components(separatedBy: "\"dockOpensClaude\" : true,").count == 3
+        let hasMark = text.components(separatedBy: "\"timeGone\" : \"mark\",").count == 3
+        let validJSON = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil
+        return noLegacy && hasOpen && hasMark && validJSON
+    } ?? false
+    check(savedMoveOK,
           "move import: the expected file is JSON with Open Claude and Time gone Mark in both made profiles and no Click, Opens from or With Dock icon")
     roundTrip(SessionsMove.store, "move import", count: 1, mode: 0o600, as: profilesAsSavedNow)
     check(SessionsMove.store.load("20261114-165545-d800")?.made.allSatisfy { $0.entry.dockOpensClaude && $0.entry.peekSeconds == 3 && $0.entry.dockRuns == .atLogin && $0.entry.timeGone == .mark } == true,

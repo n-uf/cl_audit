@@ -555,7 +555,7 @@ plugInfo(build: "b1")
 _ = Store.writeStatus(id, record())
 Agent.writeMark(AgentMark(pid: getpid(), started: Date(), beat: Date(), version: "check", build: "check", path: "/check"))
 let menu = child("menu")
-check(clean(menu, "menu") && menu.out.contains("menu: Claude Dock |  | Claude window | Open | Quick chat | Refresh now |  | Dashboard | Profile settings…")
+check(clean(menu, "menu") && menu.out.contains("menu: Claude Dock |  | Claude window | Open | \(ClQuick.itemTitle) | Refresh now |  | Dashboard | Profile settings…")
       && menu.out.contains("heard: openWindow:\(id)") && !menu.out.contains("@")
       && log().contains("menu: openWindow"),
       "the plug-in's menu in the Dock's place: the profile, Claude window ▸ Open (asking the agent), Quick chat, Refresh now, "
