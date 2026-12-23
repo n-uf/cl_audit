@@ -28,8 +28,8 @@ One file per profile, in the agent's folder:
   notification. A missing file means there is no such profile now; a reader drops it and does not keep its last numbers.
 - The file is plain UTF-8 JSON, one object. Keys are sorted. Dates are numbers: seconds since 1970-01-01 UTC (a JSON number,
   possibly with a fraction), never text.
-- It is normally `rw-r--r--` (0644), inside `~/Library`, which is private to you (0700): any process running as you can
-  read it. See section 9.
+- It is `rw-------` (0600; 0644 in 26.12 and earlier), inside `~/Library`, which is private to you (0700): any process running
+  as you can read it. See section 9.
 
 Optional, for liveness only:
 
@@ -44,7 +44,7 @@ exactly that. All other keys in `agent.json` are not part of the contract.
 ## 2. Who writes it, and when
 
 - Only the agent (cl_audit's background process, in its reading loop) writes a status file. Readers never write it.
-- A write is atomic: the new bytes go to a temporary file and replace the old one (`Data.write(.atomic)`), so a reader
+- A write is atomic: the new bytes go to a temporary file and replace the old one, so a reader
   sees the old file or the new one, never half of one. A reader needs no lock and must not take one.
 - The agent writes whenever the encoded bytes change, and also after a read answer or a refresh asked for, even when
   nothing changed. A write can come at any time; no cadence is promised. The time the numbers were read is `updatedAt`,
@@ -237,7 +237,7 @@ and in the Keychain item Claude Code owns; the record's own type documents it as
 These are in the file today. Do not depend on them; they may change without notice, and most are private to the person.
 
 **Raw email addresses.** cl_audit's "Show emails" setting hides addresses on screen, but it does not change this file.
-These keys always hold the real address, in clear text, in a file any process running as you can read (0644, under
+These keys always hold the real address, in clear text, in a file any process running as you can read (0600, under
 `~/Library`, which is 0700):
 
 - `loginEmail` (the address of the sign-in Claude Code is on) and `expectedEmail` (the address the profile's folder names),

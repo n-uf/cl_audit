@@ -21,6 +21,31 @@ enum SafeFiles {
         let n = d.withUnsafeMutableBytes { pread(fd, $0.baseAddress, Int(st.st_size), 0) }
         return n == Int(st.st_size) ? d : nil
     }
+
+    /// `data` in place of whatever is at `path`, whole or not at all, and never readable by others, not even for a moment: a temp
+    /// file made with `mode` beside it, then renamed over it (a link at `path` is replaced, never followed). False: it couldn't be
+    /// written, and what was there is as it was.
+    @discardableResult
+    static func replace(_ path: String, with data: Data, mode: mode_t = 0o600) -> Bool {
+        let folder = (path as NSString).deletingLastPathComponent
+        guard let temp = try? CreateOnly.Temp("\(folder)/.\(UUID().uuidString).tmp", mode: mode) else { return false }
+        defer { temp.discard() }            // (after the rename its name is gone: nothing to take away)
+        guard fchmod(temp.fd, mode) == 0, CreateOnly.writeAll(temp.fd, data) else { return false }
+        temp.close()
+        return rename(temp.name, path) == 0
+    }
+
+    /// A plain file that others may read (or write) made its owner's only (0600); its bytes and dates stay. Anything else (no file, a
+    /// link, another user's, already 0600 or stricter) is left as it is, at the cost of one look.
+    static func ownerOnly(_ path: String) {
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), st.st_mode & 0o077 != 0 else { return }
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return }
+        fchmod(fd, 0o600)
+    }
 }
 
 // MARK: create-only writes
