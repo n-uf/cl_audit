@@ -1,39 +1,9 @@
 import Foundation
 import ProfileCore
 
-// The app's side of the Dock tile (DockTile.swift is the part the plug-in compiles too): reading the plug-in's heartbeat,
-// the agent's rule for a Dock icon app while the Dock draws its tile, and the bridges from AccountEntry and ProfileShow to
-// the plug-in's PluginProfile and face.
-
-extension DockTile {
-    /// The Dock draws the profile's tile now: its heartbeat is fresh (Settings' Runs line asks this).
-    static func drawn(_ id: String, now: Date = Date()) -> Bool { fresh(lastBeat(id), now: now) }
-
-    /// A heartbeat within TileTracker.fresh and not in the future (a clock moved back): the one test, for the agent's
-    /// tracker and Settings alike.
-    static func fresh(_ beat: Date?, now: Date = Date()) -> Bool {
-        beat.map { now.timeIntervalSince($0) }.map { $0 >= 0 && $0 < TileTracker.fresh } ?? false
-    }
-
-    /// When the Dock last drew the profile's tile through the plug-in, or nil.
-    static func lastBeat(_ id: String) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: beatURL(id).path))?[.modificationDate] as? Date
-    }
-
-    /// The argument of a Dock icon app an update restarted for you (Installer.sync): it starts quietly (--no-follow) but
-    /// stays yours, so the agent doesn't quit it once the Dock draws the tile.
-    static let startedByYou = "--started-by-you"
-
-    /// The agent's own start of a Dock icon app: quiet (--no-follow) and not restarted for you.
-    static func agentStarted(_ args: [String]) -> Bool { args.contains("--no-follow") && !args.contains(startedByYou) }
-
-    /// A Dock icon app you started (a click) quits by itself once it's been left for a minute while the Dock draws its
-    /// icon: no window shown, not the app in front. One the agent started is the agent's to quit (TileTracker).
-    static let idleQuitAfter: TimeInterval = 60
-    static func quitsWhenIdle(agentStarted: Bool, drawn: Bool, inFront: Bool, windowShown: Bool, idleFor: TimeInterval) -> Bool {
-        !agentStarted && drawn && !inFront && !windowShown && idleFor >= idleQuitAfter
-    }
-}
+// The app's side of the Dock tile (DockTile.swift is the part the plug-in compiles too, IconHostNotes.swift what the Dock icon host does):
+// the agent's rule for a Dock icon app while the Dock draws its tile, and the bridges from AccountEntry and ProfileShow to the plug-in's
+// PluginProfile and face.
 
 // MARK: - the agent's rule for a Dock icon app while the Dock draws its tile
 
@@ -45,8 +15,8 @@ extension DockTile {
 /// plug-in that fails), its Dock icon app runs as before, until a heartbeat comes back. After sleep, or a tick that came
 /// late, every heartbeat is old: everyone gets a minute's patience again rather than being opened at once.
 struct TileTracker {
-    /// A heartbeat this recent (and not in the future): the Dock draws the tile (the plug-in draws at least every 30 s).
-    static let fresh: TimeInterval = 90
+    /// A heartbeat this recent (and not in the future): the Dock draws the tile.
+    static let fresh = DockTile.beatFresh
     /// No heartbeat this long after the copy was ready (the agent started or woke, it was pinned, opened or quit).
     static let patience: TimeInterval = 60
     /// A tick this long after the one before: the Mac slept or the agent stalled (ticks come every 30 s).

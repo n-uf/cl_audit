@@ -30,6 +30,7 @@ dev_entitlements() { [ -n "$sign_id" ] && printf '%s\n' --entitlements "$1/Signi
 # What gets signed, in order (inside out), relative to build/: what --check-signing lists. build.sh follows this order.
 sign_plan=(
   "cl_audit.app/Contents/Helpers/cl_audit-agent|the agent's launcher (identifier local.usage-n-uf-agent-launcher)"
+  "cl_audit.app/Contents/Helpers/AuditIconHost|the program of the Dock icon apps (local.usage-n-uf.icon-host), with no entitlement under any identity"
   "cl_audit.app/Contents/Library/LoginItems/cl_audit Agent.app|the agent (local.usage-n-uf-agent), with Signing/cl_audit.entitlements under a Developer ID"
   "cl_audit.app/Contents/PlugIns/cl_audit Widget.appex|the widget (local.usage-n-uf.widget), with Widget/widget.entitlements"
   "cl_audit.app/Contents/PlugIns/Dock Tile.docktileplugin|the Dock tile plug-in (local.usage-n-uf.docktile)"

@@ -1,0 +1,165 @@
+// DockIconPanel: what a click on a profile's Dock icon shows and does. The Dock icon app itself (IconHost/, the AuditIconHost program) only
+// draws the tile and hears the click: it holds no view of the app's, no program runner and no sign-in code. It tells the agent
+// (DockTile.iconNote, IconAsk), which shows the usage panel or the details panel next to the pointer, and opens Claude, as the profile's
+// settings say. No view here: the panels are Details.swift's.
+
+import AddressPrivacy
+import AppKit
+import ClaudeAuth
+import Combine
+import ProfileCore
+
+/// One profile's Dock icon as the agent answers for it: its one value (ProfileShow) in the panel's words, and what the panel's keys do.
+final class DockIconPanel: NSObject {
+    var entry: AccountEntry
+    /// The profile as its record says it, through the one value (ProfileShow): the face and the panel draw this.
+    var show: ProfileShow?
+    /// Refresh now was asked: "Updating…" until the agent saves newer numbers (at most 15 s).
+    var refreshAsked: Date?
+    /// The panel is closed first where a key leads elsewhere, and drawn again when something it says changed.
+    var close: () -> Void = {}
+    var changed: () -> Void = {}
+    private var privacyWatch: AnyCancellable?
+
+    init(_ e: AccountEntry) { entry = e }
+
+    var account: Account { Account(entry) }
+    private var value: ProfileShow { show ?? ProfileShow.of(entry, raw: nil) }
+    private var record: StatusRecord? { show?.record }
+
+    /// The record read again.
+    func load() { show = ProfileShow.load(entry); changed() }
+
+    /// Show emails changed (here, or in another process: the module follows the change note): the value is made again at once,
+    /// so an open panel's texts hold no address that was in them.
+    func watchPrivacy() {
+        privacyWatch = AddressPrivacy.shared.$blur.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.load() }
+    }
+
+    var refreshing: Bool {
+        guard let t = refreshAsked else { return false }
+        return Date().timeIntervalSince(t) < 15 && (record?.updatedAt ?? .distantPast) < t
+    }
+    /// Why the numbers aren't fresh, in words: the agent not running comes first.
+    var problem: String? {
+        Agent.isAlive(Agent.readMark()) ? record?.problem : "Not updating. The cl_audit agent isn't running. Open cl_audit to start it."
+    }
+
+    /// The face, from the one value (TileModel.face: the Dock tile plug-in and the Dock icon app draw the same).
+    func model() -> TileModel { TileModel.face(entry, value, windowOpen: DockTile.windowOpen(entry.id)) }
+
+    func detailsInfo() -> DetailsInfo {
+        var icon = model(); icon.warn = false
+        // all from the one value (the split: its short line and short key, the panel's width being fixed)
+        return DetailsInfo.of(value, name: account.name, icon: Painter.image(icon, pixels: 128), problem: problem, refreshing: refreshing)
+    }
+
+    func detailsActions() -> DetailsActions {
+        DetailsActions(
+            openClaude: { [weak self] in self?.openClaude() },
+            refresh: { [weak self] in self?.refresh() },
+            settings: { [id = entry.id] in Installer.openSettings(account: id) },
+            logIn: { [weak self] in self?.logIn() },
+            dashboard: { Installer.openDashboard() },
+            weekReset: { [weak self] in if let e = self?.entry { WeekReset.open(e) } })
+    }
+
+    /// A sign-in of this profile is waited for (started from its Dock icon, the menu bar, its menu or the Dashboard, its Terminal
+    /// still open, within 2 minutes of the start): a click on its icon lands on the place the sign-in left (cl_audit's window),
+    /// not on the usage panel or the details. Once that Terminal login was closed, or the 2 minutes are over, a plain click shows
+    /// the usage peek again (AuthReturn, `.profileIcon`). True when it answered the click.
+    func answerSignInPending() -> Bool {
+        guard AuthReturn.decide(.profileIcon(profile: entry.id)).place != nil else { return false }
+        close()
+        Installer.openAuthReturn(profile: entry.id)
+        return true
+    }
+
+    func openClaude() { Launcher.openClaude(account) }
+
+    /// Asks for this profile's numbers now; the panel says "Updating…" until they are saved.
+    private func refresh() {
+        refreshAsked = Date()
+        DistributedNotificationCenter.default().postNotificationName(Installer.refreshAllNote, object: entry.id, userInfo: nil, deliverImmediately: true)
+        changed()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15.5) { [weak self] in self?.changed() }
+    }
+
+    private func logIn() {
+        // the profile's one folder; a folder that is gone is said, never made again (ClaudeCLI.logIn).
+        // The split: Claude Code logs in to the Claude app's account (ProfileShow.loginAddress)
+        ClaudeCLI.logIn(account, email: show.map { $0.loginAddress } ?? record?.expectedEmail)
+    }
+}
+
+/// The agent's answers to every Dock icon app: one panel at a time, whichever profile's.
+final class DockIconPanels {
+    private let details = DetailsController()
+    private var shown: DockIconPanel?
+    private var observers: [NSObjectProtocol] = []
+    private var timer: Timer?
+
+    /// `away`: nothing is shown or opened now (cl_audit is in the Trash).
+    init(away: @escaping () -> Bool) {
+        let center = DistributedNotificationCenter.default()
+        observers.append(center.addObserver(forName: DockTile.iconNote, object: nil, queue: .main) { [weak self] note in
+            guard !away(), let (ask, id) = IconAsk.parse(note.object) else { return }
+            self?.answer(ask, id)
+        })
+        observers.append(center.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] note in
+            guard let shown = self?.shown, note.object as? String == shown.entry.id else { return }
+            shown.load()
+        })
+        observers.append(center.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let shown = self.shown else { return }
+            guard let e = Store.loadChecked()?.first(where: { $0.id == shown.entry.id }) else { return }
+            shown.entry = e; shown.load()
+        })
+        // (an open panel's ages move on)
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.shown?.load() }
+    }
+    deinit {
+        timer?.invalidate()
+        observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+    }
+
+    /// Only for a profile with a Dock icon (a note from anywhere else shows nothing).
+    private func answer(_ ask: IconAsk, _ id: String) {
+        guard let e = Store.loadChecked()?.first(where: { $0.id == id }), e.runs.dockIcon else { return }
+        // (the agent has no Dock icon either way; one that may not be active can't show a panel that takes the keyboard)
+        if NSApp.activationPolicy() == .prohibited { NSApp.setActivationPolicy(.accessory) }
+        if shown?.entry.id != id { details.endPeek(); if details.isShown { details.close() } }
+        let p = shown?.entry.id == id ? shown! : DockIconPanel(e)
+        p.entry = e
+        p.close = { [weak self] in self?.details.endPeek() }
+        p.changed = { [weak self, weak p] in
+            guard let self, let p, self.shown === p, self.details.isShown else { return }
+            self.details.update(p.detailsInfo(), p.detailsActions())
+        }
+        shown = p
+        p.load(); p.watchPrivacy()
+        if ask != .hold, p.answerSignInPending() { return }
+        switch ask {
+        case .details:
+            details.endPeek()
+            details.open(p.detailsInfo(), p.detailsActions())
+        case .hold: details.openBesideDockMenu(p.detailsInfo(), p.detailsActions())
+        case .click:
+            // Usage shows for ▸ none: Claude at once, no usage first. Open Claude off, or no Claude window: the usage alone
+            if e.dockClickOpensAtOnce { p.openClaude(); return }
+            details.peek(p.detailsInfo(), seconds: e.peekShown)
+            if e.dockClickOpensWindow { p.openClaude() }
+        }
+    }
+}
+
+#if CL_AUDIT_CHECKS
+extension DockIconPanel {
+    /// The icon's own menu (right-click), as its app draws it (IconHost/IconHost.swift): the same rows of the same profile.
+    func profileMenu() -> NSMenu {
+        let p = PluginProfile(entry)
+        return DockTileMenu.menu(DockTileMenu.dockRows(p, windowOpen: DockTile.windowOpen(p.id), appRunning: true), light: TileColor.lamp(p.ownColor).color,
+                                 target: self, action: #selector(NSObject.doesNotRecognizeSelector(_:)))
+    }
+}
+#endif

@@ -11,7 +11,6 @@ import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, 
 //   --render-preview OUT.png STYLE LABEL FIVEHOUR WEEKLY [COLOR [FRAME]]   one sample icon
 //   --widget-reload KIND         (run by the agent) macOS draws that widget again (the Capacity widget's kind, or the Claude usage one's)
 //   --agent-status | --agent-register | --agent-unregister   the cl_audit agent's background item, for checking
-//   --forget-login-item          (in a Dock icon copy) remove the login item older versions registered for it
 //   --cleanup [--dry-run]        the agent's clean-up now (or only list what it would remove)
 //   --post-alert ID TITLE [BODY [THREAD [SWITCH_KEY [back]]]]   (run by the agent) one alert from cl_audit, if alerts
 //                                are allowed; with a switch key, a "Switch account…" button that opens the Switch page
@@ -36,7 +35,7 @@ if args.count >= 2, args[1] == "--measure-storage" {
     exit(0)
 }
 
-// Every role below that shows an address (the settings app, a Dock icon app, the agent, and the renders) takes the "Show emails"
+// Every role below that shows an address (the settings app, the agent, and the renders) takes the "Show emails"
 // setting first: hidden unless it says shown (AddressSettings).
 AddressSettings.start()
 
@@ -195,12 +194,6 @@ if args.count >= 2, args[1] == "--cleanup" {
     exit(0)
 }
 
-if args.count >= 2, args[1] == "--forget-login-item" {
-    // run in a Dock icon copy by the agent, once: the login item it registered for itself before the agent
-    AppDelegate.forgetLoginItem()
-    exit(0)
-}
-
 if args.count >= 2, args[1] == "--agent-status" {
     // the agent's login item and its alive mark, for checking
     let m = Agent.readMark()
@@ -230,8 +223,7 @@ if args.count >= 2, args[1] == "--agent-unregister" {
     do { try Agent.service.unregister(); print("unregistered"); exit(0) } catch { print("couldn't unregister: \(error.localizedDescription)"); exit(1) }
 }
 
-// Three roles: the agent (the helper inside cl_audit.app), a profile's Dock icon (UsageAccountID in its
-// Info.plist) and cl_audit itself.
+// Two roles: the agent (the helper inside cl_audit.app) and cl_audit itself. (A profile's Dock icon is another program: IconHost/.)
 let app = NSApplication.shared
 let delegate: NSApplicationDelegate = Agent.isAgent ? AgentDelegate() : AppDelegate()
 app.delegate = delegate

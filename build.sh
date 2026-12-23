@@ -5,9 +5,9 @@
 #   ./build.sh --no-install  build into ./build only
 #   ./build.sh --clean       (with either) remove the built modules first (build/modules), so every module is compiled again
 # Every build first checks that the vendored cl_kit and cl_ui are exactly their tags (scripts/vendor.sh --check: a hash compare,
-# no network). CL_UI_LOCAL=<a cl_ui worktree> builds against that checkout instead of the tag (for a try: scripts/modules.sh);
-# such a build is never installed: ./build.sh refuses, only --no-install builds. AGENT_USAGE_LOCAL=<a folder with a built
-# agent-usage> is the same for that library (scripts/agent-usage.sh), and refused the same way.
+# no network). CL_KIT_LOCAL=<a cl_kit checkout> and CL_UI_LOCAL=<a cl_ui checkout> build against those instead of the tags (for a try:
+# scripts/modules.sh), AGENT_USAGE_LOCAL=<a folder with a built agent-usage> against that library (scripts/agent-usage.sh). A build with
+# any of them is never installed: ./build.sh refuses, only --no-install builds.
 # Signed ad hoc, unless CL_SIGN_ID names a Developer ID identity (scripts/signing.sh, docs/signing.md).
 # Accounts are set up in the app's window and saved on this Mac in
 # ~/Library/Application Support/usage-n-uf/accounts.json (see accounts.example.json).
@@ -32,109 +32,90 @@ done
 version="$(tr -d '[:space:]' < "$here/VERSION")"
 build="$(git -C "$here" rev-list --count HEAD 2>/dev/null || echo 1)"
 
-# An install carries what a tag has, never a try: with CL_UI_LOCAL set the build would hold a cl_ui no tag names. Found out now,
+# An install carries what a tag has, never a try: with one of these set the build would hold a library no tag names. Found out now,
 # not after the build.
-if [ $install = 1 ] && [ -n "${CL_UI_LOCAL:-}" ]; then
-  echo "refusing to install: CL_UI_LOCAL is set ($CL_UI_LOCAL), so this build would carry a cl_ui that no tag has. Unset it, or build with --no-install." >&2
-  exit 1
-fi
-if [ $install = 1 ] && [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
-  echo "refusing to install: AGENT_USAGE_LOCAL is set ($AGENT_USAGE_LOCAL), so this build would carry an agent-usage that no tag has. Unset it, or build with --no-install." >&2
-  exit 1
-fi
-# The vendored copies are exactly their tags (cl_ui's and agent-usage's left out while LOCAL), so code that needs an unreleased
-# cl_kit, cl_ui or agent-usage fails here, in any normal build, and never ships.
+for v in CL_KIT_LOCAL CL_UI_LOCAL AGENT_USAGE_LOCAL; do
+  if [ $install = 1 ] && [ -n "${!v:-}" ]; then
+    echo "refusing to install: $v is set (${!v}), so this build would carry a library that no tag has. Unset it, or build with --no-install." >&2
+    exit 1
+  fi
+done
+# The vendored copies are exactly their tags (those left out while LOCAL), so code that needs an unreleased cl_kit, cl_ui or
+# agent-usage fails here, in any normal build, and never ships.
 "$here/scripts/vendor.sh" --check
 
 # (everything but the built modules, which their content stamps keep or rebuild: scripts/modules.sh)
 mkdir -p "$out"; find "$out" -mindepth 1 -maxdepth 1 ! -name modules -exec rm -rf {} +
 mods="$out/modules"
 if [ "$clean" = 1 ]; then echo "removing the built modules ($mods)…"; rm -rf "$mods"; fi
-# The shared modules, from the vendored cl_kit tag (Vendor/CL_KIT; scripts/vendor.sh copies a tag), built first as static
-# libraries in their layers by cl_kit's own recipe (scripts/modules.sh): ProfileCore (Core/: the rules, Foundation only,
-# built as an app extension may use it, so the widget and the Dock tile plug-in link it too), Runs (Run/: the one runner and
-# the cleaned environment of a `claude` run; the app only) and ClaudeAuth (Auth/: a profile's one folder's Claude Code
-# sign-in; the app only: never the widget or the plug-in). The read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
+# The shared modules, built first as static libraries in their layers by cl_kit's and cl_ui's own recipes (scripts/modules.sh). Who
+# links what: the app all of them; the widget ProfileCore, AddressPrivacy and the views (CLUI, audit_ui); the Dock tile plug-in and the
+# Dock icon host ProfileCore and CLUITokens alone. The read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
 repo="$here"
 # New UI goes in Modules/audit_ui/, not Sources/ (scripts/ui-guard.sh; the baseline is scripts/ui-legacy.txt): fails the build here
 "$here/scripts/ui-guard.sh"
 . "$here/scripts/modules.sh"
-# the agent-usage library (the usage logic: Vendor/AGENT_USAGE; vendor.sh --check above has it in place): linked into the app, never the widget or the plug-in
+# agent-usage's consumer library (the usage logic: Vendor/AGENT_USAGE; vendor.sh --check above has it in place): linked into the app alone
 . "$here/scripts/agent-usage.sh"
+. "$here/scripts/dock-programs.sh"
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
 ent=(); while IFS= read -r f; do ent+=("$f"); done < <(dev_entitlements "$here")   # (none for an ad hoc build)
 modules_t0="$(date +%s)"
 echo "compiling the shared modules (cl_kit $modules_tag)…"
 build_modules "$mods" -O
-# and AddressPrivacy (cl_kit's Privacy/: how an account address is hidden on screen), a fourth, standalone one: the app
-# links it, and so does the widget (its Capacity widget draws with audit_ui, which imports it; the file it reads holds no address
-# the setting hides); the Dock tile plug-in (which draws no address) doesn't
+echo "compiling AgentUsageExchange, AgentUsageDirect…"
+build_direct "$mods" -O
 echo "compiling AddressPrivacy…"
 build_privacy "$mods" -O
-# and MenuRows (cl_kit's MenuRows/: the menu bar menu's account rows, over AddressPrivacy only). Its flags go before
-# AddressPrivacy's, as cl_kit says
 echo "compiling MenuRows…"
 build_menurows "$mods" -O
-# and cl_ui (the look: the vendored tag Vendor/CL_UI names, or CL_UI_LOCAL's worktree), over nothing of ours: it imports
-# SwiftUI and AppKit only; the app and cl_audit's own modules link it
 echo "compiling cl_ui…"
 build_ui "$mods" -O
 # and cl_audit's own modules (Modules/<name>/, in module_order; today audit_ui), over the kit's and cl_ui
 build_local_modules "$mods" -O
 echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
 local_link=(); while IFS= read -r f; do local_link+=("$f"); done < <(local_modules_link "$mods")
+kit_flags=(); while IFS= read -r f; do kit_flags+=("$f"); done < <(app_link "$mods" "$usage_lib")
 privacy=(); while IFS= read -r f; do privacy+=("$f"); done < <(menurows_link "$mods"; privacy_link "$mods")
+strip_link=(-Xlinker -dead_strip -Xlinker -dead_strip_dylibs)
+
+# finish_program NAME: build/NAME carries no more than it runs (code nothing reaches was left out by the linker): its symbols go into
+# build/NAME.dSYM, which stays here (it names this build's by its UUID, for reading a crash report: atos -o
+# build/NAME.dSYM/Contents/Resources/DWARF/NAME -l <load address> <address>), then out of the program. Changing a program undoes its
+# signature, and Apple silicon starts none without one: signed again here, as the linker had (each copy in the bundles is signed with its
+# own identifier below).
+finish_program() {
+  local p="$out/$1" linked
+  linked="$(stat -f %z "$p")"
+  dsymutil -o "$p.dSYM" "$p"
+  strip -S -x "$p" 2>/dev/null
+  codesign --force --sign - "$p" 2>/dev/null
+  [ -n "$(dwarfdump --uuid "$p" | awk '{ print $2 }')" ] \
+    && [ "$(dwarfdump --uuid "$p" | awk '{ print $2 }')" = "$(dwarfdump --uuid "$p.dSYM" | awk '{ print $2 }')" ] \
+    || { echo "build/$1.dSYM isn't this build's: its UUID differs" >&2; return 1; }
+  echo "$1: $linked bytes linked, $(stat -f %z "$p") without its symbols"
+}
+
 echo "compiling…"
 # One compile for the app (its Dock tile plug-in's sources included, so the app and the checks have its code too); the plug-in
-# itself is compiled on its own below, from its few sources and ProfileCore.
+# itself is compiled on its own below, from its few sources, ProfileCore and CLUITokens.
 mkdir -p "$out/obj"
-# (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file below, not for the app)
+# (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file, not for the app)
 (cd "$out/obj" && swiftc -O -wmo -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
-  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods" "${usage_import[@]}")
+  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)
 swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
-  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore -lClaudeAuth -lRuns "${privacy[@]}" "${usage_link[@]}" "${frameworks[@]}" \
-  -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
-# Every Dock icon app is a copy of this program, so it carries no more than it runs: code nothing reaches is left out (above), and
-# the symbols go into build/UsageDock.dSYM, which stays here (it names this build's by its UUID, for reading a crash report:
-# atos -o build/UsageDock.dSYM/Contents/Resources/DWARF/UsageDock -l <load address> <address>), then out of the program.
-# Changing a program undoes its signature, and Apple silicon starts none without one: signed again here, as the linker had (each
-# copy in the bundles is signed with its own identifier below).
-linked="$(stat -f %z "$out/UsageDock")"
-dsymutil -o "$out/UsageDock.dSYM" "$out/UsageDock"
-strip -S -x "$out/UsageDock" 2>/dev/null
-codesign --force --sign - "$out/UsageDock" 2>/dev/null
-[ -n "$(dwarfdump --uuid "$out/UsageDock" | awk '{ print $2 }')" ] \
-  && [ "$(dwarfdump --uuid "$out/UsageDock" | awk '{ print $2 }')" = "$(dwarfdump --uuid "$out/UsageDock.dSYM" | awk '{ print $2 }')" ] \
-  || { echo "build/UsageDock.dSYM isn't this build's: its UUID differs" >&2; exit 1; }
-echo "UsageDock: $linked bytes linked, $(stat -f %z "$out/UsageDock") without its symbols"
-# The Dock tile plug-in runs inside the Dock's shared process: it is built from its own few sources (what the tile draws
-# and its menu needs, each file saying so at its top) with ProfileCore and AppKit only, never the app's other code (no
-# sign-in, Keychain, process or network code is even linked in). A file here that reaches the app's other code fails this
-# compile. The load-time function (docktile_load.c) registers each copy's class.
+  ${local_link[@]+"${local_link[@]}"} "${kit_flags[@]}" "${usage_link[@]}" "${frameworks[@]}" "${strip_link[@]}"
+finish_program UsageDock
+# The Dock tile plug-in runs inside the Dock's shared process, and the Dock icon host (IconHost/) in each profile's Dock icon app: both
+# from the tile's own few sources, never the app's other code (scripts/dock-programs.sh; what they hold in the end: scripts/app-report.sh)
 echo "compiling the Dock tile plug-in…"
-clang -O2 -arch arm64 -mmacosx-version-min=13.0 -c -o "$out/docktile_load.o" "$here/DockTile/docktile_load.c"
-# (the status record, its codec and the face are cl_audit's own now: Sources/StatusRecord.swift, Sources/StatusFace.swift)
-plugin_sources=(DockTile/Plugin.swift Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
-  Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
-  Sources/StatusRecord.swift Sources/StatusFace.swift Sources/ClaudeStatus.swift)
-swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-name DockTile -o "$out/DockTile" \
-  "${plugin_sources[@]/#/$here/}" "$out/docktile_load.o" -I "$mods" -L "$mods" -lProfileCore -framework AppKit \
-  -Xlinker -dead_strip -Xlinker -dead_strip_dylibs
-# and it stays that way: the built plug-in links nothing but the system's own libraries, and carries no Keychain, process,
-# network, sign-in (ClaudeAuth), runner (Runs) or Keychain-read (cl_audit's KeychainSignIn) code. Anything else fails the build.
-plugin_id="$(otool -D "$out/DockTile" | tail -n 1)"
-plugin_libs="$(otool -L "$out/DockTile" | tail -n +2 | awk '{print $1}' | grep -vxF "$plugin_id" \
-  | grep -vE '^(/System/Library/|/usr/lib/)' || true)"
-plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs|KeychainSignIn|_au_eval|_au_reader_|_au_v2_|_au_providers|_au_discover|_au_claude_folder_identity' || true)"
-if [ -n "$plugin_libs" ] || [ -n "$plugin_syms" ]; then
-  echo "the Dock tile plug-in reaches more than it may:" >&2
-  [ -n "$plugin_libs" ] && echo "  links: $plugin_libs" >&2
-  [ -n "$plugin_syms" ] && echo "  symbols: $(echo "$plugin_syms" | awk '{print $NF}' | sort -u | head -20 | tr '\n' ' ')" >&2
-  exit 1
-fi
+build_dock_tile "$out" "$mods"
+echo "compiling the Dock icon host…"
+build_icon_host "$out" "$mods"
+finish_program AuditIconHost
 
 app="$out/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -212,27 +193,30 @@ PLIST
 # (Launcher/PIN holds its hash; scripts/launcher-pin.sh compares it, and Checks/run.sh launcher tries it).
 # (Under a Developer ID macOS knows it by its team instead, so that holds across updates too.)
 # The signing below goes inside out, in scripts/signing.sh's sign_plan order (the order --check-signing prints): the
-# launcher, the agent, the widget, the Dock tile plug-in, then the app. A new nested piece goes into both.
+# launcher, the Dock icon host, the agent, the widget, the Dock tile plug-in, then the app. A new nested piece goes into both.
 mkdir -p "$app/Contents/Helpers"
 clang -O2 -arch arm64 -mmacosx-version-min=13.0 -o "$app/Contents/Helpers/cl_audit-agent" "$here/Launcher/main.c"
 sign "$app/Contents/Helpers/cl_audit-agent" --identifier local.usage-n-uf-agent-launcher
+# The program of every Dock icon app (IconHost/): cl_audit makes each profile's app around a copy of it (Installer.install). No
+# entitlement under any identity: it reads the agent's files, draws, and asks the agent for everything else.
+cp "$out/AuditIconHost" "$app/Contents/Helpers/AuditIconHost"
+sign "$app/Contents/Helpers/AuditIconHost" --identifier local.usage-n-uf.icon-host
 sign "$helper" ${ent[@]+"${ent[@]}"}
 
 # The widget (Widget/Widget.swift): every profile's limits on the desktop or in Notification Center. A sandboxed
 # extension that may only read the agent's folder (one read-only exception, Widget/widget.entitlements). macOS 14
 # and later; signed before cl_audit.app, which seals it. The Dock icon copies leave it out. Its second widget, Capacity,
-# draws with the UI module (audit_ui, with cl_ui and AddressPrivacy under it) linked in, over the one file it reads.
+# draws with the UI module (audit_ui, with CLUI and AddressPrivacy under it) linked in, over the one file it reads. It never holds the
+# agent-usage library (scripts/app-report.sh).
 wx="$app/Contents/PlugIns/$name Widget.appex"
 mkdir -p "$wx/Contents/MacOS"
 echo "compiling the widget…"
-swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
+swiftc -O -wmo -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Widget/CapacityWidgetFeed.swift" \
   "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
   ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore "${privacy[@]}" \
-  -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts -Xlinker -dead_strip -Xlinker -dead_strip_dylibs \
+  -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts "${strip_link[@]}" \
   -Xlinker -e -Xlinker _NSExtensionMain
-# (the widget reads the agent's status file and nothing else: the agent-usage library is not in it)
-if nm "$wx/Contents/MacOS/cl_audit-widget" | grep -qE '_au_eval|_au_reader_|_au_v2_|_au_providers|_au_discover|_au_claude_folder_identity'; then echo "the widget links the agent-usage library" >&2; exit 1; fi
 cat > "$wx/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -275,10 +259,11 @@ cat > "$tile/Contents/Info.plist" <<PLIST
 PLIST
 sign "$tile"
 sign "$app" ${ent[@]+"${ent[@]}"}
-# what came out: the plug-in and the widget without the agent-usage library, the macOS each starts on, the signature, the launcher
-# byte for byte the pinned one (Launcher/PIN), each program's size
+# what came out: what the plug-in, the Dock icon host and the widget must not hold, the macOS each starts on, the signature, the launcher
+# byte for byte the pinned one (Launcher/PIN), each program's size. Anything wrong fails the build
 "$here/scripts/app-report.sh" "$app"
 echo "built $name $version ($build)"
+[ -z "${CL_KIT_LOCAL:-}" ] || echo "cl_kit: LOCAL $modules_kit $modules_describe: this build is a try, not installable"
 [ -z "${CL_UI_LOCAL:-}" ] || echo "cl_ui: LOCAL $ui_root $ui_describe: this build is a try, not installable"
 [ -z "${AGENT_USAGE_LOCAL:-}" ] || echo "agent-usage: LOCAL ${usage_ident#local }: this build is a try, not installable"
 

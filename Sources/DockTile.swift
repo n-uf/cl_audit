@@ -4,7 +4,7 @@ import ProfileCore
 // The Dock tile plug-in's shared parts (DockTile/Plugin.swift is the plug-in): its name in an app, the class name each
 // profile's copy registers, and its heartbeat and log in the agent's folder (docktile/<id>.beat, docktile/<id>.log).
 // The heartbeat is the file the plug-in writes each time the Dock draws a profile's tile through it.
-// The plug-in compiles this file on its own (build.sh: the plug-in's sources): Foundation, ProfileCore and AppPlaces only.
+// The plug-in and the Dock icon host compile this file on their own (scripts/dock-programs.sh): Foundation, ProfileCore and AppPlaces only.
 
 enum DockTile {
     /// The plug-in bundle in cl_audit.app's PlugIns (unused there: cl_audit.app names no Dock tile plug-in) and in each
