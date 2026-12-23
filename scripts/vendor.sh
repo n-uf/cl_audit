@@ -8,8 +8,8 @@
 #                                          (any other Vendor/<repo>-* folder is removed; then commit Vendor/)
 #   scripts/vendor.sh --check [kit] [ui]   each vendored copy is exactly what its pin recorded (a hash of every file, compared
 #                                          here, no network: a build runs it every time, in well under a second); both when none
-#                                          is named. A cl_ui that CL_UI_LOCAL points elsewhere (scripts/modules.sh) is left out
-#                                          and said so: the build isn't using the vendored copy then
+#                                          is named. A library that CL_KIT_LOCAL or CL_UI_LOCAL points elsewhere (scripts/modules.sh)
+#                                          is left out and said so: the build isn't using the vendored copy then
 #   scripts/vendor.sh --check-remote [kit] [ui]   what --check was before: fetch the tag, the tag still names the recorded commit,
 #                                          and the copy is exactly the tag (network; for a release, a review or a doubt)
 #   CL_KIT_REPO=<url or path> ...          another source than https://github.com/n-uf/cl_kit.git (a local clone, for a try)
@@ -18,12 +18,13 @@
 # again (the copy comes out the same; only the pin changes).
 #
 # agent-usage (the open-source Rust core of the usage logic, https://github.com/n-uf/agent-usage) is a third piece, vendored as a
-# built library, not as source: Vendor/AGENT_USAGE is one line `<tag> <sha256 of libagent_usage.a> <sha256 of agent_usage.h>
-# <sha256 of module.modulemap>`; the header and the module map are committed in Vendor/agent-usage-<tag>/, the library (about
-# 6 MB) is not (git-ignored): it is fetched from the release asset when missing, and its sha256 is checked either way.
+# built library, not as source, in its consumer variant: Vendor/AGENT_USAGE is one line `<tag> <sha256 of the library> <sha256 of
+# agent_usage.h> <sha256 of agent_usage_direct.h>` (0.2.0's has the module map's hash last: that tag has one library, whose name is
+# libagent_usage.a, and one header); the headers are committed in Vendor/agent-usage-<tag>/, the library (about 6 MB, kept there as
+# libagent_usage.a) is not (git-ignored): it is fetched from the release asset when missing, and its sha256 is checked either way.
 #   scripts/vendor.sh usage                the library is in Vendor/agent-usage-<tag>/ and is the pinned one (fetched when missing)
-#   scripts/vendor.sh --check [usage]      the header, the module map and the library are the pinned ones (the library is fetched
-#                                          when missing; a build runs this, so builds after the first need no network)
+#   scripts/vendor.sh --check [usage]      the headers and the library are the pinned ones (the library is fetched when missing; a
+#                                          build runs this, so builds after the first need no network)
 #   AGENT_USAGE_LIB=<path> ...             take the library from this file instead of the release asset (its sha256 is still checked)
 #   AGENT_USAGE_LOCAL=<dir> ...            the build uses that folder's library instead (scripts/agent-usage.sh): both forms leave the
 #                                          vendored copy out and say so, as --check does for a cl_ui that CL_UI_LOCAL points elsewhere
@@ -33,27 +34,30 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d -t cl_vendor)"
 trap 'rm -rf "$tmp"' EXIT
 
-usage() { sed -n '2,30p' "$0" >&2; exit 64; }
+usage() { sed -n '2,/^set -/p' "$0" | sed '$d' >&2; exit 64; }
 
-# usage_ensure: Vendor/AGENT_USAGE is whole, the committed header and module map are the pinned ones, and Vendor/agent-usage-<tag>/
-# holds the pinned libagent_usage.a (fetched, or taken from $AGENT_USAGE_LIB, when it is missing or is another one). Says what it did.
+# usage_ensure: Vendor/AGENT_USAGE is whole, the committed headers are the pinned ones, and Vendor/agent-usage-<tag>/ holds the pinned
+# library (fetched, or taken from $AGENT_USAGE_LIB, when it is missing or is another one). Says what it did.
 usage_ensure() {
-  local pin="$repo/Vendor/AGENT_USAGE" tag libsha hsha msha dir lib got src
+  local pin="$repo/Vendor/AGENT_USAGE" tag libsha hsha msha dir lib got src second asset
   if [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
     echo "vendor: agent-usage is LOCAL (AGENT_USAGE_LOCAL=$AGENT_USAGE_LOCAL): its vendored copy isn't checked, and isn't what is built"; return 0
   fi
   [ -f "$pin" ] || { echo "FAIL: no Vendor/AGENT_USAGE" >&2; return 1; }
   read -r tag libsha hsha msha _ < "$pin"
-  [ -n "${msha:-}" ] || { echo "FAIL: Vendor/AGENT_USAGE is <tag> <lib sha256> <header sha256> <module map sha256>" >&2; return 1; }
+  # (a tag with two variants has the direct read's header beside agent_usage.h; 0.2.0 has one library and a module map)
   dir="$repo/Vendor/agent-usage-$tag"
-  [ -d "$dir" ] || { echo "FAIL: no Vendor/agent-usage-$tag (the header and the module map are committed there)" >&2; return 1; }
+  if [ -f "$dir/agent_usage_direct.h" ]; then second=agent_usage_direct.h asset=libagent_usage-mac-consumer.a
+  else second=module.modulemap asset=libagent_usage.a; fi
+  [ -n "${msha:-}" ] || { echo "FAIL: Vendor/AGENT_USAGE is <tag> <library sha256> <agent_usage.h sha256> <$second sha256>" >&2; return 1; }
+  [ -d "$dir" ] || { echo "FAIL: no Vendor/agent-usage-$tag (the headers are committed there)" >&2; return 1; }
   [ "$(shasum -a 256 "$dir/agent_usage.h" 2>/dev/null | cut -d' ' -f1)" = "$hsha" ] \
     || { echo "FAIL: Vendor/agent-usage-$tag/agent_usage.h differs from what Vendor/AGENT_USAGE recorded (never edited here)" >&2; return 1; }
-  [ "$(shasum -a 256 "$dir/module.modulemap" 2>/dev/null | cut -d' ' -f1)" = "$msha" ] \
-    || { echo "FAIL: Vendor/agent-usage-$tag/module.modulemap differs from what Vendor/AGENT_USAGE recorded (never edited here)" >&2; return 1; }
+  [ "$(shasum -a 256 "$dir/$second" 2>/dev/null | cut -d' ' -f1)" = "$msha" ] \
+    || { echo "FAIL: Vendor/agent-usage-$tag/$second differs from what Vendor/AGENT_USAGE recorded (never edited here)" >&2; return 1; }
   lib="$dir/libagent_usage.a"
   if [ -f "$lib" ] && [ "$(shasum -a 256 "$lib" | cut -d' ' -f1)" = "$libsha" ]; then
-    echo "vendor: Vendor/agent-usage-$tag matches its pin (library, header, module map)"; return 0
+    echo "vendor: Vendor/agent-usage-$tag matches its pin (library, agent_usage.h, $second)"; return 0
   fi
   rm -f "$lib"
   src="${AGENT_USAGE_LIB:-}"
@@ -62,7 +66,7 @@ usage_ensure() {
     [ -f "$src" ] || { echo "FAIL: AGENT_USAGE_LIB=$src is not a file" >&2; return 1; }
     cp "$src" "$got"
   else
-    src="https://github.com/n-uf/agent-usage/releases/download/$tag/libagent_usage.a"
+    src="https://github.com/n-uf/agent-usage/releases/download/$tag/$asset"
     echo "vendor: fetching $src"
     curl -fsSL --retry 2 -o "$got" "$src" || { echo "FAIL: could not fetch $src (AGENT_USAGE_LIB=<path> takes a local build)" >&2; return 1; }
   fi
@@ -125,6 +129,9 @@ case "$mode" in
       side "$s"
       if [ "$s" = ui ] && [ -n "${CL_UI_LOCAL:-}" ]; then
         echo "vendor: cl_ui is LOCAL (CL_UI_LOCAL=$CL_UI_LOCAL): its vendored copy isn't checked, and isn't what is built"; continue
+      fi
+      if [ "$s" = kit ] && [ -n "${CL_KIT_LOCAL:-}" ]; then
+        echo "vendor: cl_kit is LOCAL (CL_KIT_LOCAL=$CL_KIT_LOCAL): its vendored copy isn't checked, and isn't what is built"; continue
       fi
       [ -f "$pin" ] || { echo "FAIL: no ${pin#"$repo"/}: run scripts/vendor.sh $s <tag>" >&2; bad=1; continue; }
       read -r tag want hash _ < "$pin"
