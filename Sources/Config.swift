@@ -704,6 +704,7 @@ enum Store {
     /// record's.
     static func status(_ id: String) -> StatusRecord? {
         let url = statusFolder.appendingPathComponent("\(id).json")
+        SafeFiles.ownerOnly(url.path)
         var s = (try? Data(contentsOf: url)).flatMap(StatusCodec.decode)
         if let answer = held(id, file: url) {
             var r = s ?? StatusRecord(state: "idle")
@@ -821,6 +822,8 @@ enum Store {
 
     /// Writes a profile's record. The agent's alone (Reader.save): the cl_audit window never writes it, it holds its own
     /// answer in memory (`hold`) and asks the agent to read.
+    /// Owner only (0600), as is the copy beside it: a record holds the accounts' addresses. (The bytes are as ever, for a script
+    /// of this user that reads them: docs/contract/usage-file.md.)
     static func writeStatus(_ id: String, _ s: StatusRecord) -> Data? {
         guard let data = StatusCodec.encode(s) else { return nil }
         try? FileManager.default.createDirectory(at: statusFolder, withIntermediateDirectories: true)
@@ -828,11 +831,20 @@ enum Store {
         // can still remember its last week (FolderRules.noteAccounts)
         if let old = status(id), let was = old.readFor, was != s.readFor, s.readFor != nil,
            let bytes = try? Data(contentsOf: statusFolder.appendingPathComponent("\(id).json")) {
-            try? bytes.write(to: statusFolder.appendingPathComponent("\(id).prev"), options: .atomic)
+            SafeFiles.replace(statusFolder.appendingPathComponent("\(id).prev").path, with: bytes)
         }
-        try? data.write(to: statusFolder.appendingPathComponent("\(id).json"), options: .atomic)
+        SafeFiles.replace(statusFolder.appendingPathComponent("\(id).json").path, with: data)
         announceStatus(id)
         return data
+    }
+
+    /// Every saved record and copy there (`<id>.json`, `<id>.prev`) made owner only: once when the agent starts, for the ones an
+    /// earlier version wrote readable by others and nobody has read or written since (`status(_:)` and `writeStatus` do their own).
+    static func tightenStatus() {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: statusFolder.path)) ?? []
+        where name.hasSuffix(".json") || name.hasSuffix(".prev") {
+            SafeFiles.ownerOnly(statusFolder.appendingPathComponent(name).path)
+        }
     }
 
     /// The last numbers saved for the account a profile is linked to (`e.seat`), read before or after another account's
@@ -840,7 +852,9 @@ enum Store {
     /// very account count.
     static func lastStatus(of e: AccountEntry) -> StatusRecord? {
         guard let want = e.seat?.email?.lowercased(), !want.isEmpty else { return nil }
-        let prev = (try? Data(contentsOf: statusFolder.appendingPathComponent("\(e.id).prev"))).flatMap(StatusCodec.decode)
+        let copy = statusFolder.appendingPathComponent("\(e.id).prev")
+        SafeFiles.ownerOnly(copy.path)
+        let prev = (try? Data(contentsOf: copy)).flatMap(StatusCodec.decode)
         return [status(e.id), prev].compactMap { $0 }.first { $0.readFor == want }
     }
 

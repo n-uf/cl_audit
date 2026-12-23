@@ -235,6 +235,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         agentLog.log("agent \(self.myBuild, privacy: .public) started, pid \(getpid()), \(Bundle.main.bundlePath, privacy: .public)")
         // a switch the agent sees settled (linkReached) opens the window it closed, behind what the person is doing
         SwitchEngine.settled = { ClaudeWindow.afterSwitch($0, activate: false) }
+        DispatchQueue.global(qos: .utility).async { Store.tightenStatus() }      // records from before they were owner only
         pausedUntil = Self.crashBackoff(defaults)
         beat()
         if let until = pausedUntil {

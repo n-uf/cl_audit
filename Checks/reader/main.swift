@@ -2588,5 +2588,58 @@ do {
           "…and the next tick reads again (\(onTime))")
 }
 
+// ============ the saved records are their owner's only (Store.writeStatus, status, tightenStatus; SafeFiles) ============
+do {
+    let ownAnnounce = Store.announceStatus
+    Store.announceStatus = { _ in }
+    let mask = umask(0o022); defer { umask(mask) }          // the usual one, under which a plain write is 0644
+    func mode(_ url: URL) -> Int { var st = stat(); return lstat(url.path, &st) == 0 ? Int(st.st_mode & 0o7777) : -1 }
+    func loosen(_ url: URL) { chmod(url.path, 0o644) }
+    let id = "mode-test", folder = Store.statusFolder
+    let json = folder.appendingPathComponent("\(id).json"), prev = folder.appendingPathComponent("\(id).prev")
+    func saved(_ email: String, _ week: Double) -> StatusRecord {
+        var s = StatusRecord(state: "ok"); s.weekly = week; s.updatedAt = Date(); s.loginEmail = email; s.numbersOwner = email
+        return s
+    }
+    let bytes = Store.writeStatus(id, saved("ann@example.com", 40))
+    check(mode(json) == 0o600 && bytes != nil && (try? Data(contentsOf: json)) == bytes, "a new record: 0600, its bytes as encoded")
+    check(((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).allSatisfy { !$0.hasSuffix(".tmp") }, "…and no temp file left beside it")
+
+    // an earlier version's: made 0600 on a load, the bytes and the held answer's stamp as they were
+    loosen(json)
+    let stamp = Store.stamp(id)
+    check(mode(json) == 0o644 && Store.status(id)?.weekly == 40 && mode(json) == 0o600, "a loose record: read, and 0600 after")
+    check((try? Data(contentsOf: json)) == bytes && Store.stamp(id) == stamp, "…its bytes and its stamp untouched")
+
+    // a write over a loose one, and the copy kept of another account's numbers
+    loosen(json)
+    try! Data("{}".utf8).write(to: prev); loosen(prev)
+    let next = Store.writeStatus(id, saved("bob@example.com", 7))
+    check(mode(json) == 0o600 && mode(prev) == 0o600, "a write over loose files: the record and the kept copy both 0600")
+    check((try? Data(contentsOf: json)) == next && (try? Data(contentsOf: prev)) == bytes, "…the new bytes, and the old record's as they were")
+    loosen(prev)
+    var e = AccountEntry(id: id, name: "Mode", label: "MODE", configDir: "\(home)/mode")
+    e.seat = Seat(account: uuid(61), organization: uuid(71), email: "ann@example.com")
+    check(Store.lastStatus(of: e)?.weekly == 40 && mode(prev) == 0o600, "a loose copy: read for the last week, and 0600 after")
+
+    // the agent's start: every record and copy, also a profile's nobody reads; nothing else, and nothing through a link
+    let other = folder.appendingPathComponent("notes.txt"), outside = URL(fileURLWithPath: "\(home)/mode-outside.json")
+    let link = folder.appendingPathComponent("mode-link.json")
+    for u in [other, outside] { try! Data("x".utf8).write(to: u); loosen(u) }
+    try! fm.createSymbolicLink(at: link, withDestinationURL: outside)
+    loosen(json); loosen(prev)
+    Store.tightenStatus()
+    check(mode(json) == 0o600 && mode(prev) == 0o600, "the agent's start: every record and copy 0600")
+    check(mode(other) == 0o644 && mode(outside) == 0o644, "…another file and a link's target left as they are")
+
+    // a write where a link lies replaces the link, never what it points at; one that can't be made leaves what was there
+    check(SafeFiles.replace(link.path, with: Data("new".utf8)) && mode(link) == 0o600 && (try? String(contentsOf: outside, encoding: .utf8)) == "x",
+          "a write over a link: the link replaced, its target untouched")
+    check(!SafeFiles.replace("\(home)/no-such-folder/x.json", with: Data("new".utf8)), "no folder: not written, and said so")
+    [other, outside, link].forEach { try? fm.removeItem(at: $0) }
+    Store.removeStatus(id)
+    Store.announceStatus = ownAnnounce
+}
+
 print("reader checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
