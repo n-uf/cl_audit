@@ -340,8 +340,9 @@ if role == "b" {
 }
 
 // ================================================================== role A: the old Mac
+let resumeGit = CodeChecklist.gitPath() ?? "/usr/bin/git"
 func git(_ dir: String, _ args: [String]) -> (Int32, String) {
-    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    let p = Process(); p.executableURL = URL(fileURLWithPath: resumeGit)
     p.arguments = ["-C", dir, "-c", "user.name=Sam", "-c", "user.email=sam@example.com", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"] + args
     p.environment = ["HOME": home, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CEILING_DIRECTORIES": code]
     // (its answer only: in the guard the /usr/bin/git shim can't write its lookup cache and warns on stderr, a new file name
