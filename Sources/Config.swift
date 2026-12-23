@@ -1204,7 +1204,7 @@ enum Installer {
         apps.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
     }
 
-    static let openSettingsNote = Notification.Name("local.usage-n-uf.open-settings")
+    static let openSettingsNote = NoticeNames.app("open-settings")
     /// The open-settings note's section to scroll to (SettingsLink.section), in its user info.
     static let sectionKey = "section"
     /// Open Settings where a link points (SettingsLink): the profile's page, at its section.
@@ -1212,11 +1212,11 @@ enum Installer {
     /// Posted after cl_audit installed, renamed or removed Dock icon apps.
     static let appsChangedNote = AppPlaces.appsChanged
     /// Posted by a Dock icon app quitting normally (object: its profile id), so a window that follows it can quit too.
-    static let iconQuitNote = Notification.Name("local.usage-n-uf.icon-quit")
+    static let iconQuitNote = NoticeNames.app("icon-quit")
     /// Sent to a Dock icon app (object: its profile id) before cl_audit or the agent quits it (a reinstall, Usage in
     /// the Dock off, its window quit): quit without taking the Claude window along.
-    static let quietQuitNote = Notification.Name("local.usage-n-uf.quiet-quit")
-    static let openDashboardNote = Notification.Name("local.usage-n-uf.open-dashboard")
+    static let quietQuitNote = NoticeNames.app("quiet-quit")
+    static let openDashboardNote = NoticeNames.app("open-dashboard")
     /// Asks every icon app to fetch its numbers now.
     static let refreshAllNote = AppPlaces.refreshAll
 
@@ -1260,7 +1260,7 @@ enum Installer {
 
     /// A profile's Dock icon was clicked while its sign-in is pending (AuthReturn): cl_audit lands on the page and card the sign-in
     /// was started from (object: the profile's id).
-    static let authReturnNote = Notification.Name("local.usage-n-uf.auth-return")
+    static let authReturnNote = NoticeNames.app("auth-return")
 
     /// A check's stand-in for the open (so a check never starts or notifies the real app).
     nonisolated(unsafe) static var authReturnSeam: ((String) -> Void)?
@@ -1281,7 +1281,7 @@ enum Installer {
     }
 
     /// Asks cl_audit to show the Switch page (Switch.swift) for "<profile>~<standby account>".
-    static let openSwitchNote = Notification.Name("local.usage-n-uf.open-switch")
+    static let openSwitchNote = NoticeNames.app("open-switch")
 
     /// Open cl_audit on the Switch page for `key` ("<profile>~<standby account>"): from a Dock icon's menu, the menu
     /// bar icon's, or the alert's Switch button.

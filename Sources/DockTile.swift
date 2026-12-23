@@ -46,7 +46,7 @@ enum DockTile {
     /// plug-in draws the open dot from it (the agent reads; the plug-in only draws). The agent posts `windowNote` (the
     /// profile's id) when it changes.
     static func windowURL(_ id: String) -> URL { folder.appendingPathComponent("\(id).window") }
-    static let windowNote = Notification.Name("local.usage-n-uf.docktile-window")
+    static let windowNote = NoticeNames.app("docktile-window")
 
     /// The agent's word on the window (a capped read: the plug-in reads it in the Dock's process). No word: closed.
     static func windowOpen(_ id: String) -> Bool {
@@ -66,7 +66,7 @@ enum DockTile {
 
 extension DockTile {
     /// The Dock tile plug-in's menu asks the agent (DockTileMenu.object).
-    static let menuNote = Notification.Name("local.usage-n-uf.docktile-menu")
+    static let menuNote = NoticeNames.app("docktile-menu")
 
     /// The agent's mark says it runs and listens: written within three of its beats (a few seconds' clock step allowed),
     /// not paused after crashes (it hears nothing then). A capped read: the plug-in asks it in the Dock's process, where it

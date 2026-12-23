@@ -36,9 +36,9 @@ enum AddressSettings {
     /// a distributed note isn't scoped to a home, so the real one would reach the operator's running cl_audit and agent.
     static let changeNote: String = {
         #if CL_AUDIT_CHECKS
-        return "local.usage-n-uf.privacy-changed.checks-\(getpid())"
+        return NoticeNames.app("privacy-changed.checks-\(getpid())").rawValue
         #else
-        return "local.usage-n-uf.privacy-changed"
+        return NoticeNames.app("privacy-changed").rawValue
         #endif
     }()
 

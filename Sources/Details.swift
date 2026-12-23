@@ -457,7 +457,7 @@ extension DetailsController {
 
 final class DetailsController {
     /// Posted (to every icon app) when one of them opens a panel, so the others close theirs.
-    static let panelOpened = Notification.Name("local.usage-n-uf.panel-opened")
+    static let panelOpened = NoticeNames.app("panel-opened")
     private let me = Bundle.main.bundleIdentifier ?? "usage"
     private var othersObserver: NSObjectProtocol?
 

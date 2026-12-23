@@ -32,7 +32,7 @@ final class CapacityBarItem: NSObject {
     /// (Store.newID): this is none of them, so it never names a profile.)
     static let id = "~capacity"
     /// Posted by the app (a distributed notice) when the capacity choices are saved, so the agent follows at once.
-    static let changeNote = Notification.Name("local.usage-n-uf.capacity-prefs")
+    static let changeNote = NoticeNames.app("capacity-prefs")
     /// Where "Capacity settings" lands in Settings ▸ General: the Capacity card (SettingsModel.scrollTo's id).
     static let settingsSection = "capacity-card"
 

@@ -21,8 +21,8 @@ import ProfileCore
 
 final class UsageExchange {
     /// Said to every program of this user after a record was written: no object and no user info, only "look again". A lost one does no
-    /// harm (the readers look again at their own pace).
-    static let changed = Notification.Name("local.n-uf.agent-usage.changed")
+    /// harm (the readers look again at their own pace). "local.n-uf.agent-usage.changed", the same for every program that shares readings.
+    static let changed = NoticeNames.exchange("agent-usage.changed")
 
     static let vendor = "anthropic", product = "claude"
 

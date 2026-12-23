@@ -14,8 +14,8 @@
 // only: example.com addresses, made-up sign-in files in the throwaway home. The real home's sign-in paths are named in the
 // sandbox only as more tripwires; nothing here reads them, opens an app, the Dock or Terminal, or touches the Keychain.
 // The suite's own saves tell no running cl_audit (Store.announce silenced). The children post the plug-in's notices
-// themselves, which the Mac's cl_audit hears too: a few per run, naming no real profile (a redraw, a reload of the real
-// file, nothing more).
+// themselves, under names of the run's own (CL_AUDIT_NOTICE_PREFIX=test.<pid>., NoticeNames): the Mac's cl_audit and the Dock's
+// real tiles listen for others. Without such a prefix nothing here runs.
 
 import AddressPrivacy
 import AppKit
@@ -27,6 +27,15 @@ setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }
 let home = NSHomeDirectory()
 guard home.hasSuffix("/Checks/.work/docktile/home"), expand("~") == home else { print("refusing: HOME is \(home)"); exit(2) }
+// every notice this suite and its children post or hear, and every other between cl_audit's processes: none under a shipped name
+let notices = [Store.changed, Store.statusChanged, Installer.appsChangedNote, Installer.refreshAllNote, Installer.openSettingsNote, Installer.iconQuitNote,
+               Installer.quietQuitNote, Installer.openDashboardNote, Installer.authReturnNote, Installer.openSwitchNote, ClQuick.openNote,
+               DockTile.windowNote, DockTile.menuNote, Agent.actionsChangedNote, DetailsController.panelOpened, CapacityBarItem.changeNote,
+               Notification.Name(AddressSettings.changeNote), UsageExchange.changed].map(\.rawValue)
+guard notices.allSatisfy({ $0.hasPrefix("test.") }) else {
+    print("refusing: its notices would reach the cl_audit running on this Mac (\(notices.filter { !$0.hasPrefix("test.") }.joined(separator: ", "))). Checks/run.sh docktile sets CL_AUDIT_NOTICE_PREFIX")
+    exit(2)
+}
 let fm = FileManager.default
 let args = CommandLine.arguments
 let id = "dt1", standbyID = "k9"
@@ -136,6 +145,14 @@ var passed = 0, failed = 0
 func check(_ ok: Bool, _ what: String, line: Int = #line) {
     if ok { passed += 1 } else { failed += 1; print("FAIL (line \(line)): \(what)") }
 }
+// the notices' names (NoticeNames): the shipped ones unless a run gives a whole prefix of its own, and the shared readings' by its own
+check(["", "test", ".", ".test.", "te st.", "test/..", "té.", String(repeating: "a", count: 64) + "."].allSatisfy { NoticeNames.checked($0) == "local." }
+      && NoticeNames.checked(nil) == "local." && NoticeNames.shipped == "local.", "no prefix, or one that is none: the shipped names")
+check(NoticeNames.checked("test.12.") == "test.12." && NoticeNames.prefix == NoticeNames.checked(ProcessInfo.processInfo.environment["CL_AUDIT_NOTICE_PREFIX"])
+      && NoticeNames.prefix != NoticeNames.shipped, "a run's prefix is taken as it is")
+check(Store.statusChanged.rawValue == NoticeNames.prefix + "usage-n-uf.status-changed" && Store.changed.rawValue == NoticeNames.prefix + "usage-n-uf.config-changed"
+      && UsageExchange.changed.rawValue == NoticeNames.exchangePrefix + "n-uf.agent-usage.changed", "after the prefix, the names as shipped (the contract's: docs/contract)")
+check(Set(notices).count == notices.count, "every notice has a name of its own")
 let now = Date()
 let ann = Seat(account: "00000000-0000-4000-8000-000000000001", organization: "00000000-0000-4000-8000-0000000000d1", email: "ann@example.com")
 var e = AccountEntry(id: id, name: "Dock", label: "DOCK", configDir: profileDir); e.seat = ann
