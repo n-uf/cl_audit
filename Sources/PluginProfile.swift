@@ -1,5 +1,5 @@
-// What the Dock tile plug-in (DockTile/Plugin.swift) knows of a profile and of cl_audit's files, compiled into the plug-in
-// on its own with ProfileCore and the drawing files (build.sh: the plug-in's sources), and into the app with everything else.
+// What the Dock tile plug-in (DockTile/Plugin.swift) knows of a profile and of cl_audit's files, compiled into the plug-in and
+// the Dock icon host with ProfileCore and the drawing files (scripts/dock-programs.sh), and into the app with everything else.
 // Nothing here may reach the app's other code: the plug-in runs in the Dock's shared process.
 //
 // - AppPlaces: the agent's folder, the profiles file, the records, and the notices the plug-in listens for or posts. The app
@@ -20,7 +20,7 @@ import ProfileCore
 enum NoticeNames {
     static let shipped = "local."
     static let prefix = checked(ProcessInfo.processInfo.environment["CL_AUDIT_NOTICE_PREFIX"])
-    /// The shared readings' notice is a contract with other programs (UsageExchange.changed), so it has a variable of its own:
+    /// The shared readings' notice is a contract with other programs (SharedReadings.changed), so it has a variable of its own:
     /// CL_AUDIT_NOTICE_PREFIX never moves it.
     static let exchangePrefix = checked(ProcessInfo.processInfo.environment["CL_AUDIT_EXCHANGE_NOTICE_PREFIX"])
 

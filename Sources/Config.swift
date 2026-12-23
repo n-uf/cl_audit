@@ -905,11 +905,12 @@ enum Detect {
 // MARK: - Installing one icon app per account
 
 enum Installer {
-    static let managerID = "local.usage-n-uf"
-    /// /Applications, so Spotlight finds the apps (it skips ~/Applications on some Macs).
-    static var appsFolder: URL { URL(fileURLWithPath: "/Applications") }
-    /// Where earlier versions installed; copies found there are removed on the next sync.
-    static var oldAppsFolders: [URL] { [URL(fileURLWithPath: expand("~/Applications"))] }
+    static let managerID = ManagerOpen.appID
+    static var appsFolder: URL { ManagerOpen.appsFolder }
+    static var oldAppsFolders: [URL] { ManagerOpen.oldAppsFolders }
+    /// The program of a Dock icon app (IconHost/), as cl_audit.app carries it and as each app's own.
+    static let iconProgram = "AuditIconHost"
+    static func iconHost(in source: URL) -> URL { source.appendingPathComponent("Contents/Helpers/\(iconProgram)") }
 
     static func appURL(_ e: AccountEntry) -> URL {
         appsFolder.appendingPathComponent("cl_audit \(e.name.trimmingCharacters(in: .whitespaces)).app")
@@ -1013,15 +1014,26 @@ enum Installer {
         // again on every sync wouldn't help; the next build tries again)
         if i["NSDockTilePlugIn"] != nil,
            !FileManager.default.fileExists(atPath: dst.appendingPathComponent("Contents/PlugIns/\(DockTile.bundleName)").path) { return true }
-        // Signing a copy changes its executable, so copies are matched by the build they were made from.
-        return i["UsageBuild"] as? String != buildStamp(source)
+        // Signing a copy changes its programs, so copies are matched by the ones they were made from.
+        return i["UsageBuild"] as? String != iconStamp(source)
     }
 
-    /// A short fingerprint of the app being copied (its executable), stored in each copy's Info.plist.
-    static func buildStamp(_ source: URL) -> String {
-        guard let data = try? Data(contentsOf: source.appendingPathComponent("Contents/MacOS/UsageDock"),
-                                   options: .alwaysMapped) else { return "unknown" }
-        return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
+    /// A short fingerprint of an app's program (the agent's mark says it: Agent.swift).
+    static func buildStamp(_ source: URL) -> String { stamp([source.appendingPathComponent("Contents/MacOS/UsageDock")]) }
+
+    /// A short fingerprint of what a Dock icon app is made of (the icon host and the Dock tile plug-in), stored in its Info.plist: one
+    /// made of the same two is up to date, whatever else changed in cl_audit.
+    static func iconStamp(_ source: URL) -> String {
+        stamp([iconHost(in: source), source.appendingPathComponent("Contents/PlugIns/\(DockTile.bundleName)/Contents/MacOS/DockTile")])
+    }
+
+    private static func stamp(_ programs: [URL]) -> String {
+        var hash = SHA256()
+        for p in programs {
+            guard let data = try? Data(contentsOf: p, options: .alwaysMapped) else { return "unknown" }
+            hash.update(data: data)
+        }
+        return hash.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     /// A rename: moves the profile's app to its new name and writes that name inside it (re-signed and registered
@@ -1046,31 +1058,33 @@ enum Installer {
         return true
     }
 
-    /// What a Dock icon app's Info.plist keeps of cl_audit's: not its address (cl-audit://, which the Capacity widget's click uses). A copy that
-    /// claimed it too could be the app macOS opens the address with.
+    /// What a Dock icon app's Info.plist keeps of cl_audit's: not its address (cl-audit://, which the Capacity widget's click uses: a copy that
+    /// claimed it too could be the app macOS opens the address with), nor what only cl_audit asks macOS for.
     static func stripAppOnlyKeys(_ plist: NSMutableDictionary) {
         plist.removeObject(forKey: "CFBundleURLTypes")
+        plist.removeObject(forKey: "NSAppleEventsUsageDescription")
     }
 
+    /// A profile's Dock icon app, made here: the icon host as its one program, the Dock tile plug-in, its own icon and Info.plist. Nothing
+    /// else of cl_audit's is in it.
     static func install(_ e: AccountEntry, at dst: URL, source: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: appsFolder, withIntermediateDirectories: true)
+        // (looked for first: without them the copy that is there stays)
+        guard let plist = NSMutableDictionary(contentsOf: source.appendingPathComponent("Contents/Info.plist")) else { throw CocoaError(.fileReadCorruptFile) }
+        guard fm.fileExists(atPath: iconHost(in: source).path) else { throw CocoaError(.fileNoSuchFile) }
         if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-        try fm.copyItem(at: source, to: dst)
-        // The agent lives only in cl_audit.app: a Dock icon copy doesn't carry it (it's signed again below).
-        try? fm.removeItem(at: dst.appendingPathComponent("Contents/Library"))
-        try? fm.removeItem(at: dst.appendingPathComponent("Contents/Helpers"))
-        // nor the widget: one in cl_audit.app is enough (each copy would add one more to the widget gallery); the Dock
-        // tile plug-in comes back as the copy's own
-        try? fm.removeItem(at: dst.appendingPathComponent("Contents/PlugIns"))
+        let contents = dst.appendingPathComponent("Contents")
+        for f in ["MacOS", "Resources"] { try fm.createDirectory(at: contents.appendingPathComponent(f), withIntermediateDirectories: true) }
+        try fm.copyItem(at: iconHost(in: source), to: contents.appendingPathComponent("MacOS/\(iconProgram)"))
         let tile = installTile(e, at: dst, source: source)
         // A downloaded cl_audit carries macOS's download mark, and the copy would too: every Dock icon app
         // would then ask to be allowed in Privacy & Security. The copy is made here, so it isn't a download.
         run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dst.path])
 
-        let plistURL = dst.appendingPathComponent("Contents/Info.plist")
-        guard let plist = NSMutableDictionary(contentsOf: plistURL) else { throw CocoaError(.fileReadCorruptFile) }
+        let plistURL = contents.appendingPathComponent("Info.plist")
         let name = dst.deletingPathExtension().lastPathComponent
+        plist["CFBundleExecutable"] = iconProgram
         plist["CFBundleIdentifier"] = bundleID(e)
         plist["CFBundleName"] = name
         plist["CFBundleDisplayName"] = name
@@ -1079,7 +1093,7 @@ enum Installer {
         plist["UsageColor"] = e.color.rawValue
         plist["UsageFrame"] = e.frame?.rawValue ?? "none"
         plist["UsageStyle"] = e.style.rawValue
-        plist["UsageBuild"] = buildStamp(source)
+        plist["UsageBuild"] = iconStamp(source)
         plist["NSDockTilePlugIn"] = tile ? DockTile.bundleName : nil
         stripAppOnlyKeys(plist)
         try plist.write(to: plistURL)
@@ -1087,10 +1101,10 @@ enum Installer {
         let tmp = fm.temporaryDirectory.appendingPathComponent("usage-n-uf-\(e.id).iconset")
         try? fm.removeItem(at: tmp)
         Painter.writeIconset(label: e.label, style: e.style, tint: e.color, frame: e.frame, to: tmp)
-        run("/usr/bin/iconutil", ["-c", "icns", "-o", dst.appendingPathComponent("Contents/Resources/AppIcon.icns").path, tmp.path])
+        run("/usr/bin/iconutil", ["-c", "icns", "-o", contents.appendingPathComponent("Resources/AppIcon.icns").path, tmp.path])
         try? fm.removeItem(at: tmp)
 
-        // The copy's Info.plist changed, so its signature must be redone (ad hoc, like the build).
+        // The app is made here, so it is signed here (ad hoc, like the build), with no entitlement.
         if run("/usr/bin/codesign", ["--force", "--sign", "-", dst.path]) != 0 { throw CocoaError(.fileWriteUnknown) }
         forgetOldIcon(dst)
     }
@@ -1103,7 +1117,7 @@ enum Installer {
         let from = source.appendingPathComponent("Contents/PlugIns/\(DockTile.bundleName)")
         guard fm.fileExists(atPath: from.path) else { return false }
         let plugIns = dst.appendingPathComponent("Contents/PlugIns"), to = plugIns.appendingPathComponent(DockTile.bundleName)
-        let build = buildStamp(source)
+        let build = iconStamp(source)
         do {
             try fm.createDirectory(at: plugIns, withIntermediateDirectories: true)
             try fm.copyItem(at: from, to: to)
@@ -1218,63 +1232,24 @@ enum Installer {
         apps.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
     }
 
-    static let openSettingsNote = NoticeNames.app("open-settings")
-    /// The open-settings note's section to scroll to (SettingsLink.section), in its user info.
-    static let sectionKey = "section"
-    /// Open Settings where a link points (SettingsLink): the profile's page, at its section.
-    static func openSettings(_ link: SettingsLink) { openSettings(account: link.profile, section: link.section) }
     /// Posted after cl_audit installed, renamed or removed Dock icon apps.
     static let appsChangedNote = AppPlaces.appsChanged
-    /// Posted by a Dock icon app quitting normally (object: its profile id), so a window that follows it can quit too.
-    static let iconQuitNote = NoticeNames.app("icon-quit")
-    /// Sent to a Dock icon app (object: its profile id) before cl_audit or the agent quits it (a reinstall, Usage in
-    /// the Dock off, its window quit): quit without taking the Claude window along.
-    static let quietQuitNote = NoticeNames.app("quiet-quit")
-    static let openDashboardNote = NoticeNames.app("open-dashboard")
-    /// Asks every icon app to fetch its numbers now.
+    static let iconQuitNote = DockTile.iconQuitNote
+    static let quietQuitNote = DockTile.quietQuitNote
+    /// Asks the agent to fetch every profile's numbers now, or one's (its id as the object).
     static let refreshAllNote = AppPlaces.refreshAll
 
-    /// Open the dashboard of the "cl_audit" app (it opens on the dashboard when it starts).
-    static func openDashboard() {
-        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: managerID).first {
-            DistributedNotificationCenter.default().postNotificationName(openDashboardNote, object: nil, userInfo: nil,
-                                                                         deliverImmediately: true)
-            app.activate(options: [])
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: managerID) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        } else {
-            NSSound.beep()
-        }
-    }
-
-    /// What a cl_audit that isn't running is started with to open Settings: the profile's page and the section, when given
-    /// (none: Settings ▸ General, which is where the Capacity card's "Capacity settings" lands).
-    static func settingsArguments(account: String?, section: String?) -> [String] {
-        ["--settings"] + (account.map { ["--account=\($0)"] } ?? []) + (section.map { ["--section=\($0)"] } ?? [])
-    }
-
-    /// Open the settings window of the "cl_audit" app (it lives next to the icon apps), on `account`'s page, scrolled to
-    /// `section` on it when given (SettingsLink: the note's "section", or `--section=` at launch).
-    static func openSettings(account: String? = nil, section: String? = nil) {
-        // macOS 14+ lets an app come forward only when the active one hands over.
-        if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: managerID) }
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: managerID).isEmpty {
-            DistributedNotificationCenter.default().postNotificationName(openSettingsNote, object: account,
-                                                                         userInfo: section.map { [sectionKey: $0] },
-                                                                         deliverImmediately: true)
-            NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == managerID }?.activate(options: [])
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: managerID) {
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.arguments = settingsArguments(account: account, section: section)
-            NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in }
-        } else {
-            NSSound.beep()
-        }
-    }
-
-    /// A profile's Dock icon was clicked while its sign-in is pending (AuthReturn): cl_audit lands on the page and card the sign-in
-    /// was started from (object: the profile's id).
-    static let authReturnNote = NoticeNames.app("auth-return")
+    // Opening cl_audit itself, from any of its programs (ManagerOpen.swift).
+    static let openSettingsNote = ManagerOpen.settingsNote
+    static let sectionKey = ManagerOpen.sectionKey
+    static let openDashboardNote = ManagerOpen.dashboardNote
+    static let authReturnNote = ManagerOpen.authReturnNote
+    static let openSwitchNote = ManagerOpen.switchNote
+    static func settingsArguments(account: String?, section: String?) -> [String] { ManagerOpen.settingsArguments(account: account, section: section) }
+    static func openDashboard() { ManagerOpen.dashboard() }
+    static func openSettings(account: String? = nil, section: String? = nil) { ManagerOpen.settings(account: account, section: section) }
+    /// Open Settings where a link points (SettingsLink): the profile's page, at its section.
+    static func openSettings(_ link: SettingsLink) { openSettings(account: link.profile, section: link.section) }
 
     /// A check's stand-in for the open (so a check never starts or notifies the real app).
     nonisolated(unsafe) static var authReturnSeam: ((String) -> Void)?
@@ -1283,36 +1258,12 @@ enum Installer {
     /// pending return itself: AuthReturn.Event.launch).
     static func openAuthReturn(profile: String) {
         if let seam = authReturnSeam { seam(profile); return }
-        if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: managerID) }
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: managerID).isEmpty {
-            DistributedNotificationCenter.default().postNotificationName(authReturnNote, object: profile, userInfo: nil, deliverImmediately: true)
-            NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == managerID }?.activate(options: [])
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: managerID) {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        } else {
-            NSSound.beep()
-        }
+        ManagerOpen.open(authReturnNote, object: profile)
     }
 
-    /// Asks cl_audit to show the Switch page (Switch.swift) for "<profile>~<standby account>".
-    static let openSwitchNote = NoticeNames.app("open-switch")
-
-    /// Open cl_audit on the Switch page for `key` ("<profile>~<standby account>"): from a Dock icon's menu, the menu
-    /// bar icon's, or the alert's Switch button.
-    static func openSwitch(_ key: String) {
-        if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: managerID) }
-        if !NSRunningApplication.runningApplications(withBundleIdentifier: managerID).isEmpty {
-            DistributedNotificationCenter.default().postNotificationName(openSwitchNote, object: key, userInfo: nil,
-                                                                         deliverImmediately: true)
-            NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == managerID }?.activate(options: [])
-        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: managerID) {
-            let cfg = NSWorkspace.OpenConfiguration()
-            cfg.arguments = ["--switch=\(key)"]
-            NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in }
-        } else {
-            NSSound.beep()
-        }
-    }
+    /// Open cl_audit on the Switch page for `key` ("<profile>~<standby account>"): from the menu bar icon's menu, or the alert's
+    /// Switch button.
+    static func openSwitch(_ key: String) { ManagerOpen.open(openSwitchNote, object: key, arguments: ["--switch=\(key)"]) }
 
     /// Runs a tool and waits for it (Runs' Runner, in cl_audit's own working folder and environment, its output dropped);
     /// with `timeout`, it is asked to end after that many seconds (SIGTERM, never killed: given 0.2 s, then left to end by

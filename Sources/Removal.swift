@@ -5,7 +5,7 @@
 // The default ~/.claude and the standard Claude window are never deleted.
 
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 
 enum AccountRemoval {
@@ -50,9 +50,9 @@ enum AccountRemoval {
     static func removeDockApp(id: String, app: URL) {
         let fm = FileManager.default
         guard fm.fileExists(atPath: app.path) else { return }
-        // only a copy of this build knows --forget-login-item (an older one would just start)
-        if let this = LegacyCleanup.thisApp, Installer.info(app)?["UsageBuild"] as? String == Installer.buildStamp(this) {
-            Installer.run(app.appendingPathComponent("Contents/MacOS/UsageDock").path, ["--forget-login-item"])
+        // only a copy made of this build's icon host knows --forget-login-item (an older one would just start)
+        if let this = LegacyCleanup.thisApp, Installer.info(app)?["UsageBuild"] as? String == Installer.iconStamp(this) {
+            Installer.run(app.appendingPathComponent("Contents/MacOS/\(Installer.iconProgram)").path, ["--forget-login-item"])
         }
         Installer.stop(app)
         try? fm.removeItem(at: app)
@@ -369,11 +369,11 @@ enum LegacyCleanup {
     /// update them. Once per copy.
     static func forgetLoginItems(defaults: UserDefaults) {
         guard let app = agentParentApp() else { return }
-        let stamp = Installer.buildStamp(app)
+        let stamp = Installer.iconStamp(app)
         for (url, id) in Installer.installed() {
             let key = "loginItemForgotten.\(id)"
             guard Installer.info(url)?["UsageBuild"] as? String == stamp, defaults.string(forKey: key) == nil else { continue }
-            let ok = Installer.run(url.appendingPathComponent("Contents/MacOS/UsageDock").path, ["--forget-login-item"]) == 0
+            let ok = Installer.run(url.appendingPathComponent("Contents/MacOS/\(Installer.iconProgram)").path, ["--forget-login-item"]) == 0
             if ok { defaults.set(stamp, forKey: key) }
             agentLog.log("agent: \(id, privacy: .public): old login item \(ok ? "removed" : "not removed", privacy: .public)")
         }

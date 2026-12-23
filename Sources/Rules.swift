@@ -287,7 +287,7 @@ final class AgentRules {
             let running = Installer.running(e)
             // the agent's own start carries --no-follow (startDock; an update's restart of one you started also says
             // it's yours); a click carries nothing. A copy macOS reopens at login counts as yours: it quits by itself
-            // once left (IconApp.quitIfLeft), not here
+            // once left (IconHost.quitIfLeft), not here
             let facts = TileTracker.Facts(pinned: DockManager.isPinned(app), running: !running.isEmpty,
                                           ours: running.contains { DockTile.agentStarted(Processes.arguments(of: $0.processIdentifier)) },
                                           inFront: running.contains(where: \.isActive), lastBeat: DockTile.lastBeat(e.id))

@@ -1,4 +1,4 @@
-// DockMenu: a profile's right-click menus. The Dock menus (the Dock icon app's, IconApp.profileMenu, over the rows macOS adds:
+// DockMenu: a profile's right-click menus. The Dock menus (the Dock icon app's, IconHost.applicationDockMenu, over the rows macOS adds:
 // Options, Show All Windows, Hide, Quit; and the Dock tile plug-in's while the app isn't running, DockTile/Plugin.swift, macOS
 // adding Options and Open) are short, since the Dock icon's own panel (Details.swift) shows the accounts, numbers and states
 // with views the Dock menu can't draw (it takes plain titles only, no hover reaches the app: probed live 2026-11-22):
@@ -21,7 +21,7 @@
 // the rest ask the agent (DockTile.menuNote), which does them. Its menu (dockRows) needs only the profiles file's entry
 // (PluginProfile): it reads no sign-in and no record.
 //
-// This file is the part the plug-in compiles too (build.sh: the plug-in's sources): the rows, the Dock menus, the tags and
+// This file is the part the plug-in and the Dock icon host compile too (scripts/dock-programs.sh): the rows, the Dock menus, the tags and
 // the notices. The menu bar's accounts and their address rows (AddressPrivacy, MenuRows) are the app's: DockMenuAccounts.swift.
 
 import AppKit

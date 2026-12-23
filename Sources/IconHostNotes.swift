@@ -1,0 +1,67 @@
+// IconHostNotes: what a profile's Dock icon app (IconHost/, the AuditIconHost program) and the agent say to each other, and the rules both
+// go by. The app draws the tile and hears the clicks; everything a click leads to is the agent's to do (DockIconPanel.swift, Rules.swift).
+// Compiled into the app and, on its own, into the host (scripts/dock-programs.sh): Foundation and the tile's own files only.
+
+import Foundation
+
+/// What the Dock icon was asked: the object of `DockTile.iconNote` is "<ask>:<profile id>".
+enum IconAsk: String, CaseIterable {
+    /// A click: the usage panel for Usage shows for, then with Open Claude on the Claude window.
+    case click
+    /// A double-click or ⌥-click: the full details panel.
+    case details
+    /// Press-and-hold: the details panel beside the Dock's own short menu.
+    case hold
+
+    func object(_ id: String) -> String { "\(rawValue):\(id)" }
+    static func parse(_ object: Any?) -> (ask: IconAsk, id: String)? {
+        guard let s = object as? String, let colon = s.firstIndex(of: ":"), let ask = IconAsk(rawValue: String(s[..<colon])) else { return nil }
+        let id = String(s[s.index(after: colon)...])
+        return id.isEmpty ? nil : (ask, id)
+    }
+}
+
+extension DockTile {
+    /// A Dock icon app tells the agent what its icon was asked.
+    static let iconNote = NoticeNames.app("dock-icon")
+    /// Posted by a Dock icon app quitting normally (object: its profile id), so a window that follows it can quit too.
+    static let iconQuitNote = NoticeNames.app("icon-quit")
+    /// Sent to a Dock icon app (object: its profile id) before cl_audit or the agent quits it (a reinstall, Usage in
+    /// the Dock off, its window quit): quit without taking the Claude window along.
+    static let quietQuitNote = NoticeNames.app("quiet-quit")
+
+    // MARK: the heartbeat
+
+    /// A heartbeat this recent (and not in the future): the Dock draws the tile (the plug-in draws at least every 30 s).
+    static let beatFresh: TimeInterval = 90
+
+    /// The Dock draws the profile's tile now: its heartbeat is fresh (Settings' Runs line asks this).
+    static func drawn(_ id: String, now: Date = Date()) -> Bool { fresh(lastBeat(id), now: now) }
+
+    /// A heartbeat within `beatFresh` and not in the future (a clock moved back): the one test, for the agent's
+    /// tracker, Settings and the Dock icon app alike.
+    static func fresh(_ beat: Date?, now: Date = Date()) -> Bool {
+        beat.map { now.timeIntervalSince($0) }.map { $0 >= 0 && $0 < beatFresh } ?? false
+    }
+
+    /// When the Dock last drew the profile's tile through the plug-in, or nil.
+    static func lastBeat(_ id: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: beatURL(id).path))?[.modificationDate] as? Date
+    }
+
+    // MARK: who started it, and when it quits by itself
+
+    /// The argument of a Dock icon app an update restarted for you (Installer.sync): it starts quietly (--no-follow) but
+    /// stays yours, so the agent doesn't quit it once the Dock draws the tile.
+    static let startedByYou = "--started-by-you"
+
+    /// The agent's own start of a Dock icon app: quiet (--no-follow) and not restarted for you.
+    static func agentStarted(_ args: [String]) -> Bool { args.contains("--no-follow") && !args.contains(startedByYou) }
+
+    /// A Dock icon app you started (a click) quits by itself once it's been left for a minute while the Dock draws its
+    /// icon: no window shown, not the app in front. One the agent started is the agent's to quit (TileTracker).
+    static let idleQuitAfter: TimeInterval = 60
+    static func quitsWhenIdle(agentStarted: Bool, drawn: Bool, inFront: Bool, windowShown: Bool, idleFor: TimeInterval) -> Bool {
+        !agentStarted && drawn && !inFront && !windowShown && idleFor >= idleQuitAfter
+    }
+}
