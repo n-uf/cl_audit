@@ -1,0 +1,7 @@
+# The launcher macOS knows cl_audit's background item by (scripts/launcher-pin.sh checks it; docs/signing.md says why it matters).
+# source: the SHA-256 of Launcher/main.c.
+# signed: the SHA-256 of the built, ad hoc signed cl_audit-agent, and the SDK and linker that made it (both are written into the
+# file, so another Xcode's comes out with other bytes from the same source). A change to either line asks everybody who has
+# cl_audit installed to allow its background item again.
+source dc7ef48ffd9fe4ac47e869e44a97516297d5cff75fd60c7c90013a0f90894019
+signed 490615ed86fe5415ab710d1e6106d91c353ae7d2ef0d2871f94c7cd358ec6d79 sdk 27.3 ld 27200.0
