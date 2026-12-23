@@ -52,23 +52,27 @@ git checkout v26.10.1     # optional: exactly a released version (see CHANGELOG.
 ./build.sh --no-install   # build into ./build only
 ```
 
-The modules cl_audit shares with cl_quick (ProfileCore, Runs, ClaudeAuth) are compiled from source too: a tagged
+The modules cl_audit shares with cl_quick (ProfileCore, SafeFS, Runs, ClaudeAuth and the rest, see
+[Vendor/README.md](Vendor/README.md)) are compiled from source too: a tagged
 release of [cl_kit](https://github.com/n-uf/cl_kit) copied into `Vendor/cl_kit-<tag>/` (`scripts/vendor.sh kit <tag>`
 copies a newer one; the copy is never edited here). `Checks/run.sh kit` runs cl_kit's own suites on that copy.
 The look (the faces and controls the windows are drawn with) is [cl_ui](https://github.com/n-uf/cl_ui), vendored the same way
-(`scripts/vendor.sh ui <tag>`); `Checks/run.sh gallery` draws its controls.
+(`scripts/vendor.sh ui <tag>`); `Checks/run.sh gallery` draws its controls. cl_audit needs 2.0 or later of both.
 
 Usage parsing and read timing run in the open-source [agent-usage](https://github.com/n-uf/agent-usage) library (Rust), not in
 this repository's Swift: how Anthropic's usage reply, Claude Code's answer and the profile reply are read, how Claude's status page
 is read, and when the reader reads (its state machine: the sign-in, the account lookup, the busy backoff, no plan). It is vendored as
-a built static library: `Vendor/AGENT_USAGE` pins its version and the sha256 of its files, the header and module map are committed in
-`Vendor/agent-usage-<tag>/`, and `scripts/vendor.sh` fetches `libagent_usage.a` from that tag's release the first time (checking its
-sha256; `AGENT_USAGE_LIB=<path>` takes a local build instead), so builds after the first need no network. It is linked into the app only,
-never the widget or the Dock tile plug-in, and it is never given a credential: the Keychain read, the network requests and running
-`claude` stay here in Swift (`Sources/UsageCore.swift` and `Sources/ReaderMachine.swift` are the boundary). The one part of it that
-touches files is the [readings shared on this Mac](#readings-shared-on-this-mac). `AGENT_USAGE_LOCAL=<a folder with a built
-agent-usage>` builds against that one instead, to try a library no tag has yet; such a build says so loudly and is never installed
-(`./build.sh` refuses without `--no-install`).
+a built static library (the release's consumer variant): `Vendor/AGENT_USAGE` pins its version and the sha256 of its files, the headers
+are committed in `Vendor/agent-usage-<tag>/`, and `scripts/vendor.sh` fetches the library from that tag's release the first time (checking
+its sha256; `AGENT_USAGE_LIB=<path>` takes a local build instead), so builds after the first need no network. It is linked into the app
+only, never the widget, the Dock tile plug-in or the Dock icon apps, and called through cl_kit's typed modules (AgentUsageExchange,
+AgentUsageDirect). It is never given a credential: the Keychain read (`Sources/Keychain.swift`) and the network requests
+(`Sources/Reader.swift`) stay here in Swift. The one part of it that touches files, and that runs `claude`, is the
+[readings shared on this Mac](#readings-shared-on-this-mac).
+
+To try a library before it has a tag, build against a checkout of it: `CL_KIT_LOCAL=<a cl_kit checkout>`, `CL_UI_LOCAL=<a cl_ui
+checkout>`, `AGENT_USAGE_LOCAL=<a folder with a built agent-usage>`, any of them together. Such a build says so loudly and is never
+installed or released (`./build.sh` refuses without `--no-install`).
 
 Then open **cl_audit**. On a Mac with no profile yet it opens **Set up cl_audit** (see [First run](#first-run)):
 Claude Code, then the account, then a name. After that, **New profile** in Settings adds more. With **Usage in the Dock** on,
@@ -1971,8 +1975,9 @@ Dragged cl_audit to the Trash instead? While its agent still runs (it does until
 waits 5 seconds to see whether the app comes back (an update replaces it for a moment; Put Back brings it back). If it stays
 away, it asks: **Move Data to Trash** or **Keep Data**. Either way the background agent is unregistered and ends, and no Claude
 folder is touched; put cl_audit back while the question stands and it goes away by itself. Dragged away after you logged out or
-quit the agent, nothing of cl_audit runs to notice: the first Dock icon you open asks instead, and with no Dock icon the data
-stays in the folder above. To remove it then, move that folder to the Trash, or install cl_audit again and uninstall it.
+quit the agent, nothing of cl_audit runs to notice: the first Dock icon you open asks instead, for the data folder and the Dock icon apps. (What only
+cl_audit itself can tidy stays, and does nothing without it: backups in a folder of your own, pins in the Dock, Waiting on you's entries in
+Claude Code's settings.) With no Dock icon the data stays in the folder above. To remove it then, move that folder to the Trash, or install cl_audit again and uninstall it.
 
 Profiles are saved on this Mac only, in `~/Library/Application Support/usage-n-uf/accounts.json`
 (format: `accounts.example.json`). Only the cl_audit window edits it (and the agent, to record a Dock icon
@@ -2073,7 +2078,9 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
   folder's `settings.json`:
   `{ "statusLine": { "type": "command", "command": "~/.claude/bin/usage-statusline.sh" } }`
 - **One app per Dock icon:** macOS gives each running app one Dock icon, so a profile with Usage in the
-  Dock on gets its own copy of the app (same binary, its own bundle id and `UsageAccountID`), signed ad hoc.
+  Dock on gets a small app of its own (`AuditIconHost`, under 1 MB, with its own bundle id and `UsageAccountID`), signed ad hoc.
+  It draws the tile and hears the clicks, and nothing more: no sign-in, no Keychain, no network and no program is in it, and it has no
+  entitlement. What a click opens (the panels, Claude) is the agent's to show; with the agent not running, a click opens cl_audit.
   Only those profiles have one: with Usage in the Dock off the copy is removed (its Dock place is kept by the
   agent). Earlier versions made each copy its own login item and kept a hidden copy with Usage in the Dock
   off; the agent removes those once.
