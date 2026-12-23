@@ -125,6 +125,31 @@ folder(of: at("switches/x"))
 for i in 0..<3000 { fm.createFile(atPath: at("switches/\(String(format: "%04d", i))-a-long-enough-name-to-fill-the-buffer-several-times"), contents: nil) }
 check(measure()[.other].files == 3004, "a folder of 3,000 files, listed over several calls: each once")
 
+// entries the system had an error for (made up: no folder here gives one), as getattrlistbulk lays them out
+func entry(_ name: String?, error: Int32?) -> [UInt8] {
+    var got = attribute_set_t(), body: [UInt8] = []
+    got.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS)
+    func put<T>(_ v: T) { withUnsafeBytes(of: v) { body += $0 } }
+    if let error { got.commonattr |= attrgroup_t(ATTR_CMN_ERROR); put(UInt32(error)) }
+    if let name {
+        got.commonattr |= attrgroup_t(ATTR_CMN_NAME)
+        put(attrreference_t(attr_dataoffset: 8, attr_length: UInt32(name.utf8.count + 1)))
+        body += Array(name.utf8) + [0]
+    }
+    while body.count % 4 != 0 { body.append(0) }
+    return withUnsafeBytes(of: UInt32(24 + body.count)) { Array($0) } + withUnsafeBytes(of: got) { Array($0) } + body
+}
+func read(_ entries: [[UInt8]]) -> (names: [String], failed: Int?) {
+    var names: [String] = []
+    let failed = entries.flatMap { $0 }.withUnsafeBytes { StorageMeasure.Buffer.each(entries.count, in: $0) { names.append(String(cString: $0.name)) } }
+    return (names, failed)
+}
+check(read([entry("a", error: nil), entry("b", error: 0)]) == (["a", "b"], 0), "entries with no error, or error 0: none missed")
+check(read([entry("a", error: nil), entry(nil, error: EACCES), entry("c", error: EIO), entry("d", error: nil)]) == (["a", "c", "d"], 2),
+      "an entry with an error counts as missed, with a name or without, and those after it are still read")
+check(read([entry(nil, error: nil)]) == ([], 1), "…and so does one with neither a name nor an error")
+check(read([entry("a", error: nil), [UInt8](repeating: 0, count: 24)]).failed == nil, "bytes that are no entry end the listing, and that is said")
+
 // ============ it only looks, and names nobody ============
 func everything() -> [String] {
     var out: [String] = []

@@ -51,7 +51,7 @@ enum StorageMeasure {
         var backupsKeptElsewhere = false
         /// Files the volume gave no private size for (not APFS): their allocated size stands in for it.
         var filesWithoutPrivateSize = 0
-        /// Folders that couldn't be opened or listed, and ones on another volume: not measured.
+        /// Folders that couldn't be opened or listed, ones on another volume, and entries a listing had an error for: 0 is all measured.
         var foldersNotMeasured = 0
 
         subscript(_ c: Category) -> Sizes {
@@ -121,7 +121,7 @@ enum StorageMeasure {
         private mutating func visit(_ dir: Int32, _ place: Place, volume: dev_t) {
             var folders: [(name: [CChar], place: Place)] = []
             // (the entries first and the folders in it after: the buffer is one, and shared)
-            let whole = buffer.list(dir) { e in
+            let missed = buffer.list(dir) { e in
                 var st = stat()
                 // (gone since, or the agent's temp file: nothing to count)
                 guard fstatat(dir, e.name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { return }
@@ -133,7 +133,7 @@ enum StorageMeasure {
                 default: break                  // a link, a socket: no size of its own worth a number
                 }
             }
-            if !whole { report.foldersNotMeasured += 1 }
+            report.foldersNotMeasured += missed
             for f in folders {
                 let fd = openat(dir, f.name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
                 guard fd >= 0 else { if errno != ENOENT { report.foldersNotMeasured += 1 }; continue }
@@ -200,7 +200,7 @@ enum StorageMeasure {
     // MARK: getattrlistbulk
 
     /// A folder's entries with their private sizes and clone ids, many at a call (getattrlistbulk).
-    private final class Buffer {
+    final class Buffer {                        // (not private: Checks/storage reads made-up entries with `each`)
         struct Entry {
             let name: [CChar]                   // the bytes as the volume has them, NUL at the end
             let privateBytes: Int64?            // nil: not said (no APFS volume, or not a file)
@@ -211,8 +211,10 @@ enum StorageMeasure {
         private let raw = UnsafeMutableRawBufferPointer.allocate(byteCount: Buffer.size, alignment: 8)
         deinit { raw.deallocate() }
 
-        /// Every entry of the open folder `dir` to `body`. False: the listing failed before its end.
-        func list(_ dir: Int32, _ body: (Entry) -> Void) -> Bool {
+        /// Every entry of the open folder `dir` to `body`. How many it had an error for (`each`), and one more when the listing failed
+        /// before its end: 0 is a folder read whole.
+        func list(_ dir: Int32, _ body: (Entry) -> Void) -> Int {
+            var missed = 0
             var want = attrlist()
             want.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
             want.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_ERROR)
@@ -220,21 +222,32 @@ enum StorageMeasure {
             while true {
                 let n = getattrlistbulk(dir, &want, raw.baseAddress!, raw.count, UInt64(FSOPT_ATTR_CMN_EXTENDED))
                 if n < 0, errno == EINTR { continue }
-                guard n > 0 else { return n == 0 }
-                var at = 0
-                for _ in 0..<n {
-                    let length = Int(raw.loadUnaligned(fromByteOffset: at, as: UInt32.self))
-                    // (never past what the call can have written)
-                    guard length >= 24, at + length <= raw.count else { return false }
-                    if let e = entry(at, length) { body(e) }
-                    at += length
-                }
+                guard n > 0 else { return n == 0 ? missed : missed + 1 }
+                guard let failed = Buffer.each(Int(n), in: UnsafeRawBufferPointer(raw), body) else { return missed + 1 }
+                missed += failed
             }
+        }
+
+        /// The `n` entries one call wrote to `raw`, each that has a name to `body`. How many came with an error or can't be read, with a
+        /// name or without (one with a name is still looked at by it); nil when the bytes are no entries.
+        static func each(_ n: Int, in raw: UnsafeRawBufferPointer, _ body: (Entry) -> Void) -> Int? {
+            var at = 0, failed = 0
+            for _ in 0..<n {
+                guard at + 24 <= raw.count else { return nil }
+                let length = Int(raw.loadUnaligned(fromByteOffset: at, as: UInt32.self))
+                // (never past what the call can have written)
+                guard length >= 24, at + length <= raw.count else { return nil }
+                let (e, error) = entry(raw, at, length)
+                if error != 0 || e == nil { failed += 1 }
+                if let e { body(e) }
+                at += length
+            }
+            return failed
         }
 
         /// One entry: its length, the attributes returned, the error if there was one, then the attributes themselves in the order of
         /// their bits, each only when it was returned.
-        private func entry(_ start: Int, _ length: Int) -> Entry? {
+        private static func entry(_ raw: UnsafeRawBufferPointer, _ start: Int, _ length: Int) -> (Entry?, error: UInt32) {
             let got = raw.loadUnaligned(fromByteOffset: start + 4, as: attribute_set_t.self), end = start + length
             var at = start + 4 + MemoryLayout<attribute_set_t>.size
             func next<T>(_: T.Type) -> T? {
@@ -242,16 +255,16 @@ enum StorageMeasure {
                 defer { at += MemoryLayout<T>.size }
                 return raw.loadUnaligned(fromByteOffset: at, as: T.self)
             }
-            if got.commonattr & attrgroup_t(ATTR_CMN_ERROR) != 0 { _ = next(UInt32.self) }
-            guard got.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 else { return nil }
+            let error = got.commonattr & attrgroup_t(ATTR_CMN_ERROR) != 0 ? next(UInt32.self) ?? 0 : 0
+            guard got.commonattr & attrgroup_t(ATTR_CMN_NAME) != 0 else { return (nil, error) }
             let nameAt = at
-            guard let ref = next(attrreference_t.self) else { return nil }
+            guard let ref = next(attrreference_t.self) else { return (nil, error) }
             let from = nameAt + Int(ref.attr_dataoffset), count = Int(ref.attr_length)
-            guard count > 1, from >= start, from + count <= end, raw[from + count - 1] == 0 else { return nil }
+            guard count > 1, from >= start, from + count <= end, raw[from + count - 1] == 0 else { return (nil, error) }
             let name = raw[from..<(from + count)].map { CChar(bitPattern: $0) }
             let size = got.forkattr & attrgroup_t(ATTR_CMNEXT_PRIVATESIZE) != 0 ? next(Int64.self) : nil
             let clone = got.forkattr & attrgroup_t(ATTR_CMNEXT_CLONEID) != 0 ? next(UInt64.self) : nil
-            return Entry(name: name, privateBytes: size, clone: clone)
+            return (Entry(name: name, privateBytes: size, clone: clone), error)
         }
     }
 }
