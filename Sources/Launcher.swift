@@ -1096,6 +1096,7 @@ struct MainScreenView: View {
                 Color.clear.onAppear { CapacityBilling.shared.shown() }.onDisappear { CapacityBilling.shared.hidden() }
             }
         }
+        .background { Color.clear.onAppear { OtherProducts.shared.shown() }.onDisappear { OtherProducts.shared.hidden() } }
     }
 
     /// The capacity card (Modules/audit_ui/CapacityCard.swift), fed by CapacityBilling: the whole card, or its short form in the first place.
@@ -1127,6 +1128,8 @@ struct MainScreenView: View {
                     Text("No profile selected: pick one or more above.").foregroundStyle(face.muted)
                 }
                 if place == .aboveHistory { capacityCard().id(Self.cardID) }
+                // other AI tools signed in on this Mac (Modules/audit_ui/OtherProductsCard.swift): nothing at all with none
+                OtherProductsCard(feed: OtherProducts.shared.card, show: { OtherProducts.shared.show($0) }, hide: { OtherProducts.shared.hide($0) })
                 if !noneShown, let stats, prefs.history { StatsSection(stats: stats).padding(.top, 6) }
             }
             .padding(16)
