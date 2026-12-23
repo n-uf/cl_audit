@@ -1,0 +1,92 @@
+name: CI
+
+# On every pull request and every push to main: what only reads the repository (Linux), the app built once and looked at, and the
+# check suites in four parallel shards, each in Checks/guard's sandbox with throwaway homes. No secret is used and nothing is
+# published. Not run here: `surfaces` (it shows a real window and needs a person's screen), and the word check of `scan` (the list
+# of personal and business words is its owner's and never committed: Checks/tools/leakscan.py; the log says it is skipped).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces the run still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # (each pinned to a commit, v4.2.2, and no token left in the checkout: nothing here needs one)
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # the UI baseline is compared with main's at the merge-base
+          persist-credentials: false
+      - name: scripts/static-gates.sh
+        run: scripts/static-gates.sh
+
+  build:
+    # Apple silicon (the app is arm64, from macOS 13); macOS 26 is the newest stable hosted image, its default Xcode as it comes.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # build.sh counts the commits for the build number
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swiftc --version
+          xcrun --show-sdk-version
+      - name: Build
+        id: build
+        run: ./build.sh --no-install
+      # build.sh ended with the same report; here once more on its own, for the summary: no agent-usage symbol in the Dock tile
+      # plug-in and the widget (nm), the macOS each program starts on, the signature, the launcher's SHA-256, every program's size
+      - name: scripts/app-report.sh
+        run: scripts/app-report.sh build/cl_audit.app
+      - name: Checks/run.sh (no compile of the app)
+        if: ${{ !cancelled() }}
+        env:
+          suites: uiguard launcher audit_ui storage scan
+        run: Checks/run.sh $suites
+
+  suites:
+    name: suites (${{ matrix.shard }})
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false # one red shard doesn't hide the others
+      matrix:
+        # (about as long each; scripts/static-gates.sh ci fails when a suite of `Checks/run.sh all` is in none, or in two)
+        include:
+          - shard: 1
+            suites: kit backup accounts docktile
+          - shard: 2
+            suites: resume window setup claudestatus
+          - shard: 3
+            suites: render signin move sidefiles statsfacts
+          - shard: 4
+            suites: reader firstrun retention limithistory capacity contract exchange register removal
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # (render: the pictures of every settings label at every width, which is what can go red; not the hundreds for a person to look at)
+      - name: Checks/run.sh ${{ matrix.suites }}
+        env:
+          SUITES: ${{ matrix.suites }}
+          LABELS_ONLY: "1"
+          RENDER_ONLY: labels-
+        run: Checks/run.sh $SUITES

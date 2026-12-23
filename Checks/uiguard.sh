@@ -137,6 +137,21 @@ cp -R "$work/Sources" "$work/scripts" "$gr/"
 git_ init -q -b main && git_ add -A && git_ commit -q -m main && git_ checkout -q -b feature
 out="$("$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
 if [ "$rc" = 0 ]; then pass "a baseline equal to main's copy at the merge-base passes"; else fail "an unchanged baseline fails: rc=$rc out=$out"; fi
+# a checkout as CI makes one, with origin/main and no main; one of a single commit, with the ref named; and a ref that isn't there
+rm -rf "$gr"; mkdir -p "$gr"
+cp -R "$work/Sources" "$work/scripts" "$gr/"
+grep -v -x -F "$gline" "$work/scripts/ui-legacy.txt" > "$gr/scripts/ui-legacy.txt"
+git_ init -q -b main && git_ add -A && git_ commit -q -m main && git_ update-ref refs/remotes/origin/main main
+git_ checkout -q -b feature && git_ branch -q -D main && cp "$work/scripts/ui-legacy.txt" "$gr/scripts/ui-legacy.txt" && git_ commit -q -a -m grow
+out="$("$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "lacks: the baseline only shrinks" <<< "$out"; then pass "no main here, but an origin/main: a grown baseline fails"; else fail "a grown baseline passed by origin/main: rc=$rc out=$out"; fi
+git_ checkout -q --orphan alone && git_ commit -q -m alone
+out="$("$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
+named="$(UI_GUARD_MAIN=origin/main "$gr/scripts/ui-guard.sh" 2>&1)"; nrc=$?
+if [ "$rc" = 0 ] && [ "$nrc" != 0 ] && grep -q "lacks: the baseline only shrinks" <<< "$named"; then
+  pass "no merge-base: UI_GUARD_MAIN's own copy is what counts, and a grown baseline fails"; else fail "UI_GUARD_MAIN without a merge-base: rc=$rc nrc=$nrc out=$named"; fi
+out="$(UI_GUARD_MAIN=no-such-ref "$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "can't be judged" <<< "$out"; then pass "a UI_GUARD_MAIN that isn't there fails, never skips"; else fail "a missing UI_GUARD_MAIN passed: rc=$rc out=$out"; fi
 rm -rf "$gr"
 # --list prints bare entries, never in the baseline's own form
 bare="$("$repo/scripts/ui-guard.sh" --list)"

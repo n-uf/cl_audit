@@ -1,0 +1,24 @@
+# Checks for the public, free-only nuf runner: Linux, no secrets, no build. A request names them with "free-only" in
+# requires.capabilities.
+#
+# cl_audit is a macOS app, so only what reads the repository runs here (scripts/static-gates.sh: bash, git, awk, python3):
+#   - ui: new views stay out of Sources/, and scripts/ui-legacy.txt only shrinks against main's (the runner's clone holds one commit,
+#     so main's newest is fetched from GitHub);
+#   - leaks: no real address, id or personal path in the checks, the contract and its docs;
+#   - launcher: the agent's launcher is the pinned source;
+#   - ci: the CI workflow runs every suite that needs no screen.
+# The build, the key scan (it is the app's own Swift code) and the suites need macOS: .github/workflows/ci.yml runs them.
+version: 1
+ceilings:
+  total: 5m
+env:
+  CI: "1"
+  PATH: "/usr/bin:/bin"
+  LANG: "C.UTF-8"
+checks:
+  quick:
+    - { name: ui, run: [bash, scripts/static-gates.sh, ui], timeout: 2m, proving: true }
+    - { name: leaks, run: [bash, scripts/static-gates.sh, leaks], timeout: 1m, proving: true }
+    - { name: launcher, run: [bash, scripts/static-gates.sh, launcher], timeout: 1m, proving: true }
+    - { name: ci, run: [bash, scripts/static-gates.sh, ci], timeout: 1m, proving: true }
+  full: [ui, leaks, launcher, ci]
