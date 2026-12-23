@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The agent launcher's checks (Launcher/main.c): it is the pinned source, two builds of it are the same file, and in a made-up app
+# it starts that app's own agent and nothing else. The agent here is a stand-in that prints how it was started; no app is opened,
+# nothing is registered with launchd, and nothing outside Checks/.work/launcher is written. A shell script with one tiny compile, so
+# it isn't in the sandbox.
+#   Checks/launcher.sh
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+repo="$(cd "$here/.." && pwd -P)"
+work="$here/.work/launcher"
+fails=0
+check() { if [ "$1" = 0 ]; then echo "ok: $2"; else echo "FAIL: $2"; fails=$((fails + 1)); fi; }
+rm -rf "$work"; mkdir -p "$work" || exit 1
+
+"$repo/scripts/launcher-pin.sh" --source; check $? "the source is the pinned one"
+
+# built and signed as build.sh does, twice, in two folders
+make() {
+  mkdir -p "$(dirname "$1")"
+  xcrun clang -O2 -arch arm64 -mmacosx-version-min=13.0 -o "$1" "$repo/Launcher/main.c" \
+    && codesign --force --sign - --identifier local.usage-n-uf-agent-launcher "$1" 2>/dev/null
+}
+app="$work/cl_audit.app"; launcher="$app/Contents/Helpers/cl_audit-agent"
+make "$launcher" && make "$work/again/cl_audit-agent"; check $? "it compiles and signs"
+cmp -s "$launcher" "$work/again/cl_audit-agent"; check $? "two builds of it are the same file, byte for byte"
+"$repo/scripts/launcher-pin.sh" "$launcher"; check $? "the built one: the pinned file, or made with another Xcode"
+
+# the made-up app's agent, at the one path the launcher may start
+agent="$app/Contents/Library/LoginItems/cl_audit Agent.app/Contents/MacOS/UsageDock"
+stand_in() {   # stand_in FILE WORD
+  mkdir -p "$(dirname "$1")"
+  printf '#include <stdio.h>\nint main(int c, char **v) { printf("%s %%s", v[0]); for (int i = 1; i < c; i++) printf(" [%%s]", v[i]); puts(""); return 7; }\n' "$2" > "$work/stand-in.c"
+  xcrun clang -arch arm64 -o "$1" "$work/stand-in.c"
+}
+stand_in "$agent" agent || check 1 "the stand-in agent compiles"
+out="$("$launcher" one "two words")"; st=$?
+[ "$st" = 7 ] && [ "$out" = "agent $agent [one] [two words]" ]
+check $? "it becomes the app's own agent, at its exact path, with the arguments as given (exit $st)"
+
+# started from another folder, through a link and through a path with .. in it: still the app the launcher lies in
+stand_in "$work/decoy/Library/LoginItems/cl_audit Agent.app/Contents/MacOS/UsageDock" decoy
+mkdir -p "$work/decoy/Helpers"; ln -s "$launcher" "$work/decoy/Helpers/cl_audit-agent"
+out="$(cd / && "$work/decoy/Helpers/cl_audit-agent")"; [ "$out" = "agent $agent" ]
+check $? "through a link in another app's folder: the agent of the app it really lies in, not that folder's"
+mkdir -p "$app/Contents/MacOS"
+out="$(cd "$work/decoy" && "../cl_audit.app/Contents/MacOS/../Helpers/cl_audit-agent")"; [ "$out" = "agent $agent" ]
+check $? "through a relative path with .. in it: the same agent"
+out="$(cd "$work/decoy" && PATH="$work/decoy:$PATH" HOME="$work/decoy" DYLD_LIBRARY_PATH="$work/decoy" "$launcher")"; [ "$out" = "agent $agent" ]
+check $? "the current folder, PATH and HOME don't choose what it starts"
+
+# no agent: EX_CONFIG, so launchd (KeepAlive, SuccessfulExit false) tries again later; nothing else is started in its place
+mv "$agent" "$agent.away"
+out="$("$launcher" 2>/dev/null)"; st=$?
+[ "$st" = 78 ] && [ -z "$out" ]; check $? "no agent there: it ends with 78 and starts nothing (exit $st)"
+
+rm -rf "$work"
+[ "$fails" = 0 ] && echo "launcher checks: all passed" || echo "launcher checks: $fails failed"
+exit $((fails > 0))
