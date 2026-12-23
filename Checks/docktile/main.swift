@@ -708,6 +708,84 @@ do {
     }
 }
 
+// a click on a Dock icon: its app (IconHost) is in front and hands over, and the agent opens what the click is for in that app's place.
+// The agent's own answer to the notice, with stand-ins for every app: nothing is opened, started, brought forward or shown
+do {
+    _ = NSApplication.shared
+    // whom the Dock icon app hands over to
+    check(IconAsk.click.leadsTo(opensClaude: true) == [ManagerOpen.appID, ManagerOpen.agentID, Launcher.claudeBundleID]
+          && IconAsk.click.leadsTo(opensClaude: false) == [ManagerOpen.appID, ManagerOpen.agentID]
+          && [IconAsk.details, .hold].allSatisfy { $0.leadsTo(opensClaude: true) == [ManagerOpen.appID, ManagerOpen.agentID] },
+          "a click hands over to cl_audit and the agent whatever it is for, and to Claude when it opens it")
+    let copies = Handover.receivers(["a", "b"], running: { $0 == "a" ? [11, 12] : [] }).map { r in
+        switch r { case .running(let n): return "\(n)"; case .notRunning(let id): return id }
+    }
+    check(copies == ["11", "12", "b"], "…to every running copy of an app (Claude runs once a profile), and by its identifier to one that isn't running (\(copies))")
+
+    // (any other app stands in for the Dock icon's, and this program for the profile's Claude window: neither is touched)
+    let me = NSRunningApplication.current, icon = NSWorkspace.shared.runningApplications.first { $0 != me && !$0.isTerminated }
+    check(icon != nil, "an app to stand in for the Dock icon's")
+    func who(_ a: NSRunningApplication?) -> String { a == nil ? "own" : a == icon ? "icon" : a == me ? "window" : "?" }
+    var did: [String] = [], iconRuns = true
+    Handover.bringSeam = { app, front in did.append("Claude \(who(app)) for \(who(front))") }
+    ManagerOpen.openSeam = { note, object, front in did.append("\(note == ManagerOpen.authReturnNote ? "sign-in" : note == ManagerOpen.switchNote ? "switch" : "?") \(object ?? "-") for \(who(front))") }
+    Processes.claudeAppsSeam = { [me] }
+    FolderGuard.launchSeam = { _, _ in false }
+    var hand = AccountEntry(id: "hand", name: "Hand", label: "HAND", configDir: "\(home)/profile-hand")
+    hand.peekSeconds = PeekDuration.none                  // (Claude at once: no panel on this screen)
+    try! fm.createDirectory(atPath: hand.configDir, withIntermediateDirectories: true)
+    try! Store.save([e, hand])
+    let panels = DockIconPanels(away: { false }, iconApp: { $0.id == "hand" && iconRuns ? icon : nil })
+    func spin(_ seconds: TimeInterval = 5, until ok: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if ok() { return true }; RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        return ok()
+    }
+    func post(_ name: Notification.Name, _ object: String?) { DistributedNotificationCenter.default().postNotificationName(name, object: object, userInfo: nil, deliverImmediately: true) }
+    func answers(_ ask: IconAsk) -> [String] {
+        did = []; post(DockTile.iconNote, ask.object("hand"))
+        _ = spin { !did.isEmpty }
+        return did
+    }
+    let plain = answers(.click)
+    check(plain == ["Claude window for icon"], "a click with its Claude window open: brought forward in the icon's place, never the agent's (\(plain))")
+    // a restore, or a switch, holds the window closed: cl_audit shows that page
+    let window = Launcher.dataDirKey(of: Account(hand))
+    check(SwitchMarker.claim(window, profile: "hand", standby: "s9"), "a switch holds the window")
+    let blocked = answers(.click)
+    check(blocked == ["switch \(AccountEntry.switchKey("hand", "s9")) for icon"], "a click while a switch keeps the window closed: cl_audit, in the icon's place (\(blocked))")
+    SwitchMarker.release(window, profile: "hand", standby: "s9")
+    // a sign-in waited for: cl_audit on the place it left (one just begun is, its login seen running yet or not: AuthReturn.startGrace)
+    AuthReturn.begin(AuthReturn.Start(folder: FolderKey.canonical(hand.configDir), profile: "hand", place: AuthReturn.Place.accounts(of: "hand")))
+    let waited = [answers(.click), answers(.details)]
+    check(waited == [["sign-in hand for icon"], ["sign-in hand for icon"]], "a click or double-click while a sign-in is waited for: cl_audit, in the icon's place (\(waited))")
+    AuthReturn.clear()
+    // the panel's own key, and an icon app that is gone meanwhile: in this app's place, as ever
+    did = []; panels.shown?.detailsActions().openClaude()
+    check(did == ["Claude window for own"], "Open Claude in the panel: from the agent, whose panel it is (\(did))")
+    iconRuns = false
+    let alone = answers(.click)
+    check(alone == ["Claude window for own"], "no Dock icon app any more: from the agent (\(alone))")
+
+    // the panel follows the profiles, and reads nothing while it isn't open
+    check(panels.shown?.entry.id == "hand" && panels.shown?.show != nil, "the profile asked for last")
+    panels.shown?.show = nil
+    panels.tick()
+    check(panels.shown != nil && panels.shown?.show == nil, "no panel open: the 30 s look reads no record")
+    let list = try! Data(contentsOf: Store.configURL)
+    put(Store.configURL.path, "{ not json")
+    post(Store.changed, nil); _ = spin(0.5) { false }
+    check(panels.shown?.entry.id == "hand", "a profile list that can't be read takes nobody away")
+    try! list.write(to: Store.configURL)
+    hand.name = "Hand 2"; try! Store.save([e, hand]); post(Store.changed, nil)
+    check(spin { panels.shown?.entry.name == "Hand 2" }, "a renamed profile: the panel has its new name")
+    try! Store.save([e]); post(Store.changed, nil)
+    check(spin { panels.shown == nil }, "a removed profile: its panel goes with it")
+    did = []; post(DockTile.iconNote, IconAsk.click.object("hand")); _ = spin(0.5) { false }
+    check(did.isEmpty && panels.shown == nil, "…and a click for it opens nothing")
+    Handover.bringSeam = nil; ManagerOpen.openSeam = nil; Processes.claudeAppsSeam = nil; FolderGuard.launchSeam = nil
+}
+
 // the look's level colours (LevelInk, Faces.swift) are Painter's, which the Dock tile plug-in draws with (it links no look):
 // the two copies the same, colour for colour
 check(Painter.green == LevelInk.green && Painter.amber == LevelInk.amber && Painter.red == LevelInk.red

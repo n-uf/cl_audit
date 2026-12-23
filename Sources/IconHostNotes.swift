@@ -19,6 +19,13 @@ enum IconAsk: String, CaseIterable {
         let id = String(s[s.index(after: colon)...])
         return id.isEmpty ? nil : (ask, id)
     }
+
+    /// Every app the agent may bring forward for this ask, by bundle identifier: cl_audit (the sign-in the icon's profile waits for, the
+    /// switch that keeps its window closed), the agent (its panel, an alert), and Claude after a click that opens it. The Dock icon app
+    /// hands over to all of them, as it can't tell which it will be.
+    func leadsTo(opensClaude: Bool) -> [String] {
+        [ManagerOpen.appID, ManagerOpen.agentID] + (self == .click && opensClaude ? [Handover.claudeID] : [])
+    }
 }
 
 extension DockTile {

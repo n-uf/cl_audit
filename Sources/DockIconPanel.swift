@@ -67,15 +67,17 @@ final class DockIconPanel: NSObject {
     /// A sign-in of this profile is waited for (started from its Dock icon, the menu bar, its menu or the Dashboard, its Terminal
     /// still open, within 2 minutes of the start): a click on its icon lands on the place the sign-in left (cl_audit's window),
     /// not on the usage panel or the details. Once that Terminal login was closed, or the 2 minutes are over, a plain click shows
-    /// the usage peek again (AuthReturn, `.profileIcon`). True when it answered the click.
-    func answerSignInPending() -> Bool {
+    /// the usage peek again (AuthReturn, `.profileIcon`). True when it answered the click. `front`: the Dock icon's app, which the click
+    /// brought in front and which hands over to what opens (Handover).
+    func answerSignInPending(inPlaceOf front: NSRunningApplication? = nil) -> Bool {
         guard AuthReturn.decide(.profileIcon(profile: entry.id)).place != nil else { return false }
         close()
-        Installer.openAuthReturn(profile: entry.id)
+        Installer.openAuthReturn(profile: entry.id, inPlaceOf: front)
         return true
     }
 
-    func openClaude() { Launcher.openClaude(account) }
+    /// `front`: as above, for a click on the icon; none for a key of the panel, which is this app's own.
+    func openClaude(inPlaceOf front: NSRunningApplication? = nil) { Launcher.openClaude(account, inPlaceOf: front) }
 
     /// Asks for this profile's numbers now; the panel says "Updating…" until they are saved.
     private func refresh() {
@@ -95,12 +97,14 @@ final class DockIconPanel: NSObject {
 /// The agent's answers to every Dock icon app: one panel at a time, whichever profile's.
 final class DockIconPanels {
     private let details = DetailsController()
-    private var shown: DockIconPanel?
+    private(set) var shown: DockIconPanel?
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
+    private let iconApp: (AccountEntry) -> NSRunningApplication?
 
-    /// `away`: nothing is shown or opened now (cl_audit is in the Trash).
-    init(away: @escaping () -> Bool) {
+    /// `away`: nothing is shown or opened now (cl_audit is in the Trash). `iconApp`: a profile's Dock icon app while it runs.
+    init(away: @escaping () -> Bool, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = { Installer.running($0).first { !$0.isTerminated } }) {
+        self.iconApp = iconApp
         let center = DistributedNotificationCenter.default()
         observers.append(center.addObserver(forName: DockTile.iconNote, object: nil, queue: .main) { [weak self] note in
             guard !away(), let (ask, id) = IconAsk.parse(note.object) else { return }
@@ -112,11 +116,21 @@ final class DockIconPanels {
         })
         observers.append(center.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self, let shown = self.shown else { return }
-            guard let e = Store.loadChecked()?.first(where: { $0.id == shown.entry.id }) else { return }
+            guard let all = Store.loadChecked() else { return }          // (a list that can't be read removes nobody)
+            guard let e = all.first(where: { $0.id == shown.entry.id }) else { self.forget(); return }
             shown.entry = e; shown.load()
         })
-        // (an open panel's ages move on)
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.shown?.load() }
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    /// An open panel's ages move on; with none open there is nothing to read.
+    func tick() { if details.isShown { shown?.load() } }
+
+    /// The profile shown is gone: its panels go with it.
+    private func forget() {
+        details.endPeek()
+        if details.isShown { details.close() }
+        shown = nil
     }
     deinit {
         timer?.invalidate()
@@ -138,7 +152,9 @@ final class DockIconPanels {
         }
         shown = p
         p.load(); p.watchPrivacy()
-        if ask != .hold, p.answerSignInPending() { return }
+        // the click brought the icon's app in front, not this one: what opens now comes in its place (IconHost has handed over)
+        let front = iconApp(e)
+        if ask != .hold, p.answerSignInPending(inPlaceOf: front) { return }
         switch ask {
         case .details:
             details.endPeek()
@@ -146,9 +162,9 @@ final class DockIconPanels {
         case .hold: details.openBesideDockMenu(p.detailsInfo(), p.detailsActions())
         case .click:
             // Usage shows for ▸ none: Claude at once, no usage first. Open Claude off, or no Claude window: the usage alone
-            if e.dockClickOpensAtOnce { p.openClaude(); return }
+            if e.dockClickOpensAtOnce { p.openClaude(inPlaceOf: front); return }
             details.peek(p.detailsInfo(), seconds: e.peekShown)
-            if e.dockClickOpensWindow { p.openClaude() }
+            if e.dockClickOpensWindow { p.openClaude(inPlaceOf: front) }
         }
     }
 }

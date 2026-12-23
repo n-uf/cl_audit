@@ -144,10 +144,9 @@ final class IconHost: NSObject, NSApplicationDelegate {
     /// The agent shows and opens what the click is for. With none running, cl_audit is opened: it starts the agent.
     private func ask(_ what: IconAsk) {
         guard DockTile.agentRuns() else { ManagerOpen.dashboard(); return }
-        // macOS 14+ lets an app come forward only when the active one hands over: Claude after a click that opens it, else the panel
-        if #available(macOS 14, *) {
-            NSApp.yieldActivation(toApplicationWithBundleIdentifier: what == .click && profile.windowFollowsDock ? "com.anthropic.claudefordesktop" : ManagerOpen.agentID)
-        }
+        // the click made this the app in front, so only it can hand over, and before the agent hears of it: to every app the agent may
+        // answer with (it knows of a pending sign-in or a switch, this program doesn't). The agent then opens it in this one's place
+        Handover.yield(to: what.leadsTo(opensClaude: profile.windowFollowsDock))
         post(DockTile.iconNote, what.object(id))
     }
 

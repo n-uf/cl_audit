@@ -175,6 +175,28 @@ do {
     shared.identify(nameless, reply: Data(#"{"account":{"uuid":"\#(seat.account)"}}"#.utf8))
     check(!off { await shared.publishNow(usage(1, 1, ago: 5), seat: seat, key: nameless.keyHash8, creditsRead: false) }, "…nor one whose reply left the organisation out")
     check(!fm.fileExists(atPath: file(owner).path), "…and nothing written")
+    // one seat's sign-in renewed over and over: the proofs of the seats in use stay, and only the one unused longest goes
+    let quiet = DirectCredential("made-up-quiet")!, count = 25
+    shared.identify(quiet, reply: profile(seat))
+    shared.identify(credential(seat), reply: profile(seat))
+    func renewed(_ n: Int) -> DirectCredential { DirectCredential("made-up-renewal-\(n)")! }
+    func shares(_ c: DirectCredential, _ s: Seat, ago: TimeInterval) -> Bool { off { await shared.publishNow(usage(1, 1, ago: ago), seat: s, key: c.keyHash8, creditsRead: false) } }
+    var kept = 0
+    for n in 1...count {
+        shared.identify(renewed(n), reply: profile(team))
+        if shares(credential(seat), seat, ago: TimeInterval(100 - n)) { kept += 1 }
+    }
+    check(kept == count, "another seat's sign-in renewed \(count) times: this one's own readings are shared all along (\(kept) of \(count))")
+    check((count - 5...count).allSatisfy { shares(renewed($0), team, ago: TimeInterval(100 - $0)) }, "…and so are those by the newest sign-ins of the other")
+    check(!shares(quiet, seat, ago: 1) && !shares(renewed(1), team, ago: 1), "…while a sign-in not used since is forgotten")
+    clear()
+    var last = LastUsed<Int>(3)
+    for (n, k) in ["a", "b", "c"].enumerated() { last.keep(n, for: k) }
+    check(last.use("a") == 0 && last.use("z") == nil && last.keys == ["b", "c", "a"], "a use counts, one of nothing doesn't")
+    last.keep(3, for: "d")
+    check(last.keys == ["c", "a", "d"] && last.use("b") == nil && last.use("c") == 2, "one past the limit: the one unused longest goes, and no other")
+    last.keep(9, for: "a")
+    check(last.keys == ["d", "c", "a"] && last.use("a") == 9 && last.use("d") == 3, "the same key again: its newest value, and nobody goes")
     // the old display records never go in
     var old = StatusRecord(state: "ok"); old.weekly = 77; old.updatedAt = at(20); old.numbersAccount = seat.account; old.numbersOrganization = seat.organization
     _ = Store.writeStatus("legacy", old)
@@ -620,6 +642,18 @@ do {
     forget(); _ = peerSays(12, nil)
     pump(5.2) { false }                 // (the library asks one source no more than once in 5 seconds, and a chat's word is its word)
     check(ask(mine) != .leftToOthers && runs() == 1, "a chat's word on one window is no answer: `claude` is asked")
+    // Anthropic's own earlier figure in a peer's record shows more of the week: on the screens that one stands, but it is no answer of
+    // Claude Code's to this program, whether the seat was known before the ask or only by it
+    for known in [seat, nil] as [Seat?] {
+        forget()
+        check(other.publish(Usage(fiveHour: 95, fiveHourResets: fiveEnd, weekly: 90, weeklyResets: weekEnd, fetchedAt: Date().addingTimeInterval(-60), source: UsageReader.endpointSource)), "a peer's reading from Anthropic")
+        let got = off { await mine.askClaude(script, seat: known, folder: authFolder, limit: 20) }
+        let answer: Usage? = if case .numbers(let u) = got { u } else { nil }
+        check(answer?.weekly == 44 && answer?.fiveHour == 100 && answer?.source == "Claude Code" && runs() == 1,
+              "an ask with the seat \(known == nil ? "not known" : "known") gives Claude Code's own answer, never a peer's figure (\(got))")
+        check(off { await mine.seen(seat, folder: authFolder, peersOnly: false) }?.windows.first { $0.id == UsageWindow.weekly && $0.scope == UsageWindow.everything }?.usedPercent == 90,
+              "…though the records together hold the peer's")
+    }
     forget(); word = "bea@example.com"; install(0)
     check(ask(mine) == .otherAccount && !fm.fileExists(atPath: file(owner).path), "a `claude` on another account than the folder: dropped, nothing written")
     forget(); word = address; let some = limits; limits = "null"; install(0)

@@ -57,7 +57,7 @@ final class SharedReadings: Sendable {
 
     let exchange: UsageExchange
     /// By the sign-in's key: whose it is, as Anthropic's profile reply for it says.
-    private let proofs = OSAllocatedUnfairLock(initialState: [String: Task<SeatProof?, Never>]())
+    private let proofs = OSAllocatedUnfairLock(initialState: LastUsed<Task<SeatProof?, Never>>(20))
     private let asks = InTurn()
 
     init(_ exchange: UsageExchange) { self.exchange = exchange }
@@ -91,10 +91,8 @@ final class SharedReadings: Sendable {
     /// Anthropic's profile reply for a sign-in came in: whose it is, for what is read with it from now on.
     func identify(_ credential: DirectCredential, reply: Data) {
         let exchange = exchange
-        proofs.withLock { p in
-            if p.count > 20 { p = [:] }              // (one a renewal; only the newest is ever asked for)
-            p[credential.keyHash8] = Task { await Self.proof(credential, reply: reply, exchange) }
-        }
+        // (one a renewal, of every profile's sign-in: a profile's reply is read once a sign-in, so one in use must not be lost to another's)
+        proofs.withLock { $0.keep(Task { await Self.proof(credential, reply: reply, exchange) }, for: credential.keyHash8) }
     }
 
     func publish(_ u: Usage, seat: Seat, key: String, creditsRead: Bool) {
@@ -168,7 +166,7 @@ final class SharedReadings: Sendable {
 
     /// Whose the sign-in with this key is; nil: no reply has said, or it named no whole seat.
     private func proven(_ key: String?) async -> SeatProof? {
-        guard let key, let known = proofs.withLock({ $0[key] }) else { return nil }
+        guard let key, let known = proofs.withLock({ $0.use(key) }) else { return nil }
         return await known.value
     }
 
@@ -279,11 +277,11 @@ final class SharedReadings: Sendable {
         if r.degraded == .identityChanged { return .otherAccount }
         switch r.refresh {
         case .refreshed:
-            // (this app's own record after its write; the result itself when nothing could be written)
-            let published = r.published == true
-            var own = r
-            if published, let key, let mine = try? await exchange.peek(key, scope: .own) { own = mine }
-            return Self.answered(own, since: began, ownRecord: published).map(Asked.numbers) ?? .nothing
+            // (this app's own record after its write, under the seat the ask itself found when none was given. The result holds the peers'
+            // readings too: when the record can't be had, only what is Claude Code's and new in it is the answer)
+            var own: UsageResult?
+            if r.published == true, let key = key ?? r.seatKey { own = try? await exchange.peek(key, scope: .own) }
+            return Self.answered(own ?? r, since: began, ownRecord: own != nil).map(Asked.numbers) ?? .nothing
         case .failed:
             let said = r.check(.claudeCode)?.outcome
             return said == .empty || said == .noPlan || said == .noSignIn ? .noLimits : .nothing
@@ -440,6 +438,28 @@ extension Credits {
 /// Blocking work on a queue for that, awaited: never on the main thread or one of Swift's.
 func offMain<T>(_ work: @escaping () -> T) async -> T {
     await withCheckedContinuation { c in DispatchQueue.global(qos: .utility).async { c.resume(returning: work()) } }
+}
+
+/// At most `limit` values by key: one more takes the place of the one unused longest, never of the others.
+struct LastUsed<Value> {
+    private let limit: Int
+    private var values: [String: Value] = [:]
+    /// The keys, the one unused longest first.
+    private(set) var keys: [String] = []
+
+    init(_ limit: Int) { self.limit = max(1, limit) }
+
+    mutating func keep(_ value: Value, for key: String) {
+        values[key] = value
+        touch(key)
+        while keys.count > limit { values[keys.removeFirst()] = nil }
+    }
+    mutating func use(_ key: String) -> Value? {
+        guard let value = values[key] else { return nil }
+        touch(key)
+        return value
+    }
+    private mutating func touch(_ key: String) { keys.removeAll { $0 == key }; keys.append(key) }
 }
 
 /// One piece of work at a time, in the order asked.
