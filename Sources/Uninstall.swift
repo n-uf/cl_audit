@@ -10,7 +10,8 @@
 // Trash self-clean-up never deletes folders, and asks only once cl_audit.app has stayed away for a while (TrashWatch.swift).
 
 import AppKit
-import cl_ui
+import AppLifecycle
+import CLUI
 import SwiftUI
 
 enum Uninstall {
@@ -59,17 +60,48 @@ enum Uninstall {
     /// the Trash at the end (nil when it's already there). Returns each thing's outcome and what was kept, in words.
     @discardableResult
     static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?,
-                    log: (String) -> Void = { print($0) }) -> Report {
+                    log: @escaping (String) -> Void = { print($0) }) -> Report {
+        nonisolated(unsafe) var report = Report()        // (written by the one step below, read after it)
+        // (the removal closes the gate of this process's own writers, lets what they are writing end, and only then takes its steps, in
+        // order: no late write makes the data folder again)
+        let done = waited {
+            await DataRemoval([
+                .init("this app's own writers") {
+                    log("Stopping the cl_audit agent")
+                    await SharedReadings.live?.close()
+                    await OtherProducts.shared.close()
+                },
+                .init("cl_audit and its data") {
+                    report = await offMain { remove(deleteConfig: deleteConfig, deleteWindow: deleteWindow, trash: app, claude: claude, log: log) }
+                },
+            ]).run(gate: AppGate.writers)
+        }
+        for l in done.lines where l.outcome != .done { log("  \(l.name): \(l.outcome)") }
+        return report
+    }
+
+    /// Blocks until `work` is done. On the main thread its run loop goes on meanwhile, as something in the work may need it: call it there
+    /// from the run loop (RunLoop.perform, a timer) or a command line, never inside a block of the main queue, which holds back every other
+    /// block of it and so what the work waits for.
+    static func waited<T>(_ work: @escaping () async -> T) -> T {
+        let ended = DispatchGroup()
+        ended.enter()
+        nonisolated(unsafe) var out: T?
+        Task.detached { out = await work(); ended.leave() }
+        if Thread.isMainThread {
+            while ended.wait(timeout: .now()) == .timedOut { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        } else { ended.wait() }
+        return out!
+    }
+
+    /// The steps after this process's own writers have stopped.
+    private static func remove(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, log: (String) -> Void) -> Report {
         let fm = FileManager.default
         let accounts = Store.loadChecked() ?? []
         // (what says where the backups are goes with the preferences)
         let place = backupsPlace()
-        // 1. the agent: unregistered (from cl_audit's own program; otherwise launchd is told to stop it) and stopped, and nothing
-        // more written by this process, so no late write makes the data folder again. The agent itself (the Trash clean-up) goes
-        // on to the end and leaves by its own hand: stopping it here would cut the clean-up short
-        log("Stopping the cl_audit agent")
-        UsageExchange.live?.close()
-        OtherProducts.shared.close()
+        // 1. the agent: unregistered (from cl_audit's own program; otherwise launchd is told to stop it) and stopped. The agent itself
+        // (the Trash clean-up) goes on to the end and leaves by its own hand: stopping it here would cut the clean-up short
         if Bundle.main.bundleIdentifier == Installer.managerID { try? Agent.service.unregister() }
         else if !Agent.isAgent { Installer.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(Agent.bundleID)"], timeout: 10) }
         if let m = Agent.readMark(), m.pid != getpid(), kill(m.pid, 0) == 0 {
@@ -80,8 +112,7 @@ enum Uninstall {
         // 2. the Dock icon apps quit, their Claude windows left alone
         let apps = Installer.installed()
         log("Quitting \(apps.count) Dock icon app\(apps.count == 1 ? "" : "s")")
-        let me = Bundle.main.bundleURL.standardizedFileURL     // a Dock icon app doing the Trash clean-up quits last, itself
-        for (url, _) in apps where url.standardizedFileURL != me { Installer.stop(url) }
+        for (url, _) in apps { Installer.stop(url) }
         // 3. every cl_audit pin and recent-app entry, in one Dock change (your other pins stay)
         let ours = Set(apps.map { DockManager.key($0.url) } + [app].compactMap { $0 }.map(DockManager.key)
                        + [DockManager.key(Installer.appsFolder.appendingPathComponent("cl_audit.app"))])

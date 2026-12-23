@@ -1,39 +1,42 @@
 // SafeFiles: the few ways a flow writes its own files safely, in one place: create-only writes, a journal, the receipts' store
-// and the one lock the flows take. Foundation and Darwin only, and generic: no app type, path, folder name or wording of an app
-// is in here. Callers pass every folder, file name and temp name (and the clock, where one is used).
+// and the one lock the flows take. Foundation, Darwin and cl_kit's SafeFS (a file read whole under a cap, a file replaced whole)
+// only, and generic: no app type, path, folder name or wording of an app is in here. Callers pass every folder, file name and temp
+// name (and the clock, where one is used). CreateOnly stays the flows' own: they name their temp files themselves, write through
+// their descriptors and tell a taken name from every other failure, which SafeFS's one-call `create` doesn't offer.
 //
 // Nothing here makes a folder that it isn't asked for: ReceiptStore makes a receipt's own folder (and the one folder named
 // with it) under the root it is given, Journal none (its store makes its folder), FlowLock the folders of the two lock files.
 
 import Foundation
+import SafeFS
 
 enum SafeFiles {
     /// A plain file read whole under a cap, never through a link and never blocking: nil when it isn't there, is a link, isn't a
     /// regular file, is larger than `max` or can't be read whole. `followsLink`: a link named by `path` itself is followed (the
     /// file it reaches must still be a regular one), for a file another program keeps that may be a link to the real one.
     static func readPlain(_ path: String, max: Int, followsLink: Bool = false) -> Data? {
-        let fd = open(path, O_RDONLY | O_NONBLOCK | (followsLink ? 0 : O_NOFOLLOW))
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size >= 0, st.st_size <= off_t(max) else { return nil }
-        var d = Data(count: Int(st.st_size))
-        let n = d.withUnsafeMutableBytes { pread(fd, $0.baseAddress, Int(st.st_size), 0) }
-        return n == Int(st.st_size) ? d : nil
+        var path = path
+        if followsLink {
+            // (where the link leads, read as itself: a link put there meanwhile is refused like any other)
+            guard let real = realpath(path, nil) else { return nil }
+            path = String(cString: real)
+            free(real)
+        }
+        return try? folder(of: path).read((path as NSString).lastPathComponent, max: max, owned: false)
     }
 
-    /// `data` in place of whatever is at `path`, whole or not at all, and never readable by others, not even for a moment: a temp
-    /// file made with `mode` beside it, then renamed over it (a link at `path` is replaced, never followed). False: it couldn't be
-    /// written, and what was there is as it was.
+    /// `data` in place of whatever is at `path`, whole or not at all, and never readable by others, not even for a moment
+    /// (SafeFS's Folder.replace: a link at `path` is replaced, never followed). False: it couldn't be written, and what was there
+    /// is as it was.
     @discardableResult
     static func replace(_ path: String, with data: Data, mode: mode_t = 0o600) -> Bool {
+        (try? folder(of: path).replace((path as NSString).lastPathComponent, data, mode: mode)) != nil
+    }
+
+    /// The folder a file lies in, opened (a link to it followed, as a path to the file would). A bare name lies in the current one.
+    private static func folder(of path: String) throws -> Folder {
         let named = (path as NSString).deletingLastPathComponent
-        let folder = named.isEmpty ? "." : named        // (a bare name lies in the current folder, not in /)
-        guard let temp = try? CreateOnly.Temp("\(folder)/.\(UUID().uuidString).tmp", mode: mode) else { return false }
-        defer { temp.discard() }            // (after the rename its name is gone: nothing to take away)
-        guard fchmod(temp.fd, mode) == 0, CreateOnly.writeAll(temp.fd, data) else { return false }
-        temp.close()
-        return rename(temp.name, path) == 0
+        return try Folder(named.isEmpty ? "." : named, followingLink: true)
     }
 
     /// A plain file that others may read (or write) made its owner's only (0600); its bytes and dates stay. Anything else (no file, a
