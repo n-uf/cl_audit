@@ -11,7 +11,7 @@ import Combine
 import audit_ui
 import ProfileCore
 import audit_ui
-import cl_ui
+import CLUI
 import SwiftUI
 
 // MARK: - Opening Claude for an account
@@ -1835,10 +1835,13 @@ final class ManagerUI {
         // The capacity block: it shows the value held at once. While the launcher is open the numbers are made fresh for it (off the main
         // thread, whether the Dashboard is open or not), and the panel follows the block as it changes (reading → the numbers).
         if !model.rows.isEmpty {
-            let b = CapacityBilling.shared
-            paletteWatch = b.launcher.objectWillChange.merge(with: b.choices.objectWillChange, b.present.objectWillChange)
-                .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refitPalette() }
-            b.launcherShown()
+            paletteWatch = MainActor.assumeIsolated {
+                let b = CapacityBilling.shared
+                let watch = b.launcher.objectWillChange.merge(with: b.choices.objectWillChange, b.present.objectWillChange)
+                    .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refitPalette() }
+                b.launcherShown()
+                return watch
+            }
         }
         // The filter: typed, the box shrinks inside the panel (it keeps its size); cleared, the panel takes the height of everything again
         // (numbers that came in meanwhile, too). The panel's shadow is the box's shape: drawn again when the box changes.
@@ -1891,7 +1894,7 @@ final class ManagerUI {
 
     func closePalette() {
         // (before the guard: a panel ordered out some other way is no longer open all the same; nothing is read for it, no timer runs)
-        CapacityBilling.shared.launcherHidden()
+        MainActor.assumeIsolated { CapacityBilling.shared.launcherHidden() }
         paletteWatch = nil; queryWatch = nil
         guard paletteShown else { return }
         palette?.orderOut(nil)
@@ -2116,18 +2119,18 @@ final class ManagerUI {
             for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification] {
                 appObservers.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
                     self?.historyIfStale()
-                    CapacityBilling.shared.windowSeenChanged()          // what the capacity card missed while it couldn't be seen
+                    MainActor.assumeIsolated { CapacityBilling.shared.windowSeenChanged() }     // what the capacity card missed while it couldn't be seen
                 })
             }
             // closing the window doesn't take its views off (it isn't released), so Capacity asks the window itself whether it can be seen
-            CapacityBilling.shared.seen = { [weak self] in self?.windowSeen ?? false }
+            MainActor.assumeIsolated { CapacityBilling.shared.seen = { [weak self] in self?.windowSeen ?? false } }
         }
         if page == .dashboard { stats.reload() }          // Settings has no history; going to the Dashboard reads it
         if activate {
             NSApp.activate(ignoringOtherApps: true)
             mainWindow?.makeKeyAndOrderFront(nil)
         }
-        CapacityBilling.shared.windowSeenChanged()               // (shown again after it was closed)
+        MainActor.assumeIsolated { CapacityBilling.shared.windowSeenChanged() }   // (shown again after it was closed)
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
                 guard let self, self.mainWindow?.isVisible == true || self.paletteShown else { return }

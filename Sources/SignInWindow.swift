@@ -6,7 +6,7 @@
 // What this file adds to ClaudeSignIn, and nothing else:
 // - cl_audit's own work folder (Application Support/usage-n-uf/sign-in: the script, its status files, Terminal's settings file
 //   "cl_audit sign-in.terminal"), never a Claude Code folder, and its guard (FolderGuard, asked once, as openLogin does);
-// - the app's verified word: the folder's sign-in read the way the agent reads it (ClaudeAuth's stored reader) and asked of
+// - the app's verified word: the folder's sign-in read the way the agent reads it (KeychainSignIn) and asked of
 //   Anthropic's profile endpoint, the same call the agent makes for the numbers (UsageReader.request). Never a token out of
 //   this file, nowhere logged;
 // - the account wanted, with the organisation cl_audit knows (a seat of the profile with that address), else its address;
@@ -17,6 +17,7 @@
 // the Dock icons keep ClaudeCLI.openLogin's script), so the work folder has one owner.
 
 import AddressPrivacy
+import AgentUsageDirect
 import ClaudeAuth
 import Foundation
 import ProfileCore
@@ -250,10 +251,10 @@ enum SignInWindow {
     /// doesn't answer: the record then stays a guess (the sign-in ends unverified). Blocks (the sign-in's word runs on its own
     /// queue); the token goes to that one endpoint only.
     static func word(_ folder: AuthFolder) -> SignedInAccount? {
-        guard case let .token(token, _, _)? = Authenticator(folder, tools: ClaudeCLI.authTools).readSignIn() else { return nil }
+        guard case let .signedIn(credential) = KeychainSignIn.read(folder, tool: KeychainSignIn.runSecurity) else { return nil }
         final class Box: @unchecked Sendable { var account: SignedInAccount? }
         let box = Box(), done = DispatchSemaphore(value: 0), mutex = NSLock()
-        URLSession.shared.dataTask(with: UsageReader.request("profile", token: token)) { data, resp, _ in
+        URLSession.shared.dataTask(with: UsageReader.request("profile", credential)) { data, resp, _ in
             if (resp as? HTTPURLResponse)?.statusCode == 200, let data {
                 mutex.lock(); box.account = SignedInAccount.server(data); mutex.unlock()
             }

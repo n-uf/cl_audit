@@ -1,6 +1,6 @@
 // PlanFacts: what Anthropic's profile reply says about the account's plan (the same reply the reader already asks for the
 // account's address, id and organisation), and what that means: a plan, no plan, or not clear. The rules are the agent-usage
-// core's (Sources/UsageCore.swift: `parse`, `verdict`); this file keeps the facts as data and their words for the log.
+// library's (Sources/UsageReplies.swift: `parse`, `verdict`); this file keeps the facts as data and their words for the log.
 //
 // A fixed-term plan that ended leaves the account signed in with no plan: Claude Code's own record can still say "Max" for a
 // day (it refreshes it only when it runs), and the usage endpoint says "busy" or nothing, so the reader asks the profile
@@ -40,7 +40,7 @@ struct PlanFacts: Equatable {
         case unclear
     }
 
-    // (the verdict and the reading of a profile reply are the core's: Sources/UsageCore.swift)
+    // (the verdict and the reading of a profile reply are the library's: Sources/UsageReplies.swift)
 
     // MARK: the log line
 

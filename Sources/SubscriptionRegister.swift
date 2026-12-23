@@ -1,6 +1,6 @@
 // SubscriptionRegister: what is known about each account's plan as a purchase (its price, whether and when it ends or renews), as dated
 // statements with where each came from, instead of one value that is written over. The form is the library's subscription register,
-// version 1 (contract/v2/subscription.schema.json), and `subscription.resolve` says what the statements come to (AIUsage).
+// version 1 (contract/v2/subscription.schema.json), and `subscription.resolve` says what the statements come to (cl_kit's UsageRules).
 //
 // Private to this Mac: files in cl_audit's own data folder (billing/, 0700; files 0600), never in the readings shared with other
 // programs. Nothing here acts on a subscription.
@@ -18,8 +18,14 @@
 //   same thing, the one made here stands, the other value is kept beside it, and it is for review.
 // - Each change is a line in journal.jsonl. An older app reads its own preferences as before and never sees any of this.
 
+import AgentUsageDirect
+import AgentUsageExchange
 import CryptoKit
 import Foundation
+import ProfileCore
+
+/// The library's own form of a register (cl_kit's), beside this app's, which keeps more: its input and nothing else.
+typealias RegisterInput = AgentUsageDirect.SubscriptionRegister
 
 struct SubscriptionRegister: Codable, Equatable {
     static let version = 1
@@ -48,11 +54,15 @@ struct SubscriptionRegister: Codable, Equatable {
             case .none: try c.encodeNil()
             }
         }
-        var wire: Any {
+        /// The library's form; nil for members it has no such statement of.
+        var input: SubscriptionValue? {
             switch self {
-            case .text(let s): return s
-            case .members(let m): return m
-            case .none: return NSNull()
+            case .text(let s): return .text(s)
+            case .none: return .takenBack
+            case .members(let m):
+                if let day = m["endsOn"] { return .end(.endsOn(day)) }
+                if let at = m["endsAt"] { return UTCInstant(at).map { .end(.endsAt($0)) } }
+                return m["amount"].flatMap { ExactDecimal($0) }.map { .price(.amount($0, currency: m["currency"], interval: m["interval"])) }
             }
         }
     }
@@ -74,11 +84,11 @@ struct SubscriptionRegister: Codable, Equatable {
         /// Where a date without a time was meant.
         var zone: String?
 
-        func wire(_ purchase: String) -> [String: Any] {
-            var o: [String: Any] = ["subscriptionId": purchase, "field": field.rawValue, "value": value.wire, "origin": origin.rawValue,
-                                    "recordedAt": recordedAt, "revision": revision]
-            if let zone { o["zone"] = zone }
-            return o
+        /// The library's form; nil for a statement it can't be given (a time or an amount that isn't one).
+        func input(_ purchase: String) -> SubscriptionFact? {
+            guard let value = value.input, let at = UTCInstant(recordedAt), let field = SubscriptionFact.Field(rawValue: field.rawValue),
+                  let origin = SubscriptionOrigin(rawValue: origin.rawValue) else { return nil }
+            return SubscriptionFact(subscriptionId: purchase, field: field, value: value, origin: origin, zone: zone, recordedAt: at, revision: revision)
         }
     }
 
@@ -104,7 +114,7 @@ struct SubscriptionRegister: Codable, Equatable {
             func text(_ x: Double?, _ was: String?) -> String? {
                 x.map { x in
                     if let was, Double(was) == x { return was }
-                    let t = UsageCore.decimal(x) as? String ?? "\(x)"
+                    let t = exactAmount(x)?.text ?? "\(x)"
                     return t.hasSuffix(".0") ? String(t.dropLast(2)) : t
                 }
             }
@@ -164,10 +174,12 @@ struct SubscriptionRegister: Codable, Equatable {
         }
         func last(_ f: Field, _ origin: Origin) -> Fact? { facts.filter { $0.field == f && $0.origin == origin }.max { $0.revision < $1.revision } }
 
-        /// The library's input. `estimates`: dates the app worked out, never kept.
-        func register(asOf: Date, purpose: String, estimates: [Fact] = []) -> [String: Any] {
-            ["registerVersion": SubscriptionRegister.version, "subscription": ["id": id, "vendor": vendor, "product": product], "grants": [Any](),
-             "facts": (facts + estimates).map { $0.wire(id) }, "asOf": AIUsage.instant(asOf) ?? "", "purpose": purpose]
+        /// The library's input. `estimates`: dates the app worked out, never kept. nil when any statement can't be put in it: what is left
+        /// would not be what is recorded.
+        func register(asOf: Date, purpose: RegisterInput.Purpose, estimates: [Fact] = []) -> RegisterInput? {
+            let all = facts + estimates, said = all.compactMap { $0.input(id) }
+            guard said.count == all.count, let at = UTCInstant(asOf), let product = Product(rawValue: product) else { return nil }
+            return RegisterInput(subscription: .init(id: id, vendor: vendor, product: product), facts: said, asOf: at, purpose: purpose)
         }
 
         private enum Keys: String, CodingKey { case id, vendor, product, facts, countsInCapacity, legacy, pending, dateMeaning, dateZone, review, state }
@@ -210,7 +222,7 @@ struct SubscriptionRegister: Codable, Equatable {
         if let p = l.price, let amount = plain(p) { facts[.price] = (.members(["amount": amount, "interval": "month"]), nil) }
         if l.cancelled {
             facts[.renewal] = (.text("will_not_renew"), nil)
-            if let at = l.cancelledAt.flatMap(Double.init).flatMap({ AIUsage.instant(Date(timeIntervalSince1970: $0)) }) { facts[.cancellationRequested] = (.text(at), nil) }
+            if let at = l.cancelledAt.flatMap(Double.init).flatMap({ UTCInstant(Date(timeIntervalSince1970: $0))?.text }) { facts[.cancellationRequested] = (.text(at), nil) }
         } else if l.cancelledAt != nil { review.append(Review(code: .cancellation, field: "cancelledAt", found: l.cancelledAt)) }
         if let raw = l.renewal, let seconds = Double(raw) {
             let (day, instant) = moment(Date(timeIntervalSince1970: seconds), calendar)
@@ -232,7 +244,7 @@ struct SubscriptionRegister: Codable, Equatable {
     private static func moment(_ d: Date, _ calendar: Calendar) -> (day: String?, instant: String?) {
         let c = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .nanosecond], from: d)
         guard c.hour == 12, c.minute == 0, c.second == 0, c.nanosecond == 0, let y = c.year, let m = c.month, let day = c.day, (0...9999).contains(y) else {
-            return (nil, AIUsage.instant(d))
+            return (nil, UTCInstant(d)?.text)
         }
         return (String(format: "%04d-%02d-%02d", y, m, day), nil)
     }
@@ -273,7 +285,7 @@ struct SubscriptionRegister: Codable, Equatable {
             p.dateZone = calendar.timeZone.identifier
         }
         let want = Self.read(new, key: key, meaning: p.dateMeaning, gift: said.gift || p.current(.renewal)?.value == .text("fixed_term"), calendar: calendar)
-        let at = AIUsage.instant(now) ?? ""
+        let at = UTCInstant(now)?.text ?? ""
         var added: [Fact] = []
         func add(_ f: Field, _ v: Value, _ o: Origin, _ zone: String?) {
             let fact = Fact(field: f, value: v, origin: o, recordedAt: at, revision: (p.last(f, o)?.revision ?? 0) + 1, zone: zone)
@@ -376,7 +388,7 @@ struct SubscriptionRegister: Codable, Equatable {
 
     /// A date the app worked out from the plan's start, as an estimate for the resolver: used only where nothing else is said.
     static func estimate(_ pay: Capacity.Payment, now: Date) -> [Fact] {
-        guard pay.estimated, let at = pay.date.flatMap(AIUsage.instant), let said = AIUsage.instant(now) else { return [] }
+        guard pay.estimated, let at = pay.date.flatMap({ UTCInstant($0) })?.text, let said = UTCInstant(now)?.text else { return [] }
         switch pay.kind {
         case .renews: return [Fact(field: .nextRenewal, value: .text(at), origin: .estimate, recordedAt: said, revision: 1)]
         case .ends, .ended: return [Fact(field: .effectiveEnd, value: .members(["endsAt": at]), origin: .estimate, recordedAt: said, revision: 1)]
@@ -546,8 +558,20 @@ final class SubscriptionRegisterStore {
 
     /// One line per change: its revision, what kind, whose purchase and the statements added.
     func note(_ kind: String, revision: Int, purchase: String, facts: [SubscriptionRegister.Fact], at: Date) {
-        let o: [String: Any] = ["revision": revision, "at": AIUsage.instant(at) ?? "", "change": kind, "purchase": purchase, "facts": facts.map { $0.wire(purchase) }]
-        guard ready(), let line = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
+        /// (a statement with the purchase it is of, as it is kept: also one the library couldn't be given)
+        struct Said: Encodable {
+            var fact: SubscriptionRegister.Fact, purchase: String
+            private enum Key: String, CodingKey { case subscriptionId }
+            func encode(to encoder: Encoder) throws {
+                try fact.encode(to: encoder)
+                var c = encoder.container(keyedBy: Key.self)
+                try c.encode(purchase, forKey: .subscriptionId)
+            }
+        }
+        struct Line: Encodable { var revision: Int, at: String, change: String, purchase: String, facts: [Said] }
+        let e = JSONEncoder(); e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard ready(), let line = try? e.encode(Line(revision: revision, at: UTCInstant(at)?.text ?? "", change: kind, purchase: purchase,
+                                                     facts: facts.map { Said(fact: $0, purchase: purchase) })) else { return }
         let fd = Darwin.open(journal.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return }
         defer { Darwin.close(fd) }

@@ -3,20 +3,20 @@
 // answer, a renewal's start and end), actions out (read the sign-in, keep or drop it, look its account up, fetch the usage,
 // consider a renewal, numbers taken, plan the read at a reset, save the record, tick again). No clock, no sign-in store, no
 // network and no files: `now` comes with every event, and the token never comes in (a sign-in read is known by its key, a short
-// hash the app makes). The app keeps the timers, does the reading, and performs the actions in the order given.
+// hash). The app keeps the timers, does the reading, and performs the actions in the order given.
 //
 // The rules (when the sign-in is read again, whose numbers they are, the held reading, asking Claude Code after a failed direct
 // read, the busy backoff, no plan, the read at a limit's reset, the account lookup's retries) are the agent-usage library's
 // (https://github.com/n-uf/agent-usage, claude::reader; its README and docs/design.md state them). This file is the Swift end of
-// that state machine: the same `ReaderMachine`, `Event`, `Action`, `Failure`, `Request`, `Timing` and `State` the app and its checks
-// always used, converted to the library's JSON and back (UsageCore.swift has the conversions of the readings), and the machine's
-// state read through the library's view (`au_reader_view`: what a host shows of the reader, which is all the app asks of it). It is a
-// value like before: a copy is its own machine (the library's reader is made again from its snapshot, which is opaque text here:
-// kept, compared and handed back, never read, when two Swift values share one and one of them moves on). Every question the app
-// asks, `mayRenewByItself`, `renewsIn`, `belongs`, `watchesSignIn`, `onOtherAccount`, `resetReadAt`, is the library's answer. The
-// check programs (and only they, `CL_AUDIT_CHECKS`) also look at the reader's inner fields through the library's `reader.inspect`.
+// that state machine: the `ReaderMachine`, `Event`, `Action`, `Failure`, `Request`, `Timing` and `State` the app and its checks
+// use, each call one operation of the library (cl_kit's AgentUsageDirect: UsageRules, ReaderEvent, ReaderAction, ReaderView). It is a
+// value: it holds the library's snapshot of the reader (opaque here: kept, compared and handed back, never read) and what the library
+// shows of it (`reader.view`), so a copy is its own machine. Every question the app asks, `mayRenewByItself`, `renewsIn`, `belongs`,
+// `watchesSignIn`, `onOtherAccount`, `resetReadAt`, is the library's answer. The check programs (and only they, `CL_AUDIT_CHECKS`)
+// also look at the reader's inner fields through the library's `reader.inspect`.
 
-import AgentUsage
+import AgentUsageDirect
+import AgentUsageExchange
 import Foundation
 import ProfileCore
 
@@ -33,13 +33,6 @@ struct ReaderMachine: Equatable {
 
         init(poll: TimeInterval, endpointSource: String) {
             self.poll = poll; self.endpointSource = endpointSource
-        }
-
-        /// The library's form (`reader.new`'s `timing`: the members named as in the view's).
-        fileprivate var wire: [String: Any] {
-            var o: [String: Any] = ["poll": UsageCore.n(poll), "endpointSource": endpointSource]
-            if let signInRetry { o["signInRetry"] = UsageCore.n(signInRetry) }
-            return o
         }
     }
 
@@ -176,69 +169,39 @@ struct ReaderMachine: Equatable {
 
     // MARK: the library's reader
 
-    /// One reader of the library (`AuReader`), freed with its last owner. Calls on one are serialised by the library.
-    private final class Core {
-        let handle: OpaquePointer
-
-        /// A new reader (`au_reader_new`): `firstFetch`, `linked`, `timing`.
-        init(config: [String: Any]) {
-            guard let text = UsageCore.json(config), let h = Self.make(text, restoring: false) else { fatalError("agent-usage: no reader for \(config)") }
-            handle = h
-        }
-
-        /// A reader from a snapshot (`au_reader_restore`).
-        init(restoring snapshot: String) {
-            guard let h = Self.make(snapshot, restoring: true) else { fatalError("agent-usage: a reader's own snapshot was refused") }
-            handle = h
-        }
-
-        deinit { au_reader_free(handle) }
-
-        private static func make(_ text: String, restoring: Bool) -> OpaquePointer? {
-            var failure: UnsafeMutablePointer<CChar>?
-            let h = restoring ? au_reader_restore(text, &failure) : au_reader_new(text, &failure)
-            if let failure { UsageCore.report(String(cString: failure)); au_free(failure) }
-            return h
-        }
-
-        /// The reader's whole state as JSON text.
-        func snapshot() -> String {
-            guard let raw = au_reader_snapshot(handle) else { return "{}" }
-            defer { au_free(raw) }
-            return String(cString: raw)
-        }
-
-        /// What a host shows of the reader at `now` (`au_reader_view`).
-        func view(now: Date) -> [String: Any] {
-            guard let raw = au_reader_view(handle, now.timeIntervalSince1970) else { return [:] }
-            defer { au_free(raw) }
-            return UsageCore.object(String(cString: raw)) ?? [:]
-        }
-
-        /// One event (JSON) in; the library's answer (`actions`, or an `error`) out.
-        func handle(_ event: String) -> [String: Any]? {
-            guard let raw = au_reader_handle(handle, event) else { return nil }
-            defer { au_free(raw) }
-            return UsageCore.object(String(cString: raw))
-        }
+    /// A seat as the library takes one: no more than its ids and address.
+    private struct SeatIn: Codable {
+        var account: String, organization: String?, email: String?
+        init(_ s: Seat) { account = s.account; organization = s.organization; email = s.email }
+        var seat: Seat { Seat(account: account, organization: organization, email: email) }
     }
+    private struct New: Encodable { var firstFetch: Date, linked: SeatIn?, timing: ReaderTiming }
+    private struct Made: Decodable { var reader: JSONValue }
+    private struct Give: Encodable { var reader: JSONValue, event: Wire }
+    private struct Given: Decodable { var reader: JSONValue, actions: [ReaderAction] }
+    private struct Look: Encodable { var reader: JSONValue, now: Date }
 
-    private var core: Core
-    /// The reader's state as the library keeps it (its snapshot), opaque: what `==` compares and what a copy is made from.
-    private var snapshot: String
+    /// The reader's state as the library keeps it (its snapshot), opaque: what `==` compares. nil: there is none (the library made no
+    /// reader, which is said): then every event does nothing, and the state says that it failed.
+    private var snapshot: JSONValue?
     /// What the reader shows (the library's view), taken at the last event's time.
     private var view: State
     /// The time of the last event: the view's times are judged against it.
     private var viewAt: Date
 
     init(timing: Timing, linked: Seat?, firstFetch: Date) {
-        let core = Core(config: ["firstFetch": UsageCore.t(firstFetch), "linked": UsageCore.seat(linked), "timing": timing.wire])
-        self.core = core; snapshot = core.snapshot()
-        viewAt = firstFetch
-        view = State(core.view(now: firstFetch))
+        let wire = ReaderTiming(poll: timing.poll, endpointSource: timing.endpointSource, signInRetry: timing.signInRetry)
+        let made = usageAnswer("reader.new") { try UsageRules.eval("reader.new", New(firstFetch: firstFetch, linked: linked.map(SeatIn.init), timing: wire), as: Made.self) }
+        snapshot = made?.reader; viewAt = firstFetch
+        view = made.flatMap { Self.look($0.reader, firstFetch) }.map(State.init) ?? State()
     }
 
     static func == (a: ReaderMachine, b: ReaderMachine) -> Bool { a.snapshot == b.snapshot }
+
+    /// What a host shows of a reader at `now`.
+    private static func look(_ reader: JSONValue, _ now: Date) -> ReaderView? {
+        usageAnswer("reader.view") { try UsageRules.eval("reader.view", Look(reader: reader, now: now), as: ReaderView.self) }
+    }
 
     // MARK: the state (the library's view)
 
@@ -280,28 +243,38 @@ struct ReaderMachine: Equatable {
     /// The endpoint didn't answer the last time (an error, or busy).
     var failing: Bool { view.failing }
 
+    // the sign-in it keeps (never its token)
+    /// The address the account lookup gave for the kept sign-in.
+    var loginEmail: String? { view.loginEmail }
+    /// The sign-in kept: its key, when it lapses and its plan; nil before one was read.
+    var kept: SignInRead? { view.kept }
+    /// The kept sign-in was refused (rejected or expired) at the last read.
+    var loginRejected: Bool { view.loginRejected }
+    /// When the sign-in was last read; `.distantPast` for never.
+    var lastLoginRead: Date { view.lastLoginRead }
+    /// The next save writes the record even when nothing changed (a refresh asked for, every read's answer).
+    var rewriteDue: Bool { view.rewriteDue }
+
     // MARK: events
 
     /// One event in; the actions to perform, in order. An event the library refuses (a bad input of ours: said on stderr) changes
     /// nothing and has no actions, except an answer or the end of a renewal: those are a read or a renewal under way, so one
     /// that stands for it goes in instead (`standIn`) and the reader never waits for what won't come.
     mutating func handle(_ event: Event) -> [Action] {
-        if let actions = give(Self.wire(event), event) { return actions }
+        if let actions = give(event) { return actions }
         guard let instead = Self.standIn(event, now: viewAt, generation: view.generation) else { return [] }
         // (nothing was read for a stand-in, so there is no sign-in to keep: the refused one's is not stored in its name)
-        return give(Self.wire(instead), instead)?.filter { $0 != .keepSignIn } ?? []
+        return give(instead)?.filter { $0 != .keepSignIn } ?? []
     }
 
-    /// One event's JSON to the library; its actions, or nil when it refuses it.
-    private mutating func give(_ wire: [String: Any], _ event: Event) -> [Action]? {
-        guard let text = UsageCore.json(wire) else { return nil }
-        if !isKnownUniquelyReferenced(&core) { core = Core(restoring: snapshot) }       // (a copy of this value is its own reader)
-        guard let answer = core.handle(text) else { return nil }
-        if let why = answer["error"] as? String { UsageCore.report("reader: \(why)"); return nil }
-        snapshot = core.snapshot()
+    /// One event to the library; its actions, or nil when it refuses it.
+    private mutating func give(_ event: Event) -> [Action]? {
+        guard let reader = snapshot,
+              let answer = usageAnswer("reader", { try UsageRules.eval("reader.handle", Give(reader: reader, event: Self.wire(event)), as: Given.self) }) else { return nil }
+        snapshot = answer.reader
         if let now = Self.now(of: event), now.timeIntervalSince1970.isFinite { viewAt = now }
-        view = State(core.view(now: viewAt))
-        return ((answer["actions"] as? [[String: Any]]) ?? []).compactMap(Self.action)
+        if let v = Self.look(answer.reader, viewAt) { view = State(v) }
+        return answer.actions.compactMap(Self.action)
     }
 
     /// What stands for an answer the library refused. nil for any other event (nothing waits for it). `now` is the last time the
@@ -358,15 +331,19 @@ struct ReaderMachine: Equatable {
     /// A renewal may run in the folder as it is now (`folderNow`: the account its record names now): a profile linked to no
     /// account, or one signed in to the profile's own. Never another account's sign-in renewed in its name.
     func renewsIn(folderNow: Seat?) -> Bool {
-        UsageCore.eval("reader.renews_in", ["reader": UsageCore.object(snapshot) ?? [:], "folder": UsageCore.seat(folderNow)])?["renewsIn"] as? Bool ?? false
+        struct Ask: Encodable { var reader: JSONValue, folder: SeatIn? }
+        struct Answer: Decodable { var renewsIn: Bool }
+        return ask("reader.renews_in", as: Answer.self) { Ask(reader: $0, folder: folderNow.map(SeatIn.init)) }?.renewsIn ?? false
     }
 
     /// An automatic renewal may run now: Renew on, none under way, the folder not on another account as last seen nor now,
     /// and the last attempt a renewal spacing ago or more.
     func mayRenewByItself(autoRenew: Bool, folderNow: Seat?, lastAttempt: Date?, now: Date) -> Bool {
-        UsageCore.eval("reader.may_renew_by_itself", ["reader": UsageCore.object(snapshot) ?? [:], "autoRenew": autoRenew,
-                                                      "folder": UsageCore.seat(folderNow), "lastAttempt": UsageCore.t(lastAttempt),
-                                                      "now": UsageCore.t(now)])?["mayRenewByItself"] as? Bool ?? false
+        struct Ask: Encodable { var reader: JSONValue, autoRenew: Bool, folder: SeatIn?, lastAttempt: Date?, now: Date }
+        struct Answer: Decodable { var mayRenewByItself: Bool }
+        return ask("reader.may_renew_by_itself", as: Answer.self) {
+            Ask(reader: $0, autoRenew: autoRenew, folder: folderNow.map(SeatIn.init), lastAttempt: lastAttempt, now: now)
+        }?.mayRenewByItself ?? false
     }
 
     /// The folder's record may be watched for a sign-in: nothing under way, and the last read found none (or one in an
@@ -374,215 +351,175 @@ struct ReaderMachine: Equatable {
     var watchesSignIn: Bool { view.watchesSignIn }
 
     /// When to read again for the numbers kept: 2 s after the first full limit resets, or nil.
-    func resetReadAt(now: Date) -> Date? { UsageCore.date(core.view(now: now)["resetReadAt"]) }
+    func resetReadAt(now: Date) -> Date? { snapshot.flatMap { Self.look($0, now) }?.resetReadAt }
 
-    // MARK: the library's JSON
+    /// One question about the reader as it is; nil when there is none, or the library refused it.
+    private func ask<Q: Encodable, A: Decodable>(_ operation: String, as type: A.Type, _ question: (JSONValue) -> Q) -> A? {
+        guard let reader = snapshot else { return nil }
+        return usageAnswer(operation) { try UsageRules.eval(operation, question(reader), as: type) }
+    }
 
-    private static func failureWire(_ f: Failure) -> Any {
+    // MARK: the library's words
+
+    private static func failure(_ f: Failure) -> ReadFailure {
         switch f {
-        case .signInRejected: return "signInRejected"
-        case .rateLimited: return "rateLimited"
-        case .signInGone: return "signInGone"
-        case .http(let code): return ["http": code]
-        case .network(let why): return ["network": why]
-        case .unexpectedReply: return "unexpectedReply"
-        case .noLimits: return "noLimits"
+        case .signInRejected: return .signInRejected
+        case .rateLimited: return .busy
+        case .signInGone: return .signInGone
+        case .http(let code): return .http(code)
+        case .network(let why): return .network(why)
+        case .unexpectedReply: return .unexpectedReply
+        case .noLimits: return .noLimits
         }
     }
 
-    private static func failureOf(_ v: Any?) -> Failure? {
-        if let w = v as? String {
-            switch w {
-            case "signInRejected": return .signInRejected
-            case "rateLimited": return .rateLimited
-            case "signInGone": return .signInGone
-            case "unexpectedReply": return .unexpectedReply
-            case "noLimits": return .noLimits
-            default: return nil
+    private static func kept(_ r: SignInRead) -> KeptSignIn {
+        switch r {
+        case let .token(key, expiresAt, plan): return .signedIn(key: key, expiresAt: expiresAt, plan: plan)
+        case .notFound: return .notFound
+        case .denied: return .denied
+        case .unreadable: return .unreadable
+        }
+    }
+    private static func signIn(_ k: KeptSignIn) -> SignInRead {
+        switch k {
+        case let .signedIn(key, expiresAt, plan): return .token(key: key, expiresAt: expiresAt, plan: plan)
+        case .notFound: return .notFound
+        case .denied: return .denied
+        case .unreadable: return .unreadable
+        }
+    }
+
+    /// An event as the library takes it.
+    private enum Wire: Encodable {
+        case event(ReaderEvent)
+        /// A usage answer or failure whose sign-in isn't said: the one the read under way was asked with.
+        case unkeyed(usage: DirectReading?, failure: ReadFailure?, asked: Date, generation: Int, now: Date)
+
+        private enum Key: String, CodingKey { case event, usage, failure, asked, generation, now }
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .event(let e): try e.encode(to: encoder)
+            case let .unkeyed(usage, failure, asked, generation, now):
+                var c = encoder.container(keyedBy: Key.self)
+                try c.encode(failure == nil ? "usageAnswer" : "usageFailed", forKey: .event)
+                try c.encodeIfPresent(usage, forKey: .usage); try c.encodeIfPresent(failure, forKey: .failure)
+                try c.encode(asked, forKey: .asked); try c.encode(generation, forKey: .generation); try c.encode(now, forKey: .now)
             }
         }
-        guard let o = v as? [String: Any] else { return nil }
-        if let code = UsageCore.int(o["http"]) { return .http(code) }
-        if let why = o["network"] as? String { return .network(why) }
-        return nil
     }
 
-    private static func signInWire(_ r: SignInRead) -> Any {
-        switch r {
-        case let .token(key, expiresAt, plan): return ["kind": "token", "key": key, "expiresAt": UsageCore.t(expiresAt), "plan": UsageCore.s(plan)] as [String: Any]
-        case .notFound: return ["kind": "notFound"]
-        case .denied: return ["kind": "denied"]
-        case .unreadable: return ["kind": "unreadable"]
-        }
-    }
-
-    private static func signInOf(_ v: Any?) -> SignInRead? {
-        guard let o = v as? [String: Any] else { return nil }
-        switch o["kind"] as? String {
-        case "token": return (o["key"] as? String).map { .token(key: $0, expiresAt: UsageCore.date(o["expiresAt"]), plan: o["plan"] as? String) }
-        case "notFound": return .notFound
-        case "denied": return .denied
-        case "unreadable": return .unreadable
-        default: return nil
-        }
-    }
-
-    /// An event in the library's JSON: its name under `event`, its fields in camelCase, times in seconds since 1970.
-    private static func wire(_ e: Event) -> [String: Any] {
-        let t = UsageCore.t, s = UsageCore.s
+    private static func wire(_ e: Event) -> Wire {
+        func request(_ key: String, _ generation: Int, _ asked: Date) -> ReaderRequest { ReaderRequest(key: key, generation: generation, asked: asked) }
         switch e {
-        case let .tick(now, line, folderThere):
-            return ["event": "tick", "now": t(now), "statusLine": UsageCore.usage(line), "folderThere": folderThere]
-        case let .folderLooked(changed, seen, now):
-            return ["event": "folderLooked", "changed": changed, "seen": UsageCore.seat(seen), "now": t(now)]
-        case let .profile(linked, poll):
-            return ["event": "profile", "linked": UsageCore.seat(linked), "poll": UsageCore.n(poll)]
-        case let .relinked(folderMoved, now):
-            return ["event": "relinked", "folderMoved": folderMoved, "now": t(now)]
-        case let .folderMoved(now):
-            return ["event": "folderMoved", "now": t(now)]
-        case .readNow:
-            return ["event": "readNow"]
-        case .refreshRequested:
-            return ["event": "refreshRequested"]
+        case let .tick(now, line, folderThere): return .event(.tick(now: now, statusLine: line?.direct, folderThere: folderThere))
+        case let .folderLooked(changed, seen, now): return .event(.folderLooked(changed: changed, seen: seen, now: now))
+        case let .profile(linked, poll): return .event(.profile(linked: linked, poll: poll))
+        case let .relinked(folderMoved, now): return .event(.relinked(folderMoved: folderMoved, now: now))
+        case let .folderMoved(now): return .event(.folderMoved(now: now))
+        case .readNow: return .event(.readNow)
+        case .refreshRequested: return .event(.refreshRequested)
         case let .adopt(usage, email, owner, plan, note, ownerAccount, ownerOrganization):
-            return ["event": "adopt", "usage": UsageCore.usage(usage), "loginEmail": s(email), "owner": s(owner), "plan": s(plan),
-                    "renewNote": s(note), "ownerAccount": s(ownerAccount), "ownerOrganization": s(ownerOrganization)]
-        case let .signInRead(read, generation, now):
-            return ["event": "signInRead", "read": signInWire(read), "generation": generation, "now": t(now)]
-        case let .signInRecordChanged(now, floor):
-            return ["event": "signInRecordChanged", "now": t(now), "floor": UsageCore.n(floor)]
+            return .event(.adopt(usage.direct, loginEmail: email, owner: owner, plan: plan, renewNote: note, ownerAccount: ownerAccount, ownerOrganization: ownerOrganization))
+        case let .signInRead(read, generation, now): return .event(.signInRead(kept(read), generation: generation, now: now))
+        case let .signInRecordChanged(now, floor): return .event(.signInRecordChanged(now: now, floor: floor))
         case let .usageAnswer(usage, key, asked, generation, now):
-            return ["event": "usageAnswer", "usage": UsageCore.usage(usage), "key": s(key), "asked": t(asked), "generation": generation, "now": t(now)]
-        case let .usageFailed(failure, asked, generation, now, key):
-            return ["event": "usageFailed", "failure": failureWire(failure), "asked": t(asked), "generation": generation, "now": t(now), "key": s(key)]
+            guard let key else { return .unkeyed(usage: usage?.direct, failure: nil, asked: asked, generation: generation, now: now) }
+            return .event(.usageAnswer(usage?.direct, request(key, generation, asked), now: now))
+        case let .usageFailed(f, asked, generation, now, key):
+            guard let key else { return .unkeyed(usage: nil, failure: failure(f), asked: asked, generation: generation, now: now) }
+            return .event(.usageFailed(failure(f), request(key, generation, asked), now: now))
         case let .lookupAnswer(email, key, asked, generation, expected, now, account, organization):
-            return ["event": "lookupAnswer", "email": s(email), "key": key, "asked": t(asked), "generation": generation, "expected": s(expected),
-                    "now": t(now), "account": s(account), "organization": s(organization)]
+            return .event(.lookupAnswer(email: email, request(key, generation, asked), expected: expected, now: now, account: account, organization: organization))
         case let .accountFound(email, key, expected, now, account, organization):
-            return ["event": "accountFound", "email": email, "key": key, "expected": s(expected), "now": t(now), "account": s(account),
-                    "organization": s(organization)]
-        case let .lookupFailed(now):
-            return ["event": "lookupFailed", "now": t(now)]
-        case let .planLooked(facts, key, asked, generation, now):
-            return ["event": "planLooked", "facts": UsageCore.facts(facts), "key": key, "asked": t(asked), "generation": generation, "now": t(now)]
-        case let .adoptNoPlan(since):
-            return ["event": "adoptNoPlan", "since": t(since)]
-        case let .numbers(usage, now):
-            return ["event": "numbers", "usage": UsageCore.usage(usage), "now": t(now)]
-        case let .renewRefused(note):
-            return ["event": "renewRefused", "note": note]
-        case let .renewStarted(note):
-            return ["event": "renewStarted", "note": note]
-        case let .renewEnded(note, generation):
-            return ["event": "renewEnded", "note": note, "generation": generation]
-        case .written:
-            return ["event": "written"]
-        case .stop:
-            return ["event": "stop"]
+            return .event(.accountFound(email: email, key: key, expected: expected, now: now, account: account, organization: organization))
+        case let .lookupFailed(now): return .event(.lookupFailed(now: now))
+        case let .planLooked(facts, key, asked, generation, now): return .event(.planLooked(facts?.direct, request(key, generation, asked), now: now))
+        case let .adoptNoPlan(since): return .event(.adoptNoPlan(since: since))
+        case let .numbers(usage, now): return .event(.numbers(usage.direct, now: now))
+        case let .renewRefused(note): return .event(.renewRefused(note: note))
+        case let .renewStarted(note): return .event(.renewStarted(note: note))
+        case let .renewEnded(note, generation): return .event(.renewEnded(note: note, generation: generation))
+        case .written: return .event(.written)
+        case .stop: return .event(.stop)
         }
     }
 
-    private static func request(_ o: [String: Any]) -> Request? {
-        guard let key = o["key"] as? String, let gen = UsageCore.int(o["generation"]), let asked = UsageCore.date(o["asked"]) else { return nil }
-        return Request(key: key, generation: gen, asked: asked)
-    }
-
-    /// An action from the library's JSON; nil for one this build does not know (a newer library's).
-    private static func action(_ o: [String: Any]) -> Action? {
-        switch o["action"] as? String {
-        case "readSignIn": return UsageCore.int(o["generation"]).map { .readSignIn(generation: $0) }
-        case "keepSignIn": return .keepSignIn
-        case "forgetSignIn": return .forgetSignIn
-        case "lookUp": return request(o).map { .lookUp($0) }
-        case "fetchUsage": return request(o).map { .fetchUsage($0) }
-        case "lookUpPlan": return request(o).map { .lookUpPlan($0) }
-        case "noPlanBegan": return UsageCore.date(o["since"]).map { .noPlanBegan(since: $0) }
-        case "planBack": return .planBack
-        case "askThroughClaude": return request(o).map { .askThroughClaude($0) }
-        case "considerRenew": return .considerRenew
-        case "numbersTaken":
-            guard let u = UsageCore.usage(state: o["usage"] as? [String: Any]), let now = UsageCore.date(o["now"]) else { return nil }
-            return .numbersTaken(u, creditsBefore: UsageCore.credits(state: o["creditsBefore"] as? [String: Any]), now: now)
-        case "planResetRead": return .planResetRead(UsageCore.date(o["at"]))
-        case "startedOver": return .startedOver
-        case "lookAfresh": return .lookAfresh
-        case "signInNotThereYet": return .signInNotThereYet
-        case "recordChanged": return .recordChanged
-        case "save": return .save
-        case "tick": return .tick
-        default: return nil
+    /// The library's action in the app's words; nil for one this build does not know (a newer library's).
+    private static func action(_ a: ReaderAction) -> Action? {
+        func request(_ r: ReaderRequest) -> Request { Request(key: r.key, generation: r.generation, asked: r.asked) }
+        switch a {
+        case .readSignIn(let generation): return .readSignIn(generation: generation)
+        case .keepSignIn: return .keepSignIn
+        case .forgetSignIn: return .forgetSignIn
+        case .lookUp(let r): return .lookUp(request(r))
+        case .fetchUsage(let r): return .fetchUsage(request(r))
+        case .lookUpPlan(let r): return .lookUpPlan(request(r))
+        case .noPlanBegan(let since): return .noPlanBegan(since: since)
+        case .planBack: return .planBack
+        case .askThroughClaude(let r): return .askThroughClaude(request(r))
+        case .considerRenew: return .considerRenew
+        case let .numbersTaken(u, before, now): return .numbersTaken(Usage(u), creditsBefore: before.map(Credits.init), now: now)
+        case .planResetRead(let at): return .planResetRead(at)
+        case .startedOver: return .startedOver
+        case .lookAfresh: return .lookAfresh
+        case .signInNotThereYet: return .signInNotThereYet
+        case .recordChanged: return .recordChanged
+        case .save: return .save
+        case .tick: return .tick
+        case .other: return nil
         }
     }
 
-    /// What the reader shows: the library's view (`au_reader_view`), documented in its header.
+    /// What the reader shows: the library's view in the app's types.
     private struct State {
         var usage: Usage?
         var creditsAt: Date?
-        var state: FetchState
+        /// (as it is with no reader at all)
+        var state = FetchState.failed("the usage library made no reader")
         var plan: String?
         var numbersOwner: String?, numbersAccount: String?, numbersOrganization: String?, numbersKey: String?
         var held: Held?
-        var unconfirmed: Bool
+        var unconfirmed = false
         var noPlanSince: Date?
-        var nextFetch: Date
-        var inFlight: Bool, failing: Bool, stopped: Bool, renewing: Bool
-        var generation: Int
+        var nextFetch = Date.distantPast
+        var inFlight = false, failing = true, stopped = false, renewing = false
+        var generation = 0
         var renewNote: String?
-        var onOtherAccount: Bool, watchesSignIn: Bool
+        var onOtherAccount = false, watchesSignIn = false
         // the sign-in it keeps (never its token)
         var loginEmail: String?
         var kept: SignInRead?
-        var loginRejected: Bool, rewriteDue: Bool
-        var lastLoginRead: Date
+        var loginRejected = false, rewriteDue = false
+        var lastLoginRead = Date.distantPast
 
-        init(_ o: [String: Any]) {
-            usage = UsageCore.usage(state: o["usage"] as? [String: Any])
-            creditsAt = UsageCore.date(o["creditsAt"])
-            let reason = o["failureReason"] as? String ?? ""
-            switch o["stateKind"] as? String {
-            case "ok": state = .ok
-            case "noLogin": state = .noLogin
-            case "expired": state = .expired
-            case "denied": state = .denied
-            case "unreadable": state = .unreadable
-            case "rateLimited": state = .rateLimited
-            case "noPlan": state = .noPlan
-            case "failed": state = .failed(reason)
-            default: state = .idle
+        init() {}
+        init(_ v: ReaderView) {
+            usage = v.usage.map(Usage.init); creditsAt = v.creditsAt
+            switch v.stateKind {
+            case .ok: state = .ok
+            case .noLogin: state = .noLogin
+            case .expired: state = .expired
+            case .denied: state = .denied
+            case .unreadable: state = .unreadable
+            case .rateLimited: state = .rateLimited
+            case .noPlan: state = .noPlan
+            case .failed: state = .failed(v.failureReason ?? "")
+            case .idle, .other: state = .idle
             }
-            plan = o["plan"] as? String
-            numbersOwner = o["numbersOwner"] as? String; numbersAccount = o["numbersAccount"] as? String
-            numbersOrganization = o["numbersOrganization"] as? String; numbersKey = o["numbersKey"] as? String
-            held = (o["held"] as? [String: Any]).flatMap { h in
-                UsageCore.usage(state: h["usage"] as? [String: Any]).flatMap { u in (h["key"] as? String).map { Held(usage: u, key: $0) } }
-            }
-            unconfirmed = UsageCore.bool(o["unconfirmed"]) ?? false
-            noPlanSince = UsageCore.date(o["noPlanSince"])
-            nextFetch = UsageCore.date(o["nextFetch"]) ?? .distantPast
-            inFlight = UsageCore.bool(o["inFlight"]) ?? false; failing = UsageCore.bool(o["failing"]) ?? false
-            stopped = UsageCore.bool(o["stopped"]) ?? false; renewing = UsageCore.bool(o["renewing"]) ?? false
-            generation = UsageCore.int(o["generation"]) ?? 0
-            renewNote = o["renewNote"] as? String
-            onOtherAccount = UsageCore.bool(o["onOtherAccount"]) ?? false; watchesSignIn = UsageCore.bool(o["watchesSignIn"]) ?? false
-            loginEmail = o["loginEmail"] as? String
-            kept = ReaderMachine.signInOf(o["kept"])
-            loginRejected = UsageCore.bool(o["loginRejected"]) ?? false; rewriteDue = UsageCore.bool(o["rewriteDue"]) ?? false
-            lastLoginRead = UsageCore.date(o["lastLoginRead"]) ?? .distantPast
+            plan = v.plan
+            numbersOwner = v.numbersOwner; numbersAccount = v.numbersAccount; numbersOrganization = v.numbersOrganization; numbersKey = v.numbersKey
+            held = v.held.map { Held(usage: Usage($0.usage), key: $0.key) }
+            unconfirmed = v.unconfirmed; noPlanSince = v.noPlanSince
+            nextFetch = v.nextFetch ?? .distantPast
+            inFlight = v.inFlight; failing = v.failing; stopped = v.stopped; renewing = v.renewing
+            generation = v.generation; renewNote = v.renewNote
+            onOtherAccount = v.onOtherAccount; watchesSignIn = v.watchesSignIn
+            loginEmail = v.loginEmail; kept = v.kept.map(ReaderMachine.signIn)
+            loginRejected = v.loginRejected; rewriteDue = v.rewriteDue
+            lastLoginRead = v.lastLoginRead ?? .distantPast
         }
     }
-
-    // the sign-in it keeps (never its token)
-    /// The address the account lookup gave for the kept sign-in.
-    var loginEmail: String? { view.loginEmail }
-    /// The sign-in kept: its key, when it lapses and its plan; nil before one was read.
-    var kept: SignInRead? { view.kept }
-    /// The kept sign-in was refused (rejected or expired) at the last read.
-    var loginRejected: Bool { view.loginRejected }
-    /// When the sign-in was last read; `.distantPast` for never.
-    var lastLoginRead: Date { view.lastLoginRead }
-    /// The next save writes the record even when nothing changed (a refresh asked for, every read's answer).
-    var rewriteDue: Bool { view.rewriteDue }
 }
 
 #if CL_AUDIT_CHECKS
@@ -607,112 +544,126 @@ extension ReaderMachine {
         case address(String?)
     }
 
-    struct Inside {
-        var timing: Timing
-        var linked: Seat?, seen: Seat?
-        var loginAccount: String?, loginOrganization: String?, profileFor: String?
-        var heldReads: Int
-        var ownerByKey: [String: String], accountByKey: [String: String], organizationByKey: [String: String]
-        var lookupFails: Int
-        var nextLookup: Date
-        var planFacts: PlanFacts?
-        var planKey: String?
-        var planCheckedAt: Date
-        var claudeNoLimitsKey: String?
-        var nextPlanCheck: Date
-        var expiredLineAt: Date
-        var forceLoginRead: Bool
-        var backoff: TimeInterval
-        var askedKey: String?
-        var fallingBackFrom: Failure?
-        var lastAsked: Date
-        var signInChangedAt: Date?
-        var signInRetries: Int
-
-        init(_ o: [String: Any]) {
-            func strings(_ v: Any?) -> [String: String] { (v as? [String: String]) ?? [:] }
-            func seat(_ k: String) -> Seat? { UsageCore.seat(o[k] as? [String: Any]) }
-            func date(_ k: String) -> Date { UsageCore.date(o[k]) ?? .distantPast }
-            let t = o["timing"] as? [String: Any] ?? [:]
-            timing = Timing(poll: UsageCore.double(t["poll"]) ?? 0, endpointSource: t["endpointSource"] as? String ?? "")
-            timing.signInRetry = UsageCore.double(t["signInRetry"])
-            linked = seat("linked"); seen = seat("seen")
-            loginAccount = o["loginAccount"] as? String
-            loginOrganization = o["loginOrganization"] as? String; profileFor = o["profileFor"] as? String
-            heldReads = UsageCore.int(o["heldReads"]) ?? 0
-            ownerByKey = strings(o["ownerByKey"]); accountByKey = strings(o["accountByKey"]); organizationByKey = strings(o["organizationByKey"])
-            lookupFails = UsageCore.int(o["lookupFails"]) ?? 0
-            nextLookup = date("nextLookup")
-            planFacts = UsageCore.facts(state: o["planFacts"] as? [String: Any])
-            planKey = o["planKey"] as? String; planCheckedAt = date("planCheckedAt")
-            claudeNoLimitsKey = o["claudeNoLimitsKey"] as? String; nextPlanCheck = date("nextPlanCheck")
-            expiredLineAt = date("expiredLineAt")
-            forceLoginRead = UsageCore.bool(o["forceLoginRead"]) ?? false
-            backoff = UsageCore.double(o["backoff"]) ?? 0
-            askedKey = o["askedKey"] as? String; fallingBackFrom = ReaderMachine.failureOf(o["fallingBackFrom"])
-            lastAsked = date("lastAsked")
-            signInChangedAt = UsageCore.date(o["signInChangedAt"])
-            signInRetries = UsageCore.int(o["signInRetries"]) ?? 0
+    /// (`reader.inspect`'s own names; a member it hasn't is nil)
+    private struct Inside: Decodable {
+        /// A failure as a snapshot writes it: a word, or {"http": 500} and {"network": "…"}.
+        struct Failed: Decodable {
+            var failure: Failure?
+            private struct Told: Decodable { var http: Int?, network: String? }
+            init(from decoder: Decoder) throws {
+                if let word = try? decoder.singleValueContainer().decode(String.self) {
+                    switch word {
+                    case "signInRejected": failure = .signInRejected
+                    case "rateLimited": failure = .rateLimited
+                    case "signInGone": failure = .signInGone
+                    case "unexpectedReply": failure = .unexpectedReply
+                    case "noLimits": failure = .noLimits
+                    default: failure = nil
+                    }
+                } else {
+                    let t = try Told(from: decoder)
+                    failure = t.http.map(Failure.http) ?? t.network.map(Failure.network)
+                }
+            }
         }
+        var timing: ReaderTiming?
+        var linked: SeatIn?, seen: SeatIn?
+        var loginAccount: String?, loginOrganization: String?, profileFor: String?
+        var heldReads: Int?
+        var ownerByKey: [String: String]?, accountByKey: [String: String]?, organizationByKey: [String: String]?
+        var lookupFails: Int?
+        var nextLookup: Date?
+        var planFacts: AgentUsageDirect.PlanFacts?
+        var planKey: String?
+        var planCheckedAt: Date?
+        var claudeNoLimitsKey: String?
+        var nextPlanCheck: Date?, expiredLineAt: Date?
+        var forceLoginRead: Bool?
+        var backoff: TimeInterval?
+        var askedKey: String?
+        var fallingBackFrom: Failed?
+        var lastAsked: Date?, signInChangedAt: Date?
+        var signInRetries: Int?
     }
 
-    private var inside: Inside {
-        Inside(UsageCore.eval("reader.inspect", ["reader": UsageCore.object(snapshot) ?? [:]]) ?? [:])
+    private var inside: Inside? {
+        struct Ask: Encodable { var reader: JSONValue }
+        return ask("reader.inspect", as: Inside.self) { Ask(reader: $0) }
     }
 
     /// The account the profile is linked to.
-    var linked: Seat? { inside.linked }
+    var linked: Seat? { inside?.linked?.seat }
     /// Whether the library refuses this event as it is (asked of a copy: this reader is left alone). The checks of what stands for
     /// a refused answer ask this first, so none of them can pass without a refusal.
     func refuses(_ event: Event) -> Bool {
         var copy = self
-        return copy.give(Self.wire(event), event) == nil
+        return copy.give(event) == nil
     }
 
     /// The reader's intervals in effect.
-    var timing: Timing { inside.timing }
+    var timing: Timing {
+        let t = inside?.timing
+        var out = Timing(poll: t?.poll ?? 0, endpointSource: t?.endpointSource ?? "")
+        out.signInRetry = t?.signInRetry
+        return out
+    }
     /// The last account the folder's record named (the sign-in watch).
-    var seen: Seat? { inside.seen }
-    var loginAccount: String? { inside.loginAccount }
-    var loginOrganization: String? { inside.loginOrganization }
-    var profileFor: String? { inside.profileFor }
-    var heldReads: Int { inside.heldReads }
-    var ownerByKey: [String: String] { inside.ownerByKey }
-    var accountByKey: [String: String] { inside.accountByKey }
-    var organizationByKey: [String: String] { inside.organizationByKey }
-    var lookupFails: Int { inside.lookupFails }
-    var nextLookup: Date { inside.nextLookup }
-    var planFacts: PlanFacts? { inside.planFacts }
-    var planKey: String? { inside.planKey }
-    var planCheckedAt: Date { inside.planCheckedAt }
-    var claudeNoLimitsKey: String? { inside.claudeNoLimitsKey }
-    var nextPlanCheck: Date { inside.nextPlanCheck }
-    var expiredLineAt: Date { inside.expiredLineAt }
-    var forceLoginRead: Bool { inside.forceLoginRead }
-    var backoff: TimeInterval { inside.backoff }
-    var askedKey: String? { inside.askedKey }
-    var fallingBackFrom: Failure? { inside.fallingBackFrom }
-    var lastAsked: Date { inside.lastAsked }
-    var signInChangedAt: Date? { inside.signInChangedAt }
-    var signInRetries: Int { inside.signInRetries }
+    var seen: Seat? { inside?.seen?.seat }
+    var loginAccount: String? { inside?.loginAccount }
+    var loginOrganization: String? { inside?.loginOrganization }
+    var profileFor: String? { inside?.profileFor }
+    var heldReads: Int { inside?.heldReads ?? 0 }
+    var ownerByKey: [String: String] { inside?.ownerByKey ?? [:] }
+    var accountByKey: [String: String] { inside?.accountByKey ?? [:] }
+    var organizationByKey: [String: String] { inside?.organizationByKey ?? [:] }
+    var lookupFails: Int { inside?.lookupFails ?? 0 }
+    var nextLookup: Date { inside?.nextLookup ?? .distantPast }
+    var planFacts: PlanFacts? { inside?.planFacts.map { PlanFacts($0) } }
+    var planKey: String? { inside?.planKey }
+    var planCheckedAt: Date { inside?.planCheckedAt ?? .distantPast }
+    var claudeNoLimitsKey: String? { inside?.claudeNoLimitsKey }
+    var nextPlanCheck: Date { inside?.nextPlanCheck ?? .distantPast }
+    var expiredLineAt: Date { inside?.expiredLineAt ?? .distantPast }
+    var forceLoginRead: Bool { inside?.forceLoginRead ?? false }
+    var backoff: TimeInterval { inside?.backoff ?? 0 }
+    var askedKey: String? { inside?.askedKey }
+    var fallingBackFrom: Failure? { inside?.fallingBackFrom?.failure }
+    var lastAsked: Date { inside?.lastAsked ?? .distantPast }
+    var signInChangedAt: Date? { inside?.signInChangedAt }
+    var signInRetries: Int { inside?.signInRetries ?? 0 }
 
     /// The kept sign-in is to be read again at `now`: the rule the library's own tick applies (`reader.needs_sign_in_read`).
     func needsSignInRead(now: Date) -> Bool {
-        UsageCore.eval("reader.needs_sign_in_read", ["reader": UsageCore.object(snapshot) ?? [:], "now": UsageCore.t(now)])?["needsSignInRead"] as? Bool ?? false
+        struct Answer: Decodable { var needsSignInRead: Bool }
+        return ask("reader.needs_sign_in_read", as: Answer.self) { Look(reader: $0, now: now) }?.needsSignInRead ?? false
     }
 
     /// The one "is it another account" rule: what a clue names, against the profile's account (the linked seat, by the one
     /// owner rule), or against an expected address (any case). The library's rule (`reader.belongs`).
     func belongs(_ clue: Clue, expected: String? = nil) -> Belongs {
-        let c: [String: Any]
-        switch clue {
-        case .seat(let s): c = ["seat": UsageCore.seat(s)]
-        case .address(let a): c = ["address": UsageCore.s(a), "expected": UsageCore.s(expected)]
+        /// (a member is there though it is null: which one is there says what is asked)
+        enum Asked: Encodable {
+            case seat(SeatIn?), address(String?, expected: String?)
+            private enum Key: String, CodingKey { case seat, address, expected }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: Key.self)
+                switch self {
+                case .seat(let s): try c.encode(s, forKey: .seat)
+                case let .address(a, expected): try c.encode(a, forKey: .address); try c.encode(expected, forKey: .expected)
+                }
+            }
         }
-        switch UsageCore.word("reader.belongs", ["linked": UsageCore.seat(linked), "clue": c]) {
-        case "notLinked": return .notLinked
-        case "same": return .same
-        case "other": return .other
+        struct Ask: Encodable { var linked: SeatIn?, clue: Asked }
+        let asked: Asked
+        switch clue {
+        case .seat(let s): asked = .seat(s.map(SeatIn.init))
+        case .address(let a): asked = .address(a, expected: expected)
+        }
+        let word = usageAnswer("reader.belongs") { try UsageRules.eval("reader.belongs", Ask(linked: linked.map(SeatIn.init), clue: asked), as: String.self) }
+        switch word {
+        case "notLinked"?: return .notLinked
+        case "same"?: return .same
+        case "other"?: return .other
         default: return .unknown
         }
     }
