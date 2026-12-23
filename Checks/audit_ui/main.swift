@@ -599,5 +599,56 @@ do {
           "the names' column takes 110 pt at the least and two fifths of a wide list at the most (\(CapacityRows.nameCap(listWidth: 340)), \(CapacityRows.nameCap(listWidth: 700)))")
 }
 
+// ---- other AI tools (Modules/audit_ui/OtherProductsCard.swift) and a billing row that needs a look (BillingReview): the words, and pictures
+// of both at a regular and a narrow width into Checks/.work/audit_ui/out
+do {
+    check(OtherProduct.percent(38.4) == "38%" && OtherProduct.percent(nil) == "–" && OtherProduct.fill(130) == 1 && OtherProduct.fill(-2) == 0 && OtherProduct.fill(nil) == 0, "another tool's percent and its bar, held inside it")
+    /// The size a view takes and its picture, in one face.
+    func draw(_ v: some View, _ name: String?, face: FaceTheme, width: CGFloat) -> CGSize {
+        let host = NSHostingView(rootView: v.frame(width: width).padding(name == nil ? 0 : 16).background(name == nil ? Color.clear : (face.light ? Color.hex(0xd9dbe0) : Color.hex(0x17181b)))
+            .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark))
+        host.appearance = NSAppearance(named: face.light ? .aqua : .darkAqua)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        if let name, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let out = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent().appendingPathComponent("out")
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name + ".png"))
+        }
+        return host.fittingSize
+    }
+    let tools = [
+        OtherProduct(id: "codex", name: "Codex", measured: "measured 13:10", limits: [.init(id: "a", name: "5-hour", percent: 38, words: "resets 15:28"), .init(id: "b", name: "Week", percent: 86, words: "resets Sat 09:00")]),
+        OtherProduct(id: "antigravity", name: "Antigravity", measured: "measured 14:02", limits: [.init(id: "c", name: "Claude and GPT · 5-hour", percent: 97, words: "resets 16:40"), .init(id: "d", name: "Gemini · Week", percent: nil, words: "")], canStop: true)]
+    let offer = [tools[0], OtherProduct(id: "antigravity", name: "Antigravity", offer: true)]
+    let billing = BillingSource(edit: { _, _ in })
+    let row = BillingAccount(key: "a", name: "Work", plan: "Ultra", kind: .renews, date: Date(timeIntervalSince1970: 1_800_000_000), price: 200, typed: true, paysThisMonth: true)
+    var asks = row
+    asks.key = "b"; asks.name = "Lab"; asks.review = "Billing is on, but a cancellation was recorded on 3 Dec 2026: check the switch."
+    billing.set(accounts: [row, asks], total: nil)
+    for (n, face) in [("std", FaceTheme.of(.std)), ("silver", FaceTheme.of(.silver))] {
+        for (w, width) in [("wide", CGFloat(720)), ("narrow", 440)] {
+            _ = draw(OtherProductsCard(feed: Feed(tools), show: { _ in }, hide: { _ in }), "tools-\(n)-\(w)", face: face, width: width)
+            _ = draw(OtherProductsCard(feed: Feed(offer), show: { _ in }, hide: { _ in }), "offer-\(n)-\(w)", face: face, width: width)
+            _ = draw(BillingCard(source: billing), "billing-review-\(n)-\(w)", face: face, width: width)
+        }
+    }
+    // with no other tool the Dashboard is exactly what it was: no card, no gap where one would be
+    func page(_ card: Bool, _ list: [OtherProduct]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Color.gray.frame(height: 40)
+            if card { OtherProductsCard(feed: Feed(list), show: { _ in }, hide: { _ in }) }
+            Color.gray.frame(height: 40)
+        }
+    }
+    let without = draw(page(false, []), nil, face: .std, width: 600).height, none = draw(page(true, []), nil, face: .std, width: 600).height, some = draw(page(true, tools), nil, face: .std, width: 600).height
+    check(without == 94 && none == without && some > without + 60, "no other tool: no card and no gap (\(without), \(none), \(some))")
+    // the line under a row moves nothing above it
+    func height(_ a: BillingAccount) -> CGFloat { let s = BillingSource(edit: { _, _ in }); s.set(accounts: [a], total: nil); return draw(BillingRow(account: a, first: true).environment(\.billingSource, s), nil, face: .std, width: 640).height }
+    var plain = asks; plain.review = nil
+    check(height(asks) > height(plain) + 10 && height(asks) < height(plain) + 40, "a row that needs a look is one line taller, and no other")
+}
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

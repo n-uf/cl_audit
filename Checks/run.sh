@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -55,6 +55,13 @@
 #             usage endpoint's parsing, the profile reply's plan facts, seats and the one owner rule, the reader's backoff and its
 #             held readings, the stale / full / pace verdicts, the status file's decoding, Claude's status feed; every case's source
 #             line must exist, and no file of the Mac is read
+#   exchange  the readings shared with other programs of this user (Sources/UsageExchange.swift): what a record holds and never holds, its
+#             file's modes, a peer's newer reading shown with its own time and never one's own, a busy provider left alone by the
+#             schedule and Refresh now, the reader with a peer beside it; the other AI tools (Sources/OtherProducts.swift) on made-up homes
+#   register  the subscription register (Sources/SubscriptionRegister.swift): the billing settings taken over with nothing lost or made up,
+#             twice the same, edits and an older app's edits, a stop half way, conflicts for review, the library's resolver
+#   removal   Uninstall's moves to the Trash (a stand-in folder) with an outcome each and another try, a chosen backups folder, the
+#             5 s wait before anything is asked and Put Back in it, what either answer does. `Uninstall.run` itself never runs
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected)
 #   gallery   the look library's own pictures (Gallery/main.swift of the vendored cl_ui tag, or of CL_UI_LOCAL's worktree): every
@@ -64,7 +71,7 @@
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, render, scan, uiguard, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, render, scan, uiguard, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -112,15 +119,15 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|render|scan|gallery|uiguard|audit_ui)
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|render|scan|gallery|uiguard|audit_ui)
       if [[ $disturb -eq 0 ]] && why="$(disturbs "$a")"; then
         echo "refusing $a: $why. Set CL_AUDIT_DISTURB=1 when it may run now." >&2; exit 64
       fi
       suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract render scan uiguard audit_ui) ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal render scan uiguard audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,91p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,98p' "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -195,7 +202,7 @@ frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Se
 repo="$APP"
 . "$APP/scripts/modules.sh" || exit 1
 # the agent-usage library the app's usage logic runs in (Vendor/AGENT_USAGE): fetched when missing, sha256 checked, then linked into every
-# program that compiles the app's sources (compile() below)
+# program that compiles the app's sources (compile() below). AGENT_USAGE_LOCAL=<dir>: that build instead, said loudly (scripts/agent-usage.sh)
 "$APP/scripts/vendor.sh" --check usage >&2 || exit 1
 . "$APP/scripts/agent-usage.sh" || exit 1
 MODS="$WORK/kit-modules"
@@ -492,6 +499,27 @@ run_capacity() {
   local dir="$WORK/capacity"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-capacity" "$HERE/capacity/main.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-capacity"
+}
+
+# the readings shared with other programs, on peers this suite makes in its own home (Checks/exchange/main.swift)
+run_exchange() {
+  local dir="$WORK/exchange"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-exchange" "$HERE/exchange/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-exchange"
+}
+
+# the subscription register (Checks/register/main.swift): made-up billing settings in a preference domain of the run's own
+run_register() {
+  local dir="$WORK/register"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-register" "$HERE/register/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-register"
+}
+
+# Uninstall's moves and the wait before its question (Checks/removal/main.swift): the Trash is a folder of the suite's home
+run_removal() {
+  local dir="$WORK/removal"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-removal" "$HERE/removal/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-removal"
 }
 
 # the stats card's numbers: the app's sources and the suite's fixture replies; no session file is read

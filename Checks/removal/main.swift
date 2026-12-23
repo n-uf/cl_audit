@@ -1,0 +1,217 @@
+// Uninstall and cl_audit.app in the Trash (Sources/UninstallData.swift, TrashWatch.swift): what goes to the Trash and what never does, an
+// outcome per thing and another try, the wait before anything is asked (5 seconds of awake time, given up when the app is back), and
+// what either answer does.
+//
+// Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/removal/home (Checks/run.sh sets and guards it). The Trash is a folder of
+// this home (Uninstall.toTrash's stand-in): nothing of the person's is touched, no agent is stopped and `Uninstall.run` never runs.
+import AppKit
+import Foundation
+import ProfileCore
+
+setbuf(stdout, nil)
+Store.announce = {}; Store.announceStatus = { _ in }
+let home = NSHomeDirectory()
+guard home.hasSuffix("/Checks/.work/removal/home") else { print("refusing: HOME is \(home)"); exit(2) }
+guard Store.folder.path.hasPrefix(home) else { print("refusing: the data folder is outside the throwaway home"); exit(2) }
+var passed = 0, failed = 0
+func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    if ok { passed += 1 } else { failed += 1; print("FAIL (line \(line)): \(what)") }
+}
+let fm = FileManager.default
+func put(_ path: String, _ text: String = "x") {
+    try! fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try! Data(text.utf8).write(to: URL(fileURLWithPath: path))
+}
+func there(_ path: String) -> Bool { fm.fileExists(atPath: path) }
+let bin = home + "/bin-stand-in"
+var refuse = Set<String>()          // names the stand-in Trash won't take
+Uninstall.toTrash = { url in
+    if refuse.contains(url.lastPathComponent) { throw CocoaError(.fileWriteNoPermission) }
+    try fm.createDirectory(atPath: bin, withIntermediateDirectories: true)
+    var to = bin + "/" + url.lastPathComponent, n = 1
+    while there(to) { n += 1; to = "\(bin)/\(url.lastPathComponent) \(n)" }
+    try fm.moveItem(atPath: url.path, toPath: to)
+}
+func emptyBin() { try? fm.removeItem(atPath: bin) }
+
+// MARK: 1. the wait
+do {
+    let s: UInt64 = 1_000_000_000
+    var w = TrashWatch()
+    check(w.look(gone: false, uptime: 100 * s) == .idle && !w.active, "the app is there: nothing")
+    check(w.look(gone: true, uptime: 101 * s) == .waiting && w.active, "it is away: a wait begins")
+    check(w.look(gone: true, uptime: 106 * s - 1) == .waiting, "a nanosecond short of 5 seconds: still waiting")
+    check(w.look(gone: true, uptime: 106 * s) == .ask, "5 seconds of awake time: ask")
+    w = TrashWatch()
+    _ = w.look(gone: true, uptime: 200 * s)
+    check(w.look(gone: false, uptime: 204 * s) == .back && !w.active, "back before that (an update, Put Back): the wait gives itself up")
+    check(w.look(gone: false, uptime: 205 * s) == .idle, "…and it is as if nothing had been")
+    check(w.look(gone: true, uptime: 210 * s) == .waiting && w.look(gone: true, uptime: 214 * s) == .waiting && w.look(gone: true, uptime: 215 * s) == .ask, "away again: a whole new wait")
+    w = TrashWatch()
+    _ = w.look(gone: true, uptime: 300 * s)
+    check(w.look(gone: true, uptime: 10 * s) == .waiting && w.look(gone: true, uptime: 14 * s) == .waiting && w.look(gone: true, uptime: 15 * s) == .ask, "a counter that starts over (a restart) begins the wait again")
+    let a = TrashWatch.uptime(); usleep(20_000); let b = TrashWatch.uptime()
+    check(b > a && b - a >= 15_000_000 && b - a < 5_000_000_000, "the clock is one of awake time in nanoseconds")
+    check(abs(Double(TrashWatch.uptime()) - Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))) < 1e9, "…CLOCK_UPTIME_RAW")
+}
+
+// MARK: 2. whether it is in its place
+do {
+    let apps = URL(fileURLWithPath: home + "/Apps"), mine = URL(fileURLWithPath: home + "/MyApps"), trash = home + "/.Trash"
+    func app(_ path: String, id: String?) {
+        try? fm.removeItem(atPath: path)
+        try! fm.createDirectory(atPath: path + "/Contents", withIntermediateDirectories: true)
+        if let id { (["CFBundleIdentifier": id] as NSDictionary).write(toFile: path + "/Contents/Info.plist", atomically: true) }
+    }
+    try! fm.createDirectory(at: apps, withIntermediateDirectories: true)
+    func installed() -> Bool { TrashWatch.installed(in: [apps, mine]) }
+    check(!installed(), "no app in either folder (one of which isn't there)")
+    app(trash + "/cl_audit.app", id: "local.usage-n-uf")
+    app(home + "/Downloads/cl_audit.app", id: "local.usage-n-uf")
+    check(!installed(), "copies in the Trash and in Downloads don't count")
+    app(apps.path + "/cl_audit Work.app", id: "local.usage-n-uf.work")
+    app(apps.path + "/cl_audit Agent.app", id: "local.usage-n-uf-agent")
+    check(!installed(), "nor do a Dock icon app or the agent: other identifiers")
+    app(apps.path + "/cl_audit.app", id: "com.example.other")
+    check(!installed(), "nor another app of its name")
+    app(apps.path + "/cl_audit.app", id: nil)
+    check(installed(), "one being copied there now (nothing to read in it yet) does: an update is under way")
+    try! fm.removeItem(atPath: apps.path + "/cl_audit.app")
+    app(mine.path + "/Audit renamed.app", id: "local.usage-n-uf")
+    check(installed(), "one under another name, in the home's Applications, does: known by its identifier")
+    check(TrashWatch.places.map(\.path) == ["/Applications", home + "/Applications"], "the places are /Applications and ~/Applications")
+}
+
+// MARK: 3. the wait at work
+do {
+    var time: UInt64 = 0, gone = true, looks = 0, back = 0, asked = 0
+    func watcher() -> TrashWatcher { TrashWatcher(uptime: { time }, gone: { looks += 1; return gone }, back: { back += 1 }, ask: { asked += 1 }) }
+    let s: UInt64 = 1_000_000_000
+    var w = watcher()
+    w.begin()
+    check(w.active && asked == 0, "away: it waits, and whoever holds it reads nothing (active)")
+    w.begin()
+    check(looks == 1, "asked again while it waits: nothing more")
+    time = 3 * s; w.step(); gone = false; time = 4 * s; w.step()
+    check(back == 1 && asked == 0 && !w.active, "Put Back within the wait: on as before, and nothing is asked")
+    time = 60 * s; w.step()
+    check(back == 1 && asked == 0, "…nor later")
+    gone = true; w = watcher(); w.begin(); time += 5 * s; w.step()
+    check(asked == 1 && w.active, "away for the whole wait: asked, once, and still nothing is read while the question stands")
+    w.end()
+    check(!w.active, "answered by the app's return: on as before")
+    gone = false; w = watcher(); w.begin()
+    check(!w.active && back == 1 && asked == 1, "there at the first look (a new copy beside the one in the Trash): no wait at all")
+    // by its own timer, on the real clock
+    gone = true; asked = 0
+    let real = TrashWatcher(gone: { gone }, back: { back += 1 }, ask: { asked += 1 })
+    let from = Date(); real.begin()
+    while asked == 0, Date().timeIntervalSince(from) < 9 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    let took = Date().timeIntervalSince(from)
+    check(asked == 1 && took >= 4.9 && took < 7, "on the real clock it asks after 5 seconds (\(took))")
+    real.end()
+}
+
+// MARK: 4. either answer
+do {
+    func run(_ a: Uninstall.TrashAnswer, _ report: Uninstall.Report = .init()) -> [String] {
+        var did: [String] = []
+        Uninstall.finish(a, move: { did.append("move"); return report }, tell: { _ in did.append("tell") }, unregister: { did.append("unregister") }, leave: { did.append("exit \($0)") })
+        return did
+    }
+    check(run(.move) == ["move", "unregister", "exit 0"], "Move Data to Trash: the data goes, the agent is unregistered, the process leaves with 0")
+    check(run(.keep) == ["unregister", "exit 0"], "Keep Data: nothing is moved; the agent is unregistered and the process leaves with 0 just the same")
+    check(run(.cameBack).isEmpty, "the app came back: nothing at all is done")
+    let bad = Uninstall.Report(items: [.init(what: "x", url: URL(fileURLWithPath: "/x"), outcome: .failed("no"))])
+    check(run(.move, bad) == ["move", "tell", "unregister", "exit 0"], "something couldn't be moved: said, then the same end")
+}
+
+// MARK: 5. the data goes to the Trash whole
+func world() -> (apps: [URL], chosen: URL) {
+    for p in [Store.folder.path, home + "/Apps2", home + "/Chosen"] { try? fm.removeItem(atPath: p) }
+    emptyBin(); refuse = []
+    let f = Store.folder.path
+    put(f + "/accounts.json", "{}"); put(f + "/status/work.json"); put(f + "/backups/work/keep.txt"); put(f + "/billing/register.json")
+    put(f + "/readings/v2/claude/anthropic/s-0123456789abcdef.json")
+    let apps = ["cl_audit Work", "cl_audit Main"].map { URL(fileURLWithPath: home + "/Apps2/\($0).app") }
+    apps.forEach { put($0.path + "/Contents/Info.plist") }
+    return (apps, URL(fileURLWithPath: home + "/Chosen"))
+}
+do {
+    let (apps, chosen) = world()
+    let items = Uninstall.moveData(apps: apps, folder: Store.folder, places: [Uninstall.backupsPlace(UserDefaults(suiteName: "cl-audit-removal-none-\(getpid())")!)])
+    check(items.map(\.outcome) == [.trashed, .trashed, .trashed] && !there(Store.folder.path) && apps.allSatisfy { !there($0.path) }, "the Dock icon apps and the data folder are gone from their places, each with its outcome")
+    let name = Store.folder.lastPathComponent
+    check(["accounts.json", "backups/work/keep.txt", "billing/register.json", "readings/v2/claude/anthropic/s-0123456789abcdef.json", "status/work.json"].allSatisfy { there("\(bin)/\(name)/\($0)") },
+          "…and whole in the Trash: the settings, the backups, the billing register and the shared readings")
+    check(there(bin + "/cl_audit Work.app") && there(bin + "/cl_audit Main.app"), "…with the Dock icon apps")
+    check(Uninstall.moveData(apps: apps, folder: Store.folder, places: [chosen]).map(\.outcome) == [.absent, .absent, .absent], "again: there is nothing left, and nothing fails")
+}
+
+// MARK: 6. what can't be moved is said, kept and tried again
+do {
+    let (apps, _) = world()
+    refuse = [Store.folder.lastPathComponent, "cl_audit Main.app"]
+    let app = URL(fileURLWithPath: home + "/Apps2/cl_audit.app"); put(app.path + "/Contents/Info.plist")
+    var r = Uninstall.Report(items: Uninstall.moveData(apps: apps, folder: Store.folder, places: []), kept: [], app: app)
+    check(!r.complete && r.failed.count == 2 && r.items.count == 3 && r.items[0].outcome == .trashed, "one that fails holds up no other")
+    check(there(Store.folder.path + "/backups/work/keep.txt") && there(apps[1].path) && there(app.path), "what couldn't be moved is where it was, whole: nothing is deleted instead")
+    check(r.problem?.contains("cl_audit Main") == true && r.problem?.contains("data folder") == true && r.problem?.contains("Try again") == true && r.problem?.contains("cl_audit itself stays") == true, "…and named, with why and what to do (\(r.problem ?? "-"))")
+    refuse = [Store.folder.lastPathComponent]
+    r = Uninstall.retry(r)
+    check(r.failed.count == 1 && !there(apps[1].path) && there(app.path) && r.app == app, "another try takes what it can; cl_audit stays while something is left")
+    refuse = []
+    r = Uninstall.retry(r)
+    check(r.complete && r.problem == nil && !there(Store.folder.path) && !there(app.path) && r.items.last?.outcome == .trashed && r.app == nil, "…and goes last, when nothing is")
+    // a move that says it worked and didn't
+    let (_, _) = world()
+    let honest = Uninstall.toTrash
+    Uninstall.toTrash = { _ in }
+    check(Uninstall.trash(Store.folder, "x").failed && there(Store.folder.path), "a Trash that takes nothing and says nothing isn't believed")
+    Uninstall.toTrash = honest
+}
+
+// MARK: 7. a backups folder the person chose
+do {
+    let (_, chosen) = world()
+    let code = home + "/.claude-rm"
+    put(code + "/projects/-p/00000000-0000-4000-8000-000000000001.jsonl", "{}\n")
+    func back(_ id: String) -> String {
+        let e = AccountEntry(id: id, name: id, label: "X", configDir: code)
+        return try! SessionsBackup.make(SessionsBackup.Source(e), kind: .manual, window: false, place: chosen).id
+    }
+    try! fm.createDirectory(at: chosen, withIntermediateDirectories: true)
+    let work = back("work"), main = back("main")
+    put(chosen.path + "/holiday.jpg"); put(chosen.path + "/Photos/a.jpg"); put(chosen.path + "/main/my notes.txt")
+    put(chosen.path + "/letters/20260101-120000-abcd/backup.json", #"{"id":"20260101-120000-abcd","profile":"someone"}"#)
+    try! fm.createSymbolicLink(atPath: chosen.path + "/linked", withDestinationPath: chosen.path + "/work")
+    let found = Uninstall.placedBackups(chosen, own: Store.folder).map(\.path)
+    check(found == [chosen.path + "/main/\(main)", chosen.path + "/work"], "the backups whose own manifest says so: a profile's folder whole when nothing else is in it (\(found.map { ($0 as NSString).lastPathComponent }))")
+    let items = Uninstall.moveData(apps: [], folder: Store.folder, places: [chosen])
+    check(items.count == 3 && items.allSatisfy { $0.outcome == .trashed } && there("\(bin)/work/\(work)/backup.json") && there("\(bin)/\(main)/backup.json"), "…go to the Trash")
+    check(["/holiday.jpg", "/Photos/a.jpg", "/main/my notes.txt", "/letters/20260101-120000-abcd/backup.json"].allSatisfy { there(chosen.path + $0) }, "…and everything else in the folder stays, and the folder with it")
+    check(Uninstall.placedBackups(Store.folder.appendingPathComponent("backups"), own: Store.folder).isEmpty, "cl_audit's own backups folder goes with its data, not on its own")
+    let suite = "cl-audit-removal-\(getpid())", d = UserDefaults(suiteName: suite)!
+    check(Uninstall.backupsPlace(d) == BackupPrefs.defaultPlace, "no folder chosen: cl_audit's own")
+    d.set("~/Chosen", forKey: BackupPrefs.placeKey)
+    check(Uninstall.backupsPlace(d).path == chosen.path, "the chosen one is read from the app's own preferences, whichever process asks")
+    d.removePersistentDomain(forName: suite)
+}
+
+// MARK: 8. the wiring, by its text
+do {
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+    func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
+    let u = text("Uninstall.swift")
+    check(!u.isEmpty && !u.contains("removeItem(at: Store.folder)") && !u.contains("removeItem(at: url)"), "Uninstall deletes neither the data folder nor a Dock icon app")
+    if let close = u.range(of: "UsageExchange.live?.close()"), let move = u.range(of: "moveData(apps:") { check(close.lowerBound < move.lowerBound, "…and stops its own writes before it moves the folder") }
+    else { check(false, "Uninstall's steps found") }
+    for f in ["Agent.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
+        check(!text(f).contains("urlForApplication(withBundleIdentifier: Installer.managerID)"), "\(f) never asks LaunchServices where cl_audit is")
+    }
+    check(text("TrashWatch.swift").contains("clock_gettime_nsec_np(CLOCK_UPTIME_RAW)") && !text("TrashWatch.swift").contains("Date()"), "the wait knows no wall clock")
+    check(u.contains("Move Data to Trash") && u.contains("Keep Data") && u.contains("NSApp.abortModal()"), "the question has its two answers and takes itself back")
+}
+
+print(failed == 0 ? "removal: \(passed) checks passed" : "removal: \(failed) FAILED, \(passed) passed")
+exit(failed == 0 ? 0 : 1)
