@@ -158,6 +158,7 @@ final class CapacityWidgetWriter {
         s.waiting = nil; s.nextTry = nil; s.claudeStatus = nil; s.limitMarks = nil
         s.fiveHour = nil; s.fiveHourResets = nil; s.noFiveHour = nil
         s.renewNote = nil; s.renewing = nil; s.problem = nil; s.source = nil; s.scoped = nil; s.offersWeekResets = nil
+        s.limitTimes = nil
         return s
     }
 

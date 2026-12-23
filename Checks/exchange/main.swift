@@ -62,6 +62,12 @@ var said = 0
 let mine = UsageExchange(owner: owner, peers: [quick, cli], home: home, announce: { said += 1 })
 /// Another program: the same library, its own folder.
 let other = UsageExchange(owner: quick, peers: [], home: home, announce: {})
+extension UsageExchange {
+    /// The records of a seat over `own`, as the reader sets them (look, merged).
+    func peerReading(than own: Usage, seat: Seat, folder: String, now: Date) -> Usage? {
+        seen(seat, folder: folder, peersOnly: false, now: now).flatMap { Self.merged($0, over: own, now: now) }?.usage
+    }
+}
 let key = try! off { AIUsage.seatKey(.account(vendor: "anthropic", account: seat.account, organization: seat.organization)) }.get()
 func file(_ root: URL, _ k: AIUsage.SeatKey = key) -> URL { root.appendingPathComponent("readings/v2/claude/\(k.rawValue).json") }
 func clear() { for u in [owner.appendingPathComponent("readings"), quick, cli] { try? fm.removeItem(at: u) }; try? fm.createDirectory(at: owner, withIntermediateDirectories: true) }
@@ -135,6 +141,15 @@ do {
     let refusals = ClaudeUsageAsk.refusals(in: Data(answer.utf8))
     check(refusals == [.init(id: "five_hour", scope: "all", reason: "five_hour_limit"), .init(id: "weekly", scope: "model:fable-5", reason: "a new word")]
           && ClaudeUsageAsk.refusals(in: Data(#"{"type":"control_response"}"#.utf8)).isEmpty, "the locked limits of Claude Code's answer")
+    // every place a lock can be in, each limit once, and only from a successful answer (agent-usage's claude::usage::locked_windows)
+    func locks(_ limits: String, subtype: String = "success", before: String = "") -> [UsageExchange.Refusal] {
+        ClaudeUsageAsk.refusals(in: Data((before + #"{"type":"control_response","response":{"subtype":"\#(subtype)","request_id":"u1","response":{"rate_limits":\#(limits)}}}"#).utf8))
+    }
+    let listed = #"{"five_hour":{"utilization":3},"limits":[{"kind":"session","locked_reason":" five_hour_limit\n"},{"kind":"weekly","locked_reason":true},{"kind":"weekly_all","locked_reason":"late"},{"kind":"else","locked_reason":"x"}],"model_scoped":[{"display_name":"Sonnet 4.5","locked_reason":"weekly_limit"},{"display_name":"Fable 5","locked_reason":""}]}"#
+    check(locks(listed) == [.init(id: "five_hour", scope: "all", reason: "five_hour_limit"), .init(id: "weekly", scope: "all", reason: nil), .init(id: "weekly", scope: "model:sonnet-4-5", reason: "weekly_limit")],
+          "a lock said in the list of limits (session, weekly, weekly_all) or beside a model's name counts too, once (\(locks(listed)))")
+    check(locks(listed, subtype: "error").isEmpty && locks(listed, before: #"{"type":"control_response","response":{"subtype":"error","request_id":"u1"}}"# + "\n").isEmpty
+          && locks("null").isEmpty, "an answer that isn't a success says nothing is locked")
     check(off { mine.publishNow(code, seat: seat, folder: folder, creditsRead: false, refusals: refusals) }, "Claude Code's answer is written while the folder names the seat")
     let locked = (object(file(owner))["windows"] as? [[String: Any]])?.first { $0["id"] as? String == "five_hour" } ?? [:]
     check(locked["refusal"] as? String == "five_hour_limit" && locked["timeBasis"] as? String == "capture" && locked["source"] as? String == "claude_code"
@@ -183,18 +198,46 @@ do {
     let past = off { mine.peerReading(than: usage(60, 30, ago: 400), seat: seat, folder: folder, now: weekEnd.addingTimeInterval(1)) }
     check(past == nil, "past its reset a reading is over, whoever measured it")
 
-    // one time for all the numbers: a peer that saw only one of them is left out
+    // limit by limit: what a peer saw later is taken, the rest stays, each with its own time
     func meter(_ id: String, _ used: String, ago: TimeInterval, scope: String = "all", resets: Date? = weekEnd) -> AIUsage.Meter {
         AIUsage.Meter(id: id, scope: scope, state: "active", unit: "percent", used: used, limit: "100", remaining: nil, refusal: nil, resetsAt: resets,
                       observedAt: at(ago), source: "claude_code", fresh: true, displayOnly: false)
     }
-    check(UsageExchange.fresher([meter("five_hour", "72", ago: 20)], than: own, now: now) == nil, "a peer that saw one limit of two: left out, not shown under a wrong time")
-    let two = UsageExchange.fresher([meter("five_hour", "72", ago: 20), meter("weekly", "33", ago: 50)], than: own, now: now)
-    check(two?.fiveHour == 72 && two?.weekly == 33 && two?.fetchedAt == at(50), "two limits seen at two times: the older of the two is the time")
-    let scoped = usage(60, 30, ago: 400, scoped: [ScopedLimit(name: "Fable 5", percent: 8, resets: weekEnd)])
-    check(UsageExchange.fresher([meter("five_hour", "72", ago: 20), meter("weekly", "33", ago: 50)], than: scoped, now: now) == nil
-          && UsageExchange.fresher([meter("five_hour", "72", ago: 20), meter("weekly", "33", ago: 50), meter("weekly", "9", ago: 50, scope: "model:fable-5")], than: scoped, now: now)?.scoped.first
-              == ScopedLimit(name: "Fable 5", percent: 9, resets: weekEnd), "a model's own limit counts too, under the app's name for it")
+    func merged(_ m: [AIUsage.Meter], _ own: Usage?, balances: [AIUsage.Balance] = [], creditsAt: Date? = nil) -> UsageExchange.Shown? {
+        UsageExchange.merged(.init(meters: m, balances: balances), over: own, creditsAt: creditsAt, now: now)
+    }
+    let one = merged([meter("five_hour", "72", ago: 20)], own)
+    check(one?.usage.fiveHour == 72 && one?.usage.weekly == 30 && one?.times == ["5h": at(20), "wk": at(400)] && one?.usage.fetchedAt == at(400) && one?.usage.source == "Anthropic",
+          "a peer that saw one limit of two: that one is taken, the other stays, and the time said for both is the older one's")
+    let two = merged([meter("five_hour", "72", ago: 20), meter("weekly", "33", ago: 50)], own)
+    check(two?.usage.fiveHour == 72 && two?.usage.weekly == 33 && two?.usage.fetchedAt == at(50) && two?.usage.source == "Claude Code", "two limits seen at two times: the older of the two is the time")
+    let fable = ScopedLimit(name: "Fable 5", percent: 8, resets: weekEnd)
+    let scoped = usage(60, 30, ago: 400, scoped: [fable])
+    let beside = merged([meter("five_hour", "72", ago: 20), meter("weekly", "33", ago: 50)], scoped)
+    check(beside?.usage.scoped == [fable] && beside?.usage.fetchedAt == at(50) && beside?.times[fable.key] == at(400), "a model's own limit no peer has: it stays, with its own time beside the newer ones'")
+    let single = merged([meter("five_hour", "72", ago: 20)], scoped)
+    check(single?.usage.fiveHour == 72 && single?.usage.weekly == 30 && single?.usage.scoped == [fable] && single?.times == ["5h": at(20), "wk": at(400), fable.key: at(400)], "…also when the peer saw one window only")
+    check(merged([meter("weekly", "9", ago: 50, scope: "model:fable-5")], scoped)?.usage.scoped == [ScopedLimit(name: "Fable 5", percent: 9, resets: weekEnd)]
+          && merged([meter("weekly", "9", ago: 50, scope: "model:sonnet-4-5")], scoped)?.usage.scoped == [fable, ScopedLimit(name: "Sonnet 4.5", percent: 9, resets: weekEnd)],
+          "one a peer saw later is taken under the app's name for it, and one only it saw is added")
+    check(merged([meter("five_hour", "10", ago: 401), meter("weekly", "10", ago: 500)], scoped) == nil && merged([], scoped) == nil && merged([], nil) == nil, "nothing newer: nothing changes")
+    let bare = merged([meter("five_hour", "72", ago: 20), meter("weekly", "33", ago: 50), meter("weekly", "9", ago: 60, scope: "model:fable-5")], nil)
+    check(bare?.usage.fiveHour == 72 && bare?.usage.weekly == 33 && bare?.usage.scoped == [ScopedLimit(name: "Fable 5", percent: 9, resets: weekEnd)] && bare?.usage.fetchedAt == at(50), "no numbers of one's own: the records' alone")
+    let spent = AIUsage.Balance(id: "extra_usage", scope: "all", currency: "USD", used: "7.5", limit: "50", enabled: true, exhausted: false, observedAt: at(100), source: "subscription_api")
+    let mineSpent = usage(60, 30, ago: 400, credits: Credits(enabled: true, used: 4, cap: 50, currency: "USD", out: false))
+    let paid = merged([], mineSpent, balances: [spent], creditsAt: at(400))
+    check(paid?.usage.credits?.used == 7.5 && paid?.creditsAt == at(100) && paid?.usage.fetchedAt == at(400) && merged([], mineSpent, balances: [spent], creditsAt: at(90)) == nil
+          && merged([meter("five_hour", "72", ago: 20)], mineSpent, creditsAt: at(400))?.creditsAt == at(400), "the credits go by their own time too")
+    let ended = usage(60, 30, ago: 400, fiveResets: at(10))
+    check(merged([meter("weekly", "33", ago: 50)], ended)?.usage.fetchedAt == at(50), "one's own limit past its reset holds no time back")
+
+    // whether the others' records are fresh enough to leave a read of one's own out
+    func covered(_ within: TimeInterval = 300, _ s: Seat = seat, noFive: Bool = false) -> Bool { off { mine.coveredByPeers(s, folder: folder, within: within, noFiveHour: noFive, now: now) } }
+    check(covered() && !covered(60) && !covered(300, team), "a peer read both limits 90 s ago: covered for 5 minutes, not for one, and for no other seat")
+    clear()
+    check(off { mine.publishNow(usage(60, 30, ago: 5), seat: seat, folder: folder, creditsRead: false) } && !covered(), "one's own record covers nothing")
+    check(off { other.publishNow(Usage(fiveHour: 72, fiveHourResets: fiveEnd, fetchedAt: at(5), source: UsageReader.claudeSource), seat: seat, folder: folder, creditsRead: false) } && !covered() && !covered(noFive: true),
+          "nor does a peer that saw one window only")
 
     // a later capture that shows less of the same week loses to Anthropic's own figure
     clear()
@@ -303,8 +346,21 @@ do {
     r.save()
     check(record()?.nextTry.map { $0 >= Date().addingTimeInterval(300) } == true, "the next try is said no sooner than the provider allows (\(record()?.nextTry.map { "\($0)" } ?? "none"))")
     check(off { other.publishNow(Usage(fiveHour: 41, fiveHourResets: fiveEnd, weekly: 31, weeklyResets: weekEnd, fetchedAt: Date(), source: UsageReader.endpointSource), seat: seat, folder: folder, creditsRead: false) }, "the peer got its answer")
+
+    // the peer's reading is fresh: the scheduled reads are left out, but not for ever; one asked for now is made
+    let kept = r.machine.usage, keptFile = try! Data(contentsOf: file(owner))
     read(.readNow)
-    check(asks == 1, "…and the reader asks again (\(asks))")
+    check(asks == 0 && record()?.weekly == 31 && r.state == .ok && !r.failing && !r.machine.inFlight, "a scheduled read while the peer's is fresh: Anthropic isn't asked again, and the peer's shows (\(asks))")
+    check(r.machine.usage == kept && (try! Data(contentsOf: file(owner))) == keptFile && alerts == 0, "…as the peer's: not the reader's own, not written as its own, no alert")
+    read(.readNow)
+    check(asks == 0, "…nor at the next one")
+    read(.readNow)
+    check(asks == 1 && r.usage?.weekly == 30, "the third is made: alerts, history and the models' limits come from the reader's own reads (\(asks))")
+    pump(1.2) { false }
+    check(off { other.publishNow(Usage(fiveHour: 41, fiveHourResets: fiveEnd, weekly: 32, weeklyResets: weekEnd, fetchedAt: Date(), source: UsageReader.endpointSource), seat: seat, folder: folder, creditsRead: false) }, "a fresh one again")
+    r.sendForChecks(.refreshRequested, fresh: true)
+    r.sendForChecks(.signInRead(.token(key: k, expiresAt: nil, plan: nil), generation: r.generation, now: Date()))
+    check(pump { asks == 2 }, "Refresh now asks, whatever a peer has (\(asks))")
     UsageReader.usageSeam = usual
 
     // the reader's restart takes the saved numbers up and shares nothing from them
@@ -319,6 +375,261 @@ do {
     check(!off { mine.publishNow(usage(1, 1, ago: 1), seat: seat, folder: folder, creditsRead: false) } && !fm.fileExists(atPath: file(owner).path), "closed for Uninstall: nothing is written any more")
     UsageExchange.live = nil
     UserDefaults.standard.removePersistentDomain(forName: suite)
+}
+
+// MARK: 5b. a peer beside a reader with a model's limit, with none of its own, and with its sign-in gone
+let ok200 = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 200, httpVersion: nil, headerFields: nil)
+func reply(_ code: Int, _ headers: [String: String] = [:]) -> HTTPURLResponse { HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: code, httpVersion: nil, headerFields: headers)! }
+/// One reader on a folder of its own seat, its sign-in kept as readSignIn keeps it.
+final class Rig {
+    let entry: AccountEntry, reader: UsageReader, suite: String
+    var token: String
+    init(_ id: String, token: String = "made-up-\(UUID().uuidString)", lookedUp: Bool = true) {
+        var e = AccountEntry(id: id, name: id, label: "R", configDir: folder)
+        e.seat = seat; e.notify = true; e.notifyPercent = 80
+        entry = e; suite = "cl-audit-exchange-\(id)-\(getpid())"; self.token = token
+        try! Store.save([e])
+        reader = UsageReader(e, defaults: UserDefaults(suiteName: suite)!, startIn: 3600)
+        reader.keepForChecks(token: token)
+        if lookedUp { reader.profileFound(address, key: key, account: seat.account, organization: seat.organization) }
+    }
+    var key: String { Account.sha8(token) }
+    var record: StatusRecord? { Store.status(entry.id) }
+    /// A new access token of the same account, as Claude Code renews one.
+    func rotate(_ new: String) { token = new; reader.keepForChecks(token: new) }
+    func read(_ event: ReaderMachine.Event = .readNow, fresh: Bool = false, wait: TimeInterval = 1) {
+        reader.sendForChecks(event, fresh: fresh)
+        reader.sendForChecks(.signInRead(.token(key: key, expiresAt: nil, plan: nil), generation: reader.generation, now: Date()))
+        pump(wait) { false }
+    }
+    func end() { reader.stop(); UserDefaults.standard.removePersistentDomain(forName: suite) }
+}
+/// `peer` writes one window or both, now.
+func peerSays(_ five: Double?, _ week: Double?) -> Usage {
+    let u = Usage(fiveHour: five, fiveHourResets: five == nil ? nil : fiveEnd, weekly: week, weeklyResets: week == nil ? nil : weekEnd, fetchedAt: Date(), source: UsageReader.claudeSource)
+    check(off { other.publishNow(u, seat: seat, folder: folder, creditsRead: false) }, "a peer's reading written")
+    return u
+}
+func body(_ week: Double, fable: Double? = nil) -> Data {
+    let iso = ISO8601DateFormatter()
+    let limits = fable.map { #", "limits":[{"kind":"session"},{"kind":"weekly_scoped","percent":\#($0),"resets_at":"\#(iso.string(from: weekEnd))","scope":{"model":{"display_name":"Fable 5"}}}]"# } ?? ""
+    return Data("{\"five_hour\":{\"utilization\":40,\"resets_at\":\"\(iso.string(from: fiveEnd))\"},\"seven_day\":{\"utilization\":\(week),\"resets_at\":\"\(iso.string(from: weekEnd))\"}\(limits)}".utf8)
+}
+do {
+    clear()
+    let mine = UsageExchange(owner: owner, peers: [quick], home: home, announce: {})
+    UsageExchange.live = mine
+    var alerts = 0, asks = 0
+    UsageReader.testPoster = { _, _, _, _, _ in alerts += 1; return 0 }
+    UsageReader.claudeUsageSeam = { _, _, done in done(nil, false) }
+    UsageReader.usageSeam = { _, done in asks += 1; done(body(30, fable: 8), ok200, nil) }
+
+    let a = Rig("scoped")
+    a.reader.finish(data: body(30, fable: 8), response: ok200, error: nil, asked: Date(), gen: a.reader.generation, key: a.key)
+    let own = a.reader.usage!, fableKey = own.scoped.first?.key ?? "?"
+    check(own.scoped.first?.percent == 8 && pump { fm.fileExists(atPath: file(owner).path) }, "an own reading with a model's limit")
+    pump(1.2) { false }
+    let bytes = try! Data(contentsOf: file(owner))
+    let one = peerSays(55, nil)
+    a.reader.lookAtPeers()
+    check(pump { a.record?.fiveHour == 55 }, "a chat's word on the 5-hour window alone shows")
+    let s = a.record
+    func near(_ x: Date?, _ y: Date) -> Bool { x.map { abs($0.timeIntervalSince(y)) < 0.001 } ?? false }
+    check(s?.weekly == 30 && s?.scoped?.first?.percent == 8 && near(s?.updatedAt, own.fetchedAt) && near(s?.limitTimes?["5h"], one.fetchedAt) && s?.limitTimes?.count == 1 && s?.source == "Anthropic" && s?.numbersShared == nil,
+          "…beside the reader's own week and model's limit; the time said is theirs, and the newer one's own is kept with it")
+    let both = peerSays(56, 92)
+    a.reader.lookAtPeers()
+    check(pump { a.record?.weekly == 92 } && a.record?.scoped?.first?.percent == 8 && near(a.record?.updatedAt, both.fetchedAt) && near(a.record?.limitTimes?[fableKey], own.fetchedAt) && a.record?.source == "Claude Code",
+          "both windows a peer's: its time and source, and the model's limit stays with the reader's own time")
+    let old = own.fetchedAt.addingTimeInterval(1801)
+    check(a.record?.oldLimits(pollMinutes: 5, now: old) == [fableKey] && ProfileShow.load(a.entry).oldLimits(now: old) == [fableKey], "…by which its bar turns grey alone")
+    a.read()
+    check(asks == 0 && a.record?.scoped?.first?.percent == 8, "a scheduled read is left out for a profile with a model's limit too")
+    check(a.reader.usage == own && alerts == 0 && (try! Data(contentsOf: file(owner))) == bytes, "none of it the reader's own: its numbers, alerts and shared record as they were")
+
+    // the sign-in gone: a peer's numbers show, the sign-in's state is still said, and the reader's own old numbers don't
+    a.reader.sendForChecks(.readNow)
+    a.reader.sendForChecks(.signInRead(.notFound, generation: a.reader.generation, now: Date()))
+    check(a.reader.state == .noLogin && pump { a.record?.state == "noLogin" && a.record?.weekly == 92 }, "no sign-in in the Keychain: a peer's reading still shows")
+    let show = ProfileShow.load(a.entry)
+    check(show.usage?.weekly == 92 && show.usage?.fiveHour == 56 && a.record?.numbersShared == true && a.record?.numbersAccount == seat.account && a.record?.scoped == nil, "…on the screens, for the account the folder names, without the reader's own older ones")
+    check(show.display.sign == .signedOut && show.needsLogin && a.record?.needsLogin == true && UsageNotice.signInHeading(show) == "Terminal is signed out", "…and the sign-in is said to be gone all the same")
+    check((try! Data(contentsOf: file(owner))) == bytes && alerts == 0, "…nothing of it written as cl_audit's, no alert")
+    // a restart takes none of them for its own
+    a.reader.stop()
+    let again = Rig("scoped", lookedUp: false)
+    check(again.reader.usage == nil && again.record?.weekly == 92, "a restart: they aren't the reader's own, and don't blank meanwhile")
+    again.reader.tick()
+    check(pump { again.record?.numbersShared == true && again.record?.weekly == 92 }, "…and show again from the records")
+    again.end()
+    try! fm.removeItem(at: quick)
+    let alone = Rig("scoped", lookedUp: false)
+    alone.reader.sendForChecks(.readNow)
+    alone.reader.sendForChecks(.signInRead(.notFound, generation: alone.reader.generation, now: Date()))
+    check(pump { alone.record?.weekly == nil } && alone.record?.state == "noLogin" && alone.record?.numbersShared == nil, "no peer and no sign-in: no numbers at all, as ever")
+    alone.end()
+
+    // a first start: a peer's numbers at once, and no read beside it
+    clear(); asks = 0
+    _ = peerSays(12, 34)
+    let c = Rig("first", lookedUp: false)
+    c.read()
+    check(asks == 0 && c.reader.usage == nil && c.record?.weekly == 34 && c.record?.numbersShared == true && !fm.fileExists(atPath: file(owner).path), "a first start beside a fresh peer: its numbers show, nothing is asked, nothing is written")
+    signIn(team); c.reader.save()
+    check(c.record?.weekly == nil, "…and never for another seat the folder is signed in to")
+    signIn(seat); c.end()
+    UsageReader.testPoster = nil
+}
+
+// MARK: 5c. a deadline met before the account is looked up, after a renewed token, and kept to
+do {
+    clear()
+    let mine = UsageExchange(owner: owner, peers: [quick], home: home, announce: {})
+    UsageExchange.live = mine
+    var asks = 0
+    var answer: () -> (Data?, HTTPURLResponse) = { (nil, reply(429, ["Retry-After": "900"])) }
+    UsageReader.usageSeam = { _, done in asks += 1; let a = answer(); done(a.0, a.1, nil) }
+    func busy() -> Date? {
+        ((object(file(owner))["checks"] as? [[String: Any]])?.first { $0["source"] as? String == "subscription_api" }?["nextTryAt"] as? String).flatMap(AIUsage.date)
+    }
+    func aboutFifteen(_ d: Date?) -> Bool { d.map { abs($0.timeIntervalSinceNow - 900) < 60 } ?? false }
+
+    let cold = Rig("cold", lookedUp: false)
+    cold.read()
+    check(asks == 1 && cold.reader.usage == nil && pump { aboutFifteen(busy()) }, "a 429 at a first start, no account looked up yet: its deadline is shared for the folder's seat")
+    check(off { other.blockedUntil(.direct, seat: seat, folder: folder, now: Date()) } == nil && off { UsageExchange(owner: quick, peers: [owner], home: home, announce: {}).blockedUntil(.direct, seat: seat, folder: folder, now: Date()) } != nil, "…and another program that looks keeps to it")
+    cold.read(); cold.read(.refreshRequested, fresh: true)
+    check(asks == 1 && cold.reader.state == .rateLimited, "neither the next scheduled read nor Refresh now asks before it (\(asks))")
+    // the records gone or unwritable: the reader's own deadline holds all the same, and a new token changes nothing
+    clear()
+    cold.read(); cold.read(.refreshRequested, fresh: true)
+    cold.rotate("made-up-renewed"); cold.read(); cold.read(.refreshRequested, fresh: true)
+    check(asks == 1, "with nothing in the shared records either, and with a renewed sign-in (\(asks))")
+    cold.reader.save()
+    check(aboutFifteen(cold.record?.nextTry), "…and the next try is said by it (\(cold.record?.nextTry.map { "\($0)" } ?? "none"))")
+    cold.end()
+
+    // a token renewed after good reads: its 429 is the same account's, by the folder and then by the lookup
+    clear(); asks = 0; answer = { (body(30), ok200!) }
+    let turned = Rig("turned")
+    turned.read()
+    check(asks == 1 && turned.reader.usage?.weekly == 30 && pump { fm.fileExists(atPath: file(owner).path) }, "a good read")
+    answer = { (nil, reply(429, ["Retry-After": "900"])) }
+    turned.rotate("made-up-renewed-2"); turned.read()
+    check(asks == 2 && pump { aboutFifteen(busy()) }, "a 429 with a token renewed since: shared before its own lookup is in")
+    clear(); turned.end()
+    let named = Rig("named")
+    named.rotate("made-up-renewed-3")
+    named.reader.profileFound(address, key: named.key, account: seat.account, organization: seat.organization)
+    signIn(Seat(account: seat.account, organization: nil, email: address))
+    named.read()
+    check(asks == 3 && pump { aboutFifteen(busy()) }, "…and by the token's own lookup, whatever the folder's record leaves out")
+    signIn(seat); named.end()
+    // whose it is can't be told: nothing is shared, and the reader keeps to it by itself
+    clear(); asks = 0
+    signIn(Seat(account: seat.account, organization: nil, email: address))
+    let unknown = Rig("unknown", lookedUp: false)
+    unknown.read(); unknown.read(.refreshRequested, fresh: true)
+    check(asks == 1 && !fm.fileExists(atPath: file(owner).path), "an account with no organisation named: not shared, and still kept to")
+    signIn(seat); unknown.end()
+    // stopped while the records are looked at: nothing is asked
+    clear(); asks = 0; answer = { (body(30), ok200!) }
+    let gone = Rig("gone")
+    gone.reader.sendForChecks(.readNow)
+    gone.reader.sendForChecks(.signInRead(.token(key: gone.key, expiresAt: nil, plan: nil), generation: gone.reader.generation, now: Date()))
+    gone.reader.stop(); pump(0.7) { false }
+    check(asks == 0, "a reader removed while it looks at the records asks nothing")
+    gone.end()
+}
+
+// MARK: 5d. Claude Code asked once for a seat, whoever wants it
+do {
+    clear()
+    let ran = home + "/claude-ran", script = home + "/bin/claude"
+    var word = address, limits = #"{"five_hour":{"utilization":100,"resets_at":"\#(iso(fiveEnd))","locked_reason":"five_hour_limit"},"seven_day":{"utilization":44,"resets_at":"\#(iso(weekEnd))"},"limits":[{"kind":"session"},{"kind":"weekly_scoped","percent":7,"resets_at":"\#(iso(weekEnd))","scope":{"model":{"display_name":"Fable 5"}}}]}"#
+    func install(_ seconds: Double) {
+        try! fm.createDirectory(atPath: home + "/bin", withIntermediateDirectories: true)
+        try! Data("""
+        #!/bin/sh
+        echo run >> "\(ran)"
+        /bin/sleep \(seconds)
+        cat <<'EOF'
+        {"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"account":{"email":"\(word)","organization":"Ann's Workshop"}}}}
+        {"type":"control_response","response":{"subtype":"success","request_id":"ask-2","response":{"rate_limits":\(limits)}}}
+        EOF
+        /bin/cat > /dev/null
+        """.utf8).write(to: URL(fileURLWithPath: script))
+        try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script)
+    }
+    func runs() -> Int { ((try? String(contentsOfFile: ran, encoding: .utf8)) ?? "").split(separator: "\n").count }
+    func forget() { clear(); try? fm.removeItem(atPath: ran) }
+    var announced = 0
+    let mine = UsageExchange(owner: owner, peers: [quick], home: home, announce: { announced += 1 })
+    let theirs = UsageExchange(owner: quick, peers: [owner], home: home, announce: {})
+    func ask(_ x: UsageExchange) -> UsageExchange.Asked { x.askClaude(script, seat: seat, folder: folder, limit: 20) }
+
+    // two at one moment; the second time the one asking takes longer than one turn of the other's waiting
+    for seconds in [1.2, 3] {
+        install(seconds); forget()
+        var got: [UsageExchange.Asked?] = [nil, nil]
+        let lock = NSLock(), group = DispatchGroup()
+        for (n, x) in [mine, theirs].enumerated() {
+            DispatchQueue.global().async(group: group) { let a = ask(x); lock.lock(); got[n] = a; lock.unlock() }
+        }
+        check(group.wait(timeout: .now() + 40) == .success && runs() == 1, "two programs want one seat at once, `claude` taking \(seconds) s: one runs (\(runs()))")
+        let numbers = got.filter { if case .numbers? = $0 { return true }; return false }.count
+        check(numbers == 1 && got.contains(.leftToOthers), "…its answer is the one's that asked, and the other leaves it to it")
+    }
+    install(0); forget()
+    announced = 0
+    guard case .numbers(let u) = off({ ask(mine) }) else { print("FAIL: no numbers from the stand-in"); exit(1) }
+    check(u.fiveHour == 100 && u.weekly == 44 && u.scoped == [ScopedLimit(name: "Fable 5", percent: 7, resets: u.scoped.first?.resets)] && u.source == "Claude Code" && announced == 1, "the answer in the app's terms, written and said once (\(u))")
+    check(off { ask(mine) } == .leftToOthers && off { ask(theirs) } == .leftToOthers && runs() == 1, "asked again a moment after, by either: nothing runs")
+    forget(); _ = peerSays(12, nil)
+    pump(5.2) { false }                 // (the library asks one source no more than once in 5 seconds, and a chat's word is its word)
+    check(off { ask(mine) } != .leftToOthers && runs() == 1, "a chat's word on one window is no answer: `claude` is asked")
+    forget(); word = "bea@example.com"; install(0)
+    check(off { ask(mine) } == .otherAccount && !fm.fileExists(atPath: file(owner).path), "a `claude` on another account than the folder: dropped, nothing written")
+    forget(); word = address; let some = limits; limits = "null"; install(0)
+    check(off { ask(mine) } == .noLimits, "no limits at all: said as such")
+    limits = some
+    check(off { mine.askClaude(script, seat: team, folder: folder, limit: 5) } == .otherAccount && runs() == 1, "a seat the folder isn't on: nothing runs")
+
+    // the reader after a failed direct read
+    UsageExchange.live = mine
+    UsageReader.claudeForAll = { script }
+    var alone = 0, asks = 0
+    UsageReader.claudeUsageSeam = { _, _, done in alone += 1; done(nil, false) }
+    UsageReader.usageSeam = { _, done in asks += 1; done(nil, reply(500), nil) }
+    install(0.3); forget()
+    let a = Rig("asks")
+    announced = 0
+    a.read(wait: 0.1)
+    check(pump(15) { a.reader.usage?.weekly == 44 } && a.reader.usage?.source == "Claude Code" && a.reader.state == .ok && runs() == 1 && alone == 0, "a failed direct read: Claude Code's numbers, asked under the lock")
+    pump(0.5) { false }
+    let locked = (object(file(owner))["windows"] as? [[String: Any]])?.first { $0["id"] as? String == "five_hour" } ?? [:]
+    check(locked["refusal"] as? String == "five_hour_limit" && announced == 2, "…in the shared record with why it refuses, said once after the failed direct read's word (\(announced), \(locked["refusal"] ?? "-"))")
+    a.end()
+
+    install(2.5); forget(); asks = 0
+    let b = Rig("waits")
+    DispatchQueue.global().async { _ = ask(theirs) }
+    check(pump { runs() == 1 }, "another program is asking")
+    b.read(wait: 0.1)
+    check(pump(20) { b.record?.weekly == 44 } && asks == 1 && runs() == 1 && b.reader.usage == nil && b.record?.source == "Claude Code" && (object(file(owner))["windows"] as? [Any])?.isEmpty != false,
+          "the reader waits for it, starts none of its own, and shows what it found as that one's (\(runs()))")
+    check(b.reader.failing, "…its own direct read failed all the same")
+    b.end()
+
+    // closed for Uninstall while `claude` is asked: waited for, and nothing comes after
+    install(1.5); forget()
+    DispatchQueue.global().async { _ = ask(mine) }
+    check(pump { runs() == 1 }, "an ask under way")
+    mine.close()
+    try? fm.removeItem(at: owner.appendingPathComponent("readings"))
+    pump(2) { false }
+    check(!fm.fileExists(atPath: owner.appendingPathComponent("readings").path) && off { ask(mine) } == .leftToOthers && runs() == 1, "close waits for it, and no late write makes the folder again")
+    UsageExchange.live = nil; UsageReader.claudeForAll = nil
 }
 
 // MARK: 6. the other AI tools

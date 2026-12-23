@@ -150,6 +150,8 @@ struct SubscriptionRegister: Codable, Equatable {
         /// Edited here and not in the old form yet.
         var pending: Legacy?
         var dateMeaning: DateMeaning?
+        /// Where this Mac was when the old form's date was first read: a day typed there stays that day wherever the Mac is taken.
+        var dateZone: String?
         var review: [Review] = []
         var state: String { review.isEmpty ? "ok" : "needs_review" }
 
@@ -168,7 +170,7 @@ struct SubscriptionRegister: Codable, Equatable {
              "facts": (facts + estimates).map { $0.wire(id) }, "asOf": AIUsage.instant(asOf) ?? "", "purpose": purpose]
         }
 
-        private enum Keys: String, CodingKey { case id, vendor, product, facts, countsInCapacity, legacy, pending, dateMeaning, review, state }
+        private enum Keys: String, CodingKey { case id, vendor, product, facts, countsInCapacity, legacy, pending, dateMeaning, dateZone, review, state }
         init(id: String) { self.id = id }
         init(from d: Decoder) throws {
             let c = try d.container(keyedBy: Keys.self)
@@ -176,12 +178,14 @@ struct SubscriptionRegister: Codable, Equatable {
             facts = try c.decode([Fact].self, forKey: .facts); countsInCapacity = try c.decode(Bool.self, forKey: .countsInCapacity)
             legacy = try c.decode(Legacy.self, forKey: .legacy); pending = try c.decodeIfPresent(Legacy.self, forKey: .pending)
             dateMeaning = try c.decodeIfPresent(DateMeaning.self, forKey: .dateMeaning); review = try c.decode([Review].self, forKey: .review)
+            dateZone = try c.decodeIfPresent(String.self, forKey: .dateZone)
         }
         func encode(to e: Encoder) throws {
             var c = e.container(keyedBy: Keys.self)
             try c.encode(id, forKey: .id); try c.encode(vendor, forKey: .vendor); try c.encode(product, forKey: .product)
             try c.encode(facts, forKey: .facts); try c.encode(countsInCapacity, forKey: .countsInCapacity); try c.encode(legacy, forKey: .legacy)
             try c.encodeIfPresent(pending, forKey: .pending); try c.encodeIfPresent(dateMeaning, forKey: .dateMeaning)
+            try c.encodeIfPresent(dateZone, forKey: .dateZone)
             try c.encode(review, forKey: .review); try c.encode(state, forKey: .state)       // (said for whoever reads the file; worked out, never read back)
         }
     }
@@ -258,6 +262,16 @@ struct SubscriptionRegister: Codable, Equatable {
         let said = Self.meaning(plan)
         // (a plan that isn't known now, its profile removed say, takes nothing back that was told once)
         if let meaning = said.meaning { p.dateMeaning = meaning }
+        // (a date that is still the one read before is read where it was then: the Mac taken to another zone, an edit of something else
+        // made there, move no day)
+        var calendar = calendar
+        if new.renewal == nil { p.dateZone = nil }
+        else {
+            let same = !Self.differ((p.pending ?? p.legacy).renewal, new.renewal)
+            let zone = same ? p.dateZone ?? (p.current(.effectiveEnd) ?? p.current(.nextRenewal))?.zone : nil
+            if let there = zone.flatMap(TimeZone.init(identifier:)) { calendar.timeZone = there }
+            p.dateZone = calendar.timeZone.identifier
+        }
         let want = Self.read(new, key: key, meaning: p.dateMeaning, gift: said.gift || p.current(.renewal)?.value == .text("fixed_term"), calendar: calendar)
         let at = AIUsage.instant(now) ?? ""
         var added: [Fact] = []
@@ -316,7 +330,9 @@ struct SubscriptionRegister: Codable, Equatable {
             }
             let moved = Self.changed(p.legacy, found)
             if moved.isEmpty {
-                // (as it was: only a plan known now can say what its date means)
+                // (as it was: only a plan known now can say what its date means, once. What was read is never read again: the Mac may be
+                // in another zone by now)
+                guard p.dateMeaning == nil, Self.meaning(plan).meaning != nil else { continue }
                 let origin: Origin = [Field.renewal, .effectiveEnd, .nextRenewal].contains { p.current($0)?.origin == .operator } ? .operator : .legacy
                 let before = p
                 let facts = take(p.pending ?? p.legacy, key: key, origin: origin, plan: plan, now: now, calendar: calendar)
@@ -344,10 +360,12 @@ struct SubscriptionRegister: Codable, Equatable {
         return done
     }
 
-    /// The old form's members two of them differ in, by value (20 and 20.0 are one price).
+    /// Two numbers as written, by value (20 and 20.0 are one price).
+    private static func differ(_ x: String?, _ y: String?) -> Bool { x != y && !(x != nil && y != nil && Double(x!) == Double(y!)) }
+
+    /// The old form's members two of them differ in, by value.
     static func changed(_ a: Legacy, _ b: Legacy) -> [String] {
-        func differ(_ x: String?, _ y: String?) -> Bool { x != y && !(x != nil && y != nil && Double(x!) == Double(y!)) }
-        return [("price", differ(a.price, b.price)), ("cancelled", a.cancelled != b.cancelled), ("cancelledAt", differ(a.cancelledAt, b.cancelledAt)),
+        [("price", differ(a.price, b.price)), ("cancelled", a.cancelled != b.cancelled), ("cancelledAt", differ(a.cancelledAt, b.cancelledAt)),
                 ("renewal", differ(a.renewal, b.renewal)), ("excluded", a.excluded != b.excluded),
                 // (one that is gone is no edit: the app drops what it can't read whenever it saves, for any account)
                 ("unreadable", b.unreadable != nil && a.unreadable != b.unreadable)]

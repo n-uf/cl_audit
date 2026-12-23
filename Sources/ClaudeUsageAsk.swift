@@ -59,6 +59,20 @@ enum ClaudeUsageAsk {
         }
     }
 
+    /// The same question for a seat known by its ids, asked once among all of this user's programs (UsageExchange.askClaude: the library
+    /// starts `claude`, as `program` does, under a lock every one of them takes). On the same queue, with the same `stillWanted`.
+    /// `claude`: where it is (off the main thread).
+    static func ask(with exchange: UsageExchange, seat: Seat, folder: AuthFolder, claude: @escaping () -> String?,
+                    stillWanted: @escaping () -> Bool, done: @escaping (UsageExchange.Asked) -> Void) {
+        queue.async {
+            var answer = UsageExchange.Asked.nothing
+            if DispatchQueue.main.sync(execute: stillWanted), FolderGuard.folderReady(folder.path), let claude = claude() {
+                answer = exchange.askClaude(claude, seat: seat, folder: expand(folder.path), limit: timeout)
+            }
+            DispatchQueue.main.async { done(answer) }
+        }
+    }
+
     /// The run itself (blocks up to `timeout` + `grace` and a second: off the main thread).
     private static func run(folder: AuthFolder, now: () -> Date, source: String) -> (Usage?, Bool) {
         guard FolderGuard.folderReady(folder.path), let claude = ClaudeCLI.find() else { return (nil, false) }
@@ -71,27 +85,38 @@ enum ClaudeUsageAsk {
     // MARK: limits Claude refuses to go past
 
     /// The limits the answer says are locked now (`locked_reason`), with its word for why: for the shared record only
-    /// (UsageExchange); the app's own numbers don't carry them.
+    /// (UsageExchange); the app's own numbers don't carry them. The library's rule (agent-usage's `claude::usage::locked_windows`): the
+    /// first answer to the request, only a successful one; the two windows, then `limits`, then `model_scoped`, each limit once.
     static func refusals(in output: Data) -> [UsageExchange.Refusal] {
-        for line in output.split(separator: 0x0A) {
+        let answers = output.split(separator: 0x0A).lazy.compactMap { line -> [String: Any]? in
             guard let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any], o["type"] as? String == "control_response",
-                  let r = o["response"] as? [String: Any], r["request_id"] as? String == requestID,
-                  let limits = (r["response"] as? [String: Any])?["rate_limits"] as? [String: Any] else { continue }
-            var out: [UsageExchange.Refusal] = []
-            func add(_ id: String, _ scope: String, _ w: [String: Any]) {
-                guard !out.contains(where: { $0.id == id && $0.scope == scope }) else { return }
-                if let why = (w["locked_reason"] as? String)?.trimmingCharacters(in: .whitespaces), !why.isEmpty { out.append(.init(id: id, scope: scope, reason: why)) }
-                else if UsageCore.bool(w["locked_reason"]) == true { out.append(.init(id: id, scope: scope, reason: nil)) }
-            }
-            if let w = limits["five_hour"] as? [String: Any] { add("five_hour", "all", w) }
-            if let w = limits["seven_day"] as? [String: Any] { add("weekly", "all", w) }
-            for w in limits["limits"] as? [[String: Any]] ?? [] where w["kind"] as? String == "weekly_scoped" {
-                let model = (w["scope"] as? [String: Any])?["model"] as? [String: Any]
-                if let name = model?["display_name"] as? String ?? model?["id"] as? String, let scope = UsageExchange.modelScope(name) { add("weekly", scope, w) }
-            }
-            return out
+                  let r = o["response"] as? [String: Any], r["request_id"] as? String == requestID else { return nil }
+            return r
         }
-        return []
+        guard let r = answers.first, r["subtype"] as? String == "success",
+              let limits = (r["response"] as? [String: Any])?["rate_limits"] as? [String: Any] else { return [] }
+        var out: [UsageExchange.Refusal] = []
+        func add(_ id: String, _ scope: String, _ w: [String: Any]) {
+            guard !out.contains(where: { $0.id == id && $0.scope == scope }) else { return }
+            if let why = (w["locked_reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !why.isEmpty { out.append(.init(id: id, scope: scope, reason: why)) }
+            else if UsageCore.bool(w["locked_reason"]) == true { out.append(.init(id: id, scope: scope, reason: nil)) }
+        }
+        if let w = limits["five_hour"] as? [String: Any] { add("five_hour", "all", w) }
+        if let w = limits["seven_day"] as? [String: Any] { add("weekly", "all", w) }
+        for w in limits["limits"] as? [[String: Any]] ?? [] {
+            let model = (w["scope"] as? [String: Any])?["model"] as? [String: Any]
+            switch w["kind"] as? String {
+            case "weekly_scoped":
+                if let name = model?["display_name"] as? String ?? model?["id"] as? String, let scope = UsageExchange.modelScope(name) { add("weekly", scope, w) }
+            case "session": add("five_hour", "all", w)
+            case "weekly", "weekly_all": add("weekly", "all", w)
+            default: break
+            }
+        }
+        for w in limits["model_scoped"] as? [[String: Any]] ?? [] {
+            if let name = w["display_name"] as? String, let scope = UsageExchange.modelScope(name) { add("weekly", scope, w) }
+        }
+        return out
     }
 
     /// The last answer's refusals, known by the reading's own time.

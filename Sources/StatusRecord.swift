@@ -64,6 +64,12 @@ struct StatusRecord: Codable, Equatable {
     /// The first time the account was seen with no Claude plan (state "noPlan"; its plan ended, or it never had one). nil in
     /// every other state, and in a record from before the field.
     var noPlanSince: Date? = nil
+    /// When a limit was observed, for those observed at another time than `updatedAt` (another program measured some of them since):
+    /// "5h", "wk", a model's own by ScopedLimit.key. nil: all of them at `updatedAt`, or a record from before the field.
+    var limitTimes: [String: Date]? = nil
+    /// The numbers are all another program's of this user, measured for the account the folder is signed in to: the reader has none of
+    /// its own (its first read isn't in, or its own sign-in is gone). They stand whatever `state` says of the reader's sign-in.
+    var numbersShared: Bool? = nil
 
     init(state: String) { self.state = state }
 
@@ -97,13 +103,14 @@ struct StatusRecord: Codable, Equatable {
         var s = self
         s.fiveHour = nil; s.weekly = nil; s.fiveHourResets = nil; s.weeklyResets = nil
         s.scoped = nil; s.credits = nil; s.creditsAt = nil; s.plan = nil; s.updatedAt = nil; s.limitMarks = nil
+        s.limitTimes = nil; s.numbersShared = nil
         return s
     }
 
     /// No numbers at all (the state, the problem and the account answer stay).
     mutating func dropNumbers() {
         fiveHour = nil; weekly = nil; fiveHourResets = nil; weeklyResets = nil
-        scoped = nil; credits = nil; creditsAt = nil; limitMarks = nil
+        scoped = nil; credits = nil; creditsAt = nil; limitMarks = nil; limitTimes = nil; numbersShared = nil
     }
 
     /// The credits were read longer ago than the bars' grey threshold (StatusAges.greyAfter for the profile's read
@@ -111,6 +118,11 @@ struct StatusRecord: Codable, Equatable {
     func creditsOld(pollMinutes: Int, now: Date = Date()) -> Bool {
         guard credits != nil, let at = creditsAt else { return false }
         return now.timeIntervalSince(at) > StatusAges.greyAfter(pollMinutes: pollMinutes)
+    }
+
+    /// The limits observed longer ago than the bars' grey threshold, by `limitTimes`' keys: drawn grey, even under newer numbers.
+    func oldLimits(pollMinutes: Int, now: Date = Date()) -> Set<String> {
+        Set((limitTimes ?? [:]).filter { now.timeIntervalSince($0.value) > StatusAges.greyAfter(pollMinutes: pollMinutes) }.keys)
     }
 
     /// The record without the numbers, the plan or the 5-hour flag, `line` saying why: for a writer that still decides a
@@ -126,8 +138,10 @@ struct StatusRecord: Codable, Equatable {
     /// The sign-in is on another account than the folder names (both addresses known, any case).
     var mismatch: Bool { loginEmail.flatMap { a in expectedEmail.map { a.lowercased() != $0.lowercased() } } ?? false }
 
-    /// Signed in: not expired and not signed out (an expired sign-in, or none, shows no numbers at all).
+    /// Signed in: not expired and not signed out (an expired sign-in, or none, shows no numbers of the reader's at all).
     var signedIn: Bool { state != "expired" && state != "noLogin" }
+    /// The numbers may show as far as the sign-in goes: the reader's own need it, another program's don't.
+    var numbersStand: Bool { signedIn || numbersShared == true }
 
     /// The sign-in as the display takes it.
     var signIn: ProfileDisplay.SignIn {
@@ -140,14 +154,14 @@ struct StatusRecord: Codable, Equatable {
     /// What may be shown of the record now, the same rule wherever saved numbers are written, read or merged:
     /// - a limit whose reset time has passed has no percent and no reset (Freshness.current);
     /// - an expired sign-in, or none, shows no numbers at all, even ones read a moment ago; they come back with the next
-    ///   good read.
+    ///   good read (another program's, `numbersShared`, stay: this sign-in says nothing about them).
     /// When they were read (`updatedAt`) stays.
     func current(now: Date = Date()) -> StatusRecord {
         var s = self
         (s.fiveHour, s.fiveHourResets) = Freshness.current(s.fiveHour, resets: s.fiveHourResets, now: now)
         (s.weekly, s.weeklyResets) = Freshness.current(s.weekly, resets: s.weeklyResets, now: now)
         s.scoped = s.scoped.map { $0.map { $0.current(now: now) } }
-        if !s.signedIn || s.noPlan { s.dropNumbers() }
+        if !s.numbersStand || s.noPlan { s.dropNumbers() }
         if s.noPlan { s.plan = nil; s.noFiveHour = nil }                  // (the plan is gone: its name, "Max", is the old one's)
         return s
     }
@@ -174,7 +188,7 @@ struct StatusRecord: Codable, Equatable {
 
     /// The headline's answer for this record, with the profile's `ages`.
     func headline(now: Date = Date(), ages: Headline.Ages) -> Headline.Answer {
-        Headline.of(owner, signedIn: signedIn, readAt: updatedAt, now: now, ages: ages)
+        Headline.of(owner, signedIn: numbersStand, readAt: updatedAt, now: now, ages: ages)
     }
 
     /// The record with only what the headline answer lets show. `split` false: Claude Code's own numbers in the split (its
@@ -570,6 +584,7 @@ enum StatusCodec {
         s.fiveHour = percent(s.fiveHour); s.weekly = percent(s.weekly)
         s.fiveHourResets = time(s.fiveHourResets); s.weeklyResets = time(s.weeklyResets); s.updatedAt = time(s.updatedAt)
         s.nextTry = time(s.nextTry)
+        s.limitTimes = s.limitTimes?.filter { time($0.value) != nil }
         s.noPlanSince = time(s.noPlanSince)
         s.claudeStatus = s.claudeStatus.flatMap { $0.drawable(now: now) }
         s.scoped = s.scoped?.map { ScopedLimit(name: $0.name, percent: percent($0.percent), resets: time($0.resets)) }

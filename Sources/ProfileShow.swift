@@ -54,6 +54,9 @@ struct ProfileShow {
     /// drawn grey, even under fresh numbers (StatusRecord.creditsOld).
     func creditsOld(now: Date = Date()) -> Bool { record?.creditsOld(pollMinutes: entry.pollMinutes, now: now) ?? false }
 
+    /// The limits observed longer ago than that threshold while others were seen since ("5h", "wk", a model's own key): their bars grey.
+    func oldLimits(now: Date = Date()) -> Set<String> { record?.oldLimits(pollMinutes: entry.pollMinutes, now: now) ?? [] }
+
     /// Old numbers (the stale tier) said plainly: when they're from ("43 min old" is OldNumbers.age of it) and the amber
     /// line with the time and why. nil while the numbers aren't old.
     func old(now: Date = Date()) -> (at: Date, line: String)? {

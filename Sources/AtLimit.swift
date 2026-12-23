@@ -116,7 +116,8 @@ struct CardLimits: View {
             let now = ViewClock.now(ctx.date)
             // credits are spent only while a plan limit is full (the 5-hour, the week or a model's own week)
             let row = credits?.row(limitFull: limits.contains { AtLimit.holding($0.p, $0.resets, now: now) })
-            let creditsStale = creditsOld || limits.contains { $0.stale }
+            // (one limit seen longer ago than the others says nothing about the credits)
+            let creditsStale = creditsOld || (!limits.isEmpty && limits.allSatisfy { $0.stale })
             let own = limits.count + (row != nil ? 1 : 0)
             let spacing = slots == nil ? (large ? 10 : 8) : CardSlots.spacing(design)
             let full = fullBox ? AtLimit.blocker(limits, now: now) : nil

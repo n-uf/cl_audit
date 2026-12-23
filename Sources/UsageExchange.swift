@@ -7,12 +7,14 @@
 //   the token's own account lookup, or one Claude Code gave while the folder names that same account. The older status/ records are
 //   for this app's own screens and never go in.
 // - The peers' folders (cl_quick's, and the temporary one of the library's command) are only read, and never made.
-// - A peer's newer reading of the same seat is shown with its own time and source (`fresher`). It never becomes a reading of
-//   cl_audit's: it is not given to the reader's machine, sends no alert and is never published again.
+// - A peer's newer reading of the same seat is shown limit by limit, each with the time it was observed at (`merged`). It never becomes
+//   a reading of cl_audit's: it is not given to the reader's machine, sends no alert and is never published again.
+// - While a peer's reading is fresh, a scheduled read is left out (`covered`), and Claude Code is asked for a seat's numbers by one
+//   program at a time (`askClaude`, under the library's lock).
 // - A provider's "busy, not before …" that any of them met is kept to, also on Refresh now (`blocked`). A peer's word counts for ten
 //   minutes at most (the library's rule).
 //
-// Everything runs on one queue of its own; the answers come back on the main thread.
+// Everything runs on one queue of its own, but for Claude Code's ask (ClaudeUsageAsk's); the answers come back on the main thread.
 
 import Foundation
 import ProfileCore
@@ -73,6 +75,8 @@ final class UsageExchange {
     private let queue = DispatchQueue(label: "local.usage-n-uf.exchange", qos: .utility)
     private let lock = NSLock()
     private var closed = false
+    /// Claude Code being asked (askClaude): what the library writes at its end is waited for by `close`.
+    private let asking = DispatchGroup()
 
     /// `owner`: this app's data folder; `peers`: the folders it may look into; `announce`: says a record was written.
     init(owner: URL, peers: [URL], home: String = NSHomeDirectory(), announce: @escaping () -> Void) {
@@ -102,10 +106,11 @@ final class UsageExchange {
     }
 
     /// Nothing is written from now on, and what is being written is waited for: Uninstall moves the folder away next, and a late write
-    /// would make it again.
+    /// would make it again. (An ask of Claude Code under way ends by its own time limit; it never needs the main thread meanwhile.)
     func close() {
         lock.lock(); closed = true; lock.unlock()
         queue.sync {}
+        asking.wait()
     }
     private var open: Bool { lock.lock(); defer { lock.unlock() }; return !closed }
 
@@ -116,8 +121,9 @@ final class UsageExchange {
         queue.async { [self] in _ = publishNow(u, seat: seat, folder: folder, creditsRead: creditsRead, refusals: refusals) }
     }
 
-    func publish(_ f: Failed, source: Source, seat: Seat, folder: String, at: Date) {
-        queue.async { [self] in _ = publishNow(f, source: source, seat: seat, folder: folder, at: at) }
+    /// `byFolder`: the seat is the folder's word, not the token's own lookup, so the folder must still name it as the record is written.
+    func publish(_ f: Failed, source: Source, seat: Seat, byFolder: Bool = false, folder: String, at: Date) {
+        queue.async { [self] in _ = publishNow(f, source: source, seat: seat, byFolder: byFolder, folder: folder, at: at) }
     }
 
     /// Until when this source is not to be asked (nil: it may be): `then` on the main thread.
@@ -128,11 +134,19 @@ final class UsageExchange {
         }
     }
 
-    /// Another program's newer reading of the numbers in `own`, or nil: `then` on the main thread.
-    func fresher(than own: Usage, seat: Seat, folder: String, now: Date = Date(), then: @escaping (Usage?) -> Void) {
+    /// What the records hold of a seat now, or nil: `then` on the main thread. (`merged` says what of it is newer than one's own.)
+    func look(_ seat: Seat, folder: String, peersOnly: Bool, now: Date = Date(), then: @escaping (Seen?) -> Void) {
         queue.async { [self] in
-            let found = peerReading(than: own, seat: seat, folder: folder, now: now)
+            let found = seen(seat, folder: folder, peersOnly: peersOnly, now: now)
             DispatchQueue.main.async { then(found) }
+        }
+    }
+
+    /// Whether another program has read the seat's plan limits within `within`: `then` on the main thread.
+    func covered(_ seat: Seat, folder: String, within: TimeInterval, noFiveHour: Bool, now: Date = Date(), then: @escaping (Bool) -> Void) {
+        queue.async { [self] in
+            let yes = coveredByPeers(seat, folder: folder, within: within, noFiveHour: noFiveHour, now: now)
+            DispatchQueue.main.async { then(yes) }
         }
     }
 
@@ -147,17 +161,18 @@ final class UsageExchange {
 
     /// The direct reply is the token's own account's, which the lookup named by its ids; Claude Code answers for whatever the folder is
     /// signed in to, so the folder must still name this seat as the record is written. A failure is a statement about a seat too.
-    private func proof(_ source: Source, _ key: AIUsage.SeatKey, _ folder: String) -> AIUsage.Proof {
-        source == .direct ? .verified(key) : .claudeFolder(folder, home: home)
+    /// (`byFolder`: the token's account isn't looked up yet, and the seat is the folder's word.)
+    private func proof(_ source: Source, _ key: AIUsage.SeatKey, _ folder: String, byFolder: Bool = false) -> AIUsage.Proof {
+        source == .direct && !byFolder ? .verified(key) : .claudeFolder(folder, home: home)
     }
 
     /// Writes that asking a source gave nothing (the last numbers keep their own time).
-    func publishNow(_ f: Failed, source: Source, seat: Seat, folder: String, at: Date, now: Date = Date()) -> Bool {
+    func publishNow(_ f: Failed, source: Source, seat: Seat, byFolder: Bool = false, folder: String, at: Date, now: Date = Date()) -> Bool {
         guard let key = seatKey(seat), let checked = AIUsage.instant(at) else { return false }
         var check: [String: Any] = ["source": source.rawValue, "outcome": f.outcome, "checkedAt": checked]
         if let stage = f.stage { check["failureStage"] = stage }
         if let until = f.notBefore.flatMap(AIUsage.instant) { check["nextTryAt"] = until }
-        return write(Self.record(key, windows: [], credits: [], check: check), proof: proof(source, key, folder), now: now)
+        return write(Self.record(key, windows: [], credits: [], check: check), proof: proof(source, key, folder, byFolder: byFolder), now: now)
     }
 
     private func write(_ record: [String: Any], proof: AIUsage.Proof, now: Date) -> Bool {
@@ -179,13 +194,77 @@ final class UsageExchange {
         return r.checks.filter { $0.source == source.rawValue || $0.wholeQuota }.compactMap(\.nextTryAt).filter { $0 > now }.max()
     }
 
-    /// A newer reading of the same seat, for showing only. The seat is verified now: the numbers' own account by its ids, and the folder
-    /// still signed in to it.
-    func peerReading(than own: Usage, seat: Seat, folder: String, now: Date) -> Usage? {
+    /// What the records hold of a seat, for showing only. The seat is verified now: by both its ids, and the folder still signed in to it.
+    /// `peersOnly`: this app's own records are left out (its sign-in is gone, and its own old numbers with it).
+    func seen(_ seat: Seat, folder: String, peersOnly: Bool, now: Date) -> Seen? {
         guard let key = seatKey(seat), folderSeat(folder) == key,
-              case .success(let r) = AIUsage.peek(key, product: Self.product, now: now, maxAge: Self.maxAge, owner: owner, peers: peers),
+              case .success(let r) = AIUsage.peek(key, product: Self.product, now: now, maxAge: Self.maxAge, owner: peersOnly ? nil : owner, peers: peers),
               let meters = r.meters else { return nil }
-        return Self.fresher(meters, than: own, now: now)
+        return Seen(meters: meters, balances: r.balances)
+    }
+
+    /// The other programs' records alone hold both plan limits (the 5-hour one unless the plan has none), each observed within `within`.
+    /// One limit of two is no reading: the other would go unread.
+    func coveredByPeers(_ seat: Seat, folder: String, within: TimeInterval, noFiveHour: Bool, now: Date) -> Bool {
+        guard let there = seen(seat, folder: folder, peersOnly: true, now: now) else { return false }
+        return (noFiveHour ? ["weekly"] : ["five_hour", "weekly"]).allSatisfy { id in
+            there.meters.contains { $0.id == id && $0.scope == "all" && $0.says && now.timeIntervalSince($0.observedAt) < within }
+        }
+    }
+
+    // MARK: Claude Code, asked by one program at a time
+
+    /// What a coordinated ask of Claude Code came to.
+    enum Asked: Equatable {
+        /// Claude Code's own answer to this program. It is in the shared records already, or can't be (whose it is wasn't certain).
+        case numbers(Usage)
+        /// It answered, with no limits at all.
+        case noLimits
+        /// It was asked and gave nothing.
+        case nothing
+        /// Not asked: another program has just asked or is asking, or the provider said to wait. What they found is in their records.
+        case leftToOthers
+        /// Claude Code is on another account than this seat: whatever it said is dropped.
+        case otherAccount
+    }
+
+    /// Asks Claude Code for a seat's numbers, once among all of this user's programs: whoever holds the seat's lock asks, the others wait
+    /// and use what it found (the library's `au_v2_refresh`, which writes the result into this app's own record). Called when the reader
+    /// needs numbers (its direct read failed): what is there already, one window a chat has just seen say, isn't enough then (`manual`),
+    /// but an answer that came since it began to wait, or seconds ago, is, and a provider's deadline holds all the same. Blocks up to
+    /// `limit` twice and a few seconds; not on the main thread.
+    func askClaude(_ claude: String, seat: Seat, folder: String, limit: TimeInterval) -> Asked {
+        guard let key = seatKey(seat) else { return .nothing }
+        // (entered under the lock: a `close` after this waits for it)
+        lock.lock()
+        guard !closed else { lock.unlock(); return .leftToOthers }
+        asking.enter(); lock.unlock()
+        defer { asking.leave() }
+        // (another program's ask is waited for two seconds at a time, so that `close` is heard meanwhile)
+        let end = Date().addingTimeInterval(limit)
+        var began = Date(), answer: AIUsage.Reading?
+        repeat {
+            began = Date()
+            switch AIUsage.refresh(.claudeCode(claude: claude, folder: folder), seat: key, now: began, maxAge: Self.maxAge, manual: true, wait: 2,
+                                   timeout: limit, owner: owner, peers: peers, home: home) {
+            case .success(let r): answer = r
+            case .failure(let f): UsageCore.report("Claude Code not asked: \(f.words)"); return .nothing
+            }
+        } while answer?.refresh == "in_progress" && open && Date() < end
+        guard let r = answer else { return .nothing }
+        if r.published { announce() }
+        if r.degraded == "identity_changed" { return .otherAccount }
+        switch r.refresh {
+        case "refreshed":
+            // (this app's own record after its write; the result itself when nothing could be written)
+            var own = r
+            if r.published, case .success(let mine) = AIUsage.peek(key, product: Self.product, now: Date(), maxAge: Self.maxAge, owner: owner, peers: []) { own = mine }
+            return Self.answered(own, since: began, ownRecord: r.published).map(Asked.numbers) ?? .nothing
+        case "failed":
+            let said = r.checks.first { $0.source == Source.claudeCode.rawValue }?.outcome
+            return ["empty", "no_plan", "no_sign_in"].contains(said) ? .noLimits : .nothing
+        default: return .leftToOthers
+        }
     }
 
     /// How old a reading with no known reset may be and still be shown (the contract's own limit).
@@ -201,35 +280,96 @@ final class UsageExchange {
 
     // MARK: pure: the records, and what is newer in them
 
-    /// `own` with every limit it shows replaced by a newer observation; nil when one of them has none. A record keeps one time for all
-    /// its numbers, so a peer that saw only one limit since is left out rather than shown under a wrong time. The time is the oldest of
-    /// the observations taken, each one's own, never this look's.
-    static func fresher(_ meters: [AIUsage.Meter], than own: Usage, now: Date) -> Usage? {
-        func over(_ resets: Date?) -> Bool { resets.map { $0 <= now } ?? false }
-        func newer(_ id: String, _ scope: String) -> AIUsage.Meter? {
-            meters.first { $0.id == id && $0.scope == scope && ($0.usedPercent != nil || $0.state != "active") && $0.observedAt > own.fetchedAt.addingTimeInterval(0.001) }
+    /// A seat's limits and balances as the library picked them from the records, each with its own time and source.
+    struct Seen: Equatable {
+        var meters: [AIUsage.Meter]
+        var balances: [AIUsage.Balance] = []
+    }
+
+    /// Numbers to show, some of them another program's.
+    struct Shown: Equatable {
+        /// `fetchedAt` and `source` are those of the older of the plan's own two limits, so neither looks newer than it is.
+        var usage: Usage
+        /// When each limit shown was observed: "5h", "wk", and a model's own by ScopedLimit.key.
+        var times: [String: Date]
+        var creditsAt: Date?
+    }
+
+    /// `own` with each limit, and the credits, replaced by a newer observation where there is one; what has none stays as it is, with its
+    /// own time. `own` nil: what the records hold alone. nil: nothing in them is newer. No time here is ever this look's.
+    static func merged(_ seen: Seen, over own: Usage?, creditsAt: Date? = nil, now: Date) -> Shown? {
+        let since = own.map { $0.fetchedAt.addingTimeInterval(0.001) } ?? .distantPast
+        func newer(_ id: String, _ scope: String) -> AIUsage.Meter? { seen.meters.first { $0.id == id && $0.scope == scope && $0.says && $0.observedAt > since } }
+        var u = own ?? Usage(fetchedAt: now, source: ""), took = false
+        var from: [String: (at: Date, source: String)] = [:]
+        /// One's own number still stands: it has one, and its reset hasn't passed.
+        func keep(_ key: String, _ percent: Double?, _ resets: Date?) {
+            if let own, percent != nil, resets.map({ $0 > now }) ?? true { from[key] = (own.fetchedAt, own.source) }
         }
-        var u = own, taken: [AIUsage.Meter] = []
+        func take(_ key: String, _ m: AIUsage.Meter) { from[key] = (m.observedAt, Source.words(m.source)); took = true }
+
+        keep("5h", u.fiveHour, u.fiveHourResets); keep("wk", u.weekly, u.weeklyResets)
         if let m = newer("five_hour", "all") {
+            take("5h", m)
             u.noFiveHour = m.state == "inapplicable"
+            if u.noFiveHour { from["5h"] = nil }
             u.fiveHour = u.noFiveHour ? nil : m.usedPercent ?? 0
             u.fiveHourResets = m.resetsAt
-            taken.append(m)
-        } else if own.fiveHour != nil, !over(own.fiveHourResets) { return nil }
-        if let m = newer("weekly", "all"), m.usedPercent != nil {
-            u.weekly = m.usedPercent; u.weeklyResets = m.resetsAt
-            taken.append(m)
-        } else if own.weekly != nil, !over(own.weeklyResets) { return nil }
-        for (i, l) in own.scoped.enumerated() {
-            if let scope = modelScope(l.name), let m = newer("weekly", scope), m.usedPercent != nil {
-                u.scoped[i] = ScopedLimit(name: l.name, percent: m.usedPercent, resets: m.resetsAt)
-                taken.append(m)
-            } else if l.percent != nil, !over(l.resets) { return nil }
         }
-        guard let oldest = taken.min(by: { $0.observedAt < $1.observedAt }) else { return nil }
-        u.fetchedAt = oldest.observedAt
-        u.source = Source.words(oldest.source)
+        if let m = newer("weekly", "all"), m.usedPercent != nil {
+            take("wk", m)
+            u.weekly = m.usedPercent; u.weeklyResets = m.resetsAt
+        }
+        for (i, l) in u.scoped.enumerated() {
+            keep(l.key, l.percent, l.resets)
+            guard let scope = modelScope(l.name), let m = newer("weekly", scope), m.usedPercent != nil else { continue }
+            take(l.key, m)
+            u.scoped[i] = ScopedLimit(name: l.name, percent: m.usedPercent, resets: m.resetsAt)
+        }
+        // (a model's limit only the others have seen since)
+        let named = Set(u.scoped.compactMap { modelScope($0.name) })
+        for m in seen.meters where m.id == "weekly" && !named.contains(m.scope) && m.usedPercent != nil && m.observedAt > since {
+            guard let name = modelName(m.scope) else { continue }
+            let l = ScopedLimit(name: name, percent: m.usedPercent, resets: m.resetsAt)
+            take(l.key, m)
+            u.scoped.append(l)
+        }
+        var creditsAt = creditsAt ?? (own?.credits == nil ? nil : own?.fetchedAt)
+        if let b = balance(seen.balances), b.observedAt > max(since, creditsAt ?? .distantPast) {
+            u.credits = Credits.carry(credits(b), from: own?.credits, now: b.observedAt)
+            creditsAt = b.observedAt; took = true
+        }
+        guard took else { return nil }
+        let plan = [from["5h"], from["wk"]].compactMap { $0 }
+        if let oldest = (plan.isEmpty ? Array(from.values) : plan).min(by: { ($0.at, $0.source) < ($1.at, $1.source) }) {
+            u.fetchedAt = oldest.at; u.source = oldest.source
+        } else if own == nil { return nil }
+        return Shown(usage: u, times: from.mapValues(\.at), creditsAt: creditsAt)
+    }
+
+    /// Claude Code's answer to this program out of what the library made of it. Where Anthropic's own earlier figure for the same week
+    /// showed more use, that one stands, and its time with it. nil: no plan limit in it.
+    static func answered(_ r: AIUsage.Reading, since: Date, ownRecord: Bool) -> Usage? {
+        let meters = r.meters ?? []
+        func new(_ source: String, _ at: Date) -> Bool { source == Source.claudeCode.rawValue && at > since.addingTimeInterval(-0.001) }
+        func plan(_ id: String) -> AIUsage.Meter? { meters.first { $0.id == id && $0.scope == "all" && $0.says && (ownRecord || new($0.source, $0.observedAt)) } }
+        let five = plan("five_hour"), week = plan("weekly").flatMap { $0.usedPercent == nil ? nil : $0 }
+        guard let at = [five, week].compactMap({ $0?.observedAt }).min() else { return nil }
+        var u = Usage(fetchedAt: at, source: UsageReader.claudeSource)
+        u.noFiveHour = five?.state == "inapplicable"
+        u.fiveHour = u.noFiveHour ? nil : five.map { $0.usedPercent ?? 0 }; u.fiveHourResets = five?.resetsAt
+        u.weekly = week?.usedPercent; u.weeklyResets = week?.resetsAt
+        u.scoped = meters.filter { $0.id == "weekly" && $0.usedPercent != nil && new($0.source, $0.observedAt) }.compactMap { m in
+            modelName(m.scope).map { ScopedLimit(name: $0, percent: m.usedPercent, resets: m.resetsAt) }
+        }
+        u.credits = balance(r.balances).flatMap { new($0.source, $0.observedAt) ? credits($0) : nil }
         return u
+    }
+
+    /// Claude's usage credits among a seat's balances.
+    private static func balance(_ all: [AIUsage.Balance]) -> AIUsage.Balance? { all.first { $0.id == "extra_usage" && $0.scope == "all" } }
+    private static func credits(_ b: AIUsage.Balance) -> Credits {
+        Credits(enabled: b.enabled, used: b.used.flatMap(Double.init), cap: b.limit.flatMap(Double.init), currency: b.currency, out: b.exhausted)
     }
 
     static func record(_ seat: AIUsage.SeatKey, usage u: Usage, source: Source, creditsRead: Bool, refusals: [Refusal] = []) -> [String: Any]? {
@@ -313,6 +453,18 @@ final class UsageExchange {
         }
         while out.hasSuffix("-") { out.removeLast() }
         return out.isEmpty ? nil : "model:" + out.lowercased()
+    }
+
+    /// The name to show for a scope no reading of this app's has named: "model:sonnet-4-5" is "Sonnet 4.5". nil: not a model's.
+    static func modelName(_ scope: String) -> String? {
+        guard scope.hasPrefix("model:") else { return nil }
+        var out = "", number = false
+        for part in scope.dropFirst(6).split(separator: "-") {
+            let digits = part.allSatisfy(\.isNumber)
+            if !out.isEmpty { out += number && digits ? "." : " " }
+            out += part.prefix(1).uppercased() + part.dropFirst(); number = digits
+        }
+        return out.isEmpty ? nil : out
     }
 
     // MARK: Retry-After

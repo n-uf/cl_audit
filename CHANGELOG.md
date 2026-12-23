@@ -11,7 +11,10 @@ the notes before updating.
 - **Your programs share what they measured**: cl_audit keeps each account's limits in a small file of its own that other
   programs of yours can read, and shows a newer reading of theirs (cl_quick's, once its matching update is out) with its own time and
   source. The files hold percents, times and an opaque key: never an address, a name, a path or a token, and nothing leaves the
-  Mac. Alerts, history and each profile's schedule still go by cl_audit's own reads only.
+  Mac. Each limit is the newest anyone saw, and a limit only cl_audit reads stays beside it. With no numbers of its own (a first
+  start, a Terminal sign-in that is gone) cl_audit shows theirs. While theirs are fresh it leaves out up to two scheduled reads in
+  a row, and Claude Code is only ever asked by one of the programs at a time. Alerts and history still go by cl_audit's own reads
+  only.
 - **A busy Anthropic is left alone**: when its reply names a time to come back, cl_audit waits for it, also at Refresh now, and so
   do your other programs that share readings.
 - **Uninstalling moves things to the Trash instead of deleting them**: the Dock icon apps and cl_audit's folder with its

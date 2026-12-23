@@ -2747,6 +2747,25 @@ if ProcessInfo.processInfo.environment["CREDITS_ONLY"] != nil { print("done"); e
         snapshot(plain(DetailsView(info: app.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: true), "stale-dock-\(name)-dark", 392, 640)
         snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: 330), 330, dark: true), "stale-menubar-\(name)-dark", 362, 260)
     }
+    // another program's numbers: with cl_audit's own sign-in gone (they show, and what is wrong with the sign-in under them), and
+    // beside a model's limit only cl_audit read, long ago (that bar grey, the others not)
+    for (name, state, alone) in [("shared-signedout", "noLogin", true), ("shared-expired", "expired", true), ("shared-onelimit", "ok", false)] {
+        var r = rec; r.state = state; r.updatedAt = now.addingTimeInterval(-120); r.source = "Claude Code"; r.nextTry = nil
+        r.creditsAt = r.updatedAt; r.numbersShared = alone ? true : nil
+        if !alone {
+            r.scoped = [ScopedLimit(name: "Fable", percent: 64, resets: now.addingTimeInterval(4 * 86400))]
+            r.limitTimes = ["mfable": now.addingTimeInterval(-50 * 60)]
+        }
+        _ = Store.writeStatus(e.id, r)
+        let s = ProfileShow.load(e, now: now)
+        for f in [Face.std, .silver] {
+            snapshot(framed(AccountCard(row: cardRow(e, now: now), actions: acts).frame(width: 352).fixedSize(horizontal: false, vertical: true), 352, f),
+                     "stale-card-\(name)-\(f.rawValue)", 384, 560)
+        }
+        let app = AppDelegate(); app.entry = e; app.show = s
+        snapshot(plain(DetailsView(info: app.detailsInfo(), actions: dockActs).fixedSize(), 360, dark: true), "stale-dock-\(name)-dark", 392, 640)
+        snapshot(plain(MenuBarRow(profile: MenuBarItems.Profile(show: s), now: now).frame(width: 330), 330, dark: true), "stale-menubar-\(name)-dark", 362, 260)
+    }
     // a limit full on fresh numbers: the menu's header still says when they were read (beside the full words, or under)
     // (read a minute ago: a full limit shows only while its read is fresh)
     var fullRec = rec; fullRec.state = "ok"; fullRec.updatedAt = now.addingTimeInterval(-60); fullRec.creditsAt = fullRec.updatedAt

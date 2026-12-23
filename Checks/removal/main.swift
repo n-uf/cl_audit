@@ -148,6 +148,34 @@ do {
     check(Uninstall.moveData(apps: apps, folder: Store.folder, places: [chosen]).map(\.outcome) == [.absent, .absent, .absent], "again: there is nothing left, and nothing fails")
 }
 
+// MARK: 5b. another tool's limits being read as the folder goes
+do {
+    let (apps, _) = world()
+    let dev = home + "/dev", ran = dev + "/agy-ran", readings = Store.folder.path + "/readings/v2/antigravity"
+    try? fm.removeItem(atPath: dev)
+    put(dev + "/.gemini/antigravity-cli/settings.json", "{}")
+    put(dev + "/.local/bin/agy", """
+    #!/bin/sh
+    echo run >> "\(ran)"
+    /bin/sleep 1.5
+    echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.95,"reset_time":"\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(7200)))"}]}]}}}'
+    """)
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dev + "/.local/bin/agy")
+    let suite = "cl-audit-removal-tools-\(getpid())", d = UserDefaults(suiteName: suite)!
+    let tools = OtherProducts(owner: Store.folder, home: dev, defaults: d, announce: {})
+    tools.show(OtherProducts.antigravity)
+    let from = Date()
+    while !there(ran), Date().timeIntervalSince(from) < 10 { usleep(20_000) }
+    check(there(ran) && !there(readings), "its command is running, nothing written yet")
+    tools.close()
+    check(there(readings), "close waits for the round under way: what it writes is there before the folder goes")
+    check(Uninstall.moveData(apps: apps, folder: Store.folder, places: []).allSatisfy { $0.outcome == .trashed } && !there(Store.folder.path), "then the data goes to the Trash")
+    tools.collect(); tools.show(OtherProducts.antigravity)
+    usleep(2_500_000)
+    check(!there(Store.folder.path) && (try? String(contentsOfFile: ran, encoding: .utf8)) == "run\n", "…and no late write makes the folder again, nor is anything started after")
+    d.removePersistentDomain(forName: suite)
+}
+
 // MARK: 6. what can't be moved is said, kept and tried again
 do {
     let (apps, _) = world()
@@ -204,7 +232,9 @@ do {
     func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
     let u = text("Uninstall.swift")
     check(!u.isEmpty && !u.contains("removeItem(at: Store.folder)") && !u.contains("removeItem(at: url)"), "Uninstall deletes neither the data folder nor a Dock icon app")
-    if let close = u.range(of: "UsageExchange.live?.close()"), let move = u.range(of: "moveData(apps:") { check(close.lowerBound < move.lowerBound, "…and stops its own writes before it moves the folder") }
+    if let close = u.range(of: "UsageExchange.live?.close()"), let tools = u.range(of: "OtherProducts.shared.close()"), let move = u.range(of: "moveData(apps:") {
+        check(max(close.lowerBound, tools.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
+    }
     else { check(false, "Uninstall's steps found") }
     for f in ["Agent.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
         check(!text(f).contains("urlForApplication(withBundleIdentifier: Installer.managerID)"), "\(f) never asks LaunchServices where cl_audit is")

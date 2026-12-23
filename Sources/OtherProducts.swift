@@ -69,8 +69,12 @@ final class OtherProducts {
 
     func collect() { queue.async { [self] in collectNow() } }
 
-    /// Nothing is collected from now on, and a scan under way is waited for no longer than it takes to end (Uninstall).
-    func close() { lock.lock(); closed = true; lock.unlock() }
+    /// Nothing is collected from now on, and a round under way is waited for (as UsageExchange.close): Uninstall moves the data folder away
+    /// next, and what the round still wrote would make it again. It ends after the one tool it is at, whose command has a time limit.
+    func close() {
+        lock.lock(); closed = true; lock.unlock()
+        queue.sync {}
+    }
     private var open: Bool { lock.lock(); defer { lock.unlock() }; return !closed }
 
     /// One round, off the main thread: each tool found signed in, asked once. True when something was written.

@@ -322,6 +322,18 @@ enum AIUsage {
         /// Its end isn't known: shown with its date, never acted on.
         var displayOnly: Bool
         var usedPercent: Double? { unit == "percent" ? used.flatMap(Double.init) : nil }
+        /// It says how much is used: a percent, or that nothing is or the plan has no such limit.
+        var says: Bool { usedPercent != nil || state != "active" }
+    }
+
+    /// One balance (Claude's usage credits) as the selection shows it, with its own time.
+    struct Balance: Equatable {
+        var id: String, scope: String
+        var currency: String?
+        var used: String?, limit: String?
+        var enabled: Bool, exhausted: Bool
+        var observedAt: Date
+        var source: String
     }
 
     /// The latest result of asking one source.
@@ -339,6 +351,7 @@ enum AIUsage {
         var product: String
         /// nil: nothing can be shown (the checks say why).
         var meters: [Meter]?
+        var balances: [Balance] = []
         var checks: [Check]
         var refresh: String
         var published: Bool
@@ -350,9 +363,12 @@ enum AIUsage {
     enum Source: Equatable {
         case codexSessions(folder: String)
         case antigravity(agy: String)
+        /// Claude Code on a folder of this user's.
+        case claudeCode(claude: String, folder: String)
 
         fileprivate func wire(home: String) -> [String: Any] {
             switch self {
+            case let .claudeCode(claude, folder): return ["kind": "claude_code", "claude": claude, "configDir": folder, "home": home]
             case .codexSessions(let folder): return ["kind": "codex_sessions", "folder": folder, "home": home]
             case .antigravity(let agy): return ["kind": "antigravity_cli", "agy": agy, "home": home]
             }
@@ -419,11 +435,14 @@ enum AIUsage {
             .map { ($0["published"] as? Bool ?? false, $0["reason"] as? String) }
     }
 
-    /// Asks one source, once among all of this user's programs that want the same seat.
-    static func refresh(_ source: Source, now: Date, maxAge: TimeInterval, manual: Bool = false, timeout: TimeInterval = 30, owner: URL,
-                        home: String) -> Answer<Reading> {
-        call(au_v2_refresh, ["now": UsageCore.t(now), "ownerRoot": owner.path, "maxAgeSecs": UsageCore.n(maxAge), "manual": manual,
-                             "timeoutSecs": UsageCore.n(timeout), "source": source.wire(home: home)]).map(reading)
+    /// Asks one source, once among all of this user's programs that want the same seat: whoever asks holds the seat's lock, the others
+    /// wait for it (`wait`) and take what it found. `seat`: refused when the source is on another one.
+    static func refresh(_ source: Source, seat: SeatKey? = nil, now: Date, maxAge: TimeInterval, manual: Bool = false, wait: TimeInterval = 5,
+                        timeout: TimeInterval = 30, owner: URL, peers: [URL] = [], home: String) -> Answer<Reading> {
+        var request: [String: Any] = ["now": UsageCore.t(now), "ownerRoot": owner.path, "peerRoots": peers.map(\.path), "maxAgeSecs": UsageCore.n(maxAge),
+                                      "manual": manual, "waitSecs": UsageCore.n(wait), "timeoutSecs": UsageCore.n(timeout), "source": source.wire(home: home)]
+        if let seat { request["seatKey"] = seat.rawValue }
+        return call(au_v2_refresh, request).map(reading)
     }
 
     /// What a register's purchase resolves to (`subscription.resolve`: contract/v2/subscription.schema.json in, its result out).
@@ -457,8 +476,9 @@ enum AIUsage {
 
     private static func reading(_ o: [String: Any]) -> Reading {
         let meters = (o["snapshot"] as? [String: Any]).map { ($0["windows"] as? [[String: Any]] ?? []).compactMap(meter) }
+        let balances = ((o["snapshot"] as? [String: Any])?["credits"] as? [[String: Any]] ?? []).compactMap(balance)
         return Reading(seat: (o["seatKey"] as? String).map(SeatKey.init(rawValue:)), product: o["product"] as? String ?? "", meters: meters,
-                       checks: (o["checks"] as? [[String: Any]] ?? []).compactMap(check), refresh: o["refresh"] as? String ?? "",
+                       balances: balances, checks: (o["checks"] as? [[String: Any]] ?? []).compactMap(check), refresh: o["refresh"] as? String ?? "",
                        published: o["published"] as? Bool ?? false, degraded: o["degraded"] as? String, conflict: o["conflict"] as? String)
     }
 
@@ -468,6 +488,13 @@ enum AIUsage {
         return Meter(id: id, scope: scope, state: state, unit: unit, used: w["used"] as? String, limit: w["limit"] as? String,
                      remaining: w["remaining"] as? String, refusal: w["refusal"] as? String, resetsAt: (w["resetsAt"] as? String).flatMap(date),
                      observedAt: at, source: source, fresh: w["freshness"] as? String == "fresh", displayOnly: w["displayOnly"] as? Bool ?? false)
+    }
+
+    private static func balance(_ c: [String: Any]) -> Balance? {
+        guard let id = c["id"] as? String, let scope = c["scope"] as? String, let source = c["source"] as? String,
+              let at = (c["observedAt"] as? String).flatMap(date) else { return nil }
+        return Balance(id: id, scope: scope, currency: c["currency"] as? String, used: c["used"] as? String, limit: c["limit"] as? String,
+                       enabled: c["enabled"] as? Bool ?? false, exhausted: c["exhausted"] as? Bool ?? false, observedAt: at, source: source)
     }
 
     private static func check(_ c: [String: Any]) -> Check? {
