@@ -4,12 +4,39 @@
 //
 // - AppPlaces: the agent's folder, the profiles file, the records, and the notices the plug-in listens for or posts. The app
 //   names them from here too (Store, Installer, ClQuick, Agent), so there is one spelling of each.
+// - NoticeNames: how those notices, and every other one between cl_audit's processes, are named.
 // - PluginProfile: the fields of a profile's entry in accounts.json the tile and its menu use, decoded leniently (an entry
 //   the app would refuse still draws, never nothing); the app makes one from its AccountEntry (PluginProfile(e)).
 // - The one face: TileModel.face(profile, display, …), from the record through ProfileCore's ProfileDisplay.of.
 
 import AppKit
 import ProfileCore
+
+/// The names of the notices between processes (DistributedNotificationCenter): the one place that puts them together. Such a
+/// notice reaches every process of this user and knows no home folder, so a check that posts one under its real name reaches
+/// the cl_audit running on this Mac. A check run therefore gives its processes a prefix of its own (Checks/run.sh docktile:
+/// CL_AUDIT_NOTICE_PREFIX=test.<pid>.), and everything it posts and hears stays between them. Unset, or not a plain
+/// "word.word." prefix: "local.", the shipped names.
+enum NoticeNames {
+    static let shipped = "local."
+    static let prefix = checked(ProcessInfo.processInfo.environment["CL_AUDIT_NOTICE_PREFIX"])
+    /// The shared readings' notice is a contract with other programs (UsageExchange.changed), so it has a variable of its own:
+    /// CL_AUDIT_NOTICE_PREFIX never moves it.
+    static let exchangePrefix = checked(ProcessInfo.processInfo.environment["CL_AUDIT_EXCHANGE_NOTICE_PREFIX"])
+
+    /// A prefix as given, when it is one: letters, digits, "-" and ".", ending in ".", at most 64 bytes; else the shipped one.
+    static func checked(_ given: String?) -> String {
+        guard let p = given, p.utf8.count <= 64, p.hasSuffix("."), !p.hasPrefix("."),
+              p.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) || (0x61...0x7A).contains($0) || $0 == 0x2D || $0 == 0x2E })
+        else { return shipped }
+        return p
+    }
+
+    /// cl_audit's own notices: "local.usage-n-uf.<what>".
+    static func app(_ what: String) -> Notification.Name { Notification.Name(prefix + "usage-n-uf." + what) }
+    /// The notices shared with other programs: "local.n-uf.<what>".
+    static func exchange(_ what: String) -> Notification.Name { Notification.Name(exchangePrefix + "n-uf." + what) }
+}
 
 enum AppPlaces {
     /// The agent's folder: the profiles file, the records, the Dock tile's heartbeats.
@@ -23,15 +50,15 @@ enum AppPlaces {
     static let agentBeatSeconds: TimeInterval = 30
 
     /// The profiles file changed.
-    static let configChanged = Notification.Name("local.usage-n-uf.config-changed")
+    static let configChanged = NoticeNames.app("config-changed")
     /// The agent saved a profile's record (object: the profile id).
-    static let statusChanged = Notification.Name("local.usage-n-uf.status-changed")
+    static let statusChanged = NoticeNames.app("status-changed")
     /// cl_audit installed, renamed or removed Dock icon apps.
-    static let appsChanged = Notification.Name("local.usage-n-uf.apps-changed")
+    static let appsChanged = NoticeNames.app("apps-changed")
     /// Every Dock icon app (or one, its id as the object) fetches its numbers now.
-    static let refreshAll = Notification.Name("local.usage-n-uf.refresh-all")
+    static let refreshAll = NoticeNames.app("refresh-all")
     /// The agent opens cl_quick's chat for a profile (object: its id), or cl_quick's site.
-    static let quickChatOpen = Notification.Name("local.usage-n-uf.quick-chat-open")
+    static let quickChatOpen = NoticeNames.app("quick-chat-open")
 }
 
 /// A profile as the Dock tile and its menu see it.

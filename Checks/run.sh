@@ -16,7 +16,8 @@
 #   surfaces  the one account answer (AccountResolver) and every screen reading it alike; the Claude app's account from its log;
 #             no screen reading the sign-in files itself
 #   docktile  the Dock tile plug-in (DockTile/) in a sandbox that kills it on a sign-in, Keychain, program, network or standby
-#             read: every entry point, broken and absurd records, a broken profile list, no bundle, an update (it leaves)
+#             read: every entry point, broken and absurd records, a broken profile list, no bundle, an update (it leaves). The notices it
+#             posts and hears have names of this run's own (CL_AUDIT_NOTICE_PREFIX=test.<pid>.), so no running cl_audit hears them
 #   accounts  the one-folder model: an older profiles file's kept folders as leftovers (offered to the Trash, their Keychain item named,
 #             never touched), the folder's account followed by itself, the account book, the switch's watch, the sign-in script,
 #             Add account, the menus' lines, the old standby files cleaned, old switches read only
@@ -77,9 +78,8 @@
 #   --no-build  run the binaries built by the last run
 #   APP=<worktree>  check another tree than the one this file is in
 #
-#   CL_AUDIT_DISTURB=1    surfaces and docktile may run now. They reach the person at the Mac (surfaces shows a real window,
-#                         docktile's notices reach a running cl_audit), so without it a run that names one is refused, and `all`
-#                         (or no suite named) skips both and says so
+#   CL_AUDIT_DISTURB=1    surfaces may run now. It reaches the person at the Mac (it shows a real window), so without it a run that
+#                         names it is refused, and `all` (or no suite named) skips it and says so
 #   CL_AUDIT_UNGUARDED=1  no sandbox (below): the suites' programs run with the account's full access, and the run says so
 #
 # The guard (Checks/guard/): every suite's program runs in a sandbox (sandbox-exec) that keeps it from the whole home (but
@@ -110,7 +110,6 @@ unguarded=0; [[ "${CL_AUDIT_UNGUARDED:-}" != 1 ]] || unguarded=1
 disturbs() {
   case "$1" in
     surfaces) echo "it shows a real cl_audit window on this screen" ;;
-    docktile) echo "the notices its children post reach a running cl_audit" ;;
     *) return 1 ;;
   esac
 }
@@ -407,6 +406,9 @@ run_docktile() {
 run_reader() {
   local dir="$WORK/reader"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-reader" "$HERE/reader/main.swift" || return 1
+  # it runs outside the guard and its children post real notices: under names of this run's own, which nothing else on the Mac hears
+  # (NoticeNames, Sources/PluginProfile.swift). The suite refuses to start without
+  local -x CL_AUDIT_NOTICE_PREFIX="test.$$." CL_AUDIT_EXCHANGE_NOTICE_PREFIX="test.$$."
   local status=0
   run_binary "$dir" "$dir/cl_audit-checks-reader" || status=$?
   # the one check that needs notices between programs, in a process of its own (Checks/guard/exceptions.sh)

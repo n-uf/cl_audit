@@ -173,7 +173,7 @@ enum Agent {
     }
 
     /// Posted when the agent starts or ends something it shows on the dashboard (its mark's actions).
-    static let actionsChangedNote = Notification.Name("local.usage-n-uf.agent-actions")
+    static let actionsChangedNote = NoticeNames.app("agent-actions")
 
     /// What the agent is doing, for the window's main display.
     enum Health: Equatable {
