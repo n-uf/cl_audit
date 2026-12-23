@@ -19,8 +19,22 @@ import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, 
 //   --uninstall [--yes] [--delete-folders=ID,ID]   list what Uninstall removes, or (--yes) do it
 //   --waiting-alert ID TITLE THREAD sound|silent   (run by the agent) one Waiting on you notification
 //   --waiting-clear ID...        (run by the agent) Waiting on you notifications taken back
+//   --measure-storage            what cl_audit's data takes on the disk, by category, as JSON (StorageMeasure.swift): sums only,
+//                                nothing written, no name, path, id or address in it
 
 let args = CommandLine.arguments
+
+// First of all, before anything of the app's starts: it only looks. The profile list's ids are read here on their own, as the
+// app's loading of the list may tidy and save it.
+if args.count >= 2, args[1] == "--measure-storage" {
+    let ids = SafeRead.whole(AppPlaces.configURL.path).flatMap(StorageMeasure.profileIDs)
+    var report = StorageMeasure.measure(folder: AppPlaces.folder, profiles: ids, dockIconApps: Installer.installed().map(\.url))
+    // (the settings app's domain, whichever program this runs as: its own standard one, or the suite)
+    let prefs = Bundle.main.bundleIdentifier == Installer.managerID ? UserDefaults.standard : UserDefaults(suiteName: Installer.managerID)
+    report.backupsKeptElsewhere = !(prefs?.string(forKey: BackupPrefs.placeKey) ?? "").isEmpty
+    print(report.json)
+    exit(0)
+}
 
 // Every role below that shows an address (the settings app, a Dock icon app, the agent, and the renders) takes the "Show emails"
 // setting first: hidden unless it says shown (AddressSettings).

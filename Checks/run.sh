@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|render|scan|gallery|uiguard|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|storage|render|scan|gallery|uiguard|launcher|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -63,6 +63,9 @@
 #             twice the same, edits and an older app's edits, a stop half way, conflicts for review, the library's resolver
 #   removal   Uninstall's moves to the Trash (a stand-in folder) with an outcome each and another try, a chosen backups folder, the
 #             5 s wait before anything is asked and Put Back in it, what either answer does. `Uninstall.run` itself never runs
+#   storage   what the data folder takes on the disk (Sources/StorageMeasure.swift, `--measure-storage`), on made-up folders of real APFS
+#             clones: shared blocks against those a write made one clone's own, each category, hard links once, nothing written, nobody
+#             named. It compiles that one file and the suite only, so it takes seconds
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected), then tools/leakscan.py: real addresses, ids and
 #             paths, and the personal and business words of a list kept out of the repository (LEAKWORDS=<file>, or Checks/.work/leakwords:
@@ -73,8 +76,10 @@
 #             Not part of `all`: ask for it by name (cl_ui's own scripts/gallery.sh draws the same, in its own repository)
 #   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
 #             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
+#   launcher  the agent's launcher (Launcher/main.c): the pinned source, the same file from two builds (its SHA-256 printed, and compared
+#             with Launcher/PIN), and that it starts the agent of the app it lies in and nothing else, on a stand-in agent
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, render, scan, uiguard, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, storage, render, scan, uiguard, launcher, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -120,15 +125,15 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|render|scan|gallery|uiguard|audit_ui)
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|storage|render|scan|gallery|uiguard|launcher|audit_ui)
       if [[ $disturb -eq 0 ]] && why="$(disturbs "$a")"; then
         echo "refusing $a: $why. Set CL_AUDIT_DISTURB=1 when it may run now." >&2; exit 64
       fi
       suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal render scan uiguard audit_ui) ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal storage render scan uiguard launcher audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
-    -h|--help) sed -n '2,98p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 64 ;;
   esac
 done
@@ -401,6 +406,9 @@ run_surfaces() {
 run_docktile() {
   local dir="$WORK/docktile"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-docktile" "$HERE/docktile/main.swift" "$APP/DockTile/Plugin.swift" || return 1
+  # it runs outside the guard and its children post real notices: under names of this run's own, which nothing else on the Mac hears
+  # (NoticeNames, Sources/PluginProfile.swift). The suite refuses to start without
+  local -x CL_AUDIT_NOTICE_PREFIX="test.$$." CL_AUDIT_EXCHANGE_NOTICE_PREFIX="test.$$."
   run_binary "$dir" "$dir/cl_audit-checks-docktile"
 }
 
@@ -408,9 +416,6 @@ run_docktile() {
 run_reader() {
   local dir="$WORK/reader"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-reader" "$HERE/reader/main.swift" || return 1
-  # it runs outside the guard and its children post real notices: under names of this run's own, which nothing else on the Mac hears
-  # (NoticeNames, Sources/PluginProfile.swift). The suite refuses to start without
-  local -x CL_AUDIT_NOTICE_PREFIX="test.$$." CL_AUDIT_EXCHANGE_NOTICE_PREFIX="test.$$."
   local status=0
   run_binary "$dir" "$dir/cl_audit-checks-reader" || status=$?
   # the one check that needs notices between programs, in a process of its own (Checks/guard/exceptions.sh)
@@ -526,6 +531,19 @@ run_removal() {
   run_binary "$dir" "$dir/cl_audit-checks-removal"
 }
 
+# the storage measurement (Checks/storage/main.swift): its one source and the suite, none of the app's
+run_storage() {
+  local dir="$WORK/storage"; mkdir -p "$dir"
+  local bin="$dir/cl_audit-checks-storage"
+  if [[ $build -eq 1 ]]; then
+    rm -f "$bin"
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos13.0 -o "$bin" "$HERE/storage/main.swift" \
+      "$APP/Sources/StorageMeasure.swift" 2>&1 | grep -E "error" || true
+  fi
+  [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
+  run_binary "$dir" "$bin"
+}
+
 # the stats card's numbers: the app's sources and the suite's fixture replies; no session file is read
 run_statsfacts() {
   local dir="$WORK/statsfacts"; mkdir -p "$dir"
@@ -589,6 +607,11 @@ run_uiguard() {
   "$HERE/uiguard.sh"
 }
 
+# the agent's launcher (Checks/launcher.sh): a shell script and a compile of 26 lines of C, no home and no sandbox
+run_launcher() {
+  "$HERE/launcher.sh"
+}
+
 # the screens module on its own (Checks/audit_ui/main.swift): built like the app's modules, linked without the app's sources
 run_audit_ui() {
   local dir="$WORK/audit_ui"; mkdir -p "$dir"
@@ -626,6 +649,7 @@ run_scan() {
   # (the contract's cases are made-up data that another program is told to copy: the same scan over them)
   [[ ! -d "$APP/Contract" ]] \
     || (cd "$APP" && find Contract docs/contract -type f -print0 | xargs -0 ${guard[@]+"${guard[@]}"} "$dir/cl_audit-checks-scan") || st=1
+  ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" --self-test || st=1
   # real addresses, ids, personal paths and names too; the keys of these same files were the pass above's
   # (and the contract's cases and spec, made-up data that other programs are told to copy)
   ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" "$HERE" "$APP/Contract" "$APP/docs/contract" --no-keys || st=1
@@ -649,7 +673,6 @@ run_scan() {
 overall=0; skipped=""
 for s in "${suites[@]}"; do
   # (a name that reaches here without CL_AUDIT_DISTURB came from `all`: naming one is refused above)
-  ${guard[@]+"${guard[@]}"} "$python" -I -B "$HERE/tools/leakscan.py" --self-test || st=1
   if [[ $disturb -eq 0 ]] && why="$(disturbs "$s")"; then
     echo "=== $s SKIPPED: $why (CL_AUDIT_DISTURB=1 runs it)"; skipped="$skipped $s"; continue
   fi
