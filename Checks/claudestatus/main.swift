@@ -181,7 +181,10 @@ check(req.httpShouldHandleCookies == false && req.value(forHTTPHeaderField: "Coo
       "no cookies, no credentials, no body")
 check(req.timeoutInterval <= 15, "a short timeout")
 let headers = (req.allHTTPHeaderFields ?? [:]).map { "\($0.key): \($0.value)" }.joined(separator: "\n").lowercased()
-check(req.value(forHTTPHeaderField: "User-Agent") == "Mozilla/5.0 (Macintosh)" && !["cl_audit", "usage-dock", "claude", "denis", "n-uf"].contains { headers.contains($0) },
+// (whoever runs this: the account's own short and full name, never one written down here)
+let person = [NSUserName(), NSFullUserName()].map { $0.lowercased() }.filter { !$0.isEmpty }
+check(!person.isEmpty && req.value(forHTTPHeaderField: "User-Agent") == "Mozilla/5.0 (Macintosh)"
+      && !(["cl_audit", "usage-dock", "claude", "n-uf"] + person).contains { headers.contains($0) },
       "a generic User-Agent, no names in the headers")
 
 // MARK: the record carries it
