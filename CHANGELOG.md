@@ -59,6 +59,13 @@ the notes before updating.
 - **VoiceOver** says "31% of the window gone" on each bar that carries the tick.
 - **The medium widget with one profile shows its labels whole**: with the Fable limit shown, "5-hour", "Week" and "Fable" and
   their numbers no longer cut ("5-h…") or wrap ("34 / %"); each limit's name and number sit over its bar and the reset words under it.
+- **The app, its agent and every Dock icon app are smaller**: code nothing uses and the symbols are left out of the program.
+- **The saved usage files are yours alone**: each profile's record in `status/` (it holds the accounts' addresses) and the copy
+  beside it can now be read by your user only (0600, was 0644), the ones already there too. What is in them hasn't changed, so a
+  script of yours that reads them goes on working.
+- **What cl_audit's data takes on the disk**: `/Applications/cl_audit.app/Contents/MacOS/UsageDock --measure-storage` prints it by
+  category (backups of your profiles and of removed ones, restores, billing, limit history, shared readings, Dock icon apps),
+  apart from what clones share. It only looks, and prints sums: no name, path or address.
 
 ## 26.12.1 — 2026-12-15
 

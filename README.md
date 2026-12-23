@@ -2082,6 +2082,15 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
 is one of bars, rings, twinRings, number, segmented, pace, statusTile, gauge, worst, statusBar, thinBars,
 batteries, gaugeBar).
 
+`UsageDock --measure-storage` prints, as JSON, what cl_audit's data folder and the Dock icon apps take on the disk, by
+category (`Sources/StorageMeasure.swift`). A backup is made of clones that share their blocks, so there are four numbers:
+the files' lengths, the blocks they name, the blocks that are theirs alone (`uniquePrivateBytes`: what deleting one file gives
+back, so the least a category takes) and the blocks with exact clones counted once (the most it takes). It only looks: nothing
+is written, and no name, path, id or address is printed.
+
+The program is built without its symbols; `build.sh` leaves them in `build/UsageDock.dSYM` (not in the app), which reads a
+crash report of that very build (`atos -o`).
+
 The usage endpoint is not publicly documented and may change.
 
 ## Versioning
