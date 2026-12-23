@@ -1256,14 +1256,16 @@ enum Installer {
 
     /// Opens cl_audit on the place a pending sign-in of this profile left (a cl_audit that isn't running starts and finds the
     /// pending return itself: AuthReturn.Event.launch).
-    static func openAuthReturn(profile: String) {
+    static func openAuthReturn(profile: String, inPlaceOf front: NSRunningApplication? = nil) {
         if let seam = authReturnSeam { seam(profile); return }
-        ManagerOpen.open(authReturnNote, object: profile)
+        ManagerOpen.open(authReturnNote, object: profile, inPlaceOf: front)
     }
 
     /// Open cl_audit on the Switch page for `key` ("<profile>~<standby account>"): from the menu bar icon's menu, or the alert's
     /// Switch button.
-    static func openSwitch(_ key: String) { ManagerOpen.open(openSwitchNote, object: key, arguments: ["--switch=\(key)"]) }
+    static func openSwitch(_ key: String, inPlaceOf front: NSRunningApplication? = nil) {
+        ManagerOpen.open(openSwitchNote, object: key, arguments: ["--switch=\(key)"], inPlaceOf: front)
+    }
 
     /// Runs a tool and waits for it (Runs' Runner, in cl_audit's own working folder and environment, its output dropped);
     /// with `timeout`, it is asked to end after that many seconds (SIGTERM, never killed: given 0.2 s, then left to end by

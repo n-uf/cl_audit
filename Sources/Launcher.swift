@@ -17,7 +17,7 @@ import SwiftUI
 // MARK: - Opening Claude for an account
 
 enum Launcher {
-    static let claudeBundleID = "com.anthropic.claudefordesktop"
+    static let claudeBundleID = Handover.claudeID
 
     /// The data folder a running Claude desktop app was started with (nil = the standard window), as one
     /// comparable key. Exact, so "Claude-work" never matches "Claude-work-2". Its arguments come from the kernel
@@ -38,30 +38,26 @@ enum Launcher {
     }
 
     /// Brings the account's Claude window to the front, or starts it. activate: false starts it behind the window in
-    /// front (the agent reopening windows after a Claude update).
-    static func openClaude(_ account: Account, activate: Bool = true) {
+    /// front (the agent reopening windows after a Claude update). `front`: the app in front, when it isn't this one (the Dock icon
+    /// clicked): whatever opens comes in its place (Handover).
+    static func openClaude(_ account: Account, activate: Bool = true, inPlaceOf front: NSRunningApplication? = nil) {
         guard account.hasWindow else { return }        // a profile without a Claude window never opens one
         // a restore (or an import's re-point, the default-profile move) is writing its files: the window stays closed
         // meanwhile; asked for by a click, cl_audit shows that run's page
         if let m = SwitchMarker.blocking(account) {
-            if activate { Installer.openSwitch(AccountEntry.switchKey(m.profile, m.standby)) }
+            if activate { Installer.openSwitch(AccountEntry.switchKey(m.profile, m.standby), inPlaceOf: front) }
             return
         }
         // a switch moved its sessions and closed the window, and isn't settled yet (Undo, the sign-in, Leave it as it is): the
         // Claude app must not run on sessions that aren't linked; asked for by a click, cl_audit shows that switch's page
         if let r = SwitchEngine.keepsClosed(account) {
-            if activate { Installer.openSwitch(AccountEntry.switchKey(r.profile, r.standby)) }
+            if activate { Installer.openSwitch(AccountEntry.switchKey(r.profile, r.standby), inPlaceOf: front) }
             return
         }
         let running = Processes.claudeApps()
         if let app = running.first(where: { isWindow(of: account, $0) }) {
             app.unhide()
-            if #available(macOS 14, *) {
-                NSApp.yieldActivation(to: app)
-                app.activate(from: .current, options: [.activateAllWindows])
-            } else {
-                app.activate(options: [.activateAllWindows])
-            }
+            Handover.bring(app, inPlaceOf: front, options: [.activateAllWindows])
             return
         }
         // its Claude Code folder gone: not started with it (the app's own claude would make it again); asked for by a click,

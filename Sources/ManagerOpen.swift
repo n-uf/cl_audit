@@ -39,12 +39,20 @@ enum ManagerOpen {
         ["--settings"] + (account.map { ["--account=\($0)"] } ?? []) + (section.map { ["--section=\($0)"] } ?? [])
     }
 
-    static func open(_ note: Notification.Name, object: String? = nil, info: [String: String]? = nil, arguments: [String] = []) {
-        // macOS 14+ lets an app come forward only when the active one hands over.
-        if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: appID) }
+#if CL_AUDIT_CHECKS
+    /// A check's stand-in for the open: the note, its object, and the app in whose place cl_audit would come (nil: this one's).
+    nonisolated(unsafe) static var openSeam: ((Notification.Name, String?, NSRunningApplication?) -> Void)?
+#endif
+
+    /// `front`: the app in front, when it isn't this one: it has handed over to cl_audit already (Handover).
+    static func open(_ note: Notification.Name, object: String? = nil, info: [String: String]? = nil, arguments: [String] = [], inPlaceOf front: NSRunningApplication? = nil) {
+#if CL_AUDIT_CHECKS
+        if let openSeam { openSeam(note, object, front); return }
+#endif
+        if front == nil { Handover.yield(to: [appID]) }
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first {
             DistributedNotificationCenter.default().postNotificationName(note, object: object, userInfo: info, deliverImmediately: true)
-            app.activate(options: [])
+            if let front { Handover.bring(app, inPlaceOf: front) } else { app.activate(options: []) }
         } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID) {
             let c = NSWorkspace.OpenConfiguration()
             c.arguments = arguments
@@ -52,5 +60,49 @@ enum ManagerOpen {
         } else {
             NSSound.beep()
         }
+    }
+}
+
+/// Who comes forward after a click. macOS 14+ lets an app come forward only when the one in front hands over to it, and only the one in front
+/// can. After a click on a profile's Dock icon that is the icon's own app (IconHost), while the agent decides what opens: so the icon's app
+/// hands over to whatever the agent may answer with (IconAsk.leadsTo), and the agent opens it in that app's place, never in its own.
+enum Handover {
+    /// The Claude app's bundle identifier.
+    static let claudeID = "com.anthropic.claudefordesktop"
+
+    /// Whom to hand over to: each running copy of an app by itself (Claude runs once per profile, and by the identifier macOS picks one of
+    /// them), an app that isn't running by its identifier.
+    enum Receiver<App> { case running(App), notRunning(String) }
+    static func receivers<App>(_ ids: [String], running: (String) -> [App]) -> [Receiver<App>] {
+        ids.flatMap { id -> [Receiver<App>] in
+            let apps = running(id)
+            return apps.isEmpty ? [.notRunning(id)] : apps.map { .running($0) }
+        }
+    }
+
+    /// Hands over to these apps: only while this app is in front does it do anything.
+    static func yield(to ids: [String]) {
+        guard #available(macOS 14, *) else { return }
+        for r in receivers(ids, running: { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }) {
+            switch r {
+            case .running(let app): NSApp.yieldActivation(to: app)
+            case .notRunning(let id): NSApp.yieldActivation(toApplicationWithBundleIdentifier: id)
+            }
+        }
+    }
+
+#if CL_AUDIT_CHECKS
+    /// A check's stand-in for bringing an app forward: the app, and the one in whose place (nil: this one's, which hands over first).
+    nonisolated(unsafe) static var bringSeam: ((NSRunningApplication, NSRunningApplication?) -> Void)?
+#endif
+
+    /// Brings `app` forward in the place of `front`, which has handed over to it already; nil: in this app's, which does so now.
+    static func bring(_ app: NSRunningApplication, inPlaceOf front: NSRunningApplication?, options: NSApplication.ActivationOptions = []) {
+#if CL_AUDIT_CHECKS
+        if let bringSeam { bringSeam(app, front); return }
+#endif
+        guard #available(macOS 14, *) else { app.activate(options: options); return }
+        if front == nil { NSApp.yieldActivation(to: app) }
+        app.activate(from: front ?? .current, options: options)
     }
 }

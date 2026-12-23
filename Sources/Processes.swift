@@ -253,8 +253,16 @@ enum Processes {
 
     /// The Claude app's instances, as AppKit lists them (one that is ending may still be among them).
     static func claudeApps() -> [NSRunningApplication] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: Launcher.claudeBundleID)
+#if CL_AUDIT_CHECKS
+        if let claudeAppsSeam { return claudeAppsSeam() }
+#endif
+        return NSRunningApplication.runningApplications(withBundleIdentifier: Launcher.claudeBundleID)
     }
+
+#if CL_AUDIT_CHECKS
+    /// A check's stand-in for them, so that none looks for (or finds) the real app.
+    nonisolated(unsafe) static var claudeAppsSeam: (() -> [NSRunningApplication])?
+#endif
 
     /// The instances that are this profile's window (by its data folder, or the standard one).
     static func claudeWindows(of account: Account) -> [NSRunningApplication] {

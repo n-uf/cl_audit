@@ -37,8 +37,9 @@ else
   # (the caller has run `scripts/vendor.sh --check usage`: build.sh through its own --check, Checks/run.sh just before this)
   [ -f "$usage_lib" ] || { echo "no $usage_lib: run scripts/vendor.sh usage" >&2; return 1; }
 fi
-for usage_f in agent_usage.h agent_usage_direct.h; do
-  cmp -s "$usage_dir/$usage_f" "$modules_kit/CAgentUsageDirect/$usage_f" \
-    || { echo "agent-usage ($usage_ident): its $usage_f isn't the one cl_kit ($modules_ident) is compiled against. Pin a tag of both that match in Vendor/, or point AGENT_USAGE_LOCAL and CL_KIT_LOCAL at two that do" >&2; return 1; }
+# (the kit holds agent_usage.h twice: AgentUsageExchange is compiled against CAgentUsageV2's copy, AgentUsageDirect against its own)
+for usage_f in CAgentUsageV2/agent_usage.h CAgentUsageDirect/agent_usage.h CAgentUsageDirect/agent_usage_direct.h; do
+  cmp -s "$usage_dir/${usage_f##*/}" "$modules_kit/$usage_f" \
+    || { echo "agent-usage ($usage_ident): its ${usage_f##*/} isn't the one cl_kit ($modules_ident) is compiled against ($usage_f). Pin a tag of both that match in Vendor/, or point AGENT_USAGE_LOCAL and CL_KIT_LOCAL at two that do" >&2; return 1; }
 done
 usage_link=(-lresolv)

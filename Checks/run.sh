@@ -17,7 +17,8 @@
 #             no screen reading the sign-in files itself
 #   docktile  the Dock tile plug-in (DockTile/) in a sandbox that kills it on a sign-in, Keychain, program, network or standby
 #             read: every entry point, broken and absurd records, a broken profile list, no bundle, an update (it leaves). The notices it
-#             posts and hears have names of this run's own (CL_AUDIT_NOTICE_PREFIX=test.<pid>.), so no running cl_audit hears them. Then what
+#             posts and hears have names of this run's own (CL_AUDIT_NOTICE_PREFIX=test.<pid>.), so no running cl_audit hears them. A click on
+#             a Dock icon as the agent answers it: what opens comes in the place of the icon's app (stand-ins; nothing is opened). Then what
 #             the plug-in and the Dock icon apps' own program (IconHost/) hold, read from builds of the two (scripts/isolation.sh)
 #   accounts  the one-folder model: an older profiles file's kept folders as leftovers (offered to the Trash, their Keychain item named,
 #             never touched), the folder's account followed by itself, the account book, the switch's watch, the sign-in script,
@@ -432,11 +433,14 @@ dock_programs_hold() {
   local dir="$1" out="$1/programs" what bad=0
   if [[ $build -eq 1 ]]; then
     rm -rf "$out"; mkdir -p "$out"
+    # (every step's own status counts, the signing's too: what it said is shown when one fails)
     /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" && . "$1/scripts/dock-programs.sh" || exit 1
-      build_dock_tile "$2" "$3" && build_icon_host "$2" "$3" && dsymutil -o "$2/AuditIconHost.dSYM" "$2/AuditIconHost" && strip -S -x "$2/AuditIconHost" 2>/dev/null \
-        && codesign --force --sign - "$2/AuditIconHost"' _ "$APP" "$out" "$MODS" 2>&1 | grep -E "error" || true
+      build_dock_tile "$2" "$3" && build_icon_host "$2" "$3" && dsymutil -o "$2/AuditIconHost.dSYM" "$2/AuditIconHost" && strip -S -x "$2/AuditIconHost" \
+        && codesign --force --sign - "$2/AuditIconHost"' _ "$APP" "$out" "$MODS" > "$out/build.log" 2>&1 \
+      || { tail -n 20 "$out/build.log" >&2; echo "build or signing failed: the Dock tile plug-in and the Dock icon host" >&2; return 1; }
   fi
-  [[ -f "$out/DockTile" && -d "$out/AuditIconHost.dSYM" ]] || { echo "compile failed: the Dock tile plug-in and the Dock icon host" >&2; return 1; }
+  [[ -f "$out/DockTile" && -f "$out/AuditIconHost" && -d "$out/AuditIconHost.dSYM" ]] || { echo "not built: the Dock tile plug-in and the Dock icon host" >&2; return 1; }
+  codesign --verify --strict "$out/AuditIconHost" || { echo "FAIL AuditIconHost: its signature doesn't hold" >&2; bad=1; }
   isolated DockTile "$out/DockTile" "" usage swiftui charts keychain runs auth network foreign || bad=1
   isolated AuditIconHost "$out/AuditIconHost" "$out/AuditIconHost.dSYM" entitlements usage keychain runs auth network charts swiftui foreign || bad=1
   for what in usage swiftui charts keychain runs auth network; do
@@ -444,8 +448,28 @@ dock_programs_hold() {
       echo "FAIL isolation: \"$what\" isn't seen in a program that has it" >&2; bad=1
     fi
   done
-  [[ $bad -ne 0 ]] || echo "isolation: the Dock tile plug-in and the Dock icon host hold none of it, and the same look finds each in a program that does"
+  # the host itself with no signature, and with an entitlement: each refused, and for that; as it is, it passes
+  local odd="$out/refused"; rm -rf "$odd"; mkdir -p "$odd"
+  cp "$out/AuditIconHost" "$odd/unsigned" && codesign --remove-signature "$odd/unsigned" \
+    && cp "$out/AuditIconHost" "$odd/entitled" \
+    && printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' > "$odd/one.plist" \
+    && codesign --force --sign - --entitlements "$odd/one.plist" "$odd/entitled" 2>/dev/null && codesign --verify --strict "$odd/entitled" \
+    || { echo "FAIL isolation: the unsigned and the entitled copy can't be made" >&2; bad=1; }
+  isolation_refuses "its signature can't be read" "$odd/unsigned" entitlements || bad=1
+  isolation_refuses "holds entitlement" "$odd/entitled" entitlements || bad=1
+  # and a look that can't be had is none: strings failing, or saying nothing
+  (strings() { return 1; }; isolation_refuses "its text can't be read" "$out/AuditIconHost" keychain) || bad=1
+  (strings() { :; }; isolation_refuses "its text can't be read" "$out/AuditIconHost" keychain) || bad=1
+  [[ $bad -ne 0 ]] || echo "isolation: the Dock tile plug-in and the Dock icon host hold none of it, the same look finds each in a program that does, and an unsigned or entitled host is refused"
   return $bad
+}
+
+# isolation_refuses WHY FILE WHAT: the look (scripts/isolation.sh) fails for the file, and says WHY
+isolation_refuses() {
+  local said
+  if said="$(isolated "${2##*/}" "$2" "" "$3" 2>&1)" || ! grep -qF "FAIL ${2##*/}: $1" <<< "$said"; then
+    echo "FAIL isolation: ${2##*/} isn't refused with \"$1\": $said" >&2; return 1
+  fi
 }
 
 # what cl_audit took back from cl_kit (Checks/reader/main.swift): the app's sources and the kit's modules, as the other suites
