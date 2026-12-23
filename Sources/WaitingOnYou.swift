@@ -1,13 +1,14 @@
 // Waiting on you: a profile's Claude Code sessions that wait for the person (a permission, a question) or have ended a turn
 // (finished, paused, stopped), on the card, in the menu bar, as a notification and in Settings ▸ the profile.
 //
-// cl_kit's ClaudeAuth (26.11.12) has the facts: `Waiting` (the helper script and its hook entries, install and remove in the
+// cl_kit's ClaudeHooks has the facts: `Waiting` (the helper script and its hook entries, install and remove in the
 // profile's settings.json, whether Claude Code switches such helpers off, and the Board: the log plus Claude Code's session
 // files reduced to the rows). Here: the profile's choice, where cl_audit keeps the helper, the logs and the copies, the
 // words, and the agent's watch (WaitingWatch: the Board every 3 s, the rows into the record, the notifications). Everything
 // that draws reads the record's lines (StatusRecord.waiting), never Claude Code's files.
 
 import ClaudeAuth
+import ClaudeHooks
 import Foundation
 import UserNotifications
 

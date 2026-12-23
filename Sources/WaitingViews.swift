@@ -4,7 +4,8 @@
 
 import AppKit
 import ClaudeAuth
-import cl_ui
+import ClaudeHooks
+import CLUI
 import SwiftUI
 
 /// The count of sessions that need you: amber with dark figures, "9+" beyond nine.
