@@ -849,7 +849,7 @@ do {
 
 // MARK: 10. Billing and the Capacity card: the rows, and one store behind every place that edits it (Sources/CapacityBilling.swift)
 
-do {
+MainActor.assumeIsolated {
     let key0 = "capacityPrefs"
     // what the app's own domain holds now (the operator's real prefs may be there): read, never written; compared at the end
     let realBefore = UserDefaults(suiteName: Installer.managerID)?.data(forKey: key0)
