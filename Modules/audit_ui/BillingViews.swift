@@ -269,6 +269,20 @@ public enum BillingColumns {
     static let priceSpill: CGFloat = dollar + 3 + hint - price
 }
 
+/// What is recorded about the plan and needs a look: one amber sentence under the fields, so it moves none of them. Nothing without one.
+struct BillingReview: View {
+    let text: String?
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let text { SRowLine(text: text, color: face.caution).padding(.bottom, 2).transition(.opacity) }
+        }
+        .animation(still ? nil : .easeInOut(duration: 0.2), value: text)
+    }
+}
+
 /// One account's row: its name and plan, then its fields, or, for a team seat or a plan that ended, one line and no choice.
 struct BillingRow: View {
     let account: BillingAccount
@@ -291,6 +305,7 @@ struct BillingRow: View {
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .opacity(account.kind == .ended ? 0.55 : 1)
+            BillingReview(text: account.review)
         }
     }
 
@@ -371,6 +386,7 @@ public struct AccountBilling: View {
                     BillingFields(key: key)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                BillingReview(text: a.review)
             }
             Color.clear.frame(width: 0, height: 0).onAppear(perform: appear).onDisappear(perform: disappear)
         }

@@ -23,6 +23,9 @@
 // runs; the Dashboard's window is seen only while it can be seen (`seen`). With neither seen nothing is read, worked out or re-worded. The
 // launcher shows `launcher` (a value beside `card`, worked out in `push`) as it stands the moment it opens: it never waits for a read.
 //
+// Every edit is also a dated statement in the subscription register (SubscriptionRegister.swift), written before the prefs; the prefs stay
+// what the app calculates with. What the register can't tell shows as one line in the account's row (`reviewWords`).
+//
 // Foundation and the module's values only (no view).
 
 import audit_ui
@@ -39,7 +42,11 @@ final class CapacityBilling {
     /// The profiles the shared one reads in a check build (sample accounts a check or a picture sets; none by default).
     nonisolated(unsafe) static var sample: [Capacity.ProfileInput] = []
     #else
-    static let shared: CapacityBilling = { let c = CapacityBilling(background: true); c.watch(); c.saved = { tellAgent() }; return c }()
+    static let shared: CapacityBilling = {
+        let c = CapacityBilling(background: true, register: SubscriptionRegisterStore(folder: Store.folder.appendingPathComponent("billing", isDirectory: true)))
+        c.watch(); c.saved = { tellAgent() }
+        return c
+    }()
     #endif
 
     let source: BillingSource
@@ -87,9 +94,12 @@ final class CapacityBilling {
 
     /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks;
     /// `background`: the app reads the files off the main thread, a check wants the rows at once.
+    /// `register`: where the billing facts are kept with their history (SubscriptionRegister.swift); nil (a check's own): not kept.
     init(defaults: UserDefaults = CapacityPrefsStore.defaults, calendar: Calendar = .autoupdatingCurrent, clock: @escaping () -> Date = { Date() },
-         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }, background: Bool = false) {
+         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }, background: Bool = false,
+         register: SubscriptionRegisterStore? = nil) {
         self.defaults = defaults; self.calendar = calendar; self.clock = clock; self.gather = gather; self.background = background
+        self.register = register
         let p = CapacityPrefsStore.load(defaults)
         prefs = p
         model = Capacity.model([], prefs: p, now: clock(), calendar: calendar)
@@ -130,6 +140,7 @@ final class CapacityBilling {
             inputs = gather(); held += 1
             gathered = now
             loaded = true
+            syncRegister()
             push()
             return
         }
@@ -148,6 +159,7 @@ final class CapacityBilling {
                 self.gathered = self.clock()
                 self.gathering = false
                 self.loaded = true
+                self.syncRegister()
                 // (prefs changed meanwhile: the model is worked out again from them, there)
                 self.push(worked: self.prefs == atPrefs ? worked : nil)
                 // (a change noted during the reading is read again only if a place can still be seen; else it is noted, and taken when one can)
@@ -290,13 +302,14 @@ final class CapacityBilling {
     private func push(worked: Capacity.Model? = nil) {
         pushes += 1
         model = worked ?? Capacity.model(inputs, prefs: prefs, now: clock(), calendar: calendar)
-        let rows = Self.rows(model, prefs: prefs)
+        let rows = Self.rows(model, prefs: prefs, review: reviewWords)
         source.set(accounts: rows, total: Self.total(model, rows: rows))
         choices.value = Self.choices(prefs)
         if loaded {
             card.value = CapacityCardBuilder.value(model, prefs: prefs, calendar: calendar)
             launcher.value = CapacityLauncherBuilder.value(model, card: card.value, calendar: calendar)
             if present.value != card.value.isShown { present.value = card.value.isShown }
+            resolveRegister()
         }
     }
 
@@ -318,16 +331,159 @@ final class CapacityBilling {
 
     func apply(_ key: String, _ e: BillingEdit) {
         loadPrefs()                     // another process may have written since: edit what is stored, not an older copy
+        syncRegister()                  // (and what is stored is in the register before the edit is)
         var p = prefs
+        let touched: [String]
         switch e {
-        case .date(let d): p.update(key) { $0.renewal = d }
-        case .price(let v): p.update(key) { $0.price = v }
+        case .date(let d): p.update(key) { $0.renewal = d }; touched = ["renewal"]
+        case .price(let v): p.update(key) { $0.price = v }; touched = ["price"]
         // every editor goes through setCancelled: it records when it was cancelled, and Active again clears the typed end
-        case .cancelled(let c): p.setCancelled(c, key: key, now: clock())
+        case .cancelled(let c): p.setCancelled(c, key: key, now: clock()); touched = ["cancelled", "cancelledAt"]
         // the capacity switch: lit counts the account in Capacity (the default, kept as no entry), off leaves it out
-        case .counted(let on): p.update(key) { $0.excluded = !on }
+        case .counted(let on): p.update(key) { $0.excluded = !on }; touched = ["excluded"]
+        }
+        // the register first, then the prefs, then the register's word that they have it: whatever stops in between is finished at the
+        // next look (syncRegister). Where it can't be written the edit still counts: it is taken in from the prefs later
+        if var b = book, let store = register {
+            let facts = b.edit(key, to: p.account(key), touched: touched, plan: plans[key], now: clock(), calendar: calendar)
+            if store.save(b) { book = b; note("edit", [(key, facts)]) }
         }
         save(p)
+        settleProjection()
+    }
+
+    // MARK: the subscription register (SubscriptionRegister.swift)
+
+    private let register: SubscriptionRegisterStore?
+    /// The register as last written; nil: none kept, or not read yet.
+    private var book: SubscriptionRegister?
+    /// The files are a newer version's, or can't be read: left alone, and the prefs do as they always did.
+    private var registerLeftAlone = false
+    /// What the resolver finds the statements disagree about, by account, and the register's revision it was asked for.
+    private var disputed: [String: [String]] = [:]
+    private var resolvedRevision = -1
+    /// The register as written (a seam for the checks).
+    var registerForChecks: SubscriptionRegister? { book }
+
+    /// Every account's plan as the profiles' folders say it now.
+    private var plans: [String: Capacity.PlanFacts] {
+        inputs.reduce(into: [:]) { out, i in
+            let k = Capacity.key(i.seat, profile: i.id)
+            if out[k] == nil, let plan = i.plan { out[k] = plan }
+        }
+    }
+
+    /// Takes in what the prefs hold and the register doesn't: everything the first time (after a copy of the bytes as they were), then
+    /// only what changed. With nothing new nothing is written.
+    private func syncRegister() {
+        guard let store = register, !registerLeftAlone else { return }
+        let data = defaults.data(forKey: CapacityPrefsStore.key)
+        let stored = data.map(SubscriptionRegister.Legacy.all) ?? [:]
+        var b: SubscriptionRegister
+        if let book { b = book } else {
+            switch store.load() {
+            case .leaveAlone: registerLeftAlone = true; return
+            case .register(let r): b = r
+            case .none:
+                // (no copy kept, nothing taken over: tried again at the next look)
+                if !stored.isEmpty, let data, !store.keepBefore(data) { return }
+                b = SubscriptionRegister()
+            }
+        }
+        let done = b.sync(stored, plans: plans, now: clock(), calendar: calendar)
+        if !done.isEmpty {
+            guard store.save(b) else { return }
+            for change in [SubscriptionRegister.Change.imported, .outside, .classified, .conflict] {
+                note("\(change)", done.filter { $0.change == change }.map { ($0.key, $0.facts) }, revision: b.revision)
+            }
+        }
+        book = b
+        settleProjection()
+    }
+
+    /// What was edited and isn't in the prefs yet goes there; then the register notes that it is.
+    private func settleProjection() {
+        guard var b = book, let store = register else { return }
+        let waiting = b.purchases.filter { $0.value.pending != nil }
+        guard !waiting.isEmpty else { return }
+        let stored = CapacityPrefsStore.load(defaults)
+        var p = stored
+        for (key, purchase) in waiting { p.set(key, purchase.pending!.prefs) }
+        if p != stored { save(p) }
+        // (as the prefs give it back, not as it was meant; a time of cancelling with no cancellation is nothing the old form keeps)
+        let kept = CapacityPrefsStore.load(defaults)
+        guard waiting.allSatisfy({ key, purchase in
+            let meant = purchase.pending!
+            return SubscriptionRegister.changed(.init(kept.account(key), keeping: meant), meant).allSatisfy { $0 == "cancelledAt" && !meant.cancelled }
+        }) else { return }
+        for key in waiting.keys { b.projected(key) }
+        guard store.save(b) else { return }
+        book = b
+        note("projected", waiting.keys.sorted().map { ($0, []) })
+    }
+
+    private func note(_ kind: String, _ changes: [(key: String, facts: [SubscriptionRegister.Fact])], revision: Int? = nil) {
+        guard let store = register else { return }
+        for c in changes {
+            store.note(kind, revision: revision ?? book?.revision ?? 0, purchase: SubscriptionRegister.purchaseID(c.key), facts: c.facts, at: clock())
+        }
+    }
+
+    /// Asks the resolver, off the main thread, what the statements come to when they changed; a disagreement shows in the account's row.
+    private func resolveRegister() {
+        guard background, let b = book, b.revision != resolvedRevision else { return }
+        resolvedRevision = b.revision
+        let pays = Dictionary(model.lines.map { ($0.key, $0.payment) }, uniquingKeysWith: { a, _ in a }), now = clock()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let found = Self.disputed(b, payments: pays, now: now)
+            DispatchQueue.main.async {
+                guard let self, self.disputed != found else { return }
+                self.disputed = found
+                self.push()
+            }
+        }
+    }
+
+    /// The fields each account's statements disagree about (the library's `subscription.resolve`; off the main thread).
+    static func disputed(_ b: SubscriptionRegister, payments: [String: Capacity.Payment], now: Date) -> [String: [String]] {
+        b.purchases.reduce(into: [:]) { out, e in
+            guard !e.value.facts.isEmpty else { return }
+            let estimates = payments[e.key].map { SubscriptionRegister.estimate($0, now: now) } ?? []
+            switch AIUsage.resolveSubscription(e.value.register(asOf: now, purpose: "coverage", estimates: estimates)) {
+            case .success(let r):
+                let fields = (r["needsReview"] as? [[String: Any]] ?? []).compactMap { $0["field"] as? String }
+                if !fields.isEmpty { out[e.key] = fields }
+            case .failure(let f): UsageCore.report("a purchase couldn't be resolved: \(f.words)")
+            }
+        }
+    }
+
+    /// One line for each account whose facts need a look the person can give them.
+    private var reviewWords: [String: String] {
+        guard let b = book else { return [:] }
+        return b.purchases.reduce(into: [:]) { out, e in
+            out[e.key] = e.value.review.lazy.compactMap { Self.words($0, calendar: self.calendar) }.first
+                ?? disputed[e.key]?.first.map { "What is recorded disagrees about \($0 == "price" ? "the price" : "when this plan ends"): type it again." }
+        }
+    }
+
+    static func words(_ r: SubscriptionRegister.Review, calendar: Calendar) -> String? {
+        let field = r.field == "price" ? "price" : r.field == "renewal" ? "date" : "billing choice"
+        func day(_ t: String?) -> String? {
+            t.flatMap(Double.init).map { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = calendar.timeZone; f.dateFormat = "d MMM yyyy"
+                return f.string(from: Date(timeIntervalSince1970: $0)) }
+        }
+        switch r.code {
+        case .account: return nil                      // (nothing the person can do about it here)
+        case .dateMeaning: return "Nothing on this Mac says whether this plan renews or ends on that date."
+        case .dateZone: return "The date was typed in another time zone: check the day."
+        case .cancellation: return "Billing is on, but a cancellation was recorded\(day(r.found).map { " on \($0)" } ?? ""): check the switch."
+        case .unreadable: return "The saved \(field) couldn't be read: set it again."
+        case .conflict:
+            let kept = r.field == "renewal" ? day(r.kept) : r.kept, found = r.field == "renewal" ? day(r.found) : r.found
+            guard r.field == "price" || r.field == "renewal" else { return "The billing choice was changed in two places: check it." }
+            return "The \(field) was changed in two places (\(kept ?? "none") here, \(found ?? "none") elsewhere): set the right one."
+        }
     }
 
     /// A change in the Capacity card.
@@ -364,7 +520,8 @@ final class CapacityBilling {
     /// end has passed (`Exclusion.endPassed`), or whose record shows no paid plan any more, is an Ended row, dimmed: one line when
     /// the end was worked out or read from the record, its fields when the person typed it (so it can be undone). A price field is
     /// there only while the plan pays this month (`paysThisMonth`), which is what puts it in the total.
-    static func rows(_ m: Capacity.Model, prefs: CapacityPrefs) -> [BillingAccount] {
+    /// `review`: a line for an account whose recorded facts need a look (`reviewWords`).
+    static func rows(_ m: Capacity.Model, prefs: CapacityPrefs, review: [String: String] = [:]) -> [BillingAccount] {
         m.lines.compactMap { l in
             let pay = l.payment
             var kind: BillingKind
@@ -392,7 +549,8 @@ final class CapacityBilling {
             return BillingAccount(key: l.key, name: l.label, plan: words.joined(separator: " · "), kind: kind, date: date,
                                   estimated: kind == .ended ? false : pay.estimated, price: pay.price, priceIsDefault: pay.priceIsDefault,
                                   cancelled: prefs.account(l.key).cancelled, profiles: l.profiles, since: l.plan?.startedAt,
-                                  typed: prefs.account(l.key).renewal != nil, paysThisMonth: pay.pays, counted: !prefs.account(l.key).excluded)
+                                  typed: prefs.account(l.key).renewal != nil, paysThisMonth: pay.pays, counted: !prefs.account(l.key).excluded,
+                                  review: review[l.key])
         }
     }
 
