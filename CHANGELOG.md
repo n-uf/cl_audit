@@ -8,6 +8,23 @@ the notes before updating.
 
 ## Unreleased
 
+- **Your programs share what they measured**: cl_audit keeps each account's limits in a small file of its own that other
+  programs of yours can read, and shows a newer reading of theirs (cl_quick's, once its matching update is out) with its own time and
+  source. The files hold percents, times and an opaque key: never an address, a name, a path or a token, and nothing leaves the
+  Mac. Alerts, history and each profile's schedule still go by cl_audit's own reads only.
+- **A busy Anthropic is left alone**: when its reply names a time to come back, cl_audit waits for it, also at Refresh now, and so
+  do your other programs that share readings.
+- **Uninstalling moves things to the Trash instead of deleting them**: the Dock icon apps and cl_audit's folder with its
+  settings, saved usage and **session backups**, which were deleted for good before, and in a backups folder of your own only the
+  backups cl_audit made. What can't be moved stays, is named with the reason, and can be tried again.
+- **Dragging cl_audit to the Trash asks only when it's really gone**: after 5 seconds, so an update or Put Back never brings the
+  question up (and takes it away if it stands). It is now **Move Data to Trash** or **Keep Data**, and either one ends the background
+  agent for good.
+- **Codex and Antigravity limits on the Dashboard**, for those signed in to them on this Mac: one read-only card. With Claude alone
+  nothing changes. Antigravity's come from its own command, which runs only after you press Show limits.
+- **Billing remembers what you said and when**: prices, dates and cancellations are also kept with their history in a private file,
+  taken over from your settings with nothing lost (the settings as they were are kept beside it). A row says so when something
+  recorded contradicts itself. Capacity and the month's total work as before, and an older cl_audit still reads its settings.
 - **A sign-in you stopped no longer leaves a stuck Terminal window behind, or gets in the way of the next one**: if you
   cancelled (or it timed out) before its window appeared, the window could open later, say "no such file" and stay open. It
   now closes itself without starting a sign-in (cl_kit 26.12.5; cl_quick needs its matching update).
@@ -23,8 +40,8 @@ the notes before updating.
   for its "back" line now.
 - **Usage parsing and read timing run in an open-source library**: how Anthropic's usage reply, Claude Code's answer, the profile
   reply and Claude's status page are read, and when the reader reads, now live in
-  [agent-usage](https://github.com/n-uf/agent-usage) (Rust), which this app links in. Nothing you see changes. What the app calls
-  of the library reads no login, file or clock; the Keychain read, the network requests and running `claude` stay in the app.
+  [agent-usage](https://github.com/n-uf/agent-usage) (Rust), which this app links in. Nothing you see changes. The library is
+  never given a login; the Keychain read, the network requests and running `claude` stay in the app.
 - **A tick for the time gone is on every limit bar**: the thin tick that shows how much of a limit's window has gone now
   sits across the 5-hour, weekly and model-scoped (Fable) bars in the menu bar menu's rows, the Dock icon's panel in every
   look, the dashboard cards' Glow and Numbers looks, Settings ▸ Accounts' boxes, the launcher's account rows, a card's other
