@@ -52,7 +52,7 @@ extension DetailsInfo {
     var limits: [Limit] {
         ((noFiveHour ? [] : [Limit(id: "5h", title: "5-hour session", name: "5-hour", p: fiveHour, resets: fiveHourResets, window: 5 * 3600)])
             + [Limit(id: "wk", title: "Week", name: "Week", p: weekly, resets: weeklyResets, window: 7 * 86400)]
-            + scoped.map(\.limit)).map { var l = $0; l.stale = stale; return l }
+            + scoped.map(\.limit)).map { var l = $0; l.stale = stale || oldLimits.contains(l.id); return l }
     }
 }
 

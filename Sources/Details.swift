@@ -38,6 +38,8 @@ struct DetailsInfo {
     var noNumbers: String? = nil
     /// Old numbers (ProfileDisplay's grey tier): the bars hatched and the numbers dimmed, as on the card and the menu.
     var stale = false
+    /// Single limits past that threshold while others were seen since (ProfileShow.oldLimits), by the limits' ids.
+    var oldLimits: Set<String> = []
     /// The line under the bars (ProfileShow.numbersLine): old numbers' amber "Numbers from 14:02 · why", or the muted "Last
     /// refresh failed: …"; it says the problem then.
     var numbersLine: (text: String, old: Bool)? = nil
@@ -96,7 +98,7 @@ extension DetailsInfo {
         info.windowOpen = e.claudeWindow && DockTile.windowOpen(e.id)
         // the week full: Use reset, by the card's rule with the gate's answer from the record (the icon never reads .claude.json)
         info.weekReset = WeekReset.asKey(s, offered: s.record?.offersWeekResets == true, now: Date())
-        info.creditsOld = s.creditsOld()
+        info.creditsOld = s.creditsOld(); info.oldLimits = s.oldLimits()
         info.numbersLine = s.numbersLine()
         if s.planEnded, d.sign == .ok { info.planEndedLine = NoPlanWords.limitsLine(s.planEndedSince) }
         return info

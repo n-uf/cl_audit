@@ -208,11 +208,19 @@ struct AccountRow: Identifiable {
 
     var limits: [Limit] {
         // old numbers (the stale tier): every row hatched and dimmed, as the Dock panel and the menu draw them
-        let old = display.tier == .stale
+        let allOld = display.tier == .stale, some = show.oldLimits()
         return Limit.card(fiveHour: usage?.fiveHour, fiveHourResets: usage?.fiveHourResets, weekly: usage?.weekly,
                           weeklyResets: usage?.weeklyResets, scoped: usage?.scoped ?? [], noFiveHour: status?.noFiveHour == true,
-                          fable: entry.showFable).map { var l = $0; l.stale = old; l.pace = old ? nil : paceMarks?.pace(for: l.id); return l }
+                          fable: entry.showFable).map { l0 in
+            var l = l0
+            l.stale = allOld || some.contains(l.id); l.pace = l.stale ? nil : paceMarks?.pace(for: l.id)
+            return l
+        }
     }
+
+    /// The numbers are another program's, for the account the folder is signed in to (StatusRecord.numbersShared): they need no
+    /// sign-in of cl_audit's own.
+    var sharedNumbers: Bool { usage != nil && status?.numbersShared == true }
 
     /// The paces the agent worked out (LimitMarks), while they are as fresh as the numbers' own grey threshold allows.
     private var paceMarks: LimitMarks? {
@@ -260,8 +268,10 @@ extension Limit {
     /// their bars hatched and no time-gone mark.
     static func card(_ s: StatusRecord?, entry e: AccountEntry, now: Date = Date()) -> [Limit] {
         let old = s?.updatedAt.map { now.timeIntervalSince($0) > StatusAges.greyAfter(pollMinutes: e.pollMinutes) } ?? false
+        let some = s?.oldLimits(pollMinutes: e.pollMinutes, now: now) ?? []
         return card(fiveHour: s?.fiveHour, fiveHourResets: s?.fiveHourResets, weekly: s?.weekly, weeklyResets: s?.weeklyResets,
-                    scoped: s?.scoped ?? [], noFiveHour: s?.noFiveHour == true, fable: e.showFable).map { var l = $0; l.stale = old; return l }
+                    scoped: s?.scoped ?? [], noFiveHour: s?.noFiveHour == true, fable: e.showFable)
+            .map { var l = $0; l.stale = old || some.contains(l.id); return l }
     }
 
     /// The time-gone mark of the limit `id` ("5h", "wk") among `limits` (a row's, worked out once): the share of its window gone, or
@@ -1423,8 +1433,9 @@ struct AccountCard: View {
             // only the account in use is read, so only it has numbers; standby accounts never show on the card. In every
             // state without numbers the notice takes the limits' place, exactly as tall as the limits (the hidden limits
             // hold the space), so the keys row stays level with every card's
-            if let notice, notice.link != nil {
-                // the split by hand: the numbers stay (they are the named Terminal account's), the amber link under them
+            if let notice, notice.link != nil || row.sharedNumbers {
+                // the split by hand: the numbers stay (they are the named Terminal account's), the amber link under them. Another
+                // program's numbers stay too while Terminal's sign-in is gone, with what is wrong with it under them
                 VStack(alignment: .leading, spacing: 8) {
                     CardLimits(limits: row.limits, design: prefs.cardStyle, credits: row.status?.credits, creditsOld: row.show.creditsOld(),
                                timeGone: prefs.timeGone)

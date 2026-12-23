@@ -1992,10 +1992,21 @@ others'. There is no server, no shared folder and nothing to set up; a program t
   reading whose account and organisation are known for certain is written.
 - **What it reads:** the same kind of file in cl_quick's folder (`~/Library/Application Support/cl_quick`) and in the temporary
   folder of the library's command, only for an account a profile here is signed in to. It never makes those folders. A newer
-  reading found there is shown with its own time and source ("numbers from Claude Code"); it sends no alert, enters no history and
-  is never passed on as cl_audit's.
+  reading found there is shown limit by limit: what another program saw later takes the place of cl_audit's own, the rest stays
+  (a model's own week, say, which cl_quick doesn't read). The time said is the older of the 5-hour and the weekly limit's, with its
+  source ("numbers from Claude Code"); a limit seen at another time keeps its own, and its bar turns grey by it. Such numbers send
+  no alert, enter no history and are never passed on as cl_audit's.
+- **When cl_audit has none of its own** (its first read isn't in, or its Terminal sign-in is gone or expired), another program's
+  reading of the account the folder names shows by itself. What is wrong with the sign-in is said all the same.
+- **No second read of the same limits:** while another program's reading of both limits is younger than the profile's Refresh
+  every, a scheduled read is left out, two in a row at most: alerts, the history, the models' own limits and credits come from
+  cl_audit's own reads alone. **Refresh now** always reads.
+- **Claude Code is asked by one program at a time:** when a direct read fails and cl_audit turns to Claude Code, it takes the
+  account's lock first (a file lock all of these programs share). Whoever comes second waits, starts no `claude` of its own and
+  shows what the first one found.
 - **A busy Anthropic is left alone together:** when it told one of them to wait, the others wait too, at **Refresh now** as well
-  (for at most 10 minutes on another program's word).
+  (for at most 10 minutes on another program's word). What it told cl_audit itself is kept to in full, also before the account is
+  looked up and after Claude Code renewed the sign-in.
 - After writing, cl_audit says "look again" to your other programs, a notice with nothing in it.
 
 The format is the library's ([agent-usage](https://github.com/n-uf/agent-usage), `contract/v2`). The profiles' own records
@@ -2026,7 +2037,8 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
   across all profiles, run on that profile's folder, so the numbers come from the same sign-in. It sends nothing to a
   model, keeps no conversation and runs none of the profile's hooks or tools; the numbers are taken only if the
   profile's Terminal sign-in is still the one they were asked for, and the source then reads "Claude Code" instead of
-  "Anthropic". Only if that has nothing either does the failure stand. After a busy answer (429) the agent backs off:
+  "Anthropic". Only if that has nothing either does the failure stand. (Other programs of yours that read the same limits: see
+  [Readings shared on this Mac](#readings-shared-on-this-mac).) After a busy answer (429) the agent backs off:
   the next try waits the read interval plus 2 minutes, doubling each time, at most 10 minutes in all (a profile whose
   interval is longer than 10 minutes keeps its own); after any other failure the next try comes at the next read. The
   direct reads use the profile's Claude Code login (see

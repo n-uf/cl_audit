@@ -121,6 +121,38 @@ do {
     check(r.purchases.values.allSatisfy { p in resolve(p, "cost_projection")["failed"] == nil && (resolve(p, "coverage")["actions"] as? [Any])?.isEmpty == true }, "the library takes every one, and asks for no action")
 }
 
+// MARK: 1b. the Mac taken to another time zone
+var tokyo = Calendar(identifier: .gregorian); tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+do {
+    let all = Legacy.all(in: bytes)
+    var r = Register()
+    _ = r.sync(all, plans: plans, now: now, calendar: berlin)
+    let home = r
+    check(r.sync(all, plans: plans, now: now.addingTimeInterval(86400), calendar: tokyo).isEmpty && r == home, "the same settings looked at in Tokyo: not a day, a zone, a fact or a review changes")
+    check(r.sync(all, plans: plans, now: now.addingTimeInterval(2 * 86400), calendar: berlin).isEmpty && r == home, "…nor back home")
+    // what is told there for the first time is still read where the date was typed
+    let known = r.sync(all, plans: plans.merging([stranger: paid]) { a, _ in a }, now: now, calendar: tokyo)
+    let s = r.purchases[stranger]!
+    check(known.map(\.change) == [.classified] && s.current(.nextRenewal)?.value == .text("2027-02-01") && s.current(.nextRenewal)?.zone == "Europe/Berlin" && s.review.isEmpty, "a plan first known there: the date is the day it was typed as, at home (\(s.review))")
+    var q = Register()
+    _ = q.sync([ending: all[ending]!], plans: [:], now: now, calendar: berlin)
+    _ = q.sync([ending: all[ending]!], plans: [ending: paid], now: now, calendar: tokyo)
+    check(q.purchases[ending]?.facts.filter { $0.field == .effectiveEnd }.count == 1 && q.purchases[ending]?.current(.effectiveEnd)?.value == .members(["endsOn": "2027-01-01"]) && q.purchases[ending]?.review.isEmpty == true,
+          "…a cancelled plan's end too")
+    // an edit of something else made there leaves the date alone, also in a register from before its zone was kept
+    for kept in [true, false] {
+        var t = home
+        if !kept { t.purchases[odd]?.dateZone = nil }
+        var a = all[odd]!.prefs; a.price = 21
+        let added = t.edit(odd, to: a, touched: ["price"], plan: paid, now: now, calendar: tokyo)
+        check(added.map(\.field) == [.price] && t.purchases[odd]?.current(.nextRenewal) == home.purchases[odd]?.current(.nextRenewal) && t.purchases[odd]?.review.isEmpty == true, "a price typed in Tokyo moves no day (\(added.map(\.field)))")
+        // a date typed there is a day there
+        a.renewal = tokyo.date(from: DateComponents(year: 2027, month: 1, day: 16, hour: 12))
+        _ = t.edit(odd, to: a, touched: ["renewal"], plan: paid, now: now, calendar: tokyo)
+        check(t.purchases[odd]?.current(.nextRenewal)?.value == .text("2027-01-16") && t.purchases[odd]?.current(.nextRenewal)?.zone == "Asia/Tokyo", "…and a day typed in Tokyo is a day in Tokyo")
+    }
+}
+
 // MARK: 2. raw JSON
 do {
     check(RawJSON.parse(Data(#"{"a":[1.10,-2E+3,"x\"}",true,null,{"b":{}}]}"#.utf8)) == .object(["a": .array([.number("1.10"), .number("-2E+3"), .string("x\"}"), .bool(true), .null, .object(["b": .object([:])])])]), "numbers as written, strings unescaped")
@@ -254,6 +286,28 @@ do {
     e.refresh(force: true)
     check(book(w)?.purchases[odd]?.current(.price)?.value == .members(["amount": "8", "interval": "month"]) && (try? Data(contentsOf: w.folder.appendingPathComponent("before-v1.json"))) == defaults.data(forKey: CapacityPrefsStore.key),
           "…and once it can, it is")
+
+    // an edit beside a value the app can't read: the old form drops that value as it is saved, and the edit is settled all the same
+    let u = fresh("f")
+    let f = billing(u)
+    f.refresh(force: true); f.apply(broken, .counted(true))
+    p = book(u)!.purchases[broken]!
+    check(p.pending == nil && p.countsInCapacity && !p.legacy.excluded && CapacityPrefsStore.load(defaults).account(broken).excluded == false, "the account with a broken price counted again: in the old form, nothing left waiting")
+    check(p.review.map(\.code) == [.unreadable] && p.review.first?.found == "twenty", "…and the broken price is still for a look, as it was written")
+    let still = try! Data(contentsOf: u.file)
+    f.refresh(force: true); billing(u).refresh(force: true)
+    check((try! Data(contentsOf: u.file)) == still && !lines(u).contains { $0["change"] as? String == "outside" } && lines(u).filter { $0["change"] as? String == "projected" }.count == 1,
+          "…looked at again: nothing is taken for an edit made elsewhere")
+    f.apply(broken, .price(20))
+    p = book(u)!.purchases[broken]!
+    check(p.pending == nil && p.state == "ok" && p.legacy.unreadable == nil && p.current(.price)?.value == .members(["amount": "20", "interval": "month"]), "a price typed for it: read, and over")
+
+    // the Mac in another time zone: not a byte changes
+    let v = fresh("g")
+    billing(v).refresh(force: true)
+    let berlinFile = try! Data(contentsOf: v.file), berlinJournal = try! Data(contentsOf: v.journal)
+    CapacityBilling(defaults: defaults, calendar: tokyo, clock: { now }, gather: { inputs }, register: v).refresh(force: true)
+    check((try! Data(contentsOf: v.file)) == berlinFile && (try! Data(contentsOf: v.journal)) == berlinJournal, "the register opened in Tokyo: not a byte changes")
 
     // nothing said about any account: no files at all
     let none = fresh("e", nil)

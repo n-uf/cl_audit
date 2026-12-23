@@ -1473,9 +1473,57 @@ do {
     g.reader.stop(); h.reader.stop(); k.reader.stop()
     UsageReader.profileSeam = ownProfile
 
+    // a 429 that names a time to come back is kept to by the schedule and Refresh now, with no shared records at all
+    let ownUsage = UsageReader.usageSeam
+    var asks = 0
+    let until = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "900"])
+    let fine = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 200, httpVersion: nil, headerFields: nil)
+    var reply: (Data?, HTTPURLResponse?) = (nil, until)
+    UsageReader.usageSeam = { _, done in asks += 1; done(reply.0, reply.1, nil) }
+    claudeGives { _ in nil }
+    let m = fbReader()
+    func again(_ event: ReaderMachine.Event, fresh: Bool = false) {
+        m.reader.sendForChecks(event, fresh: fresh)
+        m.reader.sendForChecks(.signInRead(.token(key: fbKey, expiresAt: nil, plan: nil), generation: m.reader.generation, now: Date()))
+        spin()
+    }
+    again(.readNow)
+    check(asks == 1 && m.reader.state == .rateLimited && !m.reader.machine.inFlight, "a 429 with a Retry-After")
+    again(.readNow); again(.refreshRequested, fresh: true)
+    check(asks == 1 && !m.reader.machine.inFlight && m.reader.state == .rateLimited, "neither the schedule nor Refresh now asks before it (\(asks))")
+    m.reader.save()
+    check(Store.status(m.reader.id)?.nextTry.map { abs($0.timeIntervalSinceNow - 900) < 60 } == true, "…and the next try is said by it")
+    // another account in the folder: its reads aren't held back by the old one's deadline
+    writeSeat(m.dir, theirs)
+    m.reader.sendForChecks(.folderLooked(changed: true, seen: theirs, now: Date()))
+    m.reader.keepForChecks(token: fbToken)
+    reply = (Data(#"{"seven_day":{"utilization":3}}"#.utf8), fine)
+    again(.readNow, fresh: true)
+    check(asks == 2, "another account signed in: asked at once (\(asks))")
+    m.reader.stop()
+    UsageReader.usageSeam = ownUsage
+
     UsageReader.claudeUsageSeam = ownSeam
     UsageReader.testPoster = nil
     Store.announceStatus = ownAnnounce
+}
+
+// ============ another program's numbers in the record (StatusRecord.numbersShared, limitTimes) ============
+do {
+    var s = StatusRecord(state: "noLogin")
+    s.fiveHour = 10; s.weekly = 20; s.updatedAt = t0; s.weeklyResets = t0.addingTimeInterval(86400)
+    let ages = StatusAges.of(pollMinutes: 5)
+    check(s.current(now: t0).weekly == nil && !s.headline(now: t0, ages: ages).numbers(), "the reader's own numbers go with its sign-in")
+    s.numbersShared = true; s.limitTimes = ["mfable": t0.addingTimeInterval(-1801), "wk": t0.addingTimeInterval(-60)]
+    let kept = StatusCodec.decode(StatusCodec.encode(s)!)!
+    let d = ProfileDisplay.of(kept, ages: ages, source: "", now: t0)
+    check(kept.numbersShared == true && kept.limitTimes == s.limitTimes && kept.current(now: t0).weekly == 20 && d.usage?.weekly == 20 && d.sign == .signedOut && d.key == .logIn && kept.needsLogin,
+          "another program's stay, through the codec, and the sign-in is still said to be gone")
+    check(kept.oldLimits(pollMinutes: 5, now: t0) == ["mfable"], "a limit seen longer ago than the grey threshold is old by itself")
+    var none = kept; none.dropNumbers()
+    check(none.numbersShared == nil && none.limitTimes == nil && StatusCodec.decode(Data(#"{"state":"ok"}"#.utf8))?.limitTimes == nil, "both go with the numbers, and an older record has neither")
+    s.state = "noPlan"
+    check(s.current(now: t0).weekly == nil, "a plan that ended shows no numbers, whoever measured them")
 }
 
 // ============ 10. the status record, its codec, and a profile's small picture (StatusFace) ============

@@ -410,11 +410,12 @@ final class CapacityBilling {
         var p = stored
         for (key, purchase) in waiting { p.set(key, purchase.pending!.prefs) }
         if p != stored { save(p) }
-        // (as the prefs give it back, not as it was meant; a time of cancelling with no cancellation is nothing the old form keeps)
+        // (as the prefs give it back, not as it was meant; a time of cancelling with no cancellation is nothing the old form keeps, nor is
+        // a value it couldn't read: `changed` counts neither as an edit when it is only gone)
         let kept = CapacityPrefsStore.load(defaults)
         guard waiting.allSatisfy({ key, purchase in
             let meant = purchase.pending!
-            return SubscriptionRegister.changed(.init(kept.account(key), keeping: meant), meant).allSatisfy { $0 == "cancelledAt" && !meant.cancelled }
+            return SubscriptionRegister.changed(meant, .init(kept.account(key), keeping: meant)).allSatisfy { $0 == "cancelledAt" && !meant.cancelled }
         }) else { return }
         for key in waiting.keys { b.projected(key) }
         guard store.save(b) else { return }
