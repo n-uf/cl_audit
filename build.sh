@@ -6,7 +6,8 @@
 #   ./build.sh --clean       (with either) remove the built modules first (build/modules), so every module is compiled again
 # Every build first checks that the vendored cl_kit and cl_ui are exactly their tags (scripts/vendor.sh --check: a hash compare,
 # no network). CL_UI_LOCAL=<a cl_ui worktree> builds against that checkout instead of the tag (for a try: scripts/modules.sh);
-# such a build is never installed: ./build.sh refuses, only --no-install builds.
+# such a build is never installed: ./build.sh refuses, only --no-install builds. AGENT_USAGE_LOCAL=<a folder with a built
+# agent-usage> is the same for that library (scripts/agent-usage.sh), and refused the same way.
 # Signed ad hoc, unless CL_SIGN_ID names a Developer ID identity (scripts/signing.sh, docs/signing.md).
 # Accounts are set up in the app's window and saved on this Mac in
 # ~/Library/Application Support/usage-n-uf/accounts.json (see accounts.example.json).
@@ -37,8 +38,12 @@ if [ $install = 1 ] && [ -n "${CL_UI_LOCAL:-}" ]; then
   echo "refusing to install: CL_UI_LOCAL is set ($CL_UI_LOCAL), so this build would carry a cl_ui that no tag has. Unset it, or build with --no-install." >&2
   exit 1
 fi
-# The vendored copies are exactly their tags (cl_ui's left out while it's LOCAL), so code that needs an unreleased cl_kit or
-# cl_ui fails here, in any normal build, and never ships.
+if [ $install = 1 ] && [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
+  echo "refusing to install: AGENT_USAGE_LOCAL is set ($AGENT_USAGE_LOCAL), so this build would carry an agent-usage that no tag has. Unset it, or build with --no-install." >&2
+  exit 1
+fi
+# The vendored copies are exactly their tags (cl_ui's and agent-usage's left out while LOCAL), so code that needs an unreleased
+# cl_kit, cl_ui or agent-usage fails here, in any normal build, and never ships.
 "$here/scripts/vendor.sh" --check
 
 # (everything but the built modules, which their content stamps keep or rebuild: scripts/modules.sh)
@@ -108,7 +113,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos13.0 -emit-library -module-n
 plugin_id="$(otool -D "$out/DockTile" | tail -n 1)"
 plugin_libs="$(otool -L "$out/DockTile" | tail -n +2 | awk '{print $1}' | grep -vxF "$plugin_id" \
   | grep -vE '^(/System/Library/|/usr/lib/)' || true)"
-plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs|KeychainSignIn|_au_eval|_au_reader_' || true)"
+plugin_syms="$(nm "$out/DockTile" | grep -E '_SecItem|_SecKeychain|_OBJC_CLASS_\$_NSTask|_posix_spawn|_fork$|_execv|_nw_|_CFNetwork|_CFHTTP|_CFSocket|_OBJC_CLASS_\$_NSURLSession|\$s10ClaudeAuth|\$s4Runs|KeychainSignIn|_au_eval|_au_reader_|_au_v2_|_au_providers|_au_discover|_au_claude_folder_identity' || true)"
 if [ -n "$plugin_libs" ] || [ -n "$plugin_syms" ]; then
   echo "the Dock tile plug-in reaches more than it may:" >&2
   [ -n "$plugin_libs" ] && echo "  links: $plugin_libs" >&2
@@ -211,7 +216,7 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -application-extension 
   -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts -Xlinker -dead_strip -Xlinker -dead_strip_dylibs \
   -Xlinker -e -Xlinker _NSExtensionMain
 # (the widget reads the agent's status file and nothing else: the agent-usage library is not in it)
-if nm "$wx/Contents/MacOS/cl_audit-widget" | grep -qE '_au_eval|_au_reader_'; then echo "the widget links the agent-usage library" >&2; exit 1; fi
+if nm "$wx/Contents/MacOS/cl_audit-widget" | grep -qE '_au_eval|_au_reader_|_au_v2_|_au_providers|_au_discover|_au_claude_folder_identity'; then echo "the widget links the agent-usage library" >&2; exit 1; fi
 cat > "$wx/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -256,6 +261,7 @@ sign "$tile"
 sign "$app" ${ent[@]+"${ent[@]}"}
 echo "built $name $version ($build)"
 [ -z "${CL_UI_LOCAL:-}" ] || echo "cl_ui: LOCAL $ui_root $ui_describe: this build is a try, not installable"
+[ -z "${AGENT_USAGE_LOCAL:-}" ] || echo "agent-usage: LOCAL ${usage_ident#local }: this build is a try, not installable"
 
 if [ $install = 1 ]; then
   pkill -f "$dest/$name.app/Contents/MacOS/UsageDock" 2>/dev/null || true

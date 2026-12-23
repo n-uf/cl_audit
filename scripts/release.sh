@@ -12,7 +12,8 @@
 #   scripts/release.sh --check-signing   the code signing plan (identity, notary profile, what it would sign), nothing else
 # Signing: ad hoc, unless CL_SIGN_ID names a Developer ID identity; with CL_NOTARY_PROFILE too, the zip's app and the
 # disk image are notarized and stapled before anything is pushed (scripts/signing.sh, docs/signing.md).
-# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh) or
+# A release carries tags only: it refuses while CL_UI_LOCAL is set (a cl_ui worktree built in for a try, scripts/modules.sh),
+# AGENT_USAGE_LOCAL is (an agent-usage build of no tag, scripts/agent-usage.sh) or
 # CL_UI_REPO or CL_KIT_REPO is (another source for a library than GitHub, scripts/vendor.sh), and it runs scripts/vendor.sh --check-remote first (network: the vendored cl_kit and cl_ui tags still name the recorded commits).
 # Test overrides: CALENDAR_VERSION_TODAY=YYYY-MM-DD, CALENDAR_VERSION_CURRENT=YY.M.R
 set -euo pipefail
@@ -70,6 +71,10 @@ if git rev-parse -q --verify "refs/tags/v$next" >/dev/null; then echo "v$next is
 # inherit the variable and build the try into the zip). Found out now, before the release commit.
 if [ -n "${CL_UI_LOCAL:-}" ]; then
   echo "refusing to release: CL_UI_LOCAL is set ($CL_UI_LOCAL); unset it so the release builds the vendored cl_ui tag" >&2
+  exit 1
+fi
+if [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
+  echo "refusing to release: AGENT_USAGE_LOCAL is set ($AGENT_USAGE_LOCAL); unset it so the release builds the pinned agent-usage" >&2
   exit 1
 fi
 # and the vendored cl_kit and cl_ui are still exactly their tags on the library's side too (the build's own --check is a hash
