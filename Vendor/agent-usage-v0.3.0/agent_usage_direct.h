@@ -1,47 +1,34 @@
 /*
- * agent_usage.h: the C ABI of agent-usage (libagent_usage.a).
+ * agent_usage_direct.h: the direct-read half of the C ABI, in the consumer library only.
  *
- * Hand-written; kept in step with crates/agent-usage-ffi/src/lib.rs (scripts/smoke.sh
- * checks that every function declared here is in the library and the other way round).
+ * It includes agent_usage.h, whose rules of the boundary hold here too, and adds what a host needs
+ * that reads with its own credential and its own network: the model's rules as calls (au_eval), the
+ * stateful reader (au_reader_*), the two callbacks (AuHost), and the calls that read with them.
+ * A library built without them (the minimal variant) has none of these symbols, and ships without
+ * this file, so a program on that library that calls one does not compile.
  *
- * THE RULES OF THE BOUNDARY
- *
- *  - Every function returning `char *` returns a newly allocated, NUL-terminated UTF-8
- *    JSON object and NEVER NULL. Release it with au_free(). A call that cannot be made
- *    (a NULL or non-UTF-8 argument, a request that is not what the call takes, a panic
- *    caught inside) returns {"error": "<words>", "kind": "<kind>"} instead of a result,
- *    kind being one of "badInput", "unknownOp", "noTransport", "unsupported", "internal".
- *    "noTransport": no host->http was given and this library has no transport of its own.
- *    "unsupported": this library was built without that provider.
- *  - au_version() returns a static string: never NULL, never freed.
- *  - Time is an argument ("now", seconds since 1970): nothing here reads a clock.
  *  - The library never reads a credential. The host answers the credential callback with
  *    au_credential_provide(); the token is copied, used for the request and dropped, and is
  *    in no result, log or file.
- *  - Panics never cross the boundary.
- *  - Calls may block (network, `claude`, a file lock): call them off the UI thread. They
- *    may be called from any thread.
+ *  - Two more error kinds: "unknownOp" (au_eval), and "noTransport": no host->http was given and
+ *    this library has no transport of its own.
  *  - au_eval() is the model's host surface: cl_audit's rules with the host's own clock and
  *    source ("now", and "source" where numbers are read, are required; there is no default
  *    clock). The 181 contract cases run against the model's fixed-clock form, which is not on
  *    this ABI. Reading goes through the au_claude_* and au_cache_* calls, and the reader's
  *    decisions through au_reader_*.
  */
-#ifndef AGENT_USAGE_H
-#define AGENT_USAGE_H
+#ifndef AGENT_USAGE_DIRECT_H
+#define AGENT_USAGE_DIRECT_H
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "agent_usage.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/* The library's version, "major.minor.patch". Static; never NULL; never freed. */
-const char *au_version(void);
-
-/* Releases a string returned by this library. NULL is fine. */
-void au_free(char *s);
 
 /*
  * Runs one host operation: `op` is its name ("limit.full"), `input_json` its input object
@@ -328,86 +315,8 @@ char *au_cache_read(const char *request_json);
 /* cl_audit's file-only places for `claude`: { "home" } -> { "path": <text>|null }. */
 char *au_find_claude(const char *request_json);
 
-/* ---- the v2 exchange --------------------------------------------------------------- */
-
-/*
- * Programs that share readings through files of their own (contract/v2/README.md): each writes
- * under its own root and may read its peers'. None of these calls takes a token or a callback,
- * and none reads a credential. Every request and answer is a JSON object, as above, and the rules
- * of the boundary hold. A provider this library was not built with is "kind": "unsupported".
- *
- * Paths in a request are absolute. "home" is always optional: without it the home folder comes
- * from the user database, never from $HOME.
- */
-
-/* The providers in this library: { "providers": [ { "vendor": "anthropic", "product": "claude",
- * "source": "claude_code", "passive": false, "verifiedIdentity": true }, ... ] }. */
-char *au_providers(void);
-
-/*
- * What there is of those providers' products on this machine, from files alone. Starts nothing.
- * { "home" } -> { "sources": [ { ...as in au_providers(), "folder": "~/.claude-work",
- * "seatKey": "anthropic/s-..." | null } ] }. "folder" may be a private name: for this user's
- * eyes, never for a record.
- */
-char *au_discover(const char *request_json);
-
-/*
- * { "vendor", "accountId", "organizationId" }               a vendor's stable ids
- * { "kind": "local", "vendor", "product", "profile" }       this machine's profile, no ids known
- * { "kind": "named", "vendor", "slug" }                     a name the operator chose
- *   -> { "seatKey": "anthropic/s-9de432187002a1d3" }
- * A key says that two readings are of one seat. It proves nothing about who sent one.
- */
-char *au_v2_seat_key(const char *request_json);
-
-/*
- * What is known now. Files only: no lock, no vendor call, no folder made.
- * Request: { "now": 1800000000, "seatKey", "product",   required
- *            "maxAgeSecs": 300, "ownerRoot": "/path", "peerRoots": ["/path", ...] }
- * Result:  contract/v2/result.schema.json. "snapshot" is null when nothing can be shown.
- */
-char *au_v2_peek(const char *request_json);
-
-/*
- * Publishes a measurement the host already has. No vendor call.
- * Request: { "now", "ownerRoot", "record": <contract/v2/record.schema.json>,
- *            "identity": { "verifiedSeatKey": "..." }          the host verified it itself
- *                     or { "claudeConfigDir": "/path" | null } the folder must name the seat }
- * Result:  { "published": true } or { "published": false, "reason": "identity_changed" |
- *            "newer_format" | "invalid_record" | "store_unavailable" }
- * The identity is looked at again right before the new record takes the old one's place.
- */
-char *au_v2_observe(const char *request_json);
-
-/*
- * Asks one source, once among all of this user's programs that want the same seat: the others
- * wait for it and use what it found. A provider's busy deadline holds for "manual" too.
- * Request: { "now", "ownerRoot",                        required
- *            "peerRoots": [...], "maxAgeSecs": 300, "manual": false,
- *            "waitSecs": 30,                            for another program that is asking
- *            "timeoutSecs": 30,                         for the source itself
- *            "seatKey": "...",                          optional: refuse if the source is another's
- *            "source": { "kind": "claude_code", "claude": "/path", "configDir": "/path" | null }
- *                   or { "kind": "codex_sessions", "folder": "/path" }
- *                   or { "kind": "antigravity_cli", "agy": "/path" } }
- * Result:  as au_v2_peek(), with "refresh" saying what was done, "published", and "degraded" when
- *          callers could not be coordinated or the evidence not shared. Without a "source" (then
- *          "seatKey" and "product" are required) nothing is asked: "refresh": "no_source". When
- *          the account could not be verified "seatKey" is null and nothing was written: show the
- *          reading locally, and do not compare or share it.
- */
-char *au_v2_refresh(const char *request_json);
-
-/*
- * The seat a Claude Code folder is signed in to: { "configDir": "/path" | null } ->
- * { "seatKey": "..." | null, "problem": null | "no_record" | "missing_account_id" |
- *   "missing_organization_id" | "invalid_id" }. Neither the ids nor the address are in it.
- */
-char *au_claude_folder_identity(const char *request_json);
-
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* AGENT_USAGE_H */
+#endif /* AGENT_USAGE_DIRECT_H */
