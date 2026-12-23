@@ -1872,8 +1872,9 @@ do {
     var changed = ins; var st2 = changed[0].status!; st2.weekly = 80; changed[0].status = st2
     var renamed = ins; renamed[1].name = "Main 2"
     var bl = p0; bl.update(key(work)) { $0.price = 250 }
+    var blLast = p0; blLast.update(key(test)) { $0.price = 25 }
     var onlyMenu = p0; onlyMenu.menuBarBelow = 50; onlyMenu.placement = .off; onlyMenu.launcherBlock = false
-    check(sig(changed) != sig(ins) && sig(renamed) != sig(ins) && sig(ins, bl) != sig(ins) && sig(ins, blur: false) != sig(ins), "the weekly number, a name, a price and Show emails change it")
+    check(sig(changed) != sig(ins) && sig(renamed) != sig(ins) && sig(ins, bl) != sig(ins) && sig(ins, blLast) != sig(ins) && sig(ins, blur: false) != sig(ins), "the weekly number, a name, a price and Show emails change it")
     check(sig(ins, onlyMenu) == sig(ins), "where the card sits, the launcher block and the menu bar item are no change to it")
     var longHistory = ins; longHistory[2].history = [snap(-24 * 20, 10, resets: H(15)), snap(-24 * 12, 20, resets: H(15)), snap(-5, 30, resets: H(15))]
     let trimmed = CapacityWidgetWriter.trimmed(longHistory, now: now)[2].history

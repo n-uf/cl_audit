@@ -165,15 +165,21 @@ final class CapacityWidgetWriter {
     /// The signature of what goes into the file, never the time. Two runs with the same signature give the same file but for its moments.
     static func signature(_ inputs: [Capacity.ProfileInput], prefs: CapacityPrefs, blur: Bool, calendar: Calendar, locale: Locale) -> Int {
         var h = Hasher()
+        // Foundation's Data.hash(into:) only hashes the first 80 bytes on macOS <= 26, missing fields later in JSON
+        // (such as "weekly" after "credits" or later accounts in prefs). Feed every byte into the hasher directly.
+        func combineBytes(_ data: Data) {
+            h.combine(data.count)
+            data.withUnsafeBytes { h.combine(bytes: $0) }
+        }
         h.combine(blur); h.combine(calendar.timeZone.identifier); h.combine("\(calendar.identifier)"); h.combine(locale.identifier)
         let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970; e.outputFormatting = [.sortedKeys]
         var p = prefs                                // (what the menu bar and the launcher do with it isn't drawn)
         p.placement = .top; p.launcherBlock = true; p.menuBar = .always; p.menuBarBelow = CapacityPrefs.defaultMenuBarBelow
-        h.combine((try? e.encode(p)) ?? Data())
+        combineBytes((try? e.encode(p)) ?? Data())
         for i in inputs {
             h.combine(i.id); h.combine(i.name); h.combine(i.seat?.account); h.combine(i.seat?.organization)
             h.combine(String(describing: i.plan))
-            h.combine(i.status.map(capacityView).flatMap { StatusCodec.encode($0) } ?? Data())
+            combineBytes(i.status.map(capacityView).flatMap { StatusCodec.encode($0) } ?? Data())
             // (the history is long: its length, its ends and its newest reading say that it grew)
             h.combine(i.history.count); h.combine(i.history.first?.at); h.combine(i.history.last?.at); h.combine(i.history.last?.week)
         }
