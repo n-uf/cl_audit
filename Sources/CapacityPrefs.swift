@@ -8,6 +8,8 @@
 //   ends). Nothing on the Mac carries a price or a cancellation. This is the single store: Settings' Billing list, the
 //   Dashboard's panel and the account's own page all edit these fields (a price left unset is the plan's list price:
 //   Capacity.defaultPrice, stored as nothing);
+//   With their history, and where each came from, they are also in the subscription register (SubscriptionRegister.swift), which is
+//   made from these fields and writes them back here (`excluded` is this Mac's policy there too, no fact about the plan);
 // - where the Dashboard shows the capacity card (`Capacity.Placement`; the Dashboard stage reads it);
 // - whether the launcher shows the capacity block;
 // - when the menu bar item shows (always, only when little is left, off) and the level that means "little" (a percent of the

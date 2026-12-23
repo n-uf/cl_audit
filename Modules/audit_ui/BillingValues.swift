@@ -65,11 +65,14 @@ public struct BillingAccount: Equatable, Identifiable {
     public var paysThisMonth: Bool
     /// The account counts in Capacity (the capacity switch is lit). On unless the person switched it off.
     public var counted: Bool
+    /// Something recorded about the plan needs the person's look: one sentence, under the row's fields; nil: nothing does.
+    public var review: String?
     public var id: String { key }
 
     public init(key: String, name: String, plan: String, kind: BillingKind, date: Date? = nil, estimated: Bool = false, price: Double? = nil,
                 priceIsDefault: Bool = false, cancelled: Bool = false, profiles: [String] = [], since: Date? = nil, typed: Bool = false,
-                paysThisMonth: Bool = false, counted: Bool = true) {
+                paysThisMonth: Bool = false, counted: Bool = true, review: String? = nil) {
+        self.review = review
         self.key = key; self.name = name; self.plan = plan; self.kind = kind; self.date = date; self.since = since; self.estimated = estimated
         self.price = price; self.priceIsDefault = priceIsDefault; self.cancelled = cancelled; self.profiles = profiles
         self.typed = typed; self.paysThisMonth = paysThisMonth; self.counted = counted
