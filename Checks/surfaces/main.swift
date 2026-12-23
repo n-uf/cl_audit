@@ -13,7 +13,7 @@ import AddressPrivacy
 import AppKit
 import audit_ui
 import ClaudeAuth
-@testable import cl_ui
+@testable import CLUI
 import MenuRows
 import ProfileCore
 import Runs
@@ -52,12 +52,12 @@ func profile(_ id: String, _ dir: String, _ s: Seat?) -> AccountEntry {
     return e
 }
 _ = NSApplication.shared
-/// The Dock icon of a profile as the Dock app draws it from the one value (IconApp: its face, its panel, its right-click menu).
+/// The Dock icon of a profile as it is drawn from the one value (DockIconPanel: its face, its panel, its right-click menu).
 @MainActor func dockOf(_ e: AccountEntry, _ s: ProfileShow) -> (face: TileModel, panel: DetailsInfo, menu: NSMenu) {
-    let d = AppDelegate(); d.entry = e; d.show = s
+    let d = DockIconPanel(e); d.show = s
     return (d.model(), d.detailsInfo(), d.profileMenu())
 }
-/// The Dock panel of a profile as the Dock icon builds it (IconApp's detailsInfo), for the blocks that aren't main-actor isolated.
+/// The Dock panel of a profile as the agent builds it (DockIconPanel's detailsInfo), for the blocks that aren't main-actor isolated.
 func dockPanelOf(_ e: AccountEntry, _ s: ProfileShow) -> DetailsInfo { MainActor.assumeIsolated { dockOf(e, s).panel } }
 /// The menu bar icon's menu of a profile, as the agent builds it (MenuBarItems.menuNeedsUpdate).
 @MainActor func menuBarMenu(_ s: ProfileShow) -> NSMenu {
@@ -453,7 +453,7 @@ do {
     let keepAnnounce = Store.announce, keepAnnounceStatus = Store.announceStatus
     Store.announce = {}; Store.announceStatus = { _ in }       // a throwaway home: no running cl_audit is told
     defer { Store.announce = keepAnnounce; Store.announceStatus = keepAnnounceStatus }
-    Login.runSecurity = { _ in (44, Data()) }                   // no sign-in (a fake answer, never the Keychain)
+    KeychainSignIn.runSecurity = { _ in (44, Data()) }                   // no sign-in (a fake answer, never the Keychain)
     var posts: [String] = []
     UsageReader.testPoster = { _, title, _, _, _ in posts.append(title); return 0 }
     defer { UsageReader.testPoster = nil }
@@ -590,7 +590,7 @@ do {
 // ============ 4. a deleted folder is never made again: no claude for a folder that isn't there ============
 do {
     var keychainAsks: [String] = []
-    Login.runSecurity = { keychainAsks.append($0.joined(separator: " ")); return (44, Data()) }   // never the Keychain: "no such item"
+    KeychainSignIn.runSecurity = { keychainAsks.append($0.joined(separator: " ")); return (44, Data()) }   // never the Keychain: "no such item"
     var launches: [String] = []
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return false }
     let gone = "~/.claude-gone"
@@ -758,7 +758,7 @@ do {
 
     // the agent's reader: the sign-in expired (a fake Keychain answer, never the Keychain), the old status line in the folder
     usageJSON(updated: weekAgo, week: 90, weekResets: now.addingTimeInterval(-60), fiveResets: weekAgo.addingTimeInterval(3600))
-    Login.runSecurity = { _ in (0, Data(#"{"claudeAiOauth":{"accessToken":"fake-expired-sign-in","expiresAt":1000}}"#.utf8)) }
+    KeychainSignIn.runSecurity = { _ in (0, Data(#"{"claudeAiOauth":{"accessToken":"fake-expired-sign-in","expiresAt":1000}}"#.utf8)) }
     let reader = UsageReader(p, defaults: UserDefaults(suiteName: "cl-audit-surfaces-stale-\(getpid())")!)
     reader.tick()
     RunLoop.main.run(until: Date().addingTimeInterval(1.0))
@@ -779,7 +779,7 @@ do {
     let liveShown = Store.status(for: p)
     check(liveShown?.weekly == 53 && ProfileShow.load(p).noNumbersWords == nil, "a fresh status line still shows its numbers, and the panel its age")
     check(Usage.of(liveShown)?.weekly == 53 && cardRow(p).weekly == 53, "…on the menu bar and the card alike")
-    Login.runSecurity = { _ in (44, Data()) }
+    KeychainSignIn.runSecurity = { _ in (44, Data()) }
 
     // a limit whose reset has passed never shows its percent, from Anthropic too, whatever the state
     var a = StatusRecord(state: "ok"); a.expectedEmail = "stale-1@example.com"; a.source = "Anthropic"; a.updatedAt = now.addingTimeInterval(-120)
@@ -831,7 +831,7 @@ do {
     }
     noneSignedOut("a signed-out record", keepsWhen: true)
     UsageReader.testPoster = { _, _, _, _, _ in 0 }        // no alert leaves the check
-    Login.runSecurity = { _ in (44, Data()) }              // no sign-in (a fake answer, never the Keychain)
+    KeychainSignIn.runSecurity = { _ in (44, Data()) }              // no sign-in (a fake answer, never the Keychain)
     let outReader = UsageReader(p, defaults: UserDefaults(suiteName: "cl-audit-surfaces-out-\(getpid())")!)
     outReader.tick()
     RunLoop.main.run(until: Date().addingTimeInterval(1.0))
@@ -874,7 +874,7 @@ do {
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     let widgetSrc = src.deletingLastPathComponent().appendingPathComponent("Widget")
     // (the Dock's own file too: its tiles are drawn from the record, like the icon app's)
-    let surfaceFiles = ["MenuBar.swift", "IconApp.swift", "Details.swift", "SwitchMenu.swift", "SwitchView.swift", "SwitchPage.swift",
+    let surfaceFiles = ["MenuBar.swift", "IconApp.swift", "DockIconPanel.swift", "Details.swift", "SwitchMenu.swift", "SwitchView.swift", "SwitchPage.swift",
                         "Dock.swift"]
     // the sign-in files, and the folder's address read from .claude.json (`Account.expectedEmail(configDir:)` and the `expectedEmail()`
     // that calls it): a screen takes the expected address from the status record (`status.expectedEmail`)
@@ -1688,7 +1688,7 @@ do {
     // the same launch as the menu path, through the guard, pat's address, never mo's (the card's key is the same ClaudeCLI.logIn,
     // its closure lives in the launcher's window code, which a headless run can't build)
     MainActor.assumeIsolated {
-    let dockApp = AppDelegate(); dockApp.entry = e; dockApp.show = ProfileShow.load(e)
+    let dockApp = DockIconPanel(e); dockApp.show = ProfileShow.load(e)
     check(!dockApp.profileMenu().items.contains { $0.representedObject as? String == DockTileMenu.object(.signIn, e.id) },
           "(the Dock menu has no Sign in key: the panel and the menu bar menu have it)")
     let dockPresses: [(String, () -> Void)] = [("the Dock panel's Sign in", { dockApp.detailsActions().logIn() })]
@@ -4376,7 +4376,7 @@ MainActor.assumeIsolated {
         let held = ProfileShow(entry: pf, display: givenDisplay, record: recF, view: AccountView.of(recF), splitWords: nil)
         let heldRow = AccountRow(entry: pf, show: held)
         let heldView = AccountView.of(Store.status("pf"))
-        let icon = AppDelegate(); icon.entry = pf; icon.show = held; icon.watchPrivacy()
+        let icon = DockIconPanel(pf); icon.show = held; icon.watchPrivacy()
         let manager = ManagerUI()
         func holderTexts() -> [String] {
             MainActor.assumeIsolated {
@@ -4393,7 +4393,7 @@ MainActor.assumeIsolated {
         icon.show = nil; manager.model.rows = []         // (what is left of them to be made again only by the subscriptions, below)
         check(hiddenTexts.allSatisfy(clean) && hiddenTexts.filter { $0 == "Usage: Claude Code on hidden address" }.count >= 6 && heldRow.view.line == "Usage: Claude Code on hidden address",
               "S5/F1: the same ProfileShow, card row, account view, Dock panel and menus read again: nothing of the address: \(hiddenTexts.filter { $0.contains("Usage") })")
-        // the holders that rebuild on the change (IconApp's loadStatus, the dashboard's model.reload) did, with no timer
+        // the holders that rebuild on the change (DockIconPanel's load, the dashboard's model.reload) did, with no timer
         spinFor(0.3)
         check(icon.show != nil && !manager.model.rows.isEmpty && clean(icon.show?.lineWords(short: false) ?? "")
               && manager.model.rows.compactMap(\.line).allSatisfy(clean),
@@ -4770,10 +4770,10 @@ do {
     check(WeekReset.lastSignIn(Account(e).authFolder.recordPath) != nil, "that sign-in is the one kept, by the folder's record path")
     record(e, u3, features: cedar, stampIn: 60); gate(true, "u3's Claude Code fetched again (a stamp newer than the sign-in): offered")
     record(e, u1, features: cedarOn)
-    // the Dock icon app never reads .claude.json: its panel only passes the record's offersWeekResets to the key's rule, and never
+    // a Dock icon's click never has .claude.json read: its panel only passes the record's offersWeekResets to the key's rule, and never
     // asks the gate, the menu's rule or the card's (which read the folder's record)
     let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
-    let iconAsks = ["Details.swift", "IconApp.swift"].flatMap { f in
+    let iconAsks = ["Details.swift", "DockIconPanel.swift"].flatMap { f in
         ((try? String(contentsOf: srcDir.appendingPathComponent(f), encoding: .utf8)) ?? "WeekReset.offered").components(separatedBy: "\n")
             .filter { l in
                 guard !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { return false }
@@ -5256,7 +5256,7 @@ MainActor.assumeIsolated {
     }
     let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: { [input("p-work", "Work", 1), input("p-main", "Main", 2), input("p-org", "Org", 3, org: true)] })
     b.shown()
-    func row(_ name: String) -> CapacityRow? { b.card.value.rows.first { $0.name == name } }
+    @MainActor func row(_ name: String) -> CapacityRow? { b.card.value.rows.first { $0.name == name } }
     guard let work = row("Work"), let main = row("Main"), let org = row("Org") else { check(false, "in place: the three sample rows are there"); b.hidden(); return }
     let order = b.card.value.rows.map(\.key)
     check(work.editable && main.editable && !org.editable && b.source.account(work.key) != nil && b.source.account(org.key)?.hasFields == false,
@@ -5964,10 +5964,10 @@ do {
         settle()
         check(mgr.dashboardShown && mgr.nav.page == .dashboard && !mgr.paletteShown, "auth return (window) S7: back on the Dashboard, not the launcher")
         AR.clear()
-        // R8: a profile's own Dock icon (a Dock icon app, played here by a delegate with the profile's id); the open goes through
+        // R8: a profile's own Dock icon (the agent's answer to its click, DockIconPanel); the open goes through
         // a seam, so no real cl_audit is started or told
         do {
-            let icon = AppDelegate(); icon.accountID = "ar1"
+            let icon = DockIconPanel(AccountEntry(id: "ar1", name: "Ar1", label: "AR1", configDir: "~/.claude-ar1"))
             var opened: [String] = []
             let keepSeam = Installer.authReturnSeam, keepTable = ClaudeCLI.loginTableSeam
             Installer.authReturnSeam = { opened.append($0) }
@@ -5979,9 +5979,9 @@ do {
             ClaudeCLI.loginTableSeam = { nil }                               // (can't tell: the login is waited for)
             AR.begin(AR.Start(folder: ar1, profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: ago(30))
             check(icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: 30 s into a sign-in the click lands on cl_audit")
-            icon.accountID = "ar2"
+            icon.entry.id = "ar2"
             check(!icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: another profile's icon shows its peek")
-            icon.accountID = "ar1"
+            icon.entry.id = "ar1"
             AR.begin(AR.Start(folder: ar1, profile: "ar1", place: AR.Place.accounts(of: "ar1")), now: ago(AR.grace + 10))
             check(!icon.answerSignInPending() && opened == ["ar1"], "auth return (window) R8: a login left in Terminal for 2 minutes: the peek shows again")
             check(AR.decide(.reopen(wasInFront: false)).place != nil, "auth return (window) R8: …while cl_audit's own icon still lands (12 minutes)")

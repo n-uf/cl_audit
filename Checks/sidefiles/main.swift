@@ -35,7 +35,7 @@ SettingsModel.applyInstalls = false
 SettingsModel.followsDock = false
 var dockCalls = 0, securityCalls = 0
 DockWriter.backend = DockWriter.Backend(read: { dockCalls += 1; return DockWriter.Lists(pinned: [], recent: []) }, write: { _ in dockCalls += 1 }, restart: { dockCalls += 1 })
-Login.runSecurity = { _ in securityCalls += 1; return (44, Data()) }
+KeychainSignIn.runSecurity = { _ in securityCalls += 1; return (44, Data()) }
 SessionsRestore.runningSessions = { [] }
 // (never the real process list: a "running Claude Code" is this check's own stand-in)
 var codeRuns = false

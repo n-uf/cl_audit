@@ -13,8 +13,10 @@
 // only: example.com addresses, zero-pattern ids, made-up tokens. Nothing reads the real Keychain, runs claude or opens
 // Terminal: the tools every section starts from stop the run if called.
 import AddressPrivacy
+import AgentUsageDirect
 import AppKit
-import cl_ui
+import ClaudeHooks
+import CLUI
 import Foundation
 import ProfileCore
 @testable import ClaudeAuth
@@ -44,7 +46,7 @@ func record(_ p: String, email: String?, account: String?, org: String?, orgName
 }
 /// The tools every section starts from: a Keychain tool, a runner and a Terminal that stop the run if called, so nothing
 /// real is touched unless a section passes its own fake.
-var fakes = AuthTools(stored: KeychainSignInReader(tool: { _ in fatalError("the real Keychain tool was asked") }),
+var fakes = AuthTools(stored: StoredCredential(KeychainSignInReader(tool: { _ in fatalError("the real Keychain tool was asked") })),
                       run: { _ in fatalError("a real claude run was asked") },
                       openTerminal: { _ in fatalError("Terminal was asked") },
                       mayLaunch: { _, f in f.isReady }, readRecord: { RecordFile.oauthAccount($0) },
@@ -398,18 +400,18 @@ do {
     let v = UsageParser.fromAPI(Data(ultra.utf8), source: "test source")
     check(v?.weekly == 12 && v?.fiveHour == nil && v?.noFiveHour == true, "the limits[] variant, a plan with no 5-hour limit (Ultra)")
     check(UsageParser.fromAPI(Data("{}".utf8), source: "t") == nil && UsageParser.fromAPI(Data("nope".utf8), source: "t") == nil, "no limit or not JSON: nothing")
-    check(UsageParser.date(1_800_000_000_000 as NSNumber) == Date(timeIntervalSince1970: 1_800_000_000) && UsageParser.date("2099-01-01T00:00:00.5Z") != nil,
+    check(UsageParser.date(1_800_000_000_000) == Date(timeIntervalSince1970: 1_800_000_000) && UsageParser.date("2099-01-01T00:00:00.5Z") != nil,
           "dates: milliseconds, seconds, ISO with a fraction")
     check(UsageParser.percent(["used_percentage": 33]) == 33 && UsageParser.percent([:]) == nil, "the percent under its several names")
     let profile = #"{"account":{"uuid":"x","email_address":"ann@example.com"},"organization":{"name":"o"}}"#
-    check(UsageParser.email(Data(profile.utf8)) == "ann@example.com" && UsageParser.email(Data(#"{"a":[{"email":"no-at"}]}"#.utf8)) == nil,
+    func who(_ json: String) -> UsageRules.ProfileReply? { UsageParser.profile(Data(json.utf8)) }
+    check(who(profile)?.email == "ann@example.com" && who(#"{"a":[{"email":"no-at"}]}"#)?.email == nil,
           "the profile reply's address, wherever it sits")
-    check(UsageParser.accountID(Data(profile.utf8)) == "x" && UsageParser.accountID(Data(#"{"account":{"uuid":""}}"#.utf8)) == nil
-          && UsageParser.accountID(Data(#"{"organization":{"uuid":"o"}}"#.utf8)) == nil,
+    check(who(profile)?.accountId == "x" && who(#"{"account":{"uuid":""}}"#)?.accountId == nil && who(#"{"organization":{"uuid":"o"}}"#)?.accountId == nil,
           "the profile reply's account id: account.uuid only (never the organisation's), none when empty")
-    check(UsageParser.organizationID(Data(#"{"account":{"uuid":"x"},"organization":{"uuid":"o-1","name":"o"}}"#.utf8)) == "o-1"
-          && UsageParser.organizationID(Data(profile.utf8)) == nil && UsageParser.organizationID(Data(#"{"organization":{"uuid":""}}"#.utf8)) == nil
-          && UsageParser.organizationID(Data(#"{"account":{"uuid":"a"}}"#.utf8)) == nil,
+    check(who(#"{"account":{"uuid":"x"},"organization":{"uuid":"o-1","name":"o"}}"#)?.organizationId == "o-1"
+          && who(profile)?.organizationId == nil && who(#"{"organization":{"uuid":""}}"#)?.organizationId == nil
+          && who(#"{"account":{"uuid":"a"}}"#)?.organizationId == nil,
           "the profile reply's organisation id: organization.uuid only (never the account's), none when empty or missing")
 
     // Claude Code's own answer to get_usage (the second channel): its rate_limits are the endpoint's body (made-up numbers)
@@ -459,24 +461,7 @@ do {
           && ccNil(Data()) && ccNil(Data("{\"type\":\"result\"}\n".utf8)) && ccNil(Data("garbage".utf8)),
           "an error answer, rate_limits null or empty, another request's answer, none, junk: no numbers")
 
-    // how it is run: arguments (nothing kept, nothing loaded, hooks off), the one request, the folder alone, no token's way in
-    let f = AuthFolder(path: home + "/profile-x", isDefault: false)
-    let prog = ClaudeUsageAsk.program(claude: "/x/claude", folder: f, base: ["HOME": home, "ANTHROPIC_API_KEY": "sk-not-real", "CLAUDE_CODE_OAUTH_TOKEN": "t",
-                                                                           "ANTHROPIC_BASE_URL": "https://elsewhere.example", "PATH": "/usr/bin"])
-    let args = prog.arguments
-    check(args.first == "-p" && args.contains("--no-session-persistence") && args.contains("--strict-mcp-config")
-          && args.contains("--disable-slash-commands") && args.contains(#"{"disableAllHooks":true}"#)
-          && zip(args, args.dropFirst()).contains { $0 == "--setting-sources" && $1 == "" } && zip(args, args.dropFirst()).contains { $0 == "--tools" && $1 == "" }
-          && zip(args, args.dropFirst()).contains { $0 == "--input-format" && $1 == "stream-json" }
-          && zip(args, args.dropFirst()).contains { $0 == "--output-format" && $1 == "stream-json" } && args.contains("--verbose"),
-          "the run: stream-json in and out, no session kept, no settings, tools, slash commands or hooks: \(args)")
-    check(prog.input.map { String(decoding: $0, as: UTF8.self) } == "{\"type\":\"control_request\",\"request_id\":\"u1\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n"
-          && prog.folder == .temporary && prog.timeout == 30 && prog.keepOutput && prog.ownGroup && prog.killAfterGrace,
-          "the one get_usage request on its input, run in a temporary folder (never the profile's), 30 s, killed when it doesn't end")
-    let env = prog.environment ?? [:]
-    check(env["CLAUDE_CONFIG_DIR"] == f.path && env["ANTHROPIC_API_KEY"] == nil && env["CLAUDE_CODE_OAUTH_TOKEN"] == nil
-          && env["ANTHROPIC_BASE_URL"] == nil && env["CLAUDE_CODE_AGENTS_MD_ROWS_EVERY_PROCESS"] == "1" && env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1",
-          "its environment: the folder, traceless, no key, token or other provider")
+    // (how `claude` is run for it is the library's, and what a run gets is looked at in Checks/exchange, 5d)
 }
 
 // ============ the status record shown past the hour ============
@@ -1331,7 +1316,7 @@ do {
     var asked: [(path: String, wanted: Bool)] = []
     var claudeRuns = 0
     var saysNoLimits = false              // the run answers, successfully, with no limits (a folder with no plan, or no sign-in)
-    /// The seam as ClaudeUsageAsk would be: `wanted` asked first (`honorWanted`: a no starts nothing, and `done` gets nil),
+    /// The seam as the app's own ask is (UsageReader.claudeUsageSeam): `wanted` asked first (`honorWanted`: a no starts nothing, and `done` gets nil),
     /// else the run's answer; `whileQueued` is what happens while the ask waits for its turn, `beforeAnswer` what happens on
     /// the Mac while claude runs.
     func claudeGives(_ answer: @escaping (String) -> Usage?, whileQueued: @escaping () -> Void = {}, beforeAnswer: @escaping () -> Void = {},
@@ -1902,13 +1887,16 @@ do {
 
     let json = #"{"claudeAiOauth":{"accessToken":"sk-made-up-0000","refreshToken":"made-up-refresh","expiresAt":1800000000000,"subscriptionType":"max"}}"#
     asked = []
-    if case let .token(t, expires, plan) = KeychainSignIn.read(folder, user: "ann", tool: fake([slash + "|any": (0, json + "\n")])) {
-        check(t == "sk-made-up-0000" && expires == Date(timeIntervalSince1970: 1_800_000_000) && plan == "max", "the token's named fields")
+    /// The token inside a credential (which has no text of its own).
+    func token(_ c: DirectCredential) -> String { c.withAccessToken { $0 } }
+    if case let .signedIn(c) = KeychainSignIn.read(folder, user: "ann", tool: fake([slash + "|any": (0, json + "\n")])) {
+        check(token(c) == "sk-made-up-0000" && c.expiresAt == Date(timeIntervalSince1970: 1_800_000_000) && c.plan == "max", "the token's named fields")
+        check(![c.description, c.debugDescription, "\(c)", String(reflecting: c), String(reflecting: DirectSignIn.signedIn(c))].contains { $0.contains("sk-made-up") }, "…and no way of printing it says the token")
     } else { check(false, "the item under the second name, any account: read") }
     check(asked.count == 4, "it stops at the first item found")
 
     let hex = Data(json.utf8).map { String(format: "%02x", $0) }.joined()
-    if case .token = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, hex)])) {} else { check(false, "hex output is decoded") }
+    if case .signedIn = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, hex)])) {} else { check(false, "hex output is decoded") }
 
     asked = []
     if case .denied = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (51, "")])) {} else { check(false, "refused: denied") }
@@ -1920,39 +1908,45 @@ do {
     if case .notFound = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#)])) {} else {
         check(false, "an item Claude Code emptied: signed out")
     }
-    if case let .token(t, _, _) = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#), slash + "|any": (0, json)])) {
-        check(t == "sk-made-up-0000", "an emptied item, a sign-in under the second name: that one")
+    if case let .signedIn(c) = KeychainSignIn.read(folder, user: "ann", tool: fake([item + "|user": (0, #"{"claudeAiOauth":{}}"#), slash + "|any": (0, json)])) {
+        check(token(c) == "sk-made-up-0000", "an emptied item, a sign-in under the second name: that one")
     } else { check(false, "an emptied item doesn't hide the sign-in under the second name") }
-    // through the authenticator: its tools and user name
+    // the app's one CredentialSource, and through the authenticator, which learns that it is signed in and never the token
+    let source = KeychainSignInReader(user: "ann", tool: fake([item + "|user": (0, json)]))
+    if case let .signedIn(c) = source.credential(for: folder) { check(token(c) == "sk-made-up-0000", "the reader as a credential source") } else { check(false, "the reader as a credential source") }
     var tools = fakes
-    tools.stored = KeychainSignInReader(tool: fake([item + "|user": (0, json)])); tools.userName = "ann"
-    if case .token = Authenticator(folder, tools: tools).readSignIn() {} else { check(false, "Authenticator.readSignIn uses its tools") }
+    tools.stored = StoredCredential(source); tools.userName = "ann"
+    if case let .signedIn(m)? = Authenticator(folder, tools: tools).readSignIn() {
+        check(m.keyHash8 == Account.sha8("sk-made-up-0000") && !"\(m)".contains("sk-made-up"), "Authenticator.readSignIn uses its tools, and gets the token's short hash alone")
+    } else { check(false, "Authenticator.readSignIn uses its tools") }
     // an app that never reads the store (cl_quick) passes no reader: nothing is read, nothing is asked
     tools.stored = nil
     check(Authenticator(folder, tools: tools).readSignIn() == nil && AuthTools.system.stored == nil,
           "no reader: readSignIn is nil, and the plain system tools carry none")
-    check(AuthTools.systemWithKeychain.stored is KeychainSignInReader, "systemWithKeychain: the Keychain reader")
+    check(AuthTools.systemWithKeychain.stored is StoredCredential, "systemWithKeychain: the Keychain reader")
 }
 
-// ============ 5b. parsing: a sign-in item (Login.parse, cl_audit's since cl_kit 26.11.11), usage credits ============
+// ============ 5b. parsing: a sign-in item (DirectSignIn.parse, cl_audit's since cl_kit 26.11.11), usage credits ============
 // (moved from cl_kit v26.11.10's Checks/core section 5, as they were)
 do {
     let item = #"{"claudeAiOauth":{"accessToken":"sk-test-token","expiresAt":1800000000000,"subscriptionType":"max"}}"#
-    if case let .token(t, exp, plan) = Login.parse(Data(item.utf8)) {
-        check(t == "sk-test-token" && exp == Date(timeIntervalSince1970: 1_800_000_000) && plan == "max", "a sign-in item: its token, expiry and plan")
+    func holds(_ c: DirectCredential, _ token: String) -> Bool { c.withAccessToken { $0 == token } }
+    if case let .signedIn(c) = DirectSignIn.parse(Data(item.utf8)) {
+        check(holds(c, "sk-test-token") && c.expiresAt == Date(timeIntervalSince1970: 1_800_000_000) && c.plan == "max", "a sign-in item: its token, expiry and plan")
     } else { check(false, "a sign-in item is read") }
     let hex = item.utf8.map { String(format: "%02x", $0) }.joined()
-    if case .token(let t, _, _) = Login.parse(Data((hex + "\n").utf8)) { check(t == "sk-test-token", "hex output (security -w prints hex for non-text)") }
+    if case .signedIn(let c) = DirectSignIn.parse(Data((hex + "\n").utf8)) { check(holds(c, "sk-test-token"), "hex output (security -w prints hex for non-text)") }
     else { check(false, "hex output is read") }
     for (what, out) in [("empty", ""), ("not JSON", "hello"), ("odd hex", "abc"), ("a list", "[]"),
                         ("a renamed token", #"{"claudeAiOauth":{"token":"made-up"}}"#),
                         ("an access token that isn't text", #"{"claudeAiOauth":{"accessToken":{"made":"up"}}}"#),
                         ("only the refresh token", #"{"claudeAiOauth":{"accessToken":"","refreshToken":"made-up"}}"#),
+                        ("a token that couldn't go in a request", #"{"claudeAiOauth":{"accessToken":"made up\nin two lines"}}"#),
                         ("a sign-in that isn't an object", #"{"claudeAiOauth":"made-up"}"#),
                         ("a sign-in under another name", #"{"claudeSignIn":{"accessToken":"made-up"}}"#),
                         ("an empty one beside another name", #"{"claudeAiOauth":{},"claudeSignIn":{"accessToken":"made-up"}}"#),
                         ("null beside another name", #"{"claudeAiOauth":null,"claudeSignIn":{}}"#)] {
-        if case .unreadable = Login.parse(Data(out.utf8)) { check(true, what) } else { check(false, "\(what): unreadable") }
+        if case .unreadable = DirectSignIn.parse(Data(out.utf8)) { check(true, what) } else { check(false, "\(what): unreadable") }
     }
     // an item Claude Code emptied (Anthropic refused to renew the sign-in): signed out, not "can't be read yet"
     for (what, out) in [("no sign-in at all", "{}"), ("an empty one", #"{"claudeAiOauth":{}}"#), ("null", #"{"claudeAiOauth":null}"#),
@@ -1961,11 +1955,11 @@ do {
                         ("no token named, the plan kept", #"{"claudeAiOauth":{"scopes":[],"subscriptionType":"max"}}"#),
                         ("null tokens",#"{"claudeAiOauth":{"accessToken":null,"refreshToken":null}}"#),
                         ("only the connectors' own left", #"{"mcpOAuth":{"made-up":{"accessToken":"made-up"}}}"#)] {
-        if case .notFound = Login.parse(Data(out.utf8)) { check(true, what) } else { check(false, "emptied, \(what): signed out") }
+        if case .notFound = DirectSignIn.parse(Data(out.utf8)) { check(true, what) } else { check(false, "emptied, \(what): signed out") }
     }
-    check(Login.decode(Data("7b7d".utf8)) == Data("{}".utf8), "hex decodes")
-    check(Credits.parse(["spend": ["enabled": true, "used": ["amount_minor": 420, "currency": "USD", "exponent": 2], "limit": ["amount_minor": 5000]]])
-            .map { $0.used == 4.2 && $0.cap == 50 && $0.enabled } == true, "usage credits (spend) from a reply already parsed")
+    check(DirectSignIn.decode(Data("7b7d".utf8)) == Data("{}".utf8), "hex decodes")
+    check(UsageParser.fromAPI(Data(#"{"seven_day":{"utilization":1},"spend":{"enabled":true,"used":{"amount_minor":420,"currency":"USD","exponent":2},"limit":{"amount_minor":5000}}}"#.utf8), source: "t")?
+            .credits.map { $0.used == 4.2 && $0.cap == 50 && $0.enabled } == true, "usage credits (spend)")
     let keys = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Credits(enabled: true, used: 1, cap: nil, currency: "USD", out: false))) as? [String: Any])?.keys.sorted()
     check(keys == ["currency", "enabled", "out", "used"], "Credits' JSON keys: \(keys ?? [])")
 }

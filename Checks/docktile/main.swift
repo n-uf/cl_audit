@@ -19,7 +19,7 @@
 
 import AddressPrivacy
 import AppKit
-import cl_ui
+import CLUI
 import ProfileCore
 
 setbuf(stdout, nil)
@@ -30,8 +30,8 @@ guard home.hasSuffix("/Checks/.work/docktile/home"), expand("~") == home else { 
 // every notice this suite and its children post or hear, and every other between cl_audit's processes: none under a shipped name
 let notices = [Store.changed, Store.statusChanged, Installer.appsChangedNote, Installer.refreshAllNote, Installer.openSettingsNote, Installer.iconQuitNote,
                Installer.quietQuitNote, Installer.openDashboardNote, Installer.authReturnNote, Installer.openSwitchNote, ClQuick.openNote,
-               DockTile.windowNote, DockTile.menuNote, Agent.actionsChangedNote, DetailsController.panelOpened, CapacityBarItem.changeNote,
-               Notification.Name(AddressSettings.changeNote), UsageExchange.changed].map(\.rawValue)
+               DockTile.windowNote, DockTile.menuNote, DockTile.iconNote, Agent.actionsChangedNote, DetailsController.panelOpened, CapacityBarItem.changeNote,
+               Notification.Name(AddressSettings.changeNote), SharedReadings.changed].map(\.rawValue)
 guard notices.allSatisfy({ $0.hasPrefix("test.") }) else {
     print("refusing: its notices would reach the cl_audit running on this Mac (\(notices.filter { !$0.hasPrefix("test.") }.joined(separator: ", "))). Checks/run.sh docktile sets CL_AUDIT_NOTICE_PREFIX")
     exit(2)
@@ -151,8 +151,12 @@ check(["", "test", ".", ".test.", "te st.", "test/..", "té.", String(repeating:
 check(NoticeNames.checked("test.12.") == "test.12." && NoticeNames.prefix == NoticeNames.checked(ProcessInfo.processInfo.environment["CL_AUDIT_NOTICE_PREFIX"])
       && NoticeNames.prefix != NoticeNames.shipped, "a run's prefix is taken as it is")
 check(Store.statusChanged.rawValue == NoticeNames.prefix + "usage-n-uf.status-changed" && Store.changed.rawValue == NoticeNames.prefix + "usage-n-uf.config-changed"
-      && UsageExchange.changed.rawValue == NoticeNames.exchangePrefix + "n-uf.agent-usage.changed", "after the prefix, the names as shipped (the contract's: docs/contract)")
+      && SharedReadings.changed.rawValue == NoticeNames.exchangePrefix + "n-uf.agent-usage.changed", "after the prefix, the names as shipped (the contract's: docs/contract)")
 check(Set(notices).count == notices.count, "every notice has a name of its own")
+// what a Dock icon app tells the agent of a click (IconAsk): it comes out as it went in, and nothing else is taken for one
+check(IconAsk.allCases.allSatisfy { a in IconAsk.parse(a.object("work-2")).map { $0.ask == a && $0.id == "work-2" } == true }
+      && IconAsk.parse("click:a:b").map { $0.ask == .click && $0.id == "a:b" } == true, "a click, a double-click and a long press each arrive with their profile")
+check(["", "click", "click:", "quit:work", ":work", "Click:work"].allSatisfy { IconAsk.parse($0) == nil } && IconAsk.parse(nil) == nil && IconAsk.parse(3) == nil, "…and any other word is no ask")
 let now = Date()
 let ann = Seat(account: "00000000-0000-4000-8000-000000000001", organization: "00000000-0000-4000-8000-0000000000d1", email: "ann@example.com")
 var e = AccountEntry(id: id, name: "Dock", label: "DOCK", configDir: profileDir); e.seat = ann

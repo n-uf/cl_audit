@@ -1,10 +1,11 @@
 import AddressPrivacy
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 import UserNotifications
 import ProfileCore
 import ClaudeAuth
+import ClaudeHooks
 import Runs
 // Checks for "the agent notices a changed sign-in" and the profile's accounts. Runs in a throwaway home
 // (CFFIXED_USER_HOME); throwaway profiles and fake .claude.json files only. Never touches a real profile.
@@ -30,7 +31,7 @@ var failures = 0, checks = 0
 func check(_ ok: Bool, _ what: String) { checks += 1; if !ok { failures += 1; print("FAIL:", what) } else { print("ok:", what) } }
 
 // the Keychain: a stand-in that finds no item, as for any made-up folder here; no block of this suite runs /usr/bin/security
-Login.runSecurity = { _ in (KeychainSignIn.notFoundStatus, Data()) }
+KeychainSignIn.runSecurity = { _ in (KeychainSignIn.notFoundStatus, Data()) }
 
 func seat(_ a: String, _ email: String) -> Seat { Seat(account: a, organization: "org-" + a, email: email) }
 func writeClaudeJSON(_ dir: String, _ s: Seat?) {
@@ -3465,17 +3466,16 @@ do {
     do {
         let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         func lines(_ f: String) -> [String] { ((try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "").components(separatedBy: "\n") }
-        let icon = lines("IconApp.swift")
-        /// The call sits in the settings app's own branch: `if isSettingsApp {` a few lines above it, in the function named.
-        func inSettingsApp(_ call: String, in function: String) -> Bool {
-            guard let f = icon.firstIndex(where: { $0.contains("func \(function)(") }),
-                  let c = icon.indices.first(where: { $0 > f && icon[$0].contains(call) }),
-                  let b = icon.indices.last(where: { $0 > f && $0 < c && icon[$0].contains("if isSettingsApp {") }) else { return false }
-            return c - b < 12
+        let manager = lines("IconApp.swift")            // (AppDelegate is the settings app's alone)
+        /// The call sits in the function named: after its own line, before the next function's.
+        func calls(_ call: String, in function: String) -> Bool {
+            guard let f = manager.firstIndex(where: { $0.contains("func \(function)(") }),
+                  let c = manager.indices.first(where: { $0 > f && manager[$0].contains(call) }) else { return false }
+            return !manager[(f + 1)..<c].contains { $0.hasPrefix("    func ") || $0.hasPrefix("    @objc func ") }
         }
-        check(inSettingsApp("SignInWindow.sweepAtStart()", in: "applicationDidFinishLaunching") && inSettingsApp("SignInWindow.stopForQuit()", in: "applicationWillTerminate"),
-              "stage G: Terminal's kept profiles are swept at the settings app's start and quit (SignInWindow.sweepAtStart, stopForQuit), in its own branch")
-        let others = ["Agent.swift", "MenuBar.swift", "Launcher.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
+        check(calls("SignInWindow.sweepAtStart()", in: "applicationDidFinishLaunching") && calls("SignInWindow.stopForQuit()", in: "applicationWillTerminate"),
+              "stage G: Terminal's kept profiles are swept at the settings app's start and quit (SignInWindow.sweepAtStart, stopForQuit)")
+        let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "Launcher.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
         check(others.allSatisfy { f in !lines(f).contains { $0.contains("SignInWindow") } },
               "stage G: the agent and the sign-ins left on ClaudeCLI.openLogin (menus, launcher, the switch, first run, the default profile) don't use the sign-in window")
         check(lines("Uninstall.swift").contains { $0.contains("SignInWindow.sweepNow()") }, "stage G: Uninstall sweeps Terminal's kept profiles before it removes the work folder")
@@ -3957,10 +3957,10 @@ do {
     let lock = NSLock()
     var got: [(title: String, body: String)] = []
     UsageReader.testPoster = { _, title, body, _, _ in lock.lock(); got.append((title, body)); lock.unlock(); return 0 }
-    let keepSecurity = Login.runSecurity, keepLocator = ClaudeLocator.current
-    Login.runSecurity = { _ in (44, Data()) }        // a sign-in read the reader starts by itself finds none (never the Keychain)
+    let keepSecurity = KeychainSignIn.runSecurity, keepLocator = ClaudeLocator.current
+    KeychainSignIn.runSecurity = { _ in (44, Data()) }        // a sign-in read the reader starts by itself finds none (never the Keychain)
     ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { [] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
-    defer { UsageReader.testPoster = nil; Login.runSecurity = keepSecurity; ClaudeLocator.current = keepLocator }
+    defer { UsageReader.testPoster = nil; KeychainSignIn.runSecurity = keepSecurity; ClaudeLocator.current = keepLocator }
     let dir = home + "/.claude-zz-health"
     let me = seat("health", "health@example.com")
     writeClaudeJSON(dir, me)

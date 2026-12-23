@@ -4,6 +4,8 @@
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/register/home (Checks/run.sh sets and guards it). Made-up accounts only,
 // in a preference domain of this run's own.
+import AgentUsageDirect
+import AgentUsageExchange
 import AppKit
 import audit_ui
 import Foundation
@@ -58,11 +60,17 @@ let plans: [String: Capacity.PlanFacts] = [zero: paid, odd: paid, quiet: paid, e
 /// The prefs the app itself reads from those bytes.
 func prefs(_ data: Data) -> CapacityPrefs { let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970; return try! d.decode(CapacityPrefs.self, from: data) }
 func resolve(_ p: Register.Purchase, _ purpose: String, at t: Date = now) -> [String: Any] {
-    switch off({ AIUsage.resolveSubscription(p.register(asOf: t, purpose: purpose)) }) {
-    case .success(let r): return r
-    case .failure(let f): print("resolve: \(f)"); return ["failed": f.words]
+    guard let input = RegisterInput.Purpose(rawValue: purpose).flatMap({ p.register(asOf: t, purpose: $0) }) else { return ["failed": "no register"] }
+    // (the answer whole, as the library writes it: a member no type of the app's names would show too)
+    return off {
+        do {
+            let said = try UsageRules.eval("subscription.resolve", input, as: JSONValue.self)
+            _ = try UsageRules.resolve(input)                  // (…and as the app takes it)
+            return try JSONSerialization.jsonObject(with: JSONEncoder().encode(said)) as? [String: Any] ?? ["failed": "no object"]
+        } catch { print("resolve: \(error)"); return ["failed": "\(error)"] }
     }
 }
+func instant(_ d: Date) -> String { UTCInstant(d)!.text }
 func missing(_ r: [String: Any]) -> [String] { r["missingFields"] as? [String] ?? ["?"] }
 
 // MARK: 1. what is taken over
@@ -82,7 +90,7 @@ do {
           "an amount keeps its digits; an exponent is written out for the register and kept as it was beside it")
     check([zero, odd, quiet, dear].allSatisfy { fact($0, .renewal) == nil }, "billing that was never switched off says nothing about renewing")
     check(fact(odd, .nextRenewal) == .text("2027-01-14") && r.purchases[odd]?.current(.nextRenewal)?.zone == "Europe/Berlin", "a typed day stays a day, in its zone")
-    check(fact(ending, .renewal) == .text("will_not_renew") && fact(ending, .cancellationRequested) == .text(AIUsage.instant(D(2026, 12, 23, 9).addingTimeInterval(0.25))!)
+    check(fact(ending, .renewal) == .text("will_not_renew") && fact(ending, .cancellationRequested) == .text(instant(D(2026, 12, 23, 9).addingTimeInterval(0.25)))
           && fact(ending, .effectiveEnd) == .members(["endsOn": "2027-01-01"]), "a cancellation: that it was, the moment it was, and the day it ends")
     check(fact(endless, .renewal) == .text("will_not_renew") && fact(endless, .effectiveEnd) == nil, "cancelled with no end typed: no end made up")
     check(fact(present, .renewal) == .text("fixed_term") && fact(present, .effectiveEnd) == .members(["endsOn": "2027-01-15"]) && fact(present, .nextRenewal) == nil, "a gift's date is its end, not a renewal")
@@ -94,7 +102,7 @@ do {
           "a date of a plan nothing is known of is for review, with the date kept and no fact made of it")
     check(codes(broken) == [.unreadable] && r.purchases[broken]?.review.first?.found == "twenty", "a value that isn't a number: for review, as written")
     check(codes(torn) == [.cancellation] && fact(torn, .renewal) == nil && r.purchases[torn]?.legacy.cancelledAt != nil, "billed, with a time of cancelling: for review, neither believed")
-    check(codes(far) == [.dateZone] && fact(far, .nextRenewal) == .text(AIUsage.instant(D(2027, 1, 14, 3))!), "a day typed in another zone: the instant, and a look at it")
+    check(codes(far) == [.dateZone] && fact(far, .nextRenewal) == .text(instant(D(2027, 1, 14, 3))), "a day typed in another zone: the instant, and a look at it")
     check(codes("profile/lab") == [.account], "a profile with no account: not known whose plan it is")
     check([zero, odd, quiet, ending, endless, present, dear].allSatisfy { r.purchases[$0]?.state == "ok" }, "the others are clear")
 
@@ -112,7 +120,7 @@ do {
 
     // what it comes to
     let e = resolve(r.purchases[ending]!, "coverage")
-    check(e["projectedCoverage"] as? String == "covered" && e["renewal"] as? String == "will_not_renew" && e["coveredUntilExclusive"] as? String == AIUsage.instant(D(2027, 1, 1, 0)) && missing(e).isEmpty,
+    check(e["projectedCoverage"] as? String == "covered" && e["renewal"] as? String == "will_not_renew" && e["coveredUntilExclusive"] as? String == instant(D(2027, 1, 1, 0)) && missing(e).isEmpty,
           "cancelled today: covered until the day it ends, in its own zone (\(e))")
     check(resolve(r.purchases[ending]!, "coverage", at: D(2027, 1, 1, 0))["projectedCoverage"] as? String == "ended", "…and not after it")
     check(resolve(r.purchases[odd]!, "reminder")["renewal"] as? String == "unknown", "a plan that was never touched: whether it renews isn't known")
@@ -178,11 +186,11 @@ func fresh(_ name: String, _ data: Data? = bytes) -> SubscriptionRegisterStore {
     if let data { defaults.set(data, forKey: CapacityPrefsStore.key) } else { defaults.removeObject(forKey: CapacityPrefsStore.key) }
     return SubscriptionRegisterStore(folder: f)
 }
-func billing(_ s: SubscriptionRegisterStore, _ t: Date = now) -> CapacityBilling {
+@MainActor func billing(_ s: SubscriptionRegisterStore, _ t: Date = now) -> CapacityBilling {
     CapacityBilling(defaults: defaults, calendar: berlin, clock: { t }, gather: { inputs }, register: s)
 }
 func book(_ s: SubscriptionRegisterStore) -> Register? { if case .register(let r) = s.load() { return r }; return nil }
-do {
+MainActor.assumeIsolated {
     let s = fresh("a"), b = billing(s)
     b.refresh(force: true)
     check((try? Data(contentsOf: s.folder.appendingPathComponent("before-v1.json"))) == bytes, "the bytes as they were are kept first")
@@ -200,7 +208,7 @@ do {
     // an edit: a revision of the person's own, and the old form
     b.apply(odd, .price(25))
     var p = book(s)!.purchases[odd]!
-    check(p.current(.price) == Register.Fact(field: .price, value: .members(["amount": "25", "interval": "month"]), origin: .operator, recordedAt: AIUsage.instant(now)!, revision: 1, zone: nil), "a price typed here is the person's word")
+    check(p.current(.price) == Register.Fact(field: .price, value: .members(["amount": "25", "interval": "month"]), origin: .operator, recordedAt: instant(now), revision: 1, zone: nil), "a price typed here is the person's word")
     check(p.last(.price, .legacy)?.value == .members(["amount": "19.989999999999998", "interval": "month"]) && p.pending == nil && p.legacy.price == "25", "the old one is still there, and the old form has the new one")
     check(CapacityPrefsStore.load(defaults).account(odd).price == 25 && CapacityPrefsStore.load(defaults).account(odd).renewal == D(2027, 1, 14) && p.current(.nextRenewal)?.origin == .legacy, "…where an older app reads it; the date beside it keeps its origin")
     check(resolve(p, "cost_projection")["priceOrigin"] as? String == "operator", "the resolver takes the person's word")
@@ -214,7 +222,7 @@ do {
     // cancelled, and on again
     b.apply(zero, .cancelled(true)); b.apply(zero, .date(D(2027, 3, 1)))
     p = book(s)!.purchases[zero]!
-    check(p.current(.renewal)?.value == .text("will_not_renew") && p.current(.cancellationRequested)?.value == .text(AIUsage.instant(now)!) && p.current(.effectiveEnd)?.value == .members(["endsOn": "2027-03-01"]), "switched off with an end: recorded with its moment")
+    check(p.current(.renewal)?.value == .text("will_not_renew") && p.current(.cancellationRequested)?.value == .text(instant(now)) && p.current(.effectiveEnd)?.value == .members(["endsOn": "2027-03-01"]), "switched off with an end: recorded with its moment")
     check(resolve(p, "coverage")["projectedCoverage"] as? String == "covered" && row(b, zero)?.kind == .ends, "…and covered until then")
     b.apply(zero, .cancelled(false))
     p = book(s)!.purchases[zero]!
@@ -240,7 +248,7 @@ do {
 }
 
 // MARK: 4. stopped half way, both sides changed, files that aren't ours to write
-do {
+MainActor.assumeIsolated {
     // the register had the edit, the old form not yet
     let s = fresh("b")
     billing(s).refresh(force: true)
