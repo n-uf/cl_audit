@@ -4,7 +4,7 @@
 // Always an estimate: the percent is Anthropic's, the tokens are this Mac's session files'. A row says what ran while the bar
 // rose; it never says "atlas used 15%". The app hands in the rows as words.
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// One jump of the week as a row of the card: when, how far the bar moved, what ran, and the drivers behind it.

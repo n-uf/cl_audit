@@ -4,7 +4,7 @@
 import AppKit
 import ProfileCore
 import audit_ui
-import cl_ui
+import CLUI
 import SwiftUI
 
 // (PanelDesign itself, kept in the profile, is Looks.swift's)

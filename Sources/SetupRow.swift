@@ -3,7 +3,7 @@
 // run), the scripts it points to and the plugin list, each unit New / Already here / Different here: left out unless asked, never
 // over or into what is here, never through a link (SessionsRestoreSetup.swift has the rules).
 
-import cl_ui
+import CLUI
 import SwiftUI
 
 struct SetupRow: View {

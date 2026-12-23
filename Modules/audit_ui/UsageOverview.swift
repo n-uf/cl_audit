@@ -2,7 +2,7 @@
 // active days, streak, peak hour, favourite model) and the 26-week activity map, for the period picked in the card. It takes
 // values and a binding and draws them; the app works the numbers out (Sources/StatsFacts.swift) and hands them over.
 // Nothing here reads a file, and no message text exists to show: the values are counts, a name and dates.
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// The periods the card's numbers are for. (The map always shows the 26 weeks.)

@@ -2,7 +2,7 @@
 // Billing card of Settings ▸ General (one row per paid account, a total under them) and the same fields on an account's own page.
 // All read and write the one `BillingSource` (BillingValues.swift), so an edit in one place shows in the others at once.
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// Items one after the other, wrapping to the next line when the width runs out. The items keep their identity when the line breaks

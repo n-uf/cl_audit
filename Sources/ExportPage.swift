@@ -10,7 +10,7 @@
 // the moment the export starts. It is never stored or shown again.
 
 import AppKit
-import cl_ui
+import CLUI
 import SwiftUI
 import UniformTypeIdentifiers
 

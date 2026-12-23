@@ -1,6 +1,6 @@
 // A chart module of the usage history: a printed title and note over a recessed screen. Moved here from Sources/StatsView.swift
 // as it was (names and pixels kept); the history's own charts and the Overview card are drawn in it.
-import cl_ui
+import CLUI
 import SwiftUI
 
 public struct ChartCard<Content: View>: View {

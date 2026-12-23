@@ -8,7 +8,8 @@
 // its short words, as the top panel does ("reading", "No account with a plan"). A name in it (the account that renews next) is said as
 // "hidden address" while emails are hidden, in the words, the label and the tooltip alike.
 import AddressPrivacy
-import cl_ui
+import CLUI
+import ProfileCore
 import SwiftUI
 
 /// What the launcher's block shows, at one moment.

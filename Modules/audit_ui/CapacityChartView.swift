@@ -6,7 +6,7 @@
 // It draws the points it is given and does no sum of its own beyond the scale (time to across, percent to up). Names on it go through
 // `CapacityLabel`: a hidden address is said as "hidden address", never drawn.
 import AddressPrivacy
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// How a name is said in a sentence, a label or the chart: an address (the app says so: `hides`) as "hidden address" while addresses

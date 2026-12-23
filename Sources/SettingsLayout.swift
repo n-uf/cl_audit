@@ -3,7 +3,7 @@
 // rows, switches and segments) are in SettingsParts.swift.
 
 import audit_ui
-import cl_ui
+import CLUI
 import SwiftUI
 
 /// Colour swatches that wrap onto a second line when the column is narrow; optionally a "none" choice first.

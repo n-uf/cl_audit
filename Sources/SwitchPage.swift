@@ -15,7 +15,7 @@
 import AddressPrivacy
 import AppKit
 import ProfileCore
-import cl_ui
+import CLUI
 import SwiftUI
 
 struct SwitchPage: View {

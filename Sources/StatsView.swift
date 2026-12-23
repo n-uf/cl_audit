@@ -2,7 +2,7 @@
 
 import audit_ui
 import Charts
-import cl_ui
+import CLUI
 import SwiftUI
 
 enum StatsFormat {
