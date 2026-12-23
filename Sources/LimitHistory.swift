@@ -127,7 +127,8 @@ enum LimitHistory {
     /// the 5-hour: its window so far, 15 minutes at least), at least `paceMinPoints` of them, and none if the newest is
     /// older than `paceStale`.
     static func paceBasis(_ k: LimitKind) -> (window: TimeInterval, minSpan: TimeInterval) {
-        k == .week ? (24 * 3600, 3 * 3600) : (5 * 3600, 15 * 60)
+        if k == .week { return (24.0 * 3600.0, 3.0 * 3600.0) }
+        return (5.0 * 3600.0, 15.0 * 60.0)
     }
     static let paceMinPoints = 3
     static let paceStale: TimeInterval = 30 * 60
