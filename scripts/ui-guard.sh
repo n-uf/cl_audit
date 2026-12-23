@@ -17,6 +17,8 @@
 #   scripts/ui-guard.sh --root DIR         a tree other than this repo (the check's planted copy)
 #   scripts/ui-guard.sh --list             print what the tree holds now, one entry per line without the baseline's `type`/`file`
 #                                          prefixes, so it can't be pasted in as a baseline (for a review)
+#   UI_GUARD_MAIN=<ref> ...                the baseline is compared with that ref's (its merge-base with HEAD; in a clone of one
+#                                          commit, the ref's own), and the run fails when it can't be (scripts/static-gates.sh)
 # Baseline lines: `type Sources/File.swift TypeName` and `file Sources/File.swift` (a file that imports SwiftUI).
 # Not scanned: Widget/WidgetViews.swift and DockTile/Plugin.swift (see CLAUDE.md).
 set -euo pipefail
@@ -48,13 +50,26 @@ current="$(found)"
 body() { grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' | sort -u || true; }
 legacy="$(body < "$baseline" 2>/dev/null)"
 
-# The baseline only shrinks: every line must be in the copy at the merge-base with main. Skipped when DIR isn't a git
-# checkout of its own (the check's planted copy), there is no main, or main has no baseline yet.
+# The baseline only shrinks: every line must be in the copy at the merge-base with main (a checkout that has no main of its own, as
+# CI's has none, goes by origin/main). Skipped when DIR isn't a git checkout of its own (the check's planted copy), there is no
+# main, or main has no baseline yet; never when UI_GUARD_MAIN names the ref to go by.
 grown=""
-if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$root" ] \
-   && mb="$(git -C "$root" merge-base HEAD main 2>/dev/null)" \
-   && mainbase="$(git -C "$root" show "$mb:scripts/ui-legacy.txt" 2>/dev/null)"; then
-  grown="$(comm -23 <(printf '%s\n' "$legacy") <(printf '%s\n' "$mainbase" | body) | grep -v '^$' || true)"
+main_ref="${UI_GUARD_MAIN:-}"
+if [ "$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" = "$root" ]; then
+  if [ -z "$main_ref" ]; then
+    for r in main origin/main; do git -C "$root" rev-parse -q --verify "$r^{commit}" >/dev/null 2>&1 && { main_ref="$r"; break; }; done
+  fi
+  mb="$(git -C "$root" merge-base HEAD "${main_ref:-main}" 2>/dev/null)" || mb=""
+  # (a clone of one commit holds no merge-base: then main's newest copy, which can only be smaller)
+  [ -n "$mb" ] || [ -z "${UI_GUARD_MAIN:-}" ] || mb="$UI_GUARD_MAIN"
+  if [ -n "$mb" ] && mainbase="$(git -C "$root" show "$mb:scripts/ui-legacy.txt" 2>/dev/null)"; then
+    grown="$(comm -23 <(printf '%s\n' "$legacy") <(printf '%s\n' "$mainbase" | body) | grep -v '^$' || true)"
+    [ -z "${UI_GUARD_MAIN:-}" ] || echo "ui-guard: the baseline compared with $main_ref's"
+  elif [ -n "${UI_GUARD_MAIN:-}" ]; then
+    echo "ui-guard: UI_GUARD_MAIN=$UI_GUARD_MAIN has no scripts/ui-legacy.txt here: whether the baseline grew can't be judged" >&2; exit 1
+  fi
+elif [ -n "$main_ref" ]; then
+  echo "ui-guard: UI_GUARD_MAIN is set, but $root is no git checkout of its own: whether the baseline grew can't be judged" >&2; exit 1
 fi
 
 new="$(comm -13 <(printf '%s\n' "$legacy") <(printf '%s\n' "$current") | grep -v '^$' || true)"
