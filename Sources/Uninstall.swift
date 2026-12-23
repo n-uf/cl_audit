@@ -2,11 +2,12 @@
 // menu, `UsageDock --uninstall [--yes] [--delete-folders=<profile ids>]`, and the self-clean-up when cl_audit.app was
 // moved to the Trash.
 //
-// Always removed: every Dock icon app and its pin, the agent and its background item, saved usage, settings, caches
-// and preferences, Terminal scripts, then cl_audit itself (to the Trash). Per profile, only when asked: its Claude Code
-// folder (signed out first) and its own Claude window's data folder; never ~/.claude or the standard window, and a
-// folder another profile shares items from only together with that profile's. The Trash self-clean-up never deletes
-// folders.
+// Always: the agent and its background item stopped and unregistered; to the Trash, where they can be put back from
+// (UninstallData.swift): every Dock icon app (its pin removed), cl_audit's data folder with its settings, saved usage and
+// backups, the backups it made in a folder of the person's, then cl_audit itself; removed: caches, preferences and Terminal
+// scripts. Per profile, only when asked: its Claude Code folder (signed out first) and its own Claude window's data folder;
+// never ~/.claude or the standard window, and a folder another profile shares items from only together with that profile's. The
+// Trash self-clean-up never deletes folders, and asks only once cl_audit.app has stayed away for a while (TrashWatch.swift).
 
 import AppKit
 import cl_ui
@@ -17,10 +18,11 @@ enum Uninstall {
     static func always() -> [String] {
         let apps = Installer.installed().map { $0.url.deletingPathExtension().lastPathComponent }
         return [apps.isEmpty ? "No Dock icon apps are installed" :
-                    "\(apps.count) Dock icon app\(apps.count == 1 ? "" : "s") and \(apps.count == 1 ? "its pin" : "their pins"): " + apps.joined(separator: ", "),
+                    "\(apps.count) Dock icon app\(apps.count == 1 ? "" : "s") and \(apps.count == 1 ? "its pin" : "their pins"), to the Trash: " + apps.joined(separator: ", "),
                 "The cl_audit agent and its background item",
-                "Saved usage, settings, caches and preferences (\(tilde(Store.folder.path)) and the rest)",
-                "Terminal scripts cl_audit wrote"]
+                "Settings, saved usage and backups, to the Trash (\(tilde(Store.folder.path)))",
+                "Caches, preferences and the Terminal scripts cl_audit wrote"]
+            + (backupsPlace() == BackupPrefs.defaultPlace ? [] : ["The backups cl_audit made in \(tilde(backupsPlace().path)), to the Trash (nothing else there)"])
             + (Store.load().contains { $0.waiting != nil } ? ["Waiting on you's helper in your profiles' Claude Code settings"] : [])
             + ["cl_audit itself, to the Trash"]
     }
@@ -54,24 +56,34 @@ enum Uninstall {
     }
 
     /// Does it, in order. Blocks; call off the main thread (or from the command line). `trash`: cl_audit.app to move to
-    /// the Trash at the end (nil when it's already there). Returns what was kept, in words.
+    /// the Trash at the end (nil when it's already there). Returns each thing's outcome and what was kept, in words.
     @discardableResult
-    static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash: URL?, claude: String?,
-                    log: (String) -> Void = { print($0) }) -> [String] {
+    static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?,
+                    log: (String) -> Void = { print($0) }) -> Report {
         let fm = FileManager.default
         let accounts = Store.loadChecked() ?? []
-        // 1. the agent: unregistered (from cl_audit's own program; otherwise launchd is told to stop it) and stopped
+        // (what says where the backups are goes with the preferences)
+        let place = backupsPlace()
+        // 1. the agent: unregistered (from cl_audit's own program; otherwise launchd is told to stop it) and stopped, and nothing
+        // more written by this process, so no late write makes the data folder again. The agent itself (the Trash clean-up) goes
+        // on to the end and leaves by its own hand: stopping it here would cut the clean-up short
         log("Stopping the cl_audit agent")
+        UsageExchange.live?.close()
+        OtherProducts.shared.close()
         if Bundle.main.bundleIdentifier == Installer.managerID { try? Agent.service.unregister() }
-        else { Installer.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(Agent.bundleID)"], timeout: 10) }
-        if let m = Agent.readMark(), m.pid != getpid(), kill(m.pid, 0) == 0 { kill(m.pid, SIGTERM) }
+        else if !Agent.isAgent { Installer.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(Agent.bundleID)"], timeout: 10) }
+        if let m = Agent.readMark(), m.pid != getpid(), kill(m.pid, 0) == 0 {
+            kill(m.pid, SIGTERM)
+            // (it writes its last log before it leaves: waited for, 3 s at most)
+            for _ in 0..<30 where kill(m.pid, 0) == 0 { usleep(100_000) }
+        }
         // 2. the Dock icon apps quit, their Claude windows left alone
         let apps = Installer.installed()
         log("Quitting \(apps.count) Dock icon app\(apps.count == 1 ? "" : "s")")
         let me = Bundle.main.bundleURL.standardizedFileURL     // a Dock icon app doing the Trash clean-up quits last, itself
         for (url, _) in apps where url.standardizedFileURL != me { Installer.stop(url) }
         // 3. every cl_audit pin and recent-app entry, in one Dock change (your other pins stay)
-        let ours = Set(apps.map { DockManager.key($0.url) } + [trash].compactMap { $0 }.map(DockManager.key)
+        let ours = Set(apps.map { DockManager.key($0.url) } + [app].compactMap { $0 }.map(DockManager.key)
                        + [DockManager.key(Installer.appsFolder.appendingPathComponent("cl_audit.app"))])
         let isOurs = { (t: [String: Any]) -> Bool in
             (DockManager.path(t).map { ours.contains($0) } ?? false)
@@ -82,9 +94,8 @@ enum Uninstall {
             log("Taking cl_audit's icons out of the Dock")
             DockWriter.updateNow("uninstall: cl_audit's pins") { l in l.pinned.removeAll(where: isOurs); l.recent.removeAll(where: isOurs) }
         }
-        // 4. the Dock icon apps and what macOS keeps for them
+        // 4. what macOS keeps for the Dock icon apps (the apps themselves go to the Trash with the data, step 6)
         for (url, id) in apps {
-            try? fm.removeItem(at: url)
             Installer.run(AccountRemoval.lsregister, ["-u", url.path])
             AccountRemoval.purgeFiles(id)
         }
@@ -111,23 +122,32 @@ enum Uninstall {
             if let w = o.window, !window { kept.append("\(w), \(e.name)'s Claude window data") }
             AccountRemoval.removeScripts(e.configDir)
         }
-        // 6. settings, saved usage, caches and preferences, Terminal scripts
-        log("Deleting cl_audit's settings")
+        // 6. the Dock icon apps, the backups and the data folder, to the Trash; then the caches, preferences and Terminal scripts
+        log("Moving cl_audit's data to the Trash")
         SignInWindow.sweepNow()            // Terminal's kept profiles of cl_audit's sign-in windows go first: their folder goes next
-        try? fm.removeItem(at: Store.folder)
+        var report = Report(items: moveData(apps: apps.map(\.url), folder: Store.folder, places: [place]))
+        for i in report.items { log("  \(i.what): \(i.failed ? "not moved" : i.outcome == .absent ? "wasn't there" : "in the Trash")") }
+        // (the preferences hold choices too: they stay as long as something couldn't be moved, for the next try)
+        if report.complete { removePreferences() }
+        for f in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        where f.lastPathComponent.hasPrefix("usage-n-uf-") { try? fm.removeItem(at: f) }
+        // 7. cl_audit itself, to the Trash; it stays when something couldn't be moved, so there is something to try again with
+        if let app {
+            if report.complete { log("Moving cl_audit to the Trash"); report.items.append(self.trash(app, "cl_audit")) }
+            else { report.app = app }
+        }
+        kept.append("Notification settings for cl_audit in System Settings ▸ Notifications (remove them there if you like)")
+        report.kept = kept
+        return report
+    }
+
+    /// cl_audit's own preferences and the agent's, with the caches and window state macOS keeps for them.
+    private static func removePreferences() {
+        let fm = FileManager.default
         for b in [Installer.managerID, Agent.bundleID] {
             Installer.run("/usr/bin/defaults", ["delete", b])
             for u in AccountRemoval.libraryFiles(bundleID: b) where fm.fileExists(atPath: u.path) { try? fm.removeItem(at: u) }
         }
-        for f in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
-        where f.lastPathComponent.hasPrefix("usage-n-uf-") { try? fm.removeItem(at: f) }
-        // 7. cl_audit itself, to the Trash
-        if let trash, fm.fileExists(atPath: trash.path) {
-            log("Moving cl_audit to the Trash")
-            if (try? fm.trashItem(at: trash, resultingItemURL: nil)) == nil { kept.append("\(trash.path) (move it to the Trash yourself)") }
-        }
-        kept.append("Notification settings for cl_audit in System Settings ▸ Notifications (remove them there if you like)")
-        return kept
     }
 
     /// The command line: `--uninstall` lists what would go; `--yes` does it; `--delete-folders=work,starpay` adds
@@ -152,10 +172,12 @@ enum Uninstall {
         NSRunningApplication.runningApplications(withBundleIdentifier: Installer.managerID)
             .filter { $0.processIdentifier != getpid() }.forEach { $0.terminate() }
         let app = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleURL : nil
-        let kept = run(deleteConfig: ids, deleteWindow: ids, trash: app, claude: ClaudeCLI.find())
-        print("\ncl_audit is uninstalled. Kept:")
-        kept.forEach { print("  - \($0)") }
-        return 0
+        let report = run(deleteConfig: ids, deleteWindow: ids, trash: app, claude: ClaudeCLI.find())
+        print(report.complete ? "\ncl_audit is uninstalled; its data is in the Trash. Kept:" : "\ncl_audit is only partly uninstalled. Kept:")
+        report.kept.forEach { print("  - \($0)") }
+        guard let problem = report.problem else { return 0 }
+        print("\n\(problem)\nThe same command tries again.")
+        return 1
     }
 
     // MARK: moved to the Trash
@@ -166,28 +188,49 @@ enum Uninstall {
     /// This program's real place now (macOS follows a moved app; Bundle.main keeps the place it started from).
     static func currentExecutablePath() -> String? { Processes.executable(of: getpid()) }
 
-    /// cl_audit.app was moved to the Trash (seen from the agent, which runs inside it) or is gone (seen from a Dock icon
-    /// app): offers, once per move, to remove what belongs to it. Folders are never deleted here.
-    static func offerTrashCleanup(defaults: UserDefaults, where place: String) {
-        guard defaults.string(forKey: "trashOfferFor") != place else { return }
-        defaults.set(place, forKey: "trashOfferFor")
+    /// cl_audit.app is in the Trash (`app`: seen from the agent, which runs inside it) or gone (nil: seen from a Dock icon app), and has
+    /// stayed away for TrashWatch's wait: asks whether its data goes too. The question takes itself back when the app returns
+    /// (`gone` says no), and only then does this return: go on as before. Either answer ends this process with 0, the agent
+    /// unregistered. Folders of Claude's are never touched here. `before`: this process stops its own reads and writes.
+    static func offerTrashCleanup(app: URL?, gone: @escaping () -> Bool, before: @escaping () -> Void = {}) {
         let apps = Installer.installed().count
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
-        a.messageText = "cl_audit was moved to the Trash"
-        a.informativeText = "Found \(apps) Dock icon app\(apps == 1 ? "" : "s"), the background agent and saved settings that belong to it. Remove them? Every Claude Code and Claude window folder is kept.\n\nOr put cl_audit back from the Trash and keep using it."
-        a.addButton(withTitle: "Remove Them")
-        a.addButton(withTitle: "Keep")
-        let remove = a.runModal() == .alertFirstButtonReturn
-        agentLog.log("trash: cl_audit at \(place, privacy: .public), \(remove ? "removing what belongs to it" : "kept", privacy: .public)")
-        guard remove else { return }
-        let kept = run(deleteConfig: [], deleteWindow: [], trash: nil, claude: nil, log: { agentLog.log("trash clean-up: \($0, privacy: .public)") })
-        let done = NSAlert()
-        done.messageText = "cl_audit's Dock icons, agent and settings are removed"
-        done.informativeText = "Kept: " + kept.joined(separator: "; ") + ". Empty the Trash to remove cl_audit itself."
-        done.runModal()
-        exit(0)
+        a.messageText = app == nil ? "cl_audit isn't in Applications any more" : "cl_audit was moved to the Trash"
+        a.informativeText = "Its settings, saved usage and backups\(apps == 0 ? "" : " and \(apps) Dock icon app\(apps == 1 ? "" : "s")") are still on this Mac. Move them to the Trash too? Its background agent stops either way, and every Claude Code and Claude window folder is kept.\n\nPut cl_audit back and this question goes away."
+        a.addButton(withTitle: "Move Data to Trash")
+        a.addButton(withTitle: "Keep Data")
+        // (looked at twice a second while the question stands: Put Back or a new copy takes it away)
+        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in if !gone() { NSApp.abortModal() } }
+        RunLoop.main.add(watch, forMode: .modalPanel)
+        let said = a.runModal()
+        watch.invalidate()
+        a.window.orderOut(nil)
+        // (and once more as it is answered: a copy that is back is never cleaned up after)
+        let answer: TrashAnswer = !gone() ? .cameBack : said == .alertFirstButtonReturn ? .move : said == .alertSecondButtonReturn ? .keep : .cameBack
+        agentLog.log("trash: \(answer == .move ? "moving what belongs to cl_audit to the Trash" : answer == .keep ? "the data is kept" : "cl_audit is back", privacy: .public)")
+        finish(answer, move: {
+            before()
+            return run(deleteConfig: [], deleteWindow: [], trash: nil, claude: nil, log: { agentLog.log("trash clean-up: \($0, privacy: .public)") })
+        }, tell: { sayProblems($0) }, unregister: { Agent.unregister(inside: app) }, leave: { exit($0) })
+    }
+
+    /// What couldn't be moved, with Try Again as long as something is left; returns the last try's report.
+    @discardableResult
+    static func sayProblems(_ r: Report) -> Report {
+        var r = r
+        while let problem = r.problem {
+            let a = NSAlert()
+            a.messageText = "Some of cl_audit's data couldn't be moved to the Trash"
+            a.informativeText = problem
+            a.addButton(withTitle: "Try Again")
+            a.addButton(withTitle: "Done")
+            guard a.runModal() == .alertFirstButtonReturn else { break }
+            r = retry(r)
+            if r.complete { removePreferences() }          // (they were kept for this try)
+        }
+        return r
     }
 }
 
@@ -353,12 +396,13 @@ struct UninstallSheet: View {
         AgentStarter.shared.suspended = true          // the agent is meant to stop now
         DispatchQueue.global(qos: .userInitiated).async {
             // a full look, here: the sign-outs must run with the `claude` that is really there, never with nothing
-            let kept = Uninstall.run(deleteConfig: c, deleteWindow: w, trash: app, claude: ClaudeCLI.find(),
-                                     log: { line in DispatchQueue.main.async { working = line } })
+            let first = Uninstall.run(deleteConfig: c, deleteWindow: w, trash: app, claude: ClaudeCLI.find(),
+                                      log: { line in DispatchQueue.main.async { working = line } })
             DispatchQueue.main.async {
+                let report = Uninstall.sayProblems(first)
                 let a = NSAlert()
-                a.messageText = "cl_audit is uninstalled"
-                a.informativeText = "Kept: " + kept.joined(separator: "; ") + "."
+                a.messageText = report.complete ? "cl_audit is uninstalled" : "cl_audit is only partly uninstalled"
+                a.informativeText = (report.complete ? "Its data is in the Trash. " : (report.problem ?? "") + "\n\n") + "Kept: " + report.kept.joined(separator: "; ") + "."
                 a.runModal()
                 exit(0)                          // now: quitting normally would save its window and settings again
             }

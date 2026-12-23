@@ -144,6 +144,16 @@ enum Agent {
         catch { agentLog.error("agent: couldn't register: \(error.localizedDescription, privacy: .public)"); return false }
     }
 
+    /// The background item goes for good, asked from outside cl_audit's own program (the agent itself, a Dock icon app): macOS lets only
+    /// that program unregister it, so the copy at `app` (in the Trash, say) is run for just that. Where there is none, or it can't run,
+    /// launchd is told to drop the job until the next login. The caller leaves right after: from the agent this ends its own job.
+    static func unregister(inside app: URL?) {
+        if Bundle.main.bundleIdentifier == Installer.managerID { try? service.unregister(); return }
+        if let app, Installer.run(app.appendingPathComponent("Contents/MacOS/UsageDock").path, ["--agent-unregister"], timeout: 10) == 0 { return }
+        agentLog.error("agent: couldn't unregister the background item; its job is dropped instead")
+        Installer.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(bundleID)"], timeout: 2)
+    }
+
     /// Waits up to `seconds` for a fresh mark from `build`.
     static func waitForMark(build: String, seconds: TimeInterval = 12) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
@@ -198,6 +208,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// Every few seconds: a profile waiting for a sign-in looks at its folder's record (Reader.watchSignIn).
     private var signInTimer: Timer?
     private var discoverTimer: Timer?
+    /// When the other AI tools signed in on this Mac are read next (OtherProducts.swift).
+    private var nextOtherProducts = Date.distantPast
     private var signInWatch: SignInFiles?
     private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBar.swift)
     private var capacityWidget: CapacityWidgetWriter?   // the Capacity widget's file (CapacityWidgetWriter.swift)
@@ -240,6 +252,12 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.reload() })
         observers.append(dn.addObserver(forName: Installer.refreshAllNote, object: nil, queue: .main) { [weak self] note in
             self?.refresh(note.object as? String)
+        })
+        // another program of this user (or this one) wrote a reading: its newer numbers are shown (UsageExchange). The notice carries
+        // nothing, and one that is lost is made up for by the next tick
+        observers.append(dn.addObserver(forName: UsageExchange.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self, !self.trash.active else { return }
+            self.readers.values.forEach { $0.lookAtPeers() }
         })
         // each profile's own menu bar icon, as its settings say (MenuBar.swift); the single item older versions had
         // carries over once
@@ -309,7 +327,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: Agent.beatSeconds, repeats: true) { [weak self] _ in self?.tick() }
         signInTimer?.invalidate()
         signInTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard let self else { return }
+            guard let self, !self.trash.active else { return }
             // save: the account answer (AccountResolver) kept current, and the sessions waiting on you (Waiting.swift)
             self.readers.values.forEach { $0.watchSignIn(); $0.watchWaiting(); $0.save() }
             self.noteAccounts()
@@ -392,7 +410,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// standby list when no profile has them: read off the main thread, written under the profiles file's lock.
     private var discovering = false
     func discoverAccounts() {
-        guard !discovering, let list = Store.loadChecked(), !list.isEmpty else { return }
+        guard !discovering, !trash.active, let list = Store.loadChecked(), !list.isEmpty else { return }
         discovering = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let found = AccountList.find(list)
@@ -404,12 +422,49 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    // MARK: cl_audit.app in the Trash (the agent runs inside it)
+
+    /// From the first look that finds it there until it is back: nothing is read, asked or written (TrashWatch.swift).
+    private lazy var trash = TrashWatcher(gone: { [weak self] in self?.gone ?? false }, back: { [weak self] in
+        agentLog.log("agent: cl_audit is back in its place; reading again")
+        self?.tick()
+    }, ask: { [weak self] in self?.askAboutTrash() })
+
+    /// This program is in a Trash (or its file is gone, once it was seen there) and no cl_audit stands in Applications.
+    private var gone: Bool { (Uninstall.currentExecutablePath().map(Uninstall.inTrash) ?? trash.active) && !TrashWatch.installed() }
+
+    private func askAboutTrash() {
+        let app = Uninstall.currentExecutablePath().flatMap { $0.components(separatedBy: "/Contents/").first }.map { URL(fileURLWithPath: $0) }
+        Uninstall.offerTrashCleanup(app: app, gone: { [weak self] in self?.gone ?? false }, before: { [weak self] in self?.stopEverything() })
+        // (still here: it came back while the question stood)
+        trash.end()
+        NSApp.setActivationPolicy(.prohibited)
+        agentLog.log("agent: cl_audit is back in its place; reading again")
+        tick()
+    }
+
+    /// No timer, no reader and no watch from now on: what they would write lies in the folder that goes to the Trash next.
+    private func stopEverything() {
+        [timer, signInTimer, discoverTimer, cleanupTimer].forEach { $0?.invalidate() }
+        cleanupWork?.cancel()
+        observers.forEach { DistributedNotificationCenter.default().removeObserver($0); NotificationCenter.default.removeObserver($0) }
+        observers = []
+        readers.values.forEach { $0.stop() }
+        signInWatch = nil; capacityWidget = nil; rules = nil
+        LimitHistory.flush()
+    }
+
     func tick() {
-        // cl_audit was moved to the Trash (the agent runs inside it): offer to remove what belongs to it
+        guard !trash.active else { return }
         if let p = Uninstall.currentExecutablePath(), Uninstall.inTrash(p) {
-            Uninstall.offerTrashCleanup(defaults: defaults, where: p.components(separatedBy: "/Contents/").first ?? p)
+            trash.begin()
+            guard !trash.active else { agentLog.log("agent: cl_audit is in the Trash; waiting to see whether it comes back"); return }
         }
         for id in order { readers[id]?.tick() }
+        if Date() >= nextOtherProducts {
+            nextOtherProducts = Date().addingTimeInterval(OtherProducts.every)
+            OtherProducts.shared.collect()
+        }
         // Claude's service status: the Mac's one poll (at most every 5 minutes), only while there is a profile to read for
         if ClaudeStatusSetting.on {
             if !order.isEmpty {
@@ -431,6 +486,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
 
     /// Refresh now: one profile (object: its id) or all of them.
     func refresh(_ id: String?) {
+        guard !trash.active else { return }
         if let id {
             readers[id]?.refreshNow()
         } else {

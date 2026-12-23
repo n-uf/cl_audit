@@ -39,6 +39,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quietQuit = false         // quit without taking the Claude window along (asked by cl_audit or the agent, or "Quit and keep")
     var tileView: TileView!
     var timer: Timer?
+    /// A Dock icon app's wait to see whether cl_audit.app has gone for good (TrashWatch.swift).
+    private var managerWatch: TrashWatcher?
+
+    /// cl_audit stands in neither Applications folder, its agent isn't running, and the copy the agent last ran from (one kept
+    /// elsewhere) isn't there either.
+    private static func managerGone() -> Bool {
+        let mark = Agent.readMark()
+        guard !TrashWatch.installed(), !Agent.isAlive(mark) else { return false }
+        guard let p = mark?.path.components(separatedBy: "/Contents/").first, !Uninstall.inTrash(p) else { return true }
+        return Installer.info(URL(fileURLWithPath: p))?["CFBundleIdentifier"] as? String != Installer.managerID
+    }
     /// Show emails changed: the Dock icon's value is made again at once (loadStatus), so a line or a panel that names an account
     /// follows, an open panel included.
     var privacyWatch: AnyCancellable?
@@ -195,14 +206,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
         tick()
         applyEntry()
-        // cl_audit itself was moved to the Trash (or is gone) and its agent isn't running: offer to remove what
-        // belongs to it, after a moment and a second look (an update replaces cl_audit for a few seconds)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-            guard !Agent.isAlive(Agent.readMark()) else { return }
-            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Installer.managerID)
-            let gone = url.map { Uninstall.inTrash($0.path) } ?? ([Installer.appsFolder, URL(fileURLWithPath: expand("~/Applications"))]
-                .allSatisfy { !FileManager.default.fileExists(atPath: $0.appendingPathComponent("cl_audit.app").path) })
-            if gone { Uninstall.offerTrashCleanup(defaults: .standard, where: url?.path ?? "gone") }
+        // cl_audit itself is gone and its agent isn't running: offer to move what belongs to it to the Trash, after a moment and a
+        // wait of its own (an update takes cl_audit away for a while: TrashWatch). Asked once per time it goes: the answer is kept
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            let asked = "trashOfferFor", defaults = UserDefaults.standard
+            guard Self.managerGone() else { defaults.removeObject(forKey: asked); return }
+            guard defaults.string(forKey: asked) == nil else { return }
+            let watcher = TrashWatcher(gone: Self.managerGone, back: { self?.managerWatch = nil }, ask: {
+                defaults.set("gone", forKey: asked)
+                Uninstall.offerTrashCleanup(app: nil, gone: Self.managerGone, before: { self?.timer?.invalidate() })
+                // (still here: cl_audit came back while the question stood)
+                defaults.removeObject(forKey: asked)
+                self?.managerWatch?.end(); self?.managerWatch = nil
+                NSApp.setActivationPolicy(.regular)
+            })
+            self?.managerWatch = watcher
+            watcher.begin()
         }
         // Usage in the Dock off: no Dock icon for this profile (opened from Finder, say). Its settings say how to
         // bring it back; this copy quits, its window left alone.
