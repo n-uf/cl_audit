@@ -14,6 +14,7 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import ProfileCore
 import CLUI
 import SwiftUI

@@ -4,7 +4,8 @@
 // they change, so after the first scan (a few seconds) updates are quick.
 
 import AppKit
-import SwiftUI
+import audit_ui
+import Combine
 
 struct Reply {
     let account: String        // account id
@@ -222,38 +223,7 @@ enum StatsScanner {
 
 // MARK: - Aggregates for the charts
 
-enum StatsRange: String, CaseIterable, Identifiable {
-    case day, week, month
-    var id: String { rawValue }
-    var title: String { self == .day ? "24 h" : self == .week ? "7 d" : "30 d" }
-    var days: Int { self == .day ? 1 : self == .week ? 7 : 30 }
-    /// The first moment shown: midnight `days - 1` days ago (24 h shows today and yesterday by hour).
-    var since: Date {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        return cal.date(byAdding: .day, value: self == .day ? -1 : -(days - 1), to: today) ?? today
-    }
-}
-
-struct TokenBar: Identifiable {
-    let id = UUID()
-    let bucket: Date          // day (or hour for 24 h)
-    let account: String
-    let tokens: Int
-}
-
-struct ShareRow: Identifiable {
-    var id: String { name }
-    let name: String
-    let share: Double         // 0…1 of the tokens in the range
-    let color: Color
-}
-
-struct Breakdown {
-    var projects: [ShareRow] = []
-    var models: [ShareRow] = []
-    var surfaces: [ShareRow] = []
-}
+// (the period, a chart's bar and the shares, StatsRange, TokenBar, ShareRow and Breakdown, are audit_ui's values: StatsViews.swift)
 
 final class StatsModel: ObservableObject {
     // the period, picked on the dashboard and remembered between launches
@@ -273,8 +243,8 @@ final class StatsModel: ObservableObject {
     @Published var totalCost: Double = 0        // the period at API list prices (Pricing.swift), models with a price
     @Published var unpriced = 0                 // replies of models without a published price, left out of it
     var accounts: [AccountEntry] = []
-    /// Each shown profile's chart colour (ProfileLED.seriesColors over the whole list), set with `accounts`.
-    private(set) var seriesColors: [String: Color] = [:]
+    /// Each shown profile's chart colour (ProfileLED.series over the whole list: its own, else a neutral grey), set with `accounts`.
+    private(set) var series: [String: NSColor] = [:]
     var hidden: Set<String> = []            // accounts the dashboard leaves out
     private var generation = 0
     /// One scan at a time: a reload asked for while one is under way runs once it's done. On a busy Mac a scan takes
@@ -283,9 +253,6 @@ final class StatsModel: ObservableObject {
     private var again = false
     /// When the history was last asked for (the window reads it again after a minute while it can be seen).
     private(set) var asked = Date.distantPast
-
-    /// A profile's chart colour (ProfileLED.seriesColors: its own, else a neutral grey).
-    func color(_ account: String) -> Color { seriesColors[account] ?? .gray }
 
     func reload() {
         generation += 1
@@ -298,7 +265,7 @@ final class StatsModel: ObservableObject {
         // chart doesn't list makes Swift Charts crash.
         let all = Store.load()
         let entries = all.filter { !hidden.contains($0.id) }, range = self.range
-        let colours = ProfileLED.seriesColors(entries, among: all)
+        let colours = ProfileLED.series(entries, among: all)
         let gen = generation
         DispatchQueue.global(qos: .utility).async {
             let replies = StatsScanner.replies(for: entries, since: range.since)
@@ -310,7 +277,7 @@ final class StatsModel: ObservableObject {
                 if self.again { self.again = false; self.reload(); return }     // asked again meanwhile: this one is out of date
                 guard gen == self.generation else { return }
                 self.accounts = entries
-                self.seriesColors = colours
+                self.series = colours
                 self.bars = result.bars
                 self.heat = result.heat
                 self.heatDays = result.days
@@ -334,15 +301,15 @@ final class StatsModel: ObservableObject {
         totalTokens = 0; totalReplies = 0; totalCost = 0; unpriced = 0
     }
 
-    private func shares(_ dict: [String: (Int, String)], top: Int, palette: [Color]?) -> [ShareRow] {
+    private func shares(_ dict: [String: (Int, String)], top: Int, palette: [ShareTint]?) -> [ShareRow] {
         let total = max(dict.values.map(\.0).reduce(0, +), 1)
         let sorted = dict.sorted { $0.value.0 > $1.value.0 }
         var rows = sorted.prefix(top).enumerated().map { i, kv in
             ShareRow(name: kv.key, share: Double(kv.value.0) / Double(total),
-                     color: palette.map { $0[i % $0.count] } ?? color(kv.value.1))
+                     tint: palette.map { $0[i % $0.count] } ?? series[kv.value.1].map { .profile($0) } ?? .gray)
         }
         let rest = sorted.dropFirst(top).map(\.value.0).reduce(0, +)
-        if rest > 0 { rows.append(ShareRow(name: "other", share: Double(rest) / Double(total), color: .gray)) }
+        if rest > 0 { rows.append(ShareRow(name: "other", share: Double(rest) / Double(total), tint: .gray)) }
         return rows
     }
 
@@ -387,17 +354,13 @@ final class StatsModel: ObservableObject {
 /// The last 7 days in a nutshell (tokens per day per account, totals), for the launcher's dashboard card.
 /// Independent of the dashboard's own range; leaves out the accounts the dashboard hides.
 final class WeekSummary: ObservableObject {
-    struct Part { let account: String; let tokens: Int }
-    struct Day: Identifiable { let id: Date; let parts: [Part]; let total: Int }
-    struct Result { var days: [Day] = []; var replies = 0; var tokens = 0; var colors: [String: Color] = [:] }
-
-    @Published private(set) var result = Result()
+    @Published private(set) var result = WeekValue()
     @Published private(set) var loaded = false
     private var generation = 0
 
     /// `wait` computes on the spot (for rendering to an image).
     func reload(hidden: Set<String>, wait: Bool = false) {
-        guard StatsScanner.enabled else { generation += 1; result = Result(); loaded = false; return }   // Usage history off
+        guard StatsScanner.enabled else { generation += 1; result = WeekValue(); loaded = false; return }   // Usage history off
         let all = Store.load()
         let entries = all.filter { !hidden.contains($0.id) }
         if wait { result = Self.compute(entries, among: all); loaded = true; return }
@@ -413,82 +376,26 @@ final class WeekSummary: ObservableObject {
         }
     }
 
-    static func compute(_ entries: [AccountEntry], among all: [AccountEntry]) -> Result {
+    static func compute(_ entries: [AccountEntry], among all: [AccountEntry]) -> WeekValue {
         let since = StatsRange.week.since
         let replies = StatsScanner.replies(for: entries, since: since)
         let cal = Calendar.current
         var byDay: [Date: [String: Int]] = [:]
         for r in replies { byDay[cal.startOfDay(for: r.date), default: [:]][r.account, default: 0] += r.tokens }
-        let days = (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: since) }.map { d -> Day in
+        let days = (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: since) }.map { d -> WeekValue.Day in
             let m = byDay[d] ?? [:]
-            let parts = entries.map { Part(account: $0.id, tokens: m[$0.id] ?? 0) }.filter { $0.tokens > 0 }
-            return Day(id: d, parts: parts, total: parts.reduce(0) { $0 + $1.tokens })
+            let parts = entries.map { WeekValue.Part(account: $0.id, tokens: m[$0.id] ?? 0) }.filter { $0.tokens > 0 }
+            return WeekValue.Day(id: d, parts: parts, total: parts.reduce(0) { $0 + $1.tokens })
         }
-        let colors = ProfileLED.seriesColors(entries, among: all)             // each profile's own, else a neutral grey
-        return Result(days: days, replies: replies.count, tokens: days.reduce(0) { $0 + $1.total }, colors: colors)
+        let colors = ProfileLED.series(entries, among: all)             // each profile's own, else a neutral grey
+        return WeekValue(days: days, replies: replies.count, tokens: days.reduce(0) { $0 + $1.total }, colors: colors)
     }
 }
 
-/// Seven tiny stacked bars, one per day, coloured by account.
-struct WeekSpark: View {
-    let result: WeekSummary.Result
-    var height: CGFloat = 26
-
-    var body: some View {
-        let top = CGFloat(max(result.days.map(\.total).max() ?? 0, 1))
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(result.days) { d in
-                Group {
-                    if d.total == 0 {
-                        RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.14)).frame(height: 2)
-                    } else {
-                        VStack(spacing: 0) {
-                            // stacked like the dashboard's bars: the first profile at the bottom
-                            ForEach(d.parts.reversed(), id: \.account) { p in
-                                Rectangle().fill(result.colors[p.account] ?? .gray)
-                                    .frame(height: max(1, height * CGFloat(p.tokens) / top))
-                            }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 1.5))
-                    }
-                }
-                .frame(width: 6, height: height, alignment: .bottom)
-            }
-        }
-    }
-}
-
-/// The launcher's way to the dashboard: this week's tokens and a summary line; click or ⌘D opens it. With Usage
-/// history off, just the way there: no week, "Limits".
-struct DashboardCard: View {
-    @ObservedObject var week: WeekSummary
-    let open: () -> Void
-    @ObservedObject private var prefs = DashboardPrefs.shared
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                if prefs.history { WeekSpark(result: week.result) }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Dashboard").font(.system(size: 13, weight: .semibold))
-                    Text(!prefs.history ? "Limits"
-                         : week.loaded
-                         ? "\(week.result.replies) replies · \(StatsFormat.tokens(week.result.tokens)) tokens · last 7 days"
-                         : "Usage history and limits")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Kbd(text: "⌘D")
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(hover ? 0.11 : 0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.09)))
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help("Open the dashboard")
+extension DashboardCard {
+    /// The launcher's way to the dashboard (audit_ui's card: StatsViews.swift).
+    init(week: WeekSummary, open: @escaping () -> Void) {
+        let prefs = DashboardPrefs.shared
+        self.init(live: LiveValue([week, prefs]) { !prefs.history ? .off : week.loaded ? .read(week.result) : .reading(week.result) }, open: open)
     }
 }

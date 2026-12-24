@@ -5,8 +5,8 @@
 // The default ~/.claude and the standard Claude window are never deleted.
 
 import AppKit
-import CLUI
-import SwiftUI
+import audit_ui
+import Combine
 
 enum AccountRemoval {
     static let library = URL(fileURLWithPath: expand("~/Library"))
@@ -188,159 +188,80 @@ enum AccountRemoval {
 
 // MARK: - The dialog
 
-/// Remove an account: what always goes, and a choice to keep or delete its folders.
-struct RemoveAccountSheet: View {
-    let entry: AccountEntry
-    @ObservedObject var model: SettingsModel
-    @StateObject private var monitor = RunsMonitor()
-    @State private var deleteFolders = false
-    @State private var sizes: [String: Int64] = [:]
-    @State private var checking = false
-    @StateObject private var gate = ClickGate()    // the click-time look; Cancel, Esc and closing call it off
-    @Environment(\.dismiss) private var dismiss
+/// What a removal sheet (this one, Uninstall's) watches while it is open: which Claude runs, the click-time look, the folders' sizes.
+final class RemovalWatch: ObservableObject {
+    let monitor = RunsMonitor()
+    let gate = ClickGate()                         // the click-time look; Cancel, Esc and closing call it off
+    @Published private(set) var sizes: [String: Int64] = [:]
+    /// What Uninstall is doing now.
+    @Published var working: String?
+    private var changes: [AnyCancellable] = []
 
-    private var folders: [String] { AccountRemoval.folders(entry) }
-    private var block: String? { AccountRemoval.folderBlock(entry, among: model.accounts) }
-    private var running: [ClaudeRun] { deleteFolders ? AccountRemoval.runsUsing(entry, monitor.runs) : [] }
+    init() {
+        changes = [monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
+                   gate.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }]
+    }
+
     /// What RunsMonitor saw: nil when it couldn't check which Claude runs.
-    private var seen: [ClaudeRun]? { monitor.failed ? nil : monitor.runs }
-    private var canRemove: Bool { !deleteFolders || (block == nil && monitor.checked && AccountRemoval.runsBlock(entry, runs: seen) == nil) }
+    var seen: [ClaudeRun]? { monitor.failed ? nil : monitor.runs }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Remove “\(entry.name)”").font(.system(size: 15, weight: .semibold))
+    func open(_ accounts: [AccountEntry], folders list: [String]) {
+        monitor.start(folders: accounts.map(\.configDir))
+        DispatchQueue.global(qos: .utility).async {
+            let s = Dictionary(list.map { ($0, AccountRemoval.size($0)) }, uniquingKeysWith: { a, _ in a })
+            DispatchQueue.main.async { [weak self] in self?.sizes = s }
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("ALWAYS REMOVED").font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
-                bullet("Its Dock icon “cl_audit \(entry.name)”, and its pin in the Dock")
-                bullet("Its saved usage, the alert marks cl_audit keeps for it, preferences and caches")
-                bullet("Its place on the dashboard")
-                if entry.waiting != nil { bullet("Waiting on you: cl_audit's helper in its Claude Code settings, and its list") }
-            }
+    func close() { gate.cancel(); monitor.stop() }
 
-            VStack(spacing: 1) {
-                option(selected: !deleteFolders, title: "Keep its folders",
-                       detail: "\(entry.configDir) and its sign-in stay; you can add it again later") { deleteFolders = false }
-                option(selected: deleteFolders, title: "Delete its folders too",
-                       detail: block ?? (folders.isEmpty ? "Nothing to delete" : "Signs out, then deletes " + folders.map(describe).joined(separator: " and ") + ", with its history"),
-                       disabled: block != nil || folders.isEmpty) { deleteFolders = true }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .faceWindow(radius: 6)
+    /// " (632 MB)", or nothing until it is measured.
+    func size(_ path: String) -> String { sizes[path].map { " (\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)))" } ?? "" }
+}
 
-            if deleteFolders && monitor.failed { failedBox } else if deleteFolders && !running.isEmpty { runningBox }
-
-            HStack(spacing: 10) {
-                Button("Cancel") { gate.cancel(); dismiss() }.buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
-                Spacer()
-                Button(deleteFolders ? "Remove and delete folders" : "Remove") {
-                    guard !gate.busy else { return }
-                    let e = entry
-                    guard deleteFolders else { dismiss(); model.removeAccount(e, deleteFolders: false); return }
+/// Remove an account: audit_ui's sheet (RemovalSheets.swift) for a profile.
+extension RemoveAccountSheet {
+    init(entry: AccountEntry, model: SettingsModel) {
+        func watch(_ o: LiveOwner) -> RemovalWatch { o.object as! RemovalWatch }
+        self.init(owner: LiveOwner(RemovalWatch()), value: { Self.value(watch($0), entry, among: model.accounts, deleteFolders: $1) }, actions: { o in
+            let w = watch(o)
+            return RemoveAccountActions(
+                opened: { w.open(model.accounts, folders: AccountRemoval.folders(entry)) }, closed: { w.close() },
+                checkAgain: { w.monitor.refresh() },
+                quitWindow: {
+                    ClaudeWindow.quit(Account(entry))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { w.monitor.refresh() }
+                },
+                remove: { deleteFolders, stillDeleting, dismiss in
+                    guard !w.gate.busy else { return }
+                    guard deleteFolders else { dismiss(); model.removeAccount(entry, deleteFolders: false); return }
                     // the folders go only on a look made now: couldn't check, or Claude using them, keeps them (the box says
                     // why); a cancel or closing meanwhile drops the look, and nothing is deleted
-                    gate.look(monitor) { fresh in
-                        guard deleteFolders, AccountRemoval.runsBlock(e, runs: fresh) == nil else { return }
+                    w.gate.look(w.monitor) { fresh in
+                        guard stillDeleting(), AccountRemoval.runsBlock(entry, runs: fresh) == nil else { return }
                         dismiss()
-                        model.removeAccount(e, deleteFolders: true)
+                        model.removeAccount(entry, deleteFolders: true)
                     }
-                }
-                .buttonStyle(.pill(.red, compact: true))
-                .disabled(!canRemove || gate.busy)
-            }
-        }
-        .padding(20)
-        .frame(width: 440)
-        .onAppear {
-            monitor.start(folders: model.accounts.map(\.configDir))
-            let list = folders
-            DispatchQueue.global(qos: .utility).async {
-                let s = Dictionary(uniqueKeysWithValues: list.map { ($0, AccountRemoval.size($0)) })
-                DispatchQueue.main.async { sizes = s }
-            }
-        }
-        .onDisappear { gate.cancel(); monitor.stop() }
+                })
+        })
     }
 
-    /// "~/.claude-work (632 MB)", or "its Claude window's data (455 MB)" for the window's data folder.
-    private func describe(_ path: String) -> String {
-        let name = path == entry.configDir ? path : "its Claude window's data"
-        guard let b = sizes[path] else { return name }
-        return "\(name) (\(ByteCountFormatter.string(fromByteCount: b, countStyle: .file)))"
-    }
-
-    private func bullet(_ s: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Circle().fill(Color.secondary.opacity(0.6)).frame(width: 4, height: 4).alignmentGuide(.firstTextBaseline) { $0.height / 2 + 4 }
-            Text(s).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func option(selected: Bool, title: String, detail: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                LEDRadio(on: selected).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 12.5, weight: selected ? .medium : .regular))
-                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 11).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(selected ? 0.1 : 0.03))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.5 : 1)
-    }
-
-    /// Which Claude runs couldn't be checked: the folders stay until it can be.
-    private var failedBox: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(AccountRemoval.runsBlock(entry, runs: nil) ?? "").font(.system(size: 12, weight: .semibold)).foregroundStyle(.red)
-            HStack {
-                Spacer()
-                Button {
-                    checking = true; monitor.refresh()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { checking = false }
-                } label: { Text(checking ? "Checking…" : "Check again") }
-                .buttonStyle(PillButtonStyle(tint: nil, compact: true)).disabled(checking)
-            }
-        }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.1)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.red.opacity(0.35)))
-    }
-
-    /// Claude still using the folders: they must be closed first.
-    private var runningBox: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Close Claude first: it's using these folders").font(.system(size: 12, weight: .semibold)).foregroundStyle(.red)
-            ForEach(running, id: \.id) { r in
-                Text(r.words)
-                    .font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
-            }
-            HStack {
-                if running.contains(where: { $0.kind == .desktop }) {
-                    Button("Quit its Claude window") {
-                        ClaudeWindow.quit(Account(entry))
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { monitor.refresh() }
-                    }
-                    .buttonStyle(.pill(.red, compact: true))
-                }
-                Spacer()
-                Button {
-                    checking = true; monitor.refresh()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { checking = false }
-                } label: { Text(checking ? "Checking…" : "Check again") }
-                .buttonStyle(PillButtonStyle(tint: nil, compact: true)).disabled(checking)
-            }
-        }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.1)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.red.opacity(0.35)))
+    private static func value(_ w: RemovalWatch, _ entry: AccountEntry, among accounts: [AccountEntry], deleteFolders: Bool) -> RemoveAccountValue {
+        let folders = AccountRemoval.folders(entry), block = AccountRemoval.folderBlock(entry, among: accounts)
+        let running = deleteFolders ? AccountRemoval.runsUsing(entry, w.monitor.runs) : []
+        /// "~/.claude-work (632 MB)", or "its Claude window's data (455 MB)" for the window's data folder.
+        func describe(_ path: String) -> String { (path == entry.configDir ? path : "its Claude window's data") + w.size(path) }
+        let can = !deleteFolders || (block == nil && w.monitor.checked && AccountRemoval.runsBlock(entry, runs: w.seen) == nil)
+        return RemoveAccountValue(
+            name: entry.name,
+            always: ["Its Dock icon “cl_audit \(entry.name)”, and its pin in the Dock",
+                     "Its saved usage, the alert marks cl_audit keeps for it, preferences and caches",
+                     "Its place on the dashboard"]
+                + (entry.waiting != nil ? ["Waiting on you: cl_audit's helper in its Claude Code settings, and its list"] : []),
+            keepDetail: "\(entry.configDir) and its sign-in stay; you can add it again later",
+            deleteDetail: block ?? (folders.isEmpty ? "Nothing to delete" : "Signs out, then deletes " + folders.map(describe).joined(separator: " and ") + ", with its history"),
+            canDelete: block == nil && !folders.isEmpty, unchecked: w.monitor.failed ? AccountRemoval.runsBlock(entry, runs: nil) ?? "" : nil,
+            running: running.map(\.words), itsWindow: running.contains { $0.kind == .desktop }, ready: can && !w.gate.busy)
     }
 }
 

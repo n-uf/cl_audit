@@ -8,6 +8,7 @@
 // Info.plist carries UsageAccountID, so it knows which entry of accounts.json it shows.
 
 import AppKit
+import audit_ui
 import ClaudeAuth
 import CryptoKit
 import ProfileCore

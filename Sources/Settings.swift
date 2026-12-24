@@ -1256,16 +1256,29 @@ extension View {
     func smallMenu() -> some View { labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize() }
 }
 
-extension PanelDesign {
-    var shortTitle: String {
-        switch self {
-        case .glow: return "Glow"
-        case .rings: return "Rings"
-        case .numbers: return "Numbers"
-        case .segments: return "Segments"
-        case .pace: return "Pace"
-        }
+// (audit_ui's address views follow the app's setting: given it here, where a colour or a binding is at hand)
+extension AccountBoxTitle {
+    init(text: String, tint: Color? = nil, icon: String? = nil, arrows: Bool = true, clickable: Bool = true) {
+        self.init(text: text, tint: tint, icon: icon, arrows: arrows, clickable: clickable, privacy: AddressPrivacy.shared)
     }
+}
+
+extension AddressWellField {
+    init(placeholder: String, text: Binding<String>, onSubmit: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {}) {
+        self.init(placeholder: placeholder, text: text, onSubmit: onSubmit, onCancel: onCancel, privacy: AddressPrivacy.shared)
+    }
+}
+
+extension WaitingCard {
+    /// On a profile being edited: its choice follows the card. `renderState`, `renderDenied`: renders only.
+    init(entry: Binding<AccountEntry>, renderState: WaitingOnYou.State? = nil, renderDenied: Bool = false) {
+        self.init(entry: entry.wrappedValue, set: { entry.wrappedValue.waiting = $0 }, renderState: renderState, renderDenied: renderDenied)
+    }
+}
+
+extension View {
+    /// The consent sheet before a risky run, as every page opens it (audit_ui's, given the app: ConsentApp.audit).
+    func experimentalConsent(_ request: Binding<ConsentRequest?>) -> some View { experimentalConsent(request, app: .audit) }
 }
 
 // MARK: - The selected account
@@ -2187,14 +2200,14 @@ struct AccountSettings: View {
                     }
                 }
                 SRow(label: "Icon", info: "How \(name)'s Dock icon draws the usage: numbers, rings, the panels' looks, or tiles in the level colours.", stacked: true) {
-                    STiles(tiles: IconStyle.allCases.map { st in
+                    TileGrid(tiles: IconStyle.allCases.map { st in
                         .init(id: st, title: st.shortTitle, help: "\(st.title): \(st.blurb)",
                               picture: AnyView(Image(nsImage: Painter.image(iconModel(st), pixels: 96)).resizable().frame(width: 34, height: 34)))
-                    }, selected: entry.style, minWidth: 70) { entry.style = $0 }
+                    }, selected: entry.style, minWidth: 70) { st in withAnimation(.easeOut(duration: 0.12)) { entry.style = st } }
                 }
                 // right under the icon picker, only while the icon draws time gone (Pace bars)
                 if entry.style == .pace {
-                    TimeGoneSetting.row(options: TimeGone.allCases, selection: $entry.timeGone, title: \.title)
+                    TimeGoneRow(options: TimeGone.allCases, selection: $entry.timeGone, title: \.title)
                 }
                 SRow(label: "Colour", info: "The colour of this profile's Dock icon: its label and tiles. By usage (the last swatch): it follows the 5-hour level, green to crimson. The profile's colour inside cl_audit is under Profile.") {
                     SwatchRow(colors: TileColor.allCases, selected: entry.color) { if let c = $0 { entry.color = c } }
@@ -2273,7 +2286,7 @@ struct AccountSettings: View {
         func tile(_ m: TileModel) -> AnyView { AnyView(Image(nsImage: Painter.image(m, pixels: 96)).resizable().frame(width: 38, height: 38)) }
         var items = [PreviewStrip.Item(title: "not running",
                                        picture: tile(Painter.notRunning(label: label, style: entry.style, tint: entry.color, frame: entry.frame)))]
-        for s in PreviewStrip.states.dropFirst() {
+        for s in PreviewStates.all.dropFirst() {
             let full = (s.five ?? 0) >= 100
                 ? AtLimit.tileCountdown(fiveHour: s.five, fiveHourResets: Date().addingTimeInterval(102 * 60), weekly: s.week, weeklyResets: nil) : nil
             items.append(.init(title: s.title, picture: tile(iconModel(entry.style, s.five, s.week, countdown: full))))
@@ -2370,55 +2383,6 @@ struct AccountSettings: View {
         case .missing: model.message = "\(path) doesn't exist."
         default: entry.configDir = path
         }
-    }
-}
-
-struct Swatch: View {
-    let color: TileColor
-    let selected: Bool
-    var size: CGFloat = 20
-
-    var body: some View {
-        ZStack {
-            if color == .usage {
-                Circle().fill(AngularGradient(colors: [Color(nsColor: Painter.green), Color(nsColor: Painter.amber),
-                                                       Color(nsColor: Painter.red), Color(nsColor: Painter.crimson), Color(nsColor: Painter.green)],
-                                              center: .center))
-            } else {
-                Circle().fill(Color(nsColor: color.color(fiveHour: nil, stale: false)))
-            }
-        }
-        .frame(width: size, height: size)
-        .overlay(Circle().stroke(Color.black(0.45), lineWidth: 1))
-        .overlay { if selected { SwatchRing() } }
-        .padding(4)
-        .contentShape(Circle())
-    }
-}
-
-/// The chosen swatch: a ring lit in the LED's orange, a little apart from the colour.
-struct SwatchRing: View {
-    var body: some View {
-        Circle().stroke(FaceTheme.led, lineWidth: 1.5).padding(-3.5)
-            .shadow(color: FaceTheme.led.opacity(0.55), radius: 3)
-    }
-}
-
-
-struct NoneSwatch: View {
-    let selected: Bool
-    var size: CGFloat = 20
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Color.secondary, lineWidth: 1.5)
-            Rectangle().fill(Color.hex(0xf87171)).frame(width: 1.5, height: size + 2).rotationEffect(.degrees(45))
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .overlay { if selected { SwatchRing() } }
-        .padding(4)
-        .contentShape(Circle())
     }
 }
 

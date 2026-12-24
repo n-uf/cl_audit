@@ -6,12 +6,7 @@ import Foundation
 
 enum LimitJumpWords {
     /// The time in the person's own format ("14:20", or "2:20 PM"), with the weekday ("Thu 14:20") when it isn't `now`'s day.
-    static func clock(_ d: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
-        var time = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        if calendar.isDate(d, inSameDayAs: now) { return d.formatted(time) }
-        time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.abbreviated).hour().minute()
-        return d.formatted(time)
-    }
+    static func clock(_ d: Date, now: Date) -> String { LimitWords.clock(d, now: now) }
 
     static func points(_ j: JumpMark) -> Int { max(Int(j.points.rounded()), 1) }
 
@@ -55,11 +50,16 @@ enum LimitJumpWords {
                             tokens: mark.tokens > 0 ? "≈ " + StatsFormat.tokens(mark.tokens) : "", info: i)
     }
 
-    /// The words under a limit's bar for its pace: "100% by Fri 06:20" when it fills before the reset, "100% at reset" when it
-    /// gets there only at the reset, "≈61% at reset" when it won't. `over` is the mark's own rule (PaceMark.over), the same as
-    /// the tick's red.
-    static func pace(_ m: PaceMark, now: Date = Date()) -> (words: String, over: Bool) {
-        if m.over { return (m.reaches.map { "100% by \(clock($0, now: now))" } ?? "100% at reset", true) }
-        return ("≈\(Int(min(m.projected, 99.4).rounded()))% at reset", false)
-    }
+    /// The words under a limit's bar for its pace (audit_ui's LimitWords.pace, which the panels say).
+    static func pace(_ m: PaceMark, now: Date = Date()) -> (words: String, over: Bool) { LimitWords.pace(LimitForecast(m), now: now) }
+}
+
+extension LimitForecast {
+    /// The record's pace as the panels draw it.
+    init(_ m: PaceMark) { self.init(projected: m.projected, reaches: m.reaches, resets: m.resets, over: m.over) }
+}
+
+extension PaceMark {
+    /// Whether it may be drawn for a limit now (LimitForecast.holds, the one rule).
+    func holds(percent: Double?, resets now: Date?, at date: Date = Date()) -> Bool { LimitForecast(self).holds(percent: percent, resets: now, at: date) }
 }

@@ -16,6 +16,7 @@
 import AgentUsageDirect
 import AgentUsageExchange
 import AppKit
+import audit_ui
 import ClaudeAuth
 import ClaudeHooks
 import ProfileCore

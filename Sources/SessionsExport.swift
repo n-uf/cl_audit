@@ -37,6 +37,7 @@
 // archived.json, so an archived session stays archived on the new Mac). A project's connector-downloads/ (what its connectors
 // fetched; Claude Code ages it out like the transcripts) travels too, as the project's own files, each scanned for keys alone.
 
+import audit_ui
 import ClaudeAuth
 import CryptoKit
 import Foundation

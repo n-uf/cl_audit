@@ -1,22 +1,8 @@
-// A profile's looks kept in its entry (AccountEntry), apart from the code that draws them: how its usage panel draws the two
-// limits (PanelDesign, drawn by PanelDesigns.swift) and how its menu bar icon looks (MenuBarLook, drawn by MenuBar.swift).
+// How a profile's menu bar icon looks (MenuBarLook, drawn by MenuBar.swift), kept in its entry (AccountEntry), apart from the code
+// that draws it. How its usage panel draws the two limits (PanelDesign) is audit_ui's (LimitValues.swift), beside the views that draw it.
 // The Dock icon's own look (IconStyle, TileColor) is Painter.swift's, which the Dock tile plug-in compiles too.
 
 import Foundation
-
-enum PanelDesign: String, Codable, CaseIterable, Identifiable {
-    case glow, rings, numbers, segments, pace
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .glow: return "Glow bars"
-        case .rings: return "Twin rings"
-        case .numbers: return "Big numbers"
-        case .segments: return "Segmented"
-        case .pace: return "Pace bars"
-        }
-    }
-}
 
 enum MenuBarStyle: String, CaseIterable, Identifiable, Codable {
     case bars, barsNumber, ring, ringNumber, number, twoNumbers

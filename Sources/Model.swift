@@ -6,6 +6,7 @@
 // The status line file (<config dir>/usage.json) is used as a fallback when the call fails, only while it is fresh.
 
 import AppKit
+import audit_ui
 import ClaudeAuth
 import CryptoKit
 import ProfileCore

@@ -5,6 +5,7 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import ClaudeAuth
 import Combine
 import ProfileCore

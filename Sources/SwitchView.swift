@@ -4,9 +4,9 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
+import Combine
 import ProfileCore
-import CLUI
-import SwiftUI
 import UserNotifications
 
 /// The alert's Switch button (Reader.swift posts it, main.swift's --post-alert gives it its button), answered here in
@@ -117,92 +117,67 @@ extension SwitchAlert {
     }
 }
 
-/// Flush on the right of a profile's tile, only while its Switch page is open, and while its switch waits for the sign-in
-/// even with the page closed: "Switch from / ultra-1" (unlit), mint "Switching ● / to ultra-2" while it waits,
-/// "Switched to / ultra-2" once there; amber "Signed in as / ultra-3" or "No sign-in / try again". Otherwise the tile
-/// stands alone. A click opens the Switch page.
-struct SwitchTileDisplay: View {
-    let entry: AccountEntry
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        let _ = model.tick
-        if let r = model.switchRunner(of: entry.id) {
-            RunnerTileDisplay(entry: entry, model: model, runner: r)
-        } else if let rr = model.restoreRunner(of: entry.id) {
-            RestoreTileDisplay(entry: entry, model: model, runner: rr)
-        } else if let u = model.unfinishedRestore(of: entry.id) {
-            // a restore that stopped half way (also one cl_audit stopped in): its page finishes it or undoes it
-            TileDisplayGlass(l1: u.importedFrom != nil ? "Import stopped" : "Restore stopped", l2: "Finish or undo", tone: .amber) { model.showRestore(finishing: u) }
-        }
+extension SwitchTileDisplay {
+    /// The display beside a profile's tile (audit_ui's: TileDisplay.swift): its switch's, else its restore's, else a restore that stopped
+    /// half way (also one cl_audit stopped in: its page finishes it or undoes it).
+    init(entry: AccountEntry, model: SettingsModel) {
+        let runners: [any ObservableObject] = [model.switchRunner(of: entry.id) as (any ObservableObject)?, model.restoreRunner(of: entry.id)].compactMap { $0 }
+        // (it names accounts: drawn again when Show emails changes)
+        self.init(live: LiveValue([model, AddressPrivacy.shared] + runners) { Self.shown(entry, model)?.value }, open: { Self.shown(entry, model)?.open() })
     }
-}
 
-private struct RunnerTileDisplay: View {
-    let entry: AccountEntry
-    @ObservedObject var model: SettingsModel
-    @ObservedObject var runner: SwitchRunner
-    @ObservedObject private var privacy = AddressPrivacy.shared      // (it names accounts: drawn again when Show emails changes)
+    private struct Shown {
+        let value: TileDisplayValue
+        /// What a click does (nothing while its page is open already).
+        var open: () -> Void = {}
+    }
 
-    var body: some View {
+    private static func shown(_ entry: AccountEntry, _ model: SettingsModel) -> Shown? {
+        if let r = model.switchRunner(of: entry.id) { return switching(entry, model, r) }
+        if let r = model.restoreRunner(of: entry.id) { return restoring(entry, model, r) }
+        return stopped(entry, model)
+    }
+
+    private static func switching(_ entry: AccountEntry, _ model: SettingsModel, _ runner: SwitchRunner) -> Shown? {
         let open = model.selection == SettingsModel.switchID && model.switching == runner.key
         let to = runner.targetShort ?? "the other account"
         switch runner.phase {
         case .waiting:
-            TileDisplayGlass(l1: "Switching ●", l2: "to \(to)", tone: .mint, l1Lit: true) { model.showSwitch(runner.key) }
-        case .reached where open:
-            TileDisplayGlass(l1: "Switched to", l2: to, tone: .mint) { }
-        case .other(let e) where open:
-            TileDisplayGlass(l1: "Signed in as", l2: AccountNames.short(e), tone: .amber) { }
-        case .timedOut where open:
-            TileDisplayGlass(l1: "No sign-in", l2: "try again", tone: .amber) { }
+            return Shown(value: .init(top: "Switching ●", bottom: "to \(to)", tone: .mint, topLit: true)) { model.showSwitch(runner.key) }
+        case .reached where open: return Shown(value: .init(top: "Switched to", bottom: to, tone: .mint))
+        case .other(let e) where open: return Shown(value: .init(top: "Signed in as", bottom: AccountNames.short(e), tone: .amber))
+        case .timedOut where open: return Shown(value: .init(top: "No sign-in", bottom: "try again", tone: .amber))
         case .failed where open:
             let w = SwitchRunner.failedWords(runner.receipt, moved: runner.movedShown)
-            TileDisplayGlass(l1: w.l1, l2: w.l2, tone: .warn) { }
+            return Shown(value: .init(top: w.l1, bottom: w.l2, tone: .warn))
         case .ready where open:
-            TileDisplayGlass(l1: "Switch from", l2: AccountNames.short(AccountView.of(Store.status(for: entry)).numbersOwner ?? "its account"), tone: .normal, unlit: true) { }
-        default:
-            EmptyView()
+            return Shown(value: .init(top: "Switch from", bottom: AccountNames.short(AccountView.of(Store.status(for: entry)).numbersOwner ?? "its account"), unlit: true))
+        default: return nil
         }
     }
-}
 
-/// The display itself: recessed glass flush beside the tile, two lines (what it's about, small and dim; the account).
-struct TileDisplayGlass: View {
-    let l1: String
-    let l2: String
-    var tone: DisplayWindow.Tone = .normal
-    var unlit = false
-    var l1Lit = false
-    let action: () -> Void
-    @Environment(\.face) private var face
-
-    var body: some View {
-        let lit: Color = {
-            switch tone {
-            case .mint: return face.light ? .hex(0x0b6b60) : .hex(0xa6fff3)
-            case .amber: return face.light ? .hex(0xa85f00) : .hex(0xffb24a)
-            case .warn: return face.light ? .hex(0xb42318) : .hex(0xff8a7a)
-            case .ok: return face.light ? .hex(0x11743a) : FaceTheme.ledOn
-            case .normal: return face.displayText
-            }
-        }()
-        let c = unlit ? face.displayText.opacity(0.30) : lit
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(l1).font(.system(size: 8, weight: .semibold, design: .monospaced)).tracking(1.4).textCase(.uppercase)
-                    .foregroundStyle(l1Lit && !unlit ? c : c.opacity(unlit ? 1 : 0.45))
-                Text(l2).font(.system(size: 11.5, weight: .semibold, design: .monospaced)).tracking(1.2).textCase(.uppercase)
-                    .foregroundStyle(c)
-                    .shadow(color: unlit || !face.displayGlow ? .clear : c.opacity(0.7), radius: 1.5)
-            }
-            .lineLimit(1).fixedSize()
-            .padding(.horizontal, 14)
-            .frame(minWidth: 128, minHeight: 42, alignment: .leading)
-            .background(DisplayGlass(radius: 5))
-            .offset(y: 1)
+    /// While a restore of the profile runs, its page is open, or it stopped half way: "Restoring ● / 52 of 86", "Restored / 86 back",
+    /// amber "Restore stopped / Finish or undo".
+    private static func restoring(_ entry: AccountEntry, _ model: SettingsModel, _ runner: RestoreRunner) -> Shown? {
+        let open = (model.selection == SettingsModel.restoreID || model.selection == SettingsModel.importID) && model.restoring == runner.key
+        let imp = runner.isImport, stoppedWords = imp ? "Import stopped" : "Restore stopped"
+        switch runner.phase {
+        case .closing, .writing, .undoing, .sidebar:
+            return Shown(value: .init(top: runner.undoing || runner.phase == .undoing ? "Undoing ●" : imp ? "Importing ●" : "Restoring ●",
+                                      bottom: runner.phase == .writing ? "\(runner.progress.done) of \(runner.progress.total)" : "the window", tone: .mint, topLit: true)) { model.showRestore(runner.key) }
+        case .done where open:
+            return Shown(value: .init(top: imp ? "Imported" : "Restored", bottom: "\(runner.receipt?.back ?? 0) \(imp ? "files" : "back")", tone: .ok))
+        case .stopped: return Shown(value: .init(top: stoppedWords, bottom: "Finish or undo", tone: .amber)) { model.showRestore(runner.key) }
+        case .failed where open: return Shown(value: .init(top: stoppedWords, bottom: "nothing written", tone: .warn))
+        case .ready where open: return Shown(value: .init(top: imp ? "Import from" : "Restore from", bottom: imp ? "a file" : "a backup", unlit: true))
+        default: return stopped(entry, model)
         }
-        .buttonStyle(.plain)
+    }
+
+    private static func stopped(_ entry: AccountEntry, _ model: SettingsModel) -> Shown? {
+        model.unfinishedRestore(of: entry.id).map { u in
+            Shown(value: .init(top: u.importedFrom != nil ? "Import stopped" : "Restore stopped", bottom: "Finish or undo", tone: .amber)) { model.showRestore(finishing: u) }
+        }
     }
 }
 

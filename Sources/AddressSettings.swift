@@ -21,7 +21,7 @@
 
 import AddressPrivacy
 import AppKit
-import SwiftUI
+import audit_ui
 
 enum AddressSettings {
     /// The preferences key (true = addresses shown); a move's settings carry it too (SessionsMove).
@@ -92,13 +92,9 @@ enum AddressSettings {
         store.observe()
     }
 
-    /// Whether a piece of text is something to hide: an address, an account id (AddressText.needsHiding), or the label of an
-    /// account whose address isn't known, "account 1a2b3c4d" (an id prefix: it names the account as an address does).
-    static func hides(_ text: String) -> Bool {
-        if AddressText.needsHiding(text) { return true }
-        let tag = "account "
-        return text.hasPrefix(tag) && AddressText.isAccountID(String(text.dropFirst(tag.count)))
-    }
+    /// Whether a piece of text is something to hide: an address, an account id, or "account 1a2b3c4d" (audit_ui's AddressRule, the one
+    /// rule for the views and the words).
+    static func hides(_ text: String) -> Bool { AddressRule.hides(text) }
 
     /// A piece of text that may hold an address, as running text (a sentence, a line, a tooltip, a pop-up row, an alert's
     /// words): "hidden address" in its place while addresses are hidden, whatever the address, and the text as it is when it
@@ -120,28 +116,10 @@ enum AddressSettings {
     }
 }
 
-/// A value in a view that is the REAL address of an account (or an account id) when AddressSettings.hides says so, and plain
-/// text otherwise ("Choose an account", "signed in"). An address is drawn through AddressPrivacy: one fixed blurred stand-in
-/// while emails are hidden (as wide as itself whatever the address: `reserve`, false only inline in flowing text), the
-/// address only after a click on it (or when Show emails is on), and read as "hidden address". The font, weight, colour and
-/// line limit are the caller's; `size` is the font size, for the blur's radius. A click on it shows it and does nothing else
-/// (the row around it keeps its action for a click beside it); `clickable` false, in the label of a pop-up Menu (a click
-/// there opens the menu): no click, so it stays hidden.
-struct AccountValue: View {
-    let text: String
-    var size: CGFloat = 12.5
-    var reserve = true
-    var clickable = true
-    var blur: Bool? = nil
-    @ObservedObject private var privacy = AddressPrivacy.shared
-
-    /// Hidden: BlurredAddress (its room is the stand-in's, a revealed address cut at its tail to it). Shown: plain text, so
-    /// the caller's truncation (a card's middle cut) applies.
-    var body: some View {
-        if AddressSettings.hides(text) && (blur ?? privacy.blur) {
-            BlurredAddress(address: text, size: size, reserve: reserve, clickable: clickable, blur: blur)
-        } else {
-            Text(text)
-        }
+// The app's pages follow the app's setting: audit_ui's address views (AddressViews.swift), given it. (The titles and fields that take a
+// colour or a binding are given it in Settings.swift.)
+extension AccountValue {
+    init(text: String, size: CGFloat = 12.5, reserve: Bool = true, clickable: Bool = true, blur: Bool? = nil) {
+        self.init(text: text, size: size, reserve: reserve, clickable: clickable, blur: blur, privacy: AddressPrivacy.shared)
     }
 }

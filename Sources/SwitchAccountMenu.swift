@@ -8,12 +8,11 @@
 //   - the account in use, ticked, with its plan
 //   - Divider, every standby account (by address only), a pick opens the Switch page with that account picked
 //   - Divider, "Sign in to another account…"
-// The control is the same key (FaceKeyLabel); it pops the menu under itself when pressed (MenuPopButton).
+// The control is the same key (audit_ui's FaceKeyLabel); it pops the menu under itself when pressed (MenuPopButton).
 
 import AddressPrivacy
 import AppKit
 import MenuRows
-import SwiftUI
 
 final class SwitchAccountMenu: NSObject {
     /// A standby account in the menu: its Switch page key and its address (or "account 1a2b3c4d" label).
@@ -81,29 +80,3 @@ final class SwitchAccountMenu: NSObject {
     }
 }
 
-/// Where a MenuPopButton's menu opens: the control's own frame.
-final class MenuAnchor { weak var view: NSView? }
-
-private struct MenuAnchorView: NSViewRepresentable {
-    let anchor: MenuAnchor
-    func makeNSView(context: Context) -> NSView { let v = NSView(); anchor.view = v; return v }
-    func updateNSView(_ v: NSView, context: Context) { anchor.view = v }
-}
-
-/// A key that opens an NSMenu under itself: `make` builds the menu each time it is pressed.
-struct MenuPopButton<Label: View>: View {
-    let make: () -> SwitchAccountMenu
-    let label: Label
-    @State private var anchor = MenuAnchor()
-
-    init(make: @escaping () -> SwitchAccountMenu, @ViewBuilder label: () -> Label) {
-        self.make = make; self.label = label()
-    }
-
-    var body: some View {
-        Button { if let v = anchor.view { make().pop(from: v) } } label: { label }
-            .background(MenuAnchorView(anchor: anchor))
-            // (the SwiftUI Menu this replaces was read as a pop-up button: VoiceOver still says it opens a menu)
-            .accessibilityHint("Opens a menu")
-    }
-}

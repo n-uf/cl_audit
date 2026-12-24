@@ -1,8 +1,8 @@
-// The chosen face: a preference of cl_audit's own, beside the look in Faces.swift.
+// The chosen face: a preference of cl_audit's own, beside the look in cl_ui (picked in Settings ▸ General ▸ Face).
 
 import AppKit
 import CLUI
-import SwiftUI
+import Combine
 
 /// The chosen face, app-wide, kept with the other preferences.
 final class FacePrefs: ObservableObject {
@@ -16,10 +16,4 @@ final class FacePrefs: ObservableObject {
     private init() { face = Face(rawValue: d.string(forKey: "face") ?? "") ?? .std }
 
     func apply() { window?.appearance = face.appearance }
-}
-
-/// Settings ▸ General ▸ Face: the face picker on the app's preference.
-struct FacePrefsPicker: View {
-    @ObservedObject private var prefs = FacePrefs.shared
-    var body: some View { FacePicker(chosen: $prefs.face) }
 }

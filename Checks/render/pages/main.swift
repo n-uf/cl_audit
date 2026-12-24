@@ -1,6 +1,6 @@
 import AddressPrivacy
 import AppKit
-import audit_ui
+@testable import audit_ui
 import CLUI
 import MenuRows
 import ProfileCore
@@ -2321,8 +2321,8 @@ MainActor.assumeIsolated {
         guard narrow.taken.width <= 908.5, abs(cut[0] - 80) < 0.5, abs(cut[1] - 140) < 0.5, abs(whole.taken.width - whole.own) < 0.5 else {
             print("strip: FAIL the narrow strip's keys, display or refresh key run past it"); exit(1)
         }
-        let greys = ProfileLED.seriesColors(strip, among: strip)
-        snapshot(framedL(StatsLegend(entries: strip, color: { greys[$0] ?? .gray }), 620), "pl-legend-\(f.rawValue)", 652, 60)
+        let greys = ProfileLED.series(strip, among: strip)
+        snapshot(framedL(StatsLegend(profiles: StatsSection.profiles(strip, series: greys)), 620), "pl-legend-\(f.rawValue)", 652, 60)
     }
 }
 if ProcessInfo.processInfo.environment["PROFILE_LED_ONLY"] != nil { print("done"); exit(0) }
@@ -3118,7 +3118,7 @@ if ProcessInfo.processInfo.environment["CSTATUS_ONLY"] != nil { print("done"); e
             MenuBarRow(profile: MenuBarItems.Profile(show: show), now: now).frame(width: WaitingMenu.width)
             Divider().padding(.vertical, 4)
             WaitingMenuHeader(count: lines.filter(\.needsYou).count)
-            ForEach(lines.prefix(3), id: \.key) { WaitingMenuRow(line: $0, now: now) }
+            ForEach(lines.prefix(3), id: \.key) { WaitingMenuRow(row: WaitingRow($0), age: WaitingRow.age($0.since, now)) }
             if lines.count > 3 {
                 HStack { Text("\(lines.count - 3) more"); Spacer(); Image(systemName: "chevron.right") }
                     .font(.system(size: 13)).padding(.horizontal, 14).frame(width: WaitingMenu.width, height: 22)

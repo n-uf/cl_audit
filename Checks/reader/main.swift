@@ -15,6 +15,7 @@
 import AddressPrivacy
 import AgentUsageDirect
 import AppKit
+@testable import audit_ui
 import ClaudeHooks
 import CLUI
 import Foundation
