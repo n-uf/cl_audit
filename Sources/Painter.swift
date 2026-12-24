@@ -418,11 +418,3 @@ enum Painter {
     }
 }
 
-final class TileView: NSView {
-    var model: TileModel { didSet { needsDisplay = true } }
-    init(model: TileModel) { self.model = model; super.init(frame: .zero) }
-    required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) { Painter.draw(model, in: bounds) }
-}
-

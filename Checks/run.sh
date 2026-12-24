@@ -413,14 +413,14 @@ run_backup() {
 run_surfaces() {
   local dir="$WORK/surfaces"; mkdir -p "$dir"
   # (-D CL_AUDIT_TESTING: the sign-in window's login guard can be given a process table of the suite's own, a seam only a test build has)
-  compile "$dir/cl_audit-checks-surfaces" "$HERE/surfaces/main.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-surfaces" "$HERE/surfaces/main.swift" "$HERE/support/Pages.swift" -D CL_AUDIT_TESTING || return 1
   run_binary "$dir" "$dir/cl_audit-checks-surfaces"
 }
 
 # the Dock tile plug-in, its scenarios each in a sandboxed child of the suite (Checks/docktile/main.swift)
 run_docktile() {
   local dir="$WORK/docktile"; mkdir -p "$dir"
-  compile "$dir/cl_audit-checks-docktile" "$HERE/docktile/main.swift" "$APP/DockTile/Plugin.swift" || return 1
+  compile "$dir/cl_audit-checks-docktile" "$HERE/docktile/main.swift" "$APP"/DockTile/*.swift || return 1
   # it runs outside the guard and its children post real notices: under names of this run's own, which nothing else on the Mac hears
   # (NoticeNames, Sources/PluginProfile.swift). The suite refuses to start without
   local -x CL_AUDIT_NOTICE_PREFIX="test.$$." CL_AUDIT_EXCHANGE_NOTICE_PREFIX="test.$$."

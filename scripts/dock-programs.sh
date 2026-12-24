@@ -5,9 +5,10 @@
 #   build_icon_host OUT MODULES      OUT/AuditIconHost: the program of every profile's Dock icon app (IconHost/), with its symbols in it
 #
 # Both are compiled from the tile's own few sources (what it draws and its menu needs, each file saying so at its top), ProfileCore,
-# CLUITokens and AppKit, never from the app's other code: no view, sign-in, Keychain, program or network code is even on the compile line,
-# and a file here that reaches it fails the compile. The host also has the wait for the Trash (cl_kit's AppLifecycle, over SafeFS).
-tile_sources=(Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
+# CLUITokens and AppKit, never from the app's other code: no other view than the tile's own (DockTile/TileView.swift), no sign-in, Keychain,
+# program or network code is even on the compile line, and a file here that reaches it fails the compile. The host also has the wait for the
+# Trash (cl_kit's AppLifecycle, over SafeFS).
+tile_sources=(DockTile/TileView.swift Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
   Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
   Sources/StatusRecord.swift Sources/StatusFace.swift Sources/ClaudeStatus.swift)
 host_sources=(Sources/IconHostNotes.swift Sources/ManagerOpen.swift Sources/TrashWatch.swift)
