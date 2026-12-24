@@ -66,10 +66,13 @@ public struct ProfileCards: View {
     nonisolated(unsafe) public static var renderDrag: ProfileDrag?
     public static let minWidth: CGFloat = 352, spacing: CGFloat = 12
 
-    public init<Card: View>(live: LiveValue<[CardSlots]>, lead: AnyView?, move: @escaping (_ id: String, _ to: Int, _ shown: [String]) -> Void,
+    public init<Card: View>(live: LiveValue<[CardSlots]>, move: @escaping (_ id: String, _ to: Int, _ shown: [String]) -> Void,
                             @ViewBuilder card: @escaping (_ id: String) -> Card) {
-        self.live = live; self.lead = lead; self.move = move; self.card = { AnyView(card($0)) }
+        self.live = live; self.move = move; self.card = { AnyView(card($0)) }
     }
+
+    /// The same cards with `first` in the grid's first place; nil: none.
+    func leading(_ first: AnyView?) -> ProfileCards { var c = self; c.lead = first; return c }
 
     public var body: some View {
         let cards = live.value, shown = cards.map(\.card)
