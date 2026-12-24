@@ -3332,15 +3332,69 @@ MainActor.assumeIsolated {
         // how many are kept: counted again at once, and up to what the stepper goes to
         let before = keeper.state!.budget
         check(before.keepLast == 5 && before.keepDays == 30, "Keep the last 3: the store's own five stay")
+        // (a note of something done stays; the list of what may go is only as good as the numbers it was read from)
+        let done = keeper.state!.note
         BackupPrefs.shared.last = 12
         check(comes { keeper.state?.budget.keepLast == 12 } && keeper.state!.budget.candidates < before.candidates && keeper.state!.place == one.path, "Keep the last 12: looked at again at once, and fewer may go (\(before.candidates), \(keeper.state!.budget.candidates))")
+        check(!done.isEmpty && keeper.state!.note == done, "…what was said of something done stays on the page (\(keeper.state!.note))")
+        keeper.actions.showCandidates()
+        check(keeper.state!.note.hasPrefix("May go: ") && keeper.state!.note.contains(" listed"), "Show them: the list of what may go (\(keeper.state!.note.prefix(60)))")
+        var notes: [String] = []
+        let noted = feed.onChange { notes.append($0?.note ?? "-") }
         BackupPrefs.shared.last = 50
         check(comes { keeper.state?.budget.keepLast == 50 && keeper.state?.budget.candidates == 0 }, "…50: none")
+        check(notes.contains("") && notes.last == "" && keeper.state!.note.isEmpty, "…and the list that was shown is gone with them (\(keeper.state!.note.prefix(60)))")
+        feed.stop(noted)
         BackupPrefs.shared.last = 3; BackupPrefs.shared.days = 3650
         check(comes { keeper.state?.budget.keepDays == 3650 && keeper.state?.budget.candidates == 0 }, "And any under goes the same way")
         BackupPrefs.shared.days = 30
         check(comes { keeper.state?.budget.keepDays == 30 && (keeper.state?.budget.candidates ?? 0) > 0 }, "…and back")
+        keeper.actions.showCandidates()
+        check(keeper.state!.note.hasPrefix("May go: "), "(the list is shown again)")
+        BackupPrefs.shared.days = 3650
+        check(comes { keeper.state?.budget.keepDays == 3650 && keeper.state?.budget.candidates == 0 } && keeper.state!.note.isEmpty, "And any under: the list goes too (\(keeper.state!.note.prefix(60)))")
+        BackupPrefs.shared.days = 30
+        check(comes { keeper.state?.budget.keepDays == 30 }, "(back)")
         check(keeper.feed === feed, "the page's feed is the same one throughout")
+    }
+    // (each of these blocks is another opening of the app, with a keeper of its own: the one before is gone before a folder is chosen)
+    weak var earlier: StorageKeeper?
+    do {
+        // ---- a folder chosen before the app's own start (10 s after it opens): begun with at once, so that no backup made meanwhile is a folder
+        BackupPrefs.shared.place = one.path
+        let keeper = StorageKeeper(trash: bin)
+        earlier = keeper
+        let empty = URL(fileURLWithPath: home + "/keeper-early")
+        try? fm.removeItem(at: empty); try! fm.createDirectory(at: empty, withIntermediateDirectories: true)
+        BackupPrefs.shared.place = empty.path
+        check(comes { BackupCAS.storeVersion(empty) == 2 && keeper.state?.place == empty.path && keeper.state?.budget.compact == true }, "chosen before the start: an empty folder has compact storage at once")
+        let m = try! SessionsBackup.make(src, kind: .manual, place: BackupPrefs.placeURL, now: t0)
+        check(SessionsBackup.stored(profile: "bk", id: m.id, place: empty) == true && !fm.fileExists(atPath: empty.path + "/bk/\(m.id)"), "…so a backup made before the start goes into it, and is no folder")
+        // then the start begins there once more: nothing in the folder changes by it (but the daily look's own mark)
+        func kept() -> String { tree(empty.path).split(separator: "\n").filter { !$0.hasPrefix("v2/staging/") && !$0.hasPrefix("v2/sweep.json") }.joined(separator: "\n") }
+        let was = kept()
+        keeper.start()
+        check(comes { fm.fileExists(atPath: empty.path + "/v2/sweep.json") } && kept() == was && SessionsBackup.stored(profile: "bk", id: m.id, place: empty) == true, "…and the start that follows leaves it as it is")
+        BackupPrefs.shared.place = one.path
+        _ = comes { keeper.state?.place == one.path }
+        try? fm.removeItem(at: empty)
+    }
+    check(comes { earlier == nil }, "(that opening of the app is over)")
+    do {
+        // one with an original that is kept for now: this opening of the app counts once, though the folder is begun with twice
+        BackupPrefs.shared.place = one.path
+        let keeper = StorageKeeper(trash: bin)
+        let old = URL(fileURLWithPath: home + "/keeper-proving")
+        try? fm.removeItem(at: old); try! fm.createDirectory(at: old, withIntermediateDirectories: true)
+        _ = try! SessionsBackup.make(src, kind: .manual, place: old, now: t0)
+        check(try! StorageWork.takeOver(StorageWork.movable(old, held: []).now[0], place: old, launch: "s1"), "(an original kept for now, not proved yet)")
+        BackupPrefs.shared.place = old.path
+        check(comes { keeper.state?.place == old.path && BackupCAS.retired(old).first?.verifiedStarts == 1 }, "chosen before the start: its copies are read, which is one start")
+        keeper.start()
+        check(comes { fm.fileExists(atPath: old.path + "/v2/sweep.json") } && BackupCAS.retired(old).map(\.verifiedStarts) == [1], "…and the start that follows isn't a second one (\(BackupCAS.retired(old).map(\.verifiedStarts)))")
+        BackupPrefs.shared.place = one.path
+        _ = comes { keeper.state?.place == one.path }
+        try? fm.removeItem(at: old)
     }
     do {
         // ---- the app started: a folder newly chosen is begun with at once

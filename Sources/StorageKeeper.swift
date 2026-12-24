@@ -207,10 +207,12 @@ enum StorageWork {
         return why.prefix(1).uppercased() + why.dropFirst() + (why.hasSuffix(".") ? "" : ".")
     }
 
+    /// How the list of what may go begins, the one note that is true only as long as that list is.
+    static let mayGo = "May go: "
     /// "May go: Work · 2 Nov 2026 · 1.2 GB; …", the first eight. `name`: a profile's, by its id.
     static func words(_ c: [BackupRetention.Candidate], name: (String) -> String) -> String {
         let shown = c.prefix(8).map { "\(name($0.profile)) · \(day($0.createdAt)) · \(SessionsBackup.sizeWords($0.logicalBytes)) listed" }
-        return "May go: " + shown.joined(separator: "; ") + (c.count > 8 ? "; and \(c.count - 8) more." : ".")
+        return mayGo + shown.joined(separator: "; ") + (c.count > 8 ? "; and \(c.count - 8) more." : ".")
     }
 }
 
@@ -256,17 +258,19 @@ private final class StopFlag: @unchecked Sendable {
     }
 
     /// General ▸ Backups says something else: another folder, or how many are kept. What was counted under the old choice goes at once and it
-    /// is looked at again. A folder that is new here is begun with as at a start, so that its first backup is compact already.
+    /// is looked at again. A folder that is new here is begun with as at a start, so that its first backup is compact already: before the
+    /// app's own start too (10 s after it opens), which may then begin here once more. That changes nothing: the store is there, and a
+    /// start's reading of the copies counts once for a `launch`.
     private func changed() {
         let now = BackupPrefs.placeURL, moved = now.path != place.path
         place = now; round += 1; candidates = []
         guard moved else {
-            // (the sizes stay true; what may go doesn't)
+            // (the sizes stay true; what may go doesn't, nor a list of it that is being shown)
             state?.budget.candidates = 0; state?.budget.reclaimableBytes = 0
+            if state?.note.hasPrefix(StorageWork.mayGo) == true { state?.note = "" }
             return refresh(force: true)
         }
         state = nil; measured = nil; said = nil
-        guard timer != nil else { return refresh(force: true) }       // (the start is still to come, and begins there)
         let launch = launch
         Task {
             // (one that has compact storage is shown at once: beginning there may read all its copies)
