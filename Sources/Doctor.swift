@@ -356,13 +356,17 @@ final class DiagnosticsRun: ObservableObject {
     private var redactor: Redactor?
     private let mac: () -> Diagnostics.Mac
 
+    /// The last look begun, cancelled when the sheet is let go of.
+    private(set) var looking: Task<Void, Never>?
+
     init(mac: @escaping () -> Diagnostics.Mac = { Diagnostics.Mac() }) { self.mac = mac }
+    deinit { looking?.cancel() }
 
     func start() {
         guard !running else { return }
         running = true; problem = nil
         let mac = mac()
-        Task { @MainActor [weak self] in
+        looking = Task { @MainActor [weak self] in
             let found = await Diagnostics.examine(mac)
             guard let self else { return }
             report = found.report; redactor = found.redactor; running = false

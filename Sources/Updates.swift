@@ -58,9 +58,9 @@ final class AppUpdates: ObservableObject, @unchecked Sendable {
             objectWillChange.send()
             on.withLock { $0 = newValue }
             keep(newValue)
+            asking?.cancel()     // (off: the one under way is given up at once)
             guard newValue, running != nil else { return }
             let checker = checker, gate = gate
-            asking?.cancel()
             asking = Task { [weak self] in
                 guard let update = try? await gate.write({ await checker.checkIfDue() }) else { return }
                 await MainActor.run { [weak self] in self?.known = update }
