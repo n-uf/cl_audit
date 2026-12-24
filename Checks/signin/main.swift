@@ -3379,8 +3379,8 @@ do {
         let opened = term.count
         check(!ClaudeCLI.openLogin(fakeClaude, account: Account(eo), email: nil) && term.count == opened,
               "stage G: openLogin fails closed while this app's sign-in window runs on the folder (no second Terminal)")
-        let keys = AccountSettings(entry: .constant(eo), model: m)
-        check(keys.signingIn && !AccountSettings(entry: .constant(eq), model: m).signingIn, "stage G: Settings: the profile's sign-in keys wait while its window is open (not another profile's)")
+        let keys = savedProfile(eo, m)
+        check(keys.signingIn && !savedProfile(eq, m).signingIn, "stage G: Settings: the profile's sign-in keys wait while its window is open (not another profile's)")
         keys.signInAgain(email: nil)
         m.startSignIn(fakeClaude, entry: eo, email: ann.email)
         check(term.count == opened, "stage G: Settings: a second sign-in on that profile starts nothing")
@@ -3476,17 +3476,17 @@ do {
         }
         check(calls("SignInWindow.sweepAtStart()", in: "applicationDidFinishLaunching") && calls("SignInWindow.stopForQuit()", in: "applicationWillTerminate"),
               "stage G: Terminal's kept profiles are swept at the settings app's start and quit (SignInWindow.sweepAtStart, stopForQuit)")
-        let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "Launcher.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
+        let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "MenuBarItems.swift", "Launcher.swift", "LauncherModel.swift", "ManagerUI.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
         check(others.allSatisfy { f in !lines(f).contains { $0.contains("SignInWindow") } },
               "stage G: the agent and the sign-ins left on ClaudeCLI.openLogin (menus, launcher, the switch, first run, the default profile) don't use the sign-in window")
         check(lines("Uninstall.swift").contains { $0.contains("SignInWindow.sweepNow()") }, "stage G: Uninstall sweeps Terminal's kept profiles before it removes the work folder")
         // removing a profile ends its sign-in window first (removeAccount applies installs, so it isn't run here: its text is read)
-        let settings = lines("Settings.swift")
+        let settings = lines("SettingsModel.swift")
         if let a = settings.firstIndex(where: { $0.contains("func removeAccount(") }), let b = settings.indices.first(where: { $0 > a && settings[$0].contains("func remove(_ id") }) {
             let body = settings[a..<b].joined(separator: "\n")
             check(body.contains("cancelSignIn(e.id)") && body.contains("SignInWindow.stopNow(profile: e.id)") && body.range(of: "SignInWindow.stopNow")!.lowerBound < body.range(of: "AccountRemoval.deleteFolders")!.lowerBound,
                   "stage G: removing a profile stops its sign-in window and clears its line, before its folders are deleted")
-        } else { check(false, "stage G: removeAccount found in Settings.swift") }
+        } else { check(false, "stage G: removeAccount found in SettingsModel.swift") }
     }
     SignInWindow.wordSeam = nil
     ClaudeCLI.openTerminal = keepTerminal; FolderGuard.launchSeam = keepSeam
@@ -3550,7 +3550,7 @@ do {
     // where its entries are taken out: a removed profile (before its folders go), a folder change, Uninstall (before cl_audit's folder goes)
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
-    let settings = text("Settings.swift")
+    let settings = text("SettingsModel.swift")
     if let a = settings.range(of: "func removeAccount("), let b = settings.range(of: "func remove(_ id", range: a.upperBound..<settings.endIndex) {
         let body = String(settings[a.lowerBound..<b.lowerBound])
         check(body.contains("WaitingOnYou.cleanUp(e.id") && body.contains("WaitingOnYou.removeCopies(e.id)") && body.contains("WaitingCardList.forget(e.id)")
@@ -3566,11 +3566,11 @@ do {
               "waiting: a removed profile's list forgets whether it was open and its filter; another profile's stay")
         fd.removePersistentDomain(forName: suite + ".forget")
     } else { check(false, "waiting: a defaults suite for the forget check") }
-    if let a = settings.range(of: "func binding(_ id"), let b = settings.range(of: "func add()", range: a.upperBound..<settings.endIndex) {
+    if let a = settings.range(of: "func edit(_ id"), let b = settings.range(of: "func add()", range: a.upperBound..<settings.endIndex) {
         let body = String(settings[a.lowerBound..<b.lowerBound])
         check(body.contains("old.waiting != nil") && body.contains("WaitingOnYou.cleanUp(id, folder: f)") && body.contains("new.waiting = nil"),
               "waiting: a profile moved to another folder while on: the old folder's entries out, and it's off")
-    } else { check(false, "waiting: binding found") }
+    } else { check(false, "waiting: edit found") }
     // (the card's layout and Details' line are the render suite's: pictures and a click on the line)
     let uninstall = text("Uninstall.swift")
     if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "folder: Store.folder, places:") {
@@ -3654,7 +3654,7 @@ do {
     let calmModel = SettingsModel()
     func inUseLine(_ others: [AccountEntry]) -> BoxNote? {
         calmModel.accounts = [calmMain] + others
-        return AccountSettings(entry: .constant(calmMain), model: calmModel, width: 460).sharedInUseLine
+        return savedProfile(calmMain, calmModel).sharedInUseLine
     }
     let sharedLine = inUseLine([studio])
     check(sharedLine?.tone == .info && sharedLine?.text == "Also in use in “Studio”, so both show these numbers." && inUseLine([]) == nil,

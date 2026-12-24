@@ -341,8 +341,8 @@ do {
             ("card", cardRow(main).view),
             ("palette row", { let row = cardRow(main)
                               var v = row.view; v.label = row.needsLogin ? v.label : row.subtitle; return v }()),
-            ("Settings", AccountSettings(entry: .constant(main), model: model).view),
-            ("Switch page", SwitchPage(entry: main, standby: main.standby[0], model: model, runner: model.runner(of: main.id)).view)]
+            ("Settings", savedProfile(main, model).view),
+            ("Switch page", SwitchFacts(entry: main, standby: main.standby[0], model: model, runner: model.runner(of: main.id)).view)]
         for (s, v) in views { check(v == want, "\(name): \(s) agrees on the account, the numbers' owner and the line") }
         // the Dock panel from the one value (each case here is signed in and readable: the lamp is the record's)
         let panel = dockPanelOf(main, ProfileShow.load(main))         // (through the Dock app's own detailsInfo, as the Dock icon builds it)
@@ -423,11 +423,11 @@ do {
     m.resolveNow("sw")                                      // as the Switch page's end does: the record answered again at once
     let want = AccountView.of(Store.status(for: after))
     check(after.seat?.same(u2) == true && want.label == u2.email, "after the switch the record names ultra-2: \(want.label ?? "-")")
-    let page = SwitchPage(entry: after, standby: after.standby[0], model: m, runner: m.runner(of: "sw"))
+    let page = SwitchFacts(entry: after, standby: after.standby[0], model: m, runner: m.runner(of: "sw"))
     let views: [(String, AccountView)] = [
         ("menu bar", MenuBarItems.Profile(show: ProfileShow.load(after)).view),
         ("card", cardRow(after).view),
-        ("Settings", AccountSettings(entry: .constant(after), model: m).view),
+        ("Settings", savedProfile(after, m).view),
         ("Switch page", page.view)]
     for (s, v) in views { check(v == want && v.label == u2.email, "after a switch: \(s) names ultra-2") }
     check(want.numbersOwner == u2.email && want.line == AccountResolver.staleWords && Store.status(for: after)?.weekly == nil,
@@ -443,7 +443,7 @@ do {
                                             code: u2, loginEmail: u2.email, names: [:], now: t0)
     _ = Store.writeStatus("sw", rec4)
     m.accounts = [withWin]
-    let page4 = SwitchPage(entry: withWin, standby: withWin.standby[0], model: m, runner: m.runner(of: "sw"))
+    let page4 = SwitchFacts(entry: withWin, standby: withWin.standby[0], model: m, runner: m.runner(of: "sw"))
     check(page4.view.label == u4.email && !page4.pickList.contains { $0.seat?.same(u4) == true } && page4.pickList.contains { $0.seat?.same(u1) == true },
           "the app on ultra-4: in use, so not offered as TO; ultra-1 is: \(page4.pickList.map(\.email))")
 }
@@ -642,7 +642,7 @@ do {
     var withStandby = p; withStandby.standby = [StandbyAccount(email: u2.email!, seat: nil, id: "g2")]
     var noSeat = withStandby; noSeat.seat = nil
     sm.accounts = [withStandby]
-    AccountSettings(entry: .constant(noSeat), model: sm).signInAgain(email: u1.email)
+    savedProfile(noSeat, sm).signInAgain(email: u1.email)
     check(sm.message == goneLine && !fm.fileExists(atPath: expand(gone)), "Settings' sign-in on a deleted folder: the line, nothing made: \(sm.message)")
     // the switch (to a standby account, and Sign in again): nothing closes, moves or signs in; the line, with Back
     let gr = sm.runner(of: withStandby.id)
@@ -693,7 +693,7 @@ do {
         }
     }
     // (New profile's two Sign in keys are SettingsModel.startNewSignIn's one call: the window's only creating start)
-    check(Set(creators) == ["Settings.swift:startNewSignIn", "FirstRun.swift", "DefaultProfileRunner.swift"] && creators.count == 3,
+    check(Set(creators) == ["SettingsModel.swift:startNewSignIn", "FirstRun.swift", "DefaultProfileRunner.swift"] && creators.count == 3,
           "only New profile, first run and the default profile's offer sign in with creating: \(creators)")
     FolderGuard.launchSeam = nil
 }
@@ -874,8 +874,9 @@ do {
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     let widgetSrc = src.deletingLastPathComponent().appendingPathComponent("Widget")
     // (the Dock's own file too: its tiles are drawn from the record, like the icon app's)
-    let surfaceFiles = ["MenuBar.swift", "IconApp.swift", "DockIconPanel.swift", "Details.swift", "SwitchMenu.swift", "SwitchView.swift", "SwitchPage.swift",
-                        "Dock.swift"]
+    // (what each screen shows is worked out in these; the views themselves, audit_ui's, take values only)
+    let surfaceFiles = ["MenuBar.swift", "MenuBarItems.swift", "IconApp.swift", "DockIconPanel.swift", "Details.swift", "SwitchMenu.swift", "SwitchView.swift",
+                        "SwitchPage.swift", "Dock.swift"]
     // the sign-in files, and the folder's address read from .claude.json (`Account.expectedEmail(configDir:)` and the `expectedEmail()`
     // that calls it): a screen takes the expected address from the status record (`status.expectedEmail`)
     let fileReads = [".claude.json", "config.json", "main.log", "Logs/Claude", "claudeJSON(", "signedInSeat(", "lastKnownAccountUuid",
@@ -894,10 +895,11 @@ do {
         guard let r1 = t.range(of: a), let r2 = t.range(of: b, range: r1.upperBound..<t.endIndex) else { return ["(\(f): section not found)"] }
         return t[r1.lowerBound..<r2.lowerBound].components(separatedBy: "\n")
     }
-    // the parts of bigger files that draw a profile: the card and the palette's row (Launcher.swift), Settings' IN USE box and
-    // its Dock icon preview (Settings.swift)
-    for (f, a, b) in [("Launcher.swift", "struct AccountCard", "\n}\n"), ("Launcher.swift", "struct AccountRow: Identifiable", "\n}\n"),
-                      ("Settings.swift", "var inUseBox: some View", "    /// Sign in… on the account in use"),
+    // the parts of bigger files that say what a profile's screens show: the card and the palette's row (Launcher.swift, LauncherModel.swift),
+    // Settings' IN USE box (AccountSettings.swift) and its Dock icon preview (Settings.swift)
+    for (f, a, b) in [("Launcher.swift", "struct CardFacts", "\n}\n"), ("LauncherModel.swift", "struct AccountRow: Identifiable", "\n}\n"),
+                      ("Launcher.swift", "extension PaletteValue.Row", "\n}\n"),
+                      ("AccountSettings.swift", "    private func inUse(_ row: AccountRow", "\n    }\n"),
                       ("Settings.swift", "func preview(_ e: AccountEntry", "/// Settings is a page of the one cl_audit window")] {
         for l in section(f, from: a, to: b) where !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
             for p in forbidden where l.contains(p) { reads.append("\(f) \(p): \(l.trimmingCharacters(in: .whitespaces).prefix(60))") }
@@ -951,13 +953,13 @@ do {
           "every place that hands a folder to claude is one of the guarded launchers: \(launchSites)")
     // the plan beside the account in use is the value's (ProfileShow.plan: none in a clash) on the card's Switch menu and the Switch page's
     // in-use box: the helpers are checked on their own (tickedTitle, inUseDetail); this holds the wiring, which a headless run can't draw
-    let cardTick = body("Launcher.swift", from: "var switchAccountMenu: SwitchAccountMenu", until: "pick:")
-    let pageBox = body("SwitchPage.swift", from: "private var inUseBox: some View", until: "} content: {")
+    let cardTick = body("Launcher.swift", from: "func switchAccountMenu(_ actions: LauncherActions) -> SwitchAccountMenu", until: "pick:")
+    let pageBox = body("SwitchPage.swift", from: "private func inUse(_ row: AccountRow) -> SwitchValue.InUse", until: "return u")
     let tickedBody = body("SwitchAccountMenu.swift", from: "if let label {", until: "m.addItem(i)")
     check(cardTick.contains("plan: row.show.plan") && !cardTick.contains("entry.plan") && !cardTick.contains("status?.plan")
           && tickedBody.contains("AccountCard.tickedTitle(label: words, plan: plan)") && tickedBody.contains("AddressSettings.words(label)"),
           "the card's Switch menu ticks the account with ProfileShow.plan (tickedTitle), never the record's or the profile's plan itself")
-    check(pageBox.contains("Self.inUseDetail(plan: row.show.plan)") && pageBox.contains("detail: detail") && !pageBox.contains("entry.plan") && !pageBox.contains("status?.plan"),
+    check(pageBox.contains("u.detail = SwitchPage.inUseDetail(plan: row.show.plan)") && !pageBox.contains("entry.plan") && !pageBox.contains("status?.plan"),
           "the Switch page's in-use box draws inUseDetail(ProfileShow.plan) as its detail, never the record's or the profile's plan itself")
     let plainScript = Launcher.terminalLines(Account(profile("tl", "~/.claude-tl", nil)), claude: "/opt/claude")
     check(plainScript.contains("[ -d \"$CLAUDE_CONFIG_DIR\" ] && [ ! -L \"$CLAUDE_CONFIG_DIR\" ] || { echo '~/.claude-tl isn'\\''t there any more; nothing started.'; exit 1; }")
@@ -1234,9 +1236,9 @@ do {
             return nil
         }
         let sm5 = SettingsModel(); sm5.accounts = [m0, w0]
-        let idle = boxProps(AccountSettings(entry: .constant(m0), model: sm5).codeBox(ben.email!))
-        let chosen = boxProps(AccountSettings(entry: .constant(m0), model: sm5, picked: m0.standby[0].id).codeBox(ben.email!))
-        check(AccountSettings(entry: .constant(m0), model: sm5).view.codeRow == ben.email && idle?.tap == true && idle?.selected == false && idle?.unlit == true
+        let idle = AccountSettings(entry: .constant(m0), model: sm5).codeBox.flatMap(boxProps)
+        let chosen = AccountSettings(entry: .constant(m0), model: sm5, picked: m0.standby[0].id).codeBox.flatMap(boxProps)
+        check(savedProfile(m0, sm5).view.codeRow == ben.email && idle?.tap == true && idle?.selected == false && idle?.unlit == true
               && chosen?.tap == true && chosen?.selected == true && chosen?.unlit == false && chosen?.litBadge == "Switch account",
               "05: Claude Code's row on a standby account of the profile: a click selects it, picked it lights Switch account: \(String(describing: idle)) / \(String(describing: chosen))")
     }
@@ -1275,8 +1277,8 @@ do {
             return nil
         }
         let sm = SettingsModel(); sm.accounts = [e5, w0]
-        let idle = boxProps(AccountSettings(entry: .constant(e5), model: sm).codeBox(ben.email!))
-        let chosen = boxProps(AccountSettings(entry: .constant(e5), model: sm, picked: AccountEntry.codeStandbyID).codeBox(ben.email!))
+        let idle = AccountSettings(entry: .constant(e5), model: sm).codeBox.flatMap(boxProps)
+        let chosen = AccountSettings(entry: .constant(e5), model: sm, picked: AccountEntry.codeStandbyID).codeBox.flatMap(boxProps)
         check(idle?.tap == true && idle?.selected == false && chosen?.selected == true && chosen?.litBadge == "Switch account",
               "05 followed: the row selects on a click and lights Switch account: \(String(describing: idle)) / \(String(describing: chosen))")
         sm.showSwitch(AccountEntry.switchKey(e5.id, AccountEntry.codeStandbyID))
@@ -1490,18 +1492,22 @@ do {
     func lines() -> [String] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
 
     // each flow's final button only makes a request (the page's sheet runs it from Continue), and the page shows the sheet
-    let finals: [(String, String, [String])] = [
-        ("Account switching", "SwitchPage.swift", ["runner.start(standby)", "runner.retry()"]),
-        ("Import", "ImportPage.swift", ["runner.commit()", "runner.applyMove()"]),
-        ("Restoring a backup / Import", "RestorePage.swift", ["runner.start()"]),
-        ("Export and Move to another Mac", "ExportPage.swift", ["runner.start()"]),
-        // (the page is the module's: its button asks the app to start, and the app's only start is that answer)
-        ("Making the default profile", "../Modules/audit_ui/DefaultProfilePage.swift", ["actions.start()"])]
-    let defaultStarts = ((try? String(contentsOf: src.appendingPathComponent("DefaultProfilePage.swift"), encoding: .utf8)) ?? "")
-        .components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.contains("runner.start()") }
-    check(defaultStarts == ["start: { runner.start() },"], "Making the default profile: the app starts it only as the page's answer (\(defaultStarts))")
-    for (flow, f, calls) in finals {
-        let t = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? ""
+    // (the pages are the module's: a final button asks the app to start, and the app's only starts are those answers)
+    let finals: [(String, String, [String], [String])] = [
+        ("Account switching", "SwitchPage.swift", ["actions.start()", "actions.retry()"],
+         ["actions.start = { runner.start(standby) }", "actions.retry = { runner.retry() }"]),
+        ("Import", "ImportPage.swift", ["actions.commit()", "actions.applyMove()"],
+         ["actions.applyMove = { runner.applyMove() }", "actions.commit = { runner.commit() }"]),
+        ("Restoring a backup / Import", "RestorePage.swift", ["actions.start()"], ["actions.start = { runner.start() }"]),
+        ("Export and Move to another Mac", "ExportPage.swift", ["actions.start()"], ["actions.start = { runner.start() }"]),
+        ("Making the default profile", "DefaultProfilePage.swift", ["actions.start()"], ["start: { runner.start() },"])]
+    let pages = src.appendingPathComponent("../Modules/audit_ui").standardizedFileURL
+    for (flow, f, calls, answers) in finals {
+        let starts = ((try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "")
+            .components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { l in !l.hasPrefix("//") && ["runner.start(", "runner.retry(", "runner.commit(", "runner.applyMove("].contains { l.contains($0) } }
+        check(starts == answers, "\(flow): the app starts it only as the page's answer (\(starts))")
+        let t = (try? String(contentsOf: pages.appendingPathComponent(f), encoding: .utf8)) ?? ""
         // (a sign-in again's retry moves nothing: it stays outside the sheet, on the same line as the switch's request)
         let bare = t.components(separatedBy: "\n").filter { l in
             !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") && calls.contains { l.contains($0) } && !l.contains("ConsentRequest(")
@@ -2330,8 +2336,8 @@ MainActor.assumeIsolated {
           && !infoNoWindow.contains("With Claude") && !infoNoWindow.contains("Claude is open"),
           "Dock app runs' help: the Dock icon's own app, not Claude; where Dock Tiles is; With Claude only with a Claude window")
     let settingsSource = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("Sources/Settings.swift"), encoding: .utf8)) ?? ""
-    check(settingsSource.contains("SRow(label: \"Dock app runs\"") && !settingsSource.contains("if !DockTile.drawn(entry.id)")
+        .deletingLastPathComponent().appendingPathComponent("Modules/audit_ui/AccountSettings.swift"), encoding: .utf8)) ?? ""
+    check(settingsSource.contains("SRow(label: \"Dock app runs\"") && settingsSource.contains("                runsRows()\n")
           && !settingsSource.contains("SRow(label: \"Runs\""),
           "Dock app runs is shown whether or not the Dock draws the icon (round 7 hid it; round 14 keeps it)")
     // the one freshness test (DockTile.fresh), for the agent's tracker and Settings alike: under 90 s and not in the future
@@ -2718,8 +2724,7 @@ do {
               && row.tile.stale == d.grey && row.tile.warn == d.otherAccount && (row.tile.countdown == nil) == (row.full == nil)
               && row.fiveHour == d.usage?.fiveHour && row.weekly == d.usage?.weekly,
               "\(what): the card draws the value (lamp, line, full, grey, warning, numbers)")
-        let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
-        return (row, UsageNotice.of(row), AccountCard(row: row, actions: acts).terminalInRow)
+        return (row, UsageNotice.of(row), CardFacts(row: row).terminalInRow)
     }
 
     // the tiers: fresh; last known at 10 minutes (a full week left out); grey past three missed reads (30 minutes at the
@@ -2823,7 +2828,7 @@ do {
     _ = Store.writeStatus(e.id, rec(week: nil, five: nil, login: u3.email, code: u3))
     // Settings ▸ Accounts' Sign in… keys on a shared seat: both on the folder's own account (u3, this profile's too)
     let keysModel = SettingsModel(); keysModel.accounts = [e, other]
-    let keys = AccountSettings(entry: .constant(e), model: keysModel)
+    let keys = savedProfile(e, keysModel)
     check(keys.inUseKeyAddress == u3.email && keys.codeKeyAddress == u3.email,
           "Settings' Sign in… keys on a shared seat: on the folder's u3: \(keys.inUseKeyAddress ?? "-") / \(keys.codeKeyAddress ?? "-")")
     // the plan beside the account in use: one rule (ProfileShow.plan), the record's, a shared seat's too
@@ -2845,7 +2850,7 @@ do {
     // u1): the folder's u1, never the account the sign-in is on (the pop-up's ticked line, u2)
     var onOther = StatusRecord(state: "ok"); onOther.loginEmail = u2.email; onOther.expectedEmail = u1.email; onOther.updatedAt = now
     _ = Store.writeStatus(e.id, onOther)
-    let popUp = AccountSettings(entry: .constant(noSeat), model: clashModel)
+    let popUp = savedProfile(noSeat, clashModel)
     let popUpItems = popUp.loginItems
     check(popUp.popUpSignInAddress == u1.email && popUpItems.contains { $0.id == "again" }
           && popUpItems.first { $0.id == "here" }?.title.contains(AddressSettings.words(u2.email!)) == true,
@@ -2900,9 +2905,8 @@ do {
           "the split: one amber line (a warning), no key on the card, lit (pat is in use), Terminal's numbers (mo's, the week full) above it")
     // the amber line is a link to this profile's Settings ▸ Accounts, at the split's band; the window key amber, then
     // Terminal and ⋯ (the keys row: Show window, Terminal, ⋯)
-    let splitActs = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
     check(split.notice?.link == SettingsLink(profile: "csp", section: SettingsLink.splitBand) && split.notice?.windowAmber == true
-          && AccountCard(row: split.row, actions: splitActs).windowKeyAmber && split.terminalInRow,
+          && CardFacts(row: split.row).windowKeyAmber && split.terminalInRow,
           "the split: the amber line links to csp's Settings ▸ Accounts at the band, the window key amber, Terminal in the row")
     let anonApp = AppSignIn.Login(account: uuid(63), org: uuid(163), state: .known, source: "log", at: now)
     let anon = card(splitRec(app: anonApp), s, "split, the app's account by id")
@@ -2977,12 +2981,12 @@ MainActor.assumeIsolated {
         return s
     }
     /// Settings ▸ Accounts, the Switch page and the panel preview for profile `p` with record `r` written.
-    func surfaces(_ r: StatusRecord?, _ p: AccountEntry? = nil) -> (settings: AccountSettings, page: SwitchPage, preview: DetailsInfo, panel: DetailsInfo) {
+    func surfaces(_ r: StatusRecord?, _ p: AccountEntry? = nil) -> (settings: SavedProfile, page: SwitchFacts, preview: DetailsInfo, panel: DetailsInfo) {
         let p = p ?? e
         if let r { _ = Store.writeStatus(p.id, r) } else { Store.removeStatus(p.id) }
         let preview = samplePanel(p, status: Store.status(for: p), now: now)
-        return (AccountSettings(entry: .constant(p), model: model),
-                SwitchPage(entry: p, standby: p.standby.first ?? StandbyAccount(email: u2.email!, id: "x"), model: model, runner: model.runner(of: p.id)),
+        return (savedProfile(p, model),
+                SwitchFacts(entry: p, standby: p.standby.first ?? StandbyAccount(email: u2.email!, id: "x"), model: model, runner: model.runner(of: p.id)),
                 preview, DetailsInfo.of(ProfileShow.load(p, now: now), name: preview.name, icon: preview.icon, problem: nil))
     }
     /// The preview draws what the Dock icon's own panel draws.
@@ -3054,8 +3058,9 @@ MainActor.assumeIsolated {
     // the widget reads the same record: "Plan ended", no numbers
     var widgetEnded = endedRec; widgetEnded.state = "noPlan"
     _ = Store.writeStatus(e.id, widgetEnded)
-    check(AgentFiles.load(from: Store.folder, now: now).first { $0.id == e.id }.map { $0.ended && $0.week == nil && $0.five == nil && $0.plan == nil } == true,
-          "the plan ended: the widget's profile is the ended one, with no numbers")
+    let widgetsOwn = AgentFiles.load(from: Store.folder, now: now).first { $0.id == e.id }      // (in two steps: one expression is too much for the type checker)
+    let endedBare = widgetsOwn.map { p -> Bool in p.ended && p.week == nil && p.five == nil && p.plan == nil } ?? false
+    check(endedBare, "the plan ended: the widget's profile is the ended one, with no numbers")
     // Terminal signed out, its sign-in expired or on another account, with no numbers: the menu bar icon says "sign in" (never
     // empty bars) and the menu's row the card's own heading, never "No numbers yet"
     func bar(_ s: ProfileShow) -> MenuBarItems.Profile { MenuBarItems.Profile(show: s) }
@@ -3311,7 +3316,7 @@ MainActor.assumeIsolated {
     }
     let split = surfaces(splitRec(AppSignIn.Login(account: pat.account, org: pat.organization, state: .known, source: "log", at: now)), s)
     check(split.panel.weekly == 30 && abs((split.panel.updated?.timeIntervalSince(now) ?? 0) + 120) < 1 && split.panel.noNumbers == nil
-          && split.settings.inUseRow.lit && split.settings.splitBand && split.settings.popUpSignInAddress == pat.email
+          && split.settings.inUseRow.lit && split.settings.value.accounts.band != nil && split.settings.popUpSignInAddress == pat.email
           && split.settings.show.loginAddress == pat.email && same(split.preview, split.panel) && split.preview.splitKey != nil,
           "the split: the panel's age line says when (not Reading usage…), Settings lit with its band, pat's address for Sign Terminal in, the preview as the panel")
     // the band (Settings ▸ Accounts): its words, its two rows (lamps, the TERMINAL APP badge with each row's half green and
@@ -3326,7 +3331,8 @@ MainActor.assumeIsolated {
         for c in m.children { if let p = bandBox(c.value) { return p } }
         return nil
     }
-    let termBox = bandBox(split.settings.splitTerminalBox(mo.email!)), appBox = bandBox(split.settings.splitAppBox)
+    let splitPage = AccountSettings(entry: .constant(s), model: model)
+    let termBox = splitPage.splitTerminalBox.flatMap(bandBox), appBox = splitPage.splitAppBox.flatMap(bandBox)
     check(termBox?.lamp == FaceTheme.ledAmber && termBox?.split == .terminal && termBox?.tap == false && termBox?.selected == false
           && appBox?.lamp == FaceTheme.ledAmber && appBox?.split == .app && appBox?.tap == false,
           "the band's rows, both lamps amber (a warning): Terminal's with its badge, not selectable (no click); the Claude app's with its badge: \(String(describing: termBox)) / \(String(describing: appBox))")
@@ -3340,14 +3346,14 @@ MainActor.assumeIsolated {
           && SplitUsage.windowLine == "Claude window on another account",
           "the band's headline and two lines, the two keys, and the card's amber line, as worded")
     // Terminal's key opens the Switch page for Terminal's account (here mo has no standby entry: Claude Code's own)
-    let bandTarget = split.settings.splitSwitchTarget(mo.email!)
-    model.showSwitch(AccountEntry.switchKey(s.id, bandTarget?.id ?? "-"))
-    check(bandTarget?.id == AccountEntry.codeStandbyID && model.selection == SettingsModel.switchID && model.switchTarget?.standby.id == AccountEntry.codeStandbyID,
-          "the band's Sign the app in opens the Switch page on Terminal's account: \(bandTarget?.id ?? "none")")
+    let bandTarget = split.settings.value.accounts.band?.pick
+    model.showSwitch(AccountEntry.switchKey(s.id, bandTarget ?? "-"))
+    check(bandTarget == AccountEntry.codeStandbyID && model.selection == SettingsModel.switchID && model.switchTarget?.standby.id == AccountEntry.codeStandbyID,
+          "the band's Sign the app in opens the Switch page on Terminal's account: \(bandTarget ?? "none")")
     model.selection = s.id
     let anon = surfaces(splitRec(AppSignIn.Login(account: uuid(83), org: uuid(183), state: .known, source: "log", at: now)), s)
-    check(anon.settings.splitBand && anon.settings.show.loginAddress == nil && anon.settings.popUpSignInAddress == nil && same(anon.preview, anon.panel)
-          && anon.settings.splitSwitchTarget(mo.email!)?.id == AccountEntry.codeStandbyID,
+    check(anon.settings.value.accounts.band?.canSignIn == false && anon.settings.show.loginAddress == nil && anon.settings.popUpSignInAddress == nil && same(anon.preview, anon.panel)
+          && anon.settings.value.accounts.band?.pick == AccountEntry.codeStandbyID,
           "the split with the app's account by id only: the band, Sign Terminal in fills in no address (never mo's), Terminal's key still offered")
     // the band takes the in-use box's place: its red box's Sign in… key is never drawn in the split
     check(!anon.settings.inUseSignInKey && !split.settings.inUseSignInKey, "the split: no red in-use box key (the band's rows have the keys)")
@@ -3358,7 +3364,7 @@ MainActor.assumeIsolated {
     model.accounts = [e, twin]
     // a standby box says when it was last in use, never numbers (even with a last week remembered)
     var remembered = e.standby[0]; remembered.lastWeek = 77; remembered.lastWeekResets = now.addingTimeInterval(86400)
-    let words = surfaces(rec()).settings.standbyWords(remembered, name: "Acc")
+    let words = surfaces(rec()).settings.standbyWords(remembered)
     check(words == "Last used on Acc " + AccountBook.ago(remembered.lastInUse!) && !words.contains("%") && !words.contains("77"),
           "Settings' standby box: its last use only, never numbers: \(words)")
     Store.removeStatus("acc"); Store.removeStatus("asp")
@@ -3857,18 +3863,21 @@ do {
     // menu, the Dock panels
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     var flat: [String] = [], lights: [String: Int] = [:]
-    // (the Dock panels are the module's: they draw the light they are given, and Details.swift gives them the profile's own)
-    let panels = "../Modules/audit_ui/DetailsViews.swift"
-    for f in ["Launcher.swift", "MenuBar.swift", "Details.swift", "Settings.swift", panels] {
-        let lines = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? ["(missing \(f))"]
+    // (the views are the module's: they draw the light they are given, and the app's files give them the profile's own)
+    let given = ["Launcher.swift": 3, "MenuBar.swift": 1, "MenuBarItems.swift": 1, "Details.swift": 1, "Settings.swift": 1]
+    let drawn = ["AccountCard.swift": 1, "LauncherPalette.swift": 1, "MenuBarRow.swift": 1, "DetailsViews.swift": 2, "SettingsPage.swift": 1]
+    for (f, inModule) in given.keys.map({ ($0, false) }) + drawn.keys.map({ ($0, true) }) {
+        let url = src.appendingPathComponent(inModule ? "../Modules/audit_ui/\(f)" : f).standardizedFileURL
+        let lines = (try? String(contentsOf: url, encoding: .utf8))?.components(separatedBy: "\n") ?? ["(missing \(f))"]
         for (i, l) in lines.enumerated() where l.contains("Circle().fill") && l.contains("accent") {
             flat.append("\(f):\(i + 1)")
         }
-        lights[f] = lines.filter { $0.contains("ProfileLED(color:") && $0.contains("ownColor") || $0.contains("ProfileLED(light: value.light)")
-            || $0.contains("light: ProfileLED.lamp(ownColor).color") }.count
+        lights[f] = lines.filter { l in
+            inModule ? ["ProfileLED(light: value.light)", "ProfileLED(light: v.light)", "ProfileLED(light: row.light)"].contains { l.contains($0) }
+                     : l.range(of: #"light(:| =) ProfileLED\.lamp\(([a-z$0-9.]+\.)?ownColor\)\.color"#, options: .regularExpression) != nil
+        }.count
     }
-    check(flat.isEmpty && lights["Launcher.swift", default: 0] >= 2 && lights["MenuBar.swift", default: 0] >= 1
-          && lights["Details.swift", default: 0] >= 1 && lights[panels, default: 0] >= 2 && lights["Settings.swift", default: 0] >= 1,
+    check(flat.isEmpty && given.allSatisfy { lights[$0.key, default: 0] >= $0.value } && drawn.allSatisfy { lights[$0.key, default: 0] >= $0.value },
           "every dot before a profile's name is its own light (ownColor, unlit for none), never an orange fallback: flat \(flat), lights \(lights)")
     // the Dock panel takes the profile's own colour as the icon app builds it (DetailsInfo.of): pink lit, none unlit
     e.accent = .pink
@@ -3885,7 +3894,8 @@ do {
         return String(format: "%02x%02x%02x", Int((n.redComponent * 255).rounded()), Int((n.greenComponent * 255).rounded()), Int((n.blueComponent * 255).rounded()))
     }
     let orange = hex(Color(nsColor: Painter.orange))
-    check(hex(ProfileLED.keyTint(.teal)) == "14b8a6" && ProfileLED.keyTint(nil) == nil && ProfileLED.keyTint(.graphite) == nil
+    func keyTint(_ c: TileColor?) -> Color? { ProfileLED.tint(ProfileLED.lamp(c).color) }      // (as the card's window key and the strip's switch take it)
+    check(hex(keyTint(.teal)) == "14b8a6" && keyTint(nil) == nil && keyTint(.graphite) == nil
           && hex(ProfileLED.neutral) != orange && orange != nil,
           "a profile's key: its own colour, none (a plain key) for a profile with none; the state light's neutral isn't orange")
     var pinkE = e; pinkE.id = "s-pink"; pinkE.accent = .pink
@@ -3906,7 +3916,7 @@ do {
         let lines = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? []
         for (i, l) in lines.enumerated() where l.contains("accentNSColor") || l.contains("accentColor") { accentUses.append("\(f):\(i + 1)") }
     }
-    check(Set(accentUses.map { String($0.prefix { $0 != ":" }) }) == ["MenuBar.swift", "Settings.swift"] && accentUses.count == 3,
+    check(Set(accentUses.map { String($0.prefix { $0 != ":" }) }) == ["MenuBar.swift", "MenuBarItems.swift", "AccountSettings.swift"] && accentUses.count == 3,
           "accentColor's orange only in the menu bar icon's colour style and the colour picker: \(accentUses)")
 }
 
@@ -4192,10 +4202,10 @@ MainActor.assumeIsolated {
         // the dashboard card: its notice, line, terminal and sign-in words, and the Switch account menu
         let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
         let row = cardRow(pm, now: now)
-        let card = AccountCard(row: row, actions: acts)
+        let card = CardFacts(row: row)
         let cardWords = [row.line ?? "", card.terminalWords, card.signInHelp, UsageNotice.of(row)?.heading ?? "", UsageNotice.of(row)?.line ?? "", row.subtitle == a1 ? "" : row.subtitle]
         check(cardWords.allSatisfy(clean), "hidden: the card's line, Terminal and Sign in words, notice hold nothing of any address: \(cardWords)")
-        let cardMenu = card.switchAccountMenu.menu()
+        let cardMenu = card.switchAccountMenu(acts).menu()
         check(titles(cardMenu).allSatisfy(clean) && titles(cardMenu).contains("Sign in to another account…"), "hidden: the card's Switch account menu titles: \(titles(cardMenu))")
 
         // D2: the card's Switch account menu is an NSMenu: the ticked account, a divider, its standby accounts as the kit's rows, a
@@ -4294,7 +4304,7 @@ MainActor.assumeIsolated {
 
         // Settings: the Account pop-up's lines, the linked line, the Forget… question
         let sm = SettingsModel(); sm.accounts = [pm]
-        let settingsView = AccountSettings(entry: .constant(pm), model: sm)
+        let settingsView = savedProfile(pm, sm)
         let popUp = settingsView.loginItems.map(\.title)
         let linked = String(settingsView.linkedWords(was: a2, at: now).characters)
         check(popUp.allSatisfy(clean) && clean(linked) && linked.contains("hidden address"), "hidden: Settings' Account pop-up and linked line hold nothing of any address: \(popUp) \(linked)")
@@ -4329,10 +4339,10 @@ MainActor.assumeIsolated {
             ("Accounts.swift", "move to \\(email)", "switchWords' parameter: its one caller hands AddressSettings.words (SwitchPage), as its comment says"),
             ("AppIconPicker.swift", ".help(\"\\(row.label): ", "the profile's icon label (\"MAIN\") in the icon designs' picker, not an account"),
             ("FirstRunViews.swift", "\" as \\(v.emailWords)\"", "the account's words as the app gives them (FirstRun.swift hands AddressSettings.words)"),
-            ("ExportPage.swift", "\\($0.label) points to", "a linked setup folder's label (a path), not an account"),
+            ("ExportWords.swift", "\\($0.label) points to", "a linked setup folder's label (a path), not an account"),
             ("SessionsMove.swift", "\\(k.label): changed since", "a setting's label (\"Emails\"), not an account"),
             ("SessionsMove.swift", "\\(d.label): \\(d.hereWords)", "a setting's label and its words (\"hidden\"/\"shown\"), not an account"),
-            ("Settings.swift", "\\($0.id)|\\($0.name)|\\($0.label)", "a change-detection key of the profiles (id, name, icon label), never drawn"),
+            ("SettingsModel.swift", "\\($0.id)|\\($0.name)|\\($0.label)", "a change-detection key of the profiles (id, name, icon label), never drawn"),
             ("SetupRow.swift", "out.append(label + \":\")", "a setup row's label (\"Skills\"), not an account"),
         ]
         var flagged: [String] = [], usedAllow = Set<Int>()
@@ -4750,7 +4760,7 @@ do {
         let items = MainActor.assumeIsolated { menuBarMenu(show).items.map(\.title) }
         let inMenu = items.contains(WeekReset.menuWords)
         if inMenu { check(items.count > 1 && items[1] == WeekReset.menuWords, "the menu item comes right after the row with the week line: \(items)") }
-        return (inMenu, AccountCard(row: AccountRow(entry: p, show: show), actions: acts).showsReset, dockPanelOf(p, show).weekReset)
+        return (inMenu, CardFacts(row: AccountRow(entry: p, show: show)).showsReset, dockPanelOf(p, show).weekReset)
     }
     func none(_ s: (menu: Bool, card: Bool, panel: Bool)) -> Bool { !s.menu && !s.card && !s.panel }
     check(none(shows(rec(e, week: 60))) && none(shows(rec(e, week: 80))) && none(shows(rec(e, week: 94.4))),
