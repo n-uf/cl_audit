@@ -242,6 +242,54 @@ do {
     d.removePersistentDomain(forName: suite)
 }
 
+// MARK: 7b. compact storage, and the originals set aside for it
+do {
+    let code = home + "/.claude-rm"
+    func back(_ id: String, _ place: URL, now: Date = Date()) -> String {
+        try! SessionsBackup.make(SessionsBackup.Source(AccountEntry(id: id, name: id, label: "X", configDir: code)), kind: .manual, window: false, place: place, now: now).id
+    }
+    /// One backup taken over (its original in .retired) and a new one, both in the store; one more folder of the first format.
+    func fill(_ place: URL) -> (taken: String, new: String, folder: String) {
+        try! fm.createDirectory(at: place, withIntermediateDirectories: true)
+        let taken = back("work", place, now: Date().addingTimeInterval(-60))
+        check(try! StorageWork.takeOver(LegacyBackup.all(place)[0], place: place, launch: "x"), "a backup taken over")
+        let new = back("work", place), staged = SessionsBackup.store(place)!
+        let folder = try! SessionsBackup.make(SessionsBackup.Source(AccountEntry(id: "main", name: "main", label: "X", configDir: code)), kind: .manual, window: false, place: place, forExport: true).id
+        check(staged.list().snapshots.count == 2 && staged.retired().count == 1, "…and a new one in the store")
+        return (taken, new, folder)
+    }
+    // in a folder the person chose
+    let (_, chosen) = world()
+    let ids = fill(chosen)
+    put(chosen.path + "/holiday.jpg"); put(chosen.path + "/Photos/a.jpg")
+    check(Set(Uninstall.placedBackups(chosen, own: Store.folder).map(\.path)) == [chosen.path + "/main", chosen.path + "/v2", chosen.path + "/.retired"], "compact storage and the originals beside it are cl_audit's, each whole")
+    let items = Uninstall.moveData(apps: [], folder: Store.folder, places: [chosen])
+    check(items.allSatisfy { $0.outcome == .trashed } && ["/v2", "/.retired", "/main", "/work"].allSatisfy { !there(chosen.path + $0) } && there(chosen.path + "/holiday.jpg") && there(chosen.path + "/Photos/a.jpg"),
+          "…and go to the Trash; the person's own things in the folder stay")
+    check(there("\(bin)/v2/snapshots/work/\(ids.new)/manifest.json") && there("\(bin)/.retired/\(ids.taken)/backup.json") && there("\(bin)/main/\(ids.folder)/backup.json"), "…whole: they can be put back")
+    check(Uninstall.placedBackups(chosen, own: Store.folder).isEmpty, "again: there is nothing left of them")
+
+    // things of the person's in those very folders, and folders of those names that aren't cl_audit's
+    let (_, mixed) = world()
+    let more = fill(mixed)
+    put(mixed.path + "/v2/my film.mov"); put(mixed.path + "/.retired/old letters/a.txt")
+    let found = Uninstall.placedBackups(mixed, own: Store.folder).map { String($0.path.dropFirst(mixed.path.count)) }
+    check(found.contains("/v2/blobs") && found.contains("/v2/snapshots") && found.contains("/v2/store.json") && found.contains("/.retired/\(more.taken)") && found.contains("/.retired/\(more.taken).json")
+          && !found.contains("/v2") && !found.contains("/.retired") && !found.contains { $0.contains("film") || $0.contains("letters") }, "with something else in them, only cl_audit's own things go (\(found.count))")
+    check(Uninstall.moveData(apps: [], folder: Store.folder, places: [mixed]).allSatisfy { $0.outcome == .trashed } && there(mixed.path + "/v2/my film.mov") && there(mixed.path + "/.retired/old letters/a.txt")
+          && !there(mixed.path + "/v2/blobs"), "…and the rest stays where it is")
+    let (_, theirs) = world()
+    put(theirs.path + "/v2/store.json", "a shop"); put(theirs.path + "/v2/blobs/x"); put(theirs.path + "/.retired/a.txt")
+    check(Uninstall.placedBackups(theirs, own: Store.folder).isEmpty, "a v2 and a .retired that aren't cl_audit's stay whole")
+
+    // in cl_audit's own folder they go with it
+    _ = world()
+    let own = Store.folder.appendingPathComponent("backups"), mine = fill(own)
+    check(Uninstall.placedBackups(own, own: Store.folder).isEmpty && Uninstall.moveData(apps: [], folder: Store.folder, places: [own]).map(\.outcome) == [.trashed] && !there(Store.folder.path)
+          && there("\(bin)/\(Store.folder.lastPathComponent)/backups/v2/snapshots/work/\(mine.new)/manifest.json") && there("\(bin)/\(Store.folder.lastPathComponent)/backups/.retired/\(mine.taken).json"),
+          "in cl_audit's own backups folder they go with its data, in one piece")
+}
+
 // MARK: 8. the wiring, by its text
 do {
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
