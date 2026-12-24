@@ -10,7 +10,7 @@ import ProfileCore
 
 extension SettingsPage {
     init(model: SettingsModel) {
-        let uninstall = UninstallUI.shared
+        let uninstall = UninstallUI.shared, diagnostics = DiagnosticsUI.shared
         var actions = SettingsPageActions()
         actions.openGeneral = { model.selection = SettingsModel.dashboardID }
         actions.openNew = { model.selection = SettingsModel.newID }
@@ -19,19 +19,20 @@ extension SettingsPage {
         actions.closeRemoval = { model.pendingRemoval = nil }
         actions.setUninstall = { uninstall.show = $0 }
         actions.setInstallHelp = { model.installHelp = $0 }
-        self.init(live: LiveValue([model, uninstall]) {
+        actions.setDiagnostics = { diagnostics.show = $0 }
+        self.init(live: LiveValue([model, uninstall, diagnostics]) {
             var v = SettingsPageValue()
             v.firstRun = model.isFirstRun
             v.generalChosen = model.selection == SettingsModel.dashboardID
             v.hasNew = model.draft != nil; v.newChosen = model.selection == SettingsModel.newID && model.draft != nil
             v.problem = model.problem ?? model.unsaved; v.message = model.message
             v.scrollTo = model.scrollTo
-            v.removing = model.pendingRemoval?.id; v.uninstalls = uninstall.show; v.installHelp = model.installHelp
+            v.removing = model.pendingRemoval?.id; v.uninstalls = uninstall.show; v.installHelp = model.installHelp; v.diagnostics = diagnostics.show
             return v
         }, actions: actions, parts: SettingsPageParts(
             firstRun: { FirstRunPage(model: model, width: $0) }, tiles: { ProfileTiles(model: model) }, detail: { Self.detail(model, width: $0) },
             newProfile: { NewAccountView(model: model) }, removal: { model.pendingRemoval.map { RemoveAccountSheet(entry: $0, model: model) } },
-            uninstall: { UninstallSheet(model: model) }, install: { ClaudeInstallSheet(model: model) }))
+            uninstall: { UninstallSheet(model: model) }, install: { ClaudeInstallSheet(model: model) }, diagnostics: { DoctorView() }))
     }
 
     /// The page the selection is about; nil: none (no profile to show).

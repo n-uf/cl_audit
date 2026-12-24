@@ -112,6 +112,7 @@ public struct GeneralActions {
     public var setUpdates: (Bool) -> Void
     /// The newer release's page, in the browser.
     public var openRelease: () -> Void
+    public var diagnostics: () -> Void
     public var uninstall: () -> Void
 
     public init(refreshAlerts: @escaping () -> Void, allowAlerts: @escaping () -> Void, startReading: @escaping () -> Void,
@@ -120,12 +121,12 @@ public struct GeneralActions {
                 setLast: @escaping (Int) -> Void, setDays: @escaping (Int) -> Void, setFace: @escaping (Face) -> Void,
                 setCardStyle: @escaping (PanelDesign) -> Void, setTimeGone: @escaping (TimeGoneLook) -> Void,
                 whatsNew: @escaping () -> Void, setUpdates: @escaping (Bool) -> Void, openRelease: @escaping () -> Void,
-                uninstall: @escaping () -> Void) {
+                diagnostics: @escaping () -> Void, uninstall: @escaping () -> Void) {
         self.refreshAlerts = refreshAlerts; self.allowAlerts = allowAlerts; self.startReading = startReading
         self.setHistory = setHistory; self.setStatusShown = setStatusShown; self.changePlace = changePlace; self.showPlace = showPlace
         self.defaultPlace = defaultPlace; self.dismissNote = dismissNote; self.setLast = setLast; self.setDays = setDays
         self.setFace = setFace; self.setCardStyle = setCardStyle; self.setTimeGone = setTimeGone; self.whatsNew = whatsNew
-        self.setUpdates = setUpdates; self.openRelease = openRelease; self.uninstall = uninstall
+        self.setUpdates = setUpdates; self.openRelease = openRelease; self.diagnostics = diagnostics; self.uninstall = uninstall
     }
 }
 
@@ -372,6 +373,9 @@ public struct DashboardSettings: View {
                     Text(v.cleanupShort).lineLimit(1)
                 }
                 .font(.system(size: 12)).foregroundStyle(face.soft)
+            }
+            SRow(label: "Something wrong?", info: "Looks at cl_audit itself, its agent, your profiles' folders, the backups and the Dock icons, and says what is fine and what isn't. It only reads. A copy of it to send to someone leaves out addresses, ids, keys, names and folders.") {
+                Button("Diagnostics…", action: actions.diagnostics).buttonStyle(PillButtonStyle(compact: true))
             }
             SRow(label: "Uninstall", info: "Removes every Dock icon app and its pin, the agent, saved usage, settings and caches, then moves cl_audit to the Trash. You choose per profile whether its Claude Code folder (signed out first) and its own Claude window's data go too; ~/.claude and the standard window are never deleted.") {
                 Button(action: actions.uninstall) { Text("Uninstall cl_audit").foregroundStyle(face.danger) }
