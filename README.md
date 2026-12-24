@@ -137,10 +137,12 @@ General ▸ Privacy ▸ **Usage history** turns that off.
 `api.anthropic.com/api/oauth/usage` (your 5-hour and weekly figures) and `api.anthropic.com/api/oauth/profile`
 (which account a profile is signed in to). When that read fails, cl_audit may also run Claude Code itself to ask for
 the same numbers (see [How it works](#how-it-works)): Claude Code then uses the profile's own Terminal sign-in, no
-token of cl_audit's is involved, and nothing is sent to a model. The one other request is for Claude's own public
-status page, `status.claude.com/api/v2/summary.json`: with no cookies, no login and nothing about you or your accounts,
+token of cl_audit's is involved, and nothing is sent to a model. Two other requests carry no cookies, no login and nothing about you
+or your accounts. One is for Claude's own public status page, `status.claude.com/api/v2/summary.json`,
 at most every 5 minutes (and once after a failed usage read), and never when Settings ▸ General ▸ Privacy ▸ **Show
-Claude's status problems** is off. There is no cl_audit server, no analytics and no sign-up, and nothing else goes over
+Claude's status problems** is off. The other asks GitHub whether a newer cl_audit is out,
+`api.github.com/repos/n-uf/cl_audit/releases/latest`, about once a day while cl_audit is open, and never when Settings ▸ General ▸
+About ▸ **Updates** is off; nothing is downloaded or installed. There is no cl_audit server, no analytics and no sign-up, and nothing else goes over
 the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt when the saved access key has
 run out, so Claude Code fetches a fresh one itself; cl_audit never writes it. The one exception is your own choice: with
 Antigravity on this Mac and **Show limits** pressed on the Dashboard (see [Other AI tools](#other-ai-tools-on-this-mac)),
@@ -1095,9 +1097,11 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
   Monitor; macOS restarts it if it's force-quit. To stop it, turn cl_audit off in System Settings ▸ General ▸ Login
   Items & Extensions.
 - **About:** the version and build (the same display sits at the top of Settings while nothing is being saved: "26.12.0
-  · build 1735", so a glance tells which build is open; select it to copy), a link to what's new, when the agent last
-  cleaned up ("Nothing to clean up · 11:38", "Cleaned up 2 leftovers · Thu 09:00"; the (i) lists what went) and
-  **Uninstall cl_audit** (see [Uninstalling](#uninstalling)).
+  · build 1735", so a glance tells which build is open; select it to copy), a link to what's new, **Updates** (on by default: GitHub
+  is asked about once a day whether a newer cl_audit is out) and **Newer version** ("26.12.3 is out" opens its page in the browser,
+  and the display at the top says it too; cl_audit downloads and installs nothing), when the agent last
+  cleaned up ("Nothing to clean up · 11:38", "Cleaned up 2 leftovers · Thu 09:00"; the (i) lists what went),
+  **Diagnostics…** (see [Diagnostics](#diagnostics)) and **Uninstall cl_audit** (see [Uninstalling](#uninstalling)).
 - **Privacy:** **Show emails** ("shown" / "hidden", see above), **Usage history** ("tokens, cost, CSV", read from
   this Mac's Claude Code session files; or "limits only": no session file is read and the dashboard shows the
   limits only), and **Show Claude's status problems** ("shown" / "hidden", on by default): the dot and the line when
@@ -1965,6 +1969,18 @@ cl_audit reads the usage from**: signing in only the Claude app leaves the numbe
 Staying with the old account: a CI token from `claude setup-token` (make a new one), claude.ai connectors and MCP
 servers, cloud sessions and environments, synced plugins, and the plan and billing. Its standby box remembers it,
 signed out; to watch its limits at the same time, give it a profile of its own (**New profile**).
+
+### Diagnostics
+
+When something looks wrong, Settings ▸ General ▸ About ▸ **Diagnostics…** says what cl_audit finds out about itself, each finding marked
+OK, Note, Check or Failed: its data folder and writers, the background agent and its login item, the profiles (their folders, whether
+`.claude.json` is there and names an account, two that share a folder or a window), the readings shared with cl_quick and agent-usage's command,
+the Waiting on you helper, the backups and the room they take, the Dock icons, and other AI tools. It only reads: nothing is made,
+mended or changed, no program is started, nothing goes over the network, and the Keychain and the sign-ins are left alone.
+
+**Copy redacted report** and **Export JSON…** give the same as text or a file to send to someone, with email addresses, account and organisation
+ids and names, keys, your home folder, your name and your profiles' names, ids and labels taken out. When in doubt it takes out more. Nothing is sent
+by cl_audit itself.
 
 ### Uninstalling
 
