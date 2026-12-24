@@ -31,14 +31,14 @@ public struct UsageNotice: Equatable {
 
 /// The notice in the limits' place: the heading (one line) over the sentence, tinted by its tone. A notice with a link
 /// (the split by hand) is its heading alone, as a link (`open`).
-public struct UsageNoticeView: View {
+struct UsageNoticeView: View {
     let notice: UsageNotice
     var open: (SettingsLink) -> Void = { _ in }
     @Environment(\.face) private var face
 
-    public init(notice: UsageNotice, open: @escaping (SettingsLink) -> Void = { _ in }) { self.notice = notice; self.open = open }
+    init(notice: UsageNotice, open: @escaping (SettingsLink) -> Void = { _ in }) { self.notice = notice; self.open = open }
 
-    public var body: some View {
+    var body: some View {
         let strong: Color = notice.tone == .red ? face.danger : (face.light ? .hex(0xa85f00) : .hex(0xffb24a))
         VStack(alignment: .leading, spacing: 3) {
             if notice.tone == .muted {
@@ -73,7 +73,7 @@ public struct SettingsLink: Equatable {
 
 /// A line of text that is a link, in its own colour (the split's amber stays amber), with a " ›" after it: on hover the
 /// pointing hand and an underline. The card's, the menu bar row's and the Dock panel's.
-public struct LineLink: View {
+struct LineLink: View {
     let text: String
     let color: Color
     var size: CGFloat = 11.5
@@ -81,11 +81,11 @@ public struct LineLink: View {
     let action: () -> Void
     @State private var hover = false
 
-    public init(text: String, color: Color, size: CGFloat = 11.5, weight: Font.Weight = .regular, action: @escaping () -> Void) {
+    init(text: String, color: Color, size: CGFloat = 11.5, weight: Font.Weight = .regular, action: @escaping () -> Void) {
         self.text = text; self.color = color; self.size = size; self.weight = weight; self.action = action
     }
 
-    public var body: some View {
+    var body: some View {
         Button(action: action) {
             Text(text + " ›").font(.system(size: size, weight: weight)).foregroundStyle(color).underline(hover, color: color)
                 .lineLimit(1).truncationMode(.tail)
@@ -122,16 +122,16 @@ public struct AgeWords: Equatable {
 /// numbers: the lamp lit amber, then "Numbers from 14:02 · the usage service is busy, next try in 2 min" in BoxNote's
 /// caution amber (where there's no face, the panel and the menu, the display's amber for the light or dark appearance). A
 /// refresh that failed while the numbers are recent: "Last refresh failed: …" in the muted grey, no lamp.
-public struct NumbersLine: View {
+struct NumbersLine: View {
     let text: String
     var old = true
     var size: CGFloat = 11
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
 
-    public init(text: String, old: Bool = true, size: CGFloat = 11) { self.text = text; self.old = old; self.size = size }
+    init(text: String, old: Bool = true, size: CGFloat = 11) { self.text = text; self.old = old; self.size = size }
 
-    public var body: some View {
+    var body: some View {
         let c = old ? OldLook.amber(face, scheme) : OldLook.dim(face)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if old { LED(color: c, size: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 } }
@@ -213,10 +213,10 @@ public struct PlanBadge: View {
 
 /// A face key in the cl-quick Download key's build: a coloured gradient with fine pinstripes, a light top edge, a dark rim,
 /// dark printing. Red: Sign in… (the sign-in is wrong or gone). Orange: Switch account (a limit is full).
-public struct FaceKeyStyle: ButtonStyle {
+struct FaceKeyStyle: ButtonStyle {
     /// Amber: the window key while the window is on another account than Terminal (the split). Green: Use reset (the week
     /// full, a week reset through Claude Code: WeekReset).
-    public enum Tint { case red, orange, amber, green }
+    enum Tint { case red, orange, amber, green }
     var tint: Tint
     var width: CGFloat? = nil
     /// The key keeps a lamp before its label (the window key: its window open).
@@ -224,17 +224,17 @@ public struct FaceKeyStyle: ButtonStyle {
     /// The card's compact height (the Dock panel's keys row).
     var compact = false
 
-    public init(tint: Tint, width: CGFloat? = nil, lamp: Bool = false, compact: Bool = false) {
+    init(tint: Tint, width: CGFloat? = nil, lamp: Bool = false, compact: Bool = false) {
         self.tint = tint; self.width = width; self.lamp = lamp; self.compact = compact
     }
 
-    public func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View {
         FaceKeyLabel(tint: tint, width: width, pressed: configuration.isPressed, lamp: lamp, compact: compact) { configuration.label }
     }
 }
 
 /// The face key's look, also used as a menu's label (Switch account opens a menu).
-public struct FaceKeyLabel<L: View>: View {
+struct FaceKeyLabel<L: View>: View {
     let tint: FaceKeyStyle.Tint
     var width: CGFloat? = nil
     var pressed = false
@@ -243,12 +243,12 @@ public struct FaceKeyLabel<L: View>: View {
     @ViewBuilder let label: () -> L
     @State private var hover = false
 
-    public init(tint: FaceKeyStyle.Tint, width: CGFloat? = nil, pressed: Bool = false, lamp: Bool = false, compact: Bool = false,
-                @ViewBuilder label: @escaping () -> L) {
+    init(tint: FaceKeyStyle.Tint, width: CGFloat? = nil, pressed: Bool = false, lamp: Bool = false, compact: Bool = false,
+         @ViewBuilder label: @escaping () -> L) {
         self.tint = tint; self.width = width; self.pressed = pressed; self.lamp = lamp; self.compact = compact; self.label = label
     }
 
-    public var body: some View {
+    var body: some View {
         let (top, bottom, rim, ink): (UInt32, UInt32, UInt32, UInt32) = switch tint {
         case .red: (0xf4907f, 0xdc5a4b, 0x5e170d, 0x1f0705)
         case .orange: (0xf4a075, 0xe47b4c, 0x5e240d, 0x1d0b04)

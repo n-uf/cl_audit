@@ -386,10 +386,10 @@ public struct DashboardSettings: View {
 }
 
 /// The strip's tile for the dashboard settings.
-public struct DashboardTile: View {
+struct DashboardTile: View {
     let selected: Bool
-    public init(selected: Bool) { self.selected = selected }
-    public var body: some View {
+    init(selected: Bool) { self.selected = selected }
+    var body: some View {
         TileKey(selected: selected) { TileText(title: "General", sub: "cl_audit · looks · widget · Dock") }
     }
 }

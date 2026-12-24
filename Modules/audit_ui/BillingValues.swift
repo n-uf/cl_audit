@@ -183,7 +183,7 @@ private struct BillingSourceKey: EnvironmentKey { static let defaultValue: Billi
 extension EnvironmentValues {
     /// The source `BillingFields` reads. A view tree that draws them sets it once, near its root (`.billing(_:)`); with none set
     /// they draw nothing.
-    public var billingSource: BillingSource? {
+    var billingSource: BillingSource? {
         get { self[BillingSourceKey.self] }
         set { self[BillingSourceKey.self] = newValue }
     }
@@ -195,7 +195,7 @@ extension View {
 }
 
 /// What a field's text says once it is read.
-public enum BillingTyped<Value: Equatable>: Equatable {
+enum BillingTyped<Value: Equatable>: Equatable {
     case set(Value)
     /// Emptied: the estimate (or the plan's own price) comes back.
     case clear

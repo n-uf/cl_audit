@@ -83,7 +83,7 @@ public struct Limit: Identifiable, Equatable {
     }
 
     /// The pace as it may be drawn now (LimitForecast.holds): it outlives neither its reset nor the moment it named.
-    public var livePace: LimitForecast? { pace.flatMap { $0.holds(percent: p, resets: resets) ? $0 : nil } }
+    var livePace: LimitForecast? { pace.flatMap { $0.holds(percent: p, resets: resets) ? $0 : nil } }
 
     /// How much of the window has already passed, in %, from the reset time.
     public var elapsed: Double? { windowElapsed(resets, window) }
@@ -159,7 +159,7 @@ extension LevelTone {
 
 extension FaceTheme {
     /// A usage level's colour for text: the panels', a little darker on the light Silver plate.
-    public func levelColor(_ p: Double?) -> Color { levelColor(LevelTone(Level.of(p))) }
+    func levelColor(_ p: Double?) -> Color { levelColor(LevelTone(Level.of(p))) }
 }
 
 // MARK: - The slots of a row of dashboard cards
@@ -207,24 +207,24 @@ public struct CardSlots: Equatable {
     /// The space between slots: the style's own between its bar rows (LimitsView).
     public static func spacing(_ design: PanelDesign) -> CGFloat { design == .glow ? 8 : 9 }
     /// The dashboard's cards' coordinate space, for the slots' marks.
-    public static let space = "cardSlots"
+    static let space = "cardSlots"
     /// Offscreen renders only: the slots and keys mark where they are (CardSlotMarks), so the render can check a row.
     nonisolated(unsafe) public static var marks = false
 }
 
 /// Where each slot and each card's keys are, in the dashboard's cards (CardSlots.space): card id → tops, and
 /// "keys:" + id → the keys' top. Only the render reads it, to check that a row lines up.
-public struct CardSlotMarks: PreferenceKey {
-    public static let defaultValue: [String: [CGFloat]] = [:]
-    public static func reduce(value: inout [String: [CGFloat]], nextValue: () -> [String: [CGFloat]]) {
+struct CardSlotMarks: PreferenceKey {
+    static let defaultValue: [String: [CGFloat]] = [:]
+    static func reduce(value: inout [String: [CGFloat]], nextValue: () -> [String: [CGFloat]]) {
         value.merge(nextValue()) { $0 + $1 }
     }
 }
 
 /// Each dashboard card's head and strip as it draws them (card id → height), for its row's CardSlots.header.
-public struct CardHeaderHeights: PreferenceKey {
-    public static let defaultValue: [String: CGFloat] = [:]
-    public static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
+struct CardHeaderHeights: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
         value.merge(nextValue()) { max($0, $1) }
     }
 }
@@ -232,7 +232,7 @@ public struct CardHeaderHeights: PreferenceKey {
 private struct CardSlotsKey: EnvironmentKey { static let defaultValue: CardSlots? = nil }
 extension EnvironmentValues {
     /// The slots of a dashboard card's row (ProfileCards); nil everywhere else.
-    public var cardSlots: CardSlots? {
+    var cardSlots: CardSlots? {
         get { self[CardSlotsKey.self] }
         set { self[CardSlotsKey.self] = newValue }
     }
@@ -240,7 +240,7 @@ extension EnvironmentValues {
 
 extension View {
     /// Marks this view's top for CardSlotMarks under `key`, in the render only (CardSlots.marks); nothing without a key.
-    @ViewBuilder public func cardSlotMark(_ key: String?) -> some View {
+    @ViewBuilder func cardSlotMark(_ key: String?) -> some View {
         if let key, CardSlots.marks {
             background(GeometryReader { g in
                 Color.clear.preference(key: CardSlotMarks.self, value: [key: [g.frame(in: .named(CardSlots.space)).minY]])

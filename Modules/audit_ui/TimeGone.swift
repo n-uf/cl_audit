@@ -18,7 +18,7 @@ extension PaceVerdict {
 }
 
 /// The words of time gone, one spelling for the line under a bar and for a screen reader.
-public enum TimeGoneWords {
+enum TimeGoneWords {
     /// "31% of the window gone"
     static func gone(_ elapsed: Double) -> String { Pace.gone(elapsed) }
 
@@ -33,13 +33,13 @@ public enum TimeGoneWords {
 
 /// The thin bar of time gone, above a limit's usage bar: a track and, over it, the share of the window gone, in the face's ink
 /// at the strengths of the sketch (about half for the fill, about a fifteenth for the track). Neutral at every level, no glow.
-public struct TimeGoneBar: View {
+struct TimeGoneBar: View {
     /// A card's thin bar is 3 pt high with 3 pt between it and the usage bar; the Dock icon's is 1.5 pt with 2 pt (the app draws that
     /// one itself: Painter).
-    public static let height: CGFloat = 3
-    public static let gap: CGFloat = 3
+    static let height: CGFloat = 3
+    static let gap: CGFloat = 3
     /// The ink's strength: the fill and the track.
-    public static let fillStrength = 0.5, trackStrength = 0.07
+    static let fillStrength = 0.5, trackStrength = 0.07
 
     let elapsed: Double
     let ink: Color
@@ -47,14 +47,14 @@ public struct TimeGoneBar: View {
 
     /// `elapsed`: the share of the window gone, 0…100 (held inside). `ink`: the face's print, white in a dark face and black in
     /// a light one.
-    public init(elapsed: Double, ink: Color, height: CGFloat = TimeGoneBar.height) {
+    init(elapsed: Double, ink: Color, height: CGFloat = TimeGoneBar.height) {
         self.elapsed = elapsed; self.ink = ink; self.height = height
     }
 
     /// The fill's share of the track, 0…1.
     static func fraction(_ elapsed: Double) -> CGFloat { CGFloat(min(max(elapsed, 0), 100)) / 100 }
 
-    public var body: some View {
+    var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(ink.opacity(Self.trackStrength))
@@ -68,15 +68,15 @@ public struct TimeGoneBar: View {
 
 /// When a limit's bar carries the time-gone mark: the rules of PaceVerdict, one for every bar. Old numbers, no number or no reset
 /// time, a limit that is 100% used, the window's first percent and a window that is over show none.
-public enum TimeGoneMarkRule {
+enum TimeGoneMarkRule {
     /// `elapsed` (the share of the window gone, 0…100) when the bar shows its mark, else nil.
-    public static func elapsed(percent: Double?, elapsed: Double?, stale: Bool = false) -> Double? {
+    static func elapsed(percent: Double?, elapsed: Double?, stale: Bool = false) -> Double? {
         guard let e = elapsed, e < 100 else { return nil }
         return PaceVerdict.of(percent: percent, elapsed: e, stale: stale) == nil ? nil : e
     }
 }
 
-public extension View {
+extension View {
     /// The time-gone mark across this bar (the bar's own height, `barHeight`), when `elapsed` is given (TimeGoneMarkRule): the
     /// one way every limit bar carries it, whatever its look. The bar then also says "31% of the window gone" to VoiceOver (a place
     /// that already says it in its own label, as the Pace and Segments cards do, ignores its children, so it is said once).
@@ -94,24 +94,24 @@ public extension View {
 /// The white tick of time gone, across a usage bar (put it as the bar's overlay, the bar's own height): a small capsule 1.5 pt wide,
 /// 2 pt proud of the bar above and below (4 pt taller than the bar; 3 pt over a bar thinner than 4 pt), white at about 0.9 with a
 /// soft dark edge so it shows on any plate.
-public struct TimeGoneMark: View {
+struct TimeGoneMark: View {
     let elapsed: Double
     let barHeight: CGFloat
     /// The tick's width.
-    public static let width: CGFloat = 1.5
+    static let width: CGFloat = 1.5
 
-    public init(elapsed: Double, barHeight: CGFloat) { self.elapsed = elapsed; self.barHeight = barHeight }
+    init(elapsed: Double, barHeight: CGFloat) { self.elapsed = elapsed; self.barHeight = barHeight }
 
     /// The tick's height over a bar `barHeight` high.
-    public static func height(forBar barHeight: CGFloat) -> CGFloat { barHeight + (barHeight < 4 ? 3 : 4) }
+    static func height(forBar barHeight: CGFloat) -> CGFloat { barHeight + (barHeight < 4 ? 3 : 4) }
 
     /// The tick's place along a bar `width` wide: the window gone, kept inside the bar's ends so the tick is never cut off.
-    public static func x(elapsed: Double, width: CGFloat) -> CGFloat {
+    static func x(elapsed: Double, width: CGFloat) -> CGFloat {
         let half = Self.width / 2
         return min(max(width * CGFloat(min(max(elapsed, 0), 100)) / 100, half), max(width - half, half))
     }
 
-    public var body: some View {
+    var body: some View {
         GeometryReader { g in
             Capsule()
                 .fill(Color.white.opacity(0.9))

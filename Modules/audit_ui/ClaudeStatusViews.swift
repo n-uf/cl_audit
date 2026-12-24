@@ -25,14 +25,14 @@ public enum ClaudeStatusTone: Equatable {
 
 /// The small dot after a profile's name (the card's header): amber, red for an outage. A resolved one has none, so callers
 /// don't draw one for it.
-public struct ClaudeStatusDot: View {
+struct ClaudeStatusDot: View {
     let tone: ClaudeStatusTone
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
 
-    public init(tone: ClaudeStatusTone) { self.tone = tone }
+    init(tone: ClaudeStatusTone) { self.tone = tone }
 
-    public var body: some View {
+    var body: some View {
         let c = tone.color(face, scheme)
         Circle().fill(c).frame(width: 7, height: 7)
             .shadow(color: c.opacity(0.8), radius: 2.5)
@@ -43,7 +43,7 @@ public struct ClaudeStatusDot: View {
 /// The one line: a dot (none for a resolved one), the words, and an arrow at the end saying a click opens the status page. In a
 /// box on the card (`boxed`), plain in a menu. Also the failed read's line while Claude reports a problem (the same line, said
 /// once).
-public struct ClaudeStatusLine: View {
+struct ClaudeStatusLine: View {
     let text: String
     let tone: ClaudeStatusTone
     var boxed = false
@@ -53,11 +53,11 @@ public struct ClaudeStatusLine: View {
     @Environment(\.colorScheme) private var scheme
     @State private var hover = false
 
-    public init(text: String, tone: ClaudeStatusTone, boxed: Bool = false, size: CGFloat = 11, open: @escaping () -> Void) {
+    init(text: String, tone: ClaudeStatusTone, boxed: Bool = false, size: CGFloat = 11, open: @escaping () -> Void) {
         self.text = text; self.tone = tone; self.boxed = boxed; self.size = size; self.open = open
     }
 
-    public var body: some View {
+    var body: some View {
         let c = tone.color(face, scheme)
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {

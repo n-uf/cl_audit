@@ -98,14 +98,14 @@ struct CapacityNames: View {
 /// What a click on an account's payment opens: its name as the row shows it (a hidden address stays its stand-in), its plan, and the
 /// billing fields of Settings ▸ General ▸ Billing (`BillingFields`: the same view, the same source, so a change shows in every
 /// place at once). A popover doesn't inherit the window's face: the row's own is handed in.
-public struct CapacityBillingPanel: View {
+struct CapacityBillingPanel: View {
     let row: CapacityRow
     let billing: BillingSource
     let face: FaceTheme
 
-    public init(row: CapacityRow, billing: BillingSource, face: FaceTheme) { self.row = row; self.billing = billing; self.face = face }
+    init(row: CapacityRow, billing: BillingSource, face: FaceTheme) { self.row = row; self.billing = billing; self.face = face }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 CapacityNames(row: row).layoutPriority(1)
@@ -484,7 +484,7 @@ public struct CapacityCard: View {
 
     /// The whole card as its popover draws it (the payments' fields open under their row, not in a popover of their own), with the fields of
     /// the account `key` already open: for the pictures.
-    public func inPopup(opening key: String? = nil) -> some View {
+    func inPopup(opening key: String? = nil) -> some View {
         CapacityCard(feed: feed, privacy: privacy, billing: billing, form: .full, inline: true).environment(\.capacityOpenRow, key)
     }
 

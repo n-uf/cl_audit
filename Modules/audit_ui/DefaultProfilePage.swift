@@ -534,7 +534,7 @@ public struct OwnWindowMark: View {
 extension DisplayWindow {
     /// The display never wraps, so on a narrow page its second half keeps only its first part ("· nothing written yet ·
     /// nothing is ever overwritten" becomes "· nothing written yet"), which always fits a 340 pt column.
-    public static func narrowed(_ dim: String?, width: CGFloat) -> String? {
+    static func narrowed(_ dim: String?, width: CGFloat) -> String? {
         guard width < 460, let dim else { return dim }
         let bare = dim.hasPrefix("· ") ? String(dim.dropFirst(2)) : dim
         guard let first = bare.components(separatedBy: " · ").first else { return dim }

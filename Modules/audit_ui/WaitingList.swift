@@ -64,14 +64,14 @@ struct WaitingRowView: View {
 /// per row height of its movement, what's left over carried so a slow swipe still steps. Up (a positive delta, as a page
 /// scrolls) shows the rows above. nil: the list doesn't move that way (at that end, 3 rows or fewer, a sideways scroll, no
 /// movement), so the scroll goes on to the page.
-public enum WaitingListScroll {
-    public struct Step: Equatable {
-        public var top: Int, carry: CGFloat
-        public init(top: Int, carry: CGFloat) { self.top = top; self.carry = carry }
+enum WaitingListScroll {
+    struct Step: Equatable {
+        var top: Int, carry: CGFloat
+        init(top: Int, carry: CGFloat) { self.top = top; self.carry = carry }
     }
 
-    public static func step(top: Int, count: Int, dx: CGFloat, dy: CGFloat, precise: Bool, carry: CGFloat,
-                            window: Int = WaitingCardList.window, row: CGFloat = WaitingCardList.rowHeight) -> Step? {
+    static func step(top: Int, count: Int, dx: CGFloat, dy: CGFloat, precise: Bool, carry: CGFloat,
+                     window: Int = WaitingCardList.window, row: CGFloat = WaitingCardList.rowHeight) -> Step? {
         let last = max(count - window, 0)
         guard last > 0, dy != 0, abs(dy) >= abs(dx) else { return nil }
         let first = min(max(top, 0), last)

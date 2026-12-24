@@ -15,7 +15,7 @@ public struct ProfileTiles: View {
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
     /// Offscreen renders only: a tile shown mid-drag (never saved).
-    nonisolated(unsafe) public static var renderDrag: ProfileDrag?
+    nonisolated(unsafe) static var renderDrag: ProfileDrag?
 
     public init<Tile: View>(live: LiveValue<[String]>, move: @escaping (_ id: String, _ to: Int) -> Void, step: @escaping (_ id: String, _ by: Int) -> Void,
                             @ViewBuilder tile: @escaping (_ id: String) -> Tile) {
@@ -63,7 +63,7 @@ public struct ProfileCards: View {
     nonisolated(unsafe) private static var lastHeaders: [String: CGFloat] = [:]       // the last ones measured, for a grid made again
     @Environment(\.face) private var face
     /// Offscreen renders only: a card shown mid-drag (never saved).
-    nonisolated(unsafe) public static var renderDrag: ProfileDrag?
+    nonisolated(unsafe) static var renderDrag: ProfileDrag?
     public static let minWidth: CGFloat = 352, spacing: CGFloat = 12
 
     public init<Card: View>(live: LiveValue<[CardSlots]>, move: @escaping (_ id: String, _ to: Int, _ shown: [String]) -> Void,
@@ -115,17 +115,17 @@ public struct ProfileCards: View {
 
 /// The dashboard's display after a card was dropped: "Saved · order" for a moment (the tile bar's own words, from the
 /// same save), else what `content` says.
-public struct SavedOrderDisplay<Content: View>: View {
+struct SavedOrderDisplay<Content: View>: View {
     /// The new order was saved just now.
     @ObservedObject var saved: LiveValue<Bool>
     let height: CGFloat
     let content: Content
 
-    public init(saved: LiveValue<Bool>, height: CGFloat, @ViewBuilder content: () -> Content) {
+    init(saved: LiveValue<Bool>, height: CGFloat, @ViewBuilder content: () -> Content) {
         self.saved = saved; self.height = height; self.content = content()
     }
 
-    public var body: some View {
+    var body: some View {
         if saved.value {
             DisplayWindow(text: "Saved", dim: "· order", tone: .ok, height: height, fill: true)
                 .frame(minWidth: 300, idealWidth: 300, maxWidth: .infinity)
@@ -134,9 +134,9 @@ public struct SavedOrderDisplay<Content: View>: View {
 }
 
 /// The tile bar's ⓘ: what the order does, and what it leaves alone.
-public struct ProfileOrderInfo: View {
+struct ProfileOrderInfo: View {
     public init() {}
-    public var body: some View {
+    var body: some View {
         InfoDot(text: "Drag a profile's tile left or right to change the order. On the dashboard, drag a profile's card, or its key in the top strip: it's the same order. The dashboard, the launcher (⌘1, ⌘2…), the menu bar icons, the widget, the usage history and the Dock menu follow it. It's saved when you let go.\nThe menu bar icons line up in the new order; ⌘-drag still moves them after.\nThe Dock icons stay where they are: the Dock is macOS's, so move them there. (With General ▸ Dock ▸ Keep in order on, cl_audit puts them in this order the next time it arranges the Dock: Arrange Dock, or adding, renaming or removing a profile.)")
     }
 }

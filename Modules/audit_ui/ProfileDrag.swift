@@ -5,10 +5,10 @@ import CLUI
 import SwiftUI
 
 /// A profile being dragged: which one, and how far the pointer has moved since it was picked up.
-public struct ProfileDrag: Equatable {
-    public var id: String
-    public var offset: CGSize
-    public init(id: String, offset: CGSize) { self.id = id; self.offset = offset }
+struct ProfileDrag: Equatable {
+    var id: String
+    var offset: CGSize
+    init(id: String, offset: CGSize) { self.id = id; self.offset = offset }
 }
 
 /// Where the dragged profile lands, as the last layout worked it out (read at the drop).
@@ -18,7 +18,7 @@ public final class ProfileDragLanding {
 }
 
 /// Marks the socket among a layout's subviews.
-public struct ProfileDragSocket: LayoutValueKey { public static let defaultValue = false }
+struct ProfileDragSocket: LayoutValueKey { static let defaultValue = false }
 
 /// Marks the capacity card the grid holds in its first place (CardGrid).
 struct CapacityLead: LayoutValueKey { static let defaultValue = false }
@@ -28,8 +28,8 @@ struct CapacityLead: LayoutValueKey { static let defaultValue = false }
 /// `state` is cleared by itself when the drag ends or is cut short (a menu opening, the window losing focus), so
 /// nothing is left lifted, and only a drag that ends moves anything.
 public enum ProfileDragGesture {
-    public static func make(_ id: String, state: GestureState<ProfileDrag?>, enabled: Bool, landing: ProfileDragLanding,
-                            drop: @escaping (String, Int) -> Void) -> some Gesture {
+    static func make(_ id: String, state: GestureState<ProfileDrag?>, enabled: Bool, landing: ProfileDragLanding,
+                     drop: @escaping (String, Int) -> Void) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .updating(state) { v, drag, _ in if enabled { drag = ProfileDrag(id: id, offset: v.translation) } }
             .onEnded { _ in
@@ -48,8 +48,8 @@ extension View {
     /// (a tile); otherwise the view's keys go first, so a drag never starts from one (a card's Show window, Terminal…).
     /// `step`: VoiceOver's Move left / Move right, for a view that is one element (a tile; a card's keys are each
     /// their own, and would all get them).
-    public func profileDragItem<G: Gesture>(lifted: Bool, live: Bool, scale: CGFloat, shadow: CGFloat, gesture: G,
-                                            overOwnClicks: Bool, step: ((Int) -> Void)? = nil) -> some View {
+    func profileDragItem<G: Gesture>(lifted: Bool, live: Bool, scale: CGFloat, shadow: CGFloat, gesture: G,
+                                     overOwnClicks: Bool, step: ((Int) -> Void)? = nil) -> some View {
         self
             .scaleEffect(lifted ? scale : 1)
             .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? shadow : 0, y: lifted ? shadow * 0.7 : 0)
@@ -80,11 +80,11 @@ private struct ProfileDragAttach<G: Gesture>: ViewModifier {
 }
 
 /// Where a dragged profile would land: the space it leaves, sunk in, with a dim lamp strip.
-public struct DropSocket: View {
+struct DropSocket: View {
     var radius: CGFloat = 4
     @Environment(\.face) private var face
-    public init(radius: CGFloat = 4) { self.radius = radius }
-    public var body: some View {
+    init(radius: CGFloat = 4) { self.radius = radius }
+    var body: some View {
         WellShape(well: face.track, radius: radius)
             .overlay(LampStrip(color: FaceTheme.led.opacity(0.5)))
             .allowsHitTesting(false)
@@ -96,17 +96,17 @@ public struct DropSocket: View {
 /// socket there), and the dragged one where the pointer has it, kept between the first and the last tile.
 /// Given less room than the tiles' own widths (the dashboard's strip in a narrow window), tiles that can get narrower
 /// do, rather than the row running past its strip.
-public struct ProfileTilesLayout: Layout {
+struct ProfileTilesLayout: Layout {
     var spacing: CGFloat
     var dragged: Int?                 // the dragged tile's index
     var offset: CGSize
     let landing: ProfileDragLanding
 
-    public init(spacing: CGFloat, dragged: Int? = nil, offset: CGSize, landing: ProfileDragLanding) {
+    init(spacing: CGFloat, dragged: Int? = nil, offset: CGSize, landing: ProfileDragLanding) {
         self.spacing = spacing; self.dragged = dragged; self.offset = offset; self.landing = landing
     }
 
-    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let tiles = subviews.filter { !$0[ProfileDragSocket.self] }
         let widths = self.widths(tiles, room: proposal.width)
         return CGSize(width: widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0)),
@@ -122,7 +122,7 @@ public struct ProfileTilesLayout: Layout {
 
     /// The tiles' widths: each its own while they fit in `room`; else each gives up part of what it could, in proportion
     /// (a long name more than a short one), never below its least. Tiles that can't get narrower keep their widths.
-    public static func widths(ideal: [CGFloat], least: [CGFloat], room: CGFloat?, spacing: CGFloat) -> [CGFloat] {
+    static func widths(ideal: [CGFloat], least: [CGFloat], room: CGFloat?, spacing: CGFloat) -> [CGFloat] {
         let gaps = spacing * CGFloat(max(ideal.count - 1, 0))
         let least = zip(ideal, least).map { min($0, $1) }
         guard let room, room.isFinite, ideal.reduce(0, +) + gaps > room else { return ideal }
@@ -133,7 +133,7 @@ public struct ProfileTilesLayout: Layout {
     }
 
     /// The tiles side by side, in `order`, from the bar's left edge.
-    public static func row(_ widths: [CGFloat], spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
+    static func row(_ widths: [CGFloat], spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
         { order in
             var x = bounds.minX
             return order.map { i in
@@ -143,7 +143,7 @@ public struct ProfileTilesLayout: Layout {
         }
     }
 
-    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let tiles = subviews.filter { !$0[ProfileDragSocket.self] }
         let widths = self.widths(tiles, room: bounds.width)
         let plan = ProfileDragPlan(count: tiles.count, dragged: dragged, offset: offset,
@@ -156,12 +156,12 @@ public struct ProfileTilesLayout: Layout {
 /// order (frame k for the k-th of the order). The dragged one follows the pointer, kept inside the area the items take
 /// (so a tile never passes General or ＋, a card never leaves the cards), and lands in the place whose middle is
 /// nearest its own; the others are laid out around that place, where the socket goes.
-public struct ProfileDragPlan {
-    public var frames: [CGRect]              // each item's frame, by its index in the list
-    public var target: Int?                  // the dragged one's index once moved
-    public var socket: CGRect?
+struct ProfileDragPlan {
+    var frames: [CGRect]              // each item's frame, by its index in the list
+    var target: Int?                  // the dragged one's index once moved
+    var socket: CGRect?
 
-    public init(count: Int, dragged: Int?, offset: CGSize, arrange: ([Int]) -> [CGRect]) {
+    init(count: Int, dragged: Int?, offset: CGSize, arrange: ([Int]) -> [CGRect]) {
         let ids = Array(0..<count)
         let home = arrange(ids)
         frames = home
@@ -194,7 +194,7 @@ public struct ProfileDragPlan {
 
 /// Cards in columns of at least `minWidth`; every card in a row gets the row's tallest height, so the
 /// cards line up whatever panel design each account uses.
-public struct CardGrid: Layout {
+struct CardGrid: Layout {
     var minWidth: CGFloat = 270
     var spacing: CGFloat = 12
     /// While a card is dragged (ProfileCards): which one, how far, and where it lands.
@@ -216,7 +216,7 @@ public struct CardGrid: Layout {
     }
 
     /// How many cards a row holds at `width` (the dashboard's rows, and so its slots: ProfileCards, CardSlots).
-    public static func columns(_ width: CGFloat?, count: Int, minWidth: CGFloat, spacing: CGFloat) -> Int {
+    static func columns(_ width: CGFloat?, count: Int, minWidth: CGFloat, spacing: CGFloat) -> Int {
         let width = usable(width, count: count, minWidth: minWidth, spacing: spacing)
         let fit = ((width + spacing) / (minWidth + spacing)).rounded(.down)
         // empty columns stay empty, so a single card keeps a column's width instead of filling the window
@@ -242,7 +242,7 @@ public struct CardGrid: Layout {
     private func cards(_ subviews: Subviews) -> [LayoutSubview] { subviews.filter { !$0[ProfileDragSocket.self] && !$0[CapacityLead.self] } }
     private func lead(_ subviews: Subviews) -> LayoutSubview? { subviews.first { $0[CapacityLead.self] } }
 
-    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let cards = cards(subviews), lead = lead(subviews)
         let width = usable(proposal.width, count: cards.count + (lead == nil ? 0 : 1))
         let g = grid(cards, lead: lead, width: width)
@@ -259,7 +259,7 @@ public struct CardGrid: Layout {
     }
 
     /// The cards in `order`, with the capacity card (its height, if there is one) before them in the first place.
-    public static func arrange(_ heights: [CGFloat], lead: CGFloat?, cols: Int, colWidth: CGFloat, spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
+    static func arrange(_ heights: [CGFloat], lead: CGFloat?, cols: Int, colWidth: CGFloat, spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
         guard let lead else { return arrange(heights, cols: cols, colWidth: colWidth, spacing: spacing, in: bounds) }
         let all = arrange([lead] + heights, cols: cols, colWidth: colWidth, spacing: spacing, in: bounds)
         return { order in Array(all([0] + order.map { $0 + 1 }).dropFirst()) }
@@ -281,7 +281,7 @@ public struct CardGrid: Layout {
         }
     }
 
-    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let cards = cards(subviews), lead = lead(subviews)
         let g = grid(cards, lead: lead, width: bounds.width)
         let heights = cards.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }

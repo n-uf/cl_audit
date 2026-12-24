@@ -8,21 +8,21 @@ import CLUI
 import SwiftUI
 
 /// The amber caution panel at the top of such a page: the warning triangle, the title in bold, the body muted.
-public struct ExperimentalPanel: View {
+struct ExperimentalPanel: View {
     /// The flow, as the body's first words: "Account switching", "Export and Move to another Mac".
     let flow: String
     /// The flow names more than one thing ("… are still unstable").
     var plural = false
     @Environment(\.face) private var face
 
-    public init(flow: String, plural: Bool = false) { self.flow = flow; self.plural = plural }
+    init(flow: String, plural: Bool = false) { self.flow = flow; self.plural = plural }
 
     static let title = "Experimental: may lose data"
     static func body(_ flow: String, plural: Bool = false) -> String {
         "\(flow) \(plural ? "are" : "is") still unstable and can lose data. Don't use it on anything you can't afford to lose. It's here to help with testing only."
     }
 
-    public var body: some View {
+    var body: some View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(face.caution)
                 .padding(.top, 1)
@@ -86,7 +86,7 @@ public struct ExperimentalConsent: View {
     static let title = "Experimental feature: risk of data loss"
     static let box = "I understand the risk and use this feature at my own risk."
 
-    public static func paragraphs(_ flow: String, plural: Bool = false) -> [String] {
+    static func paragraphs(_ flow: String, plural: Bool = false) -> [String] {
         [ "\(flow) \(plural ? "are" : "is") experimental. \(plural ? "They are" : "It is") still unstable and may lose or damage data, such as sessions, transcripts, settings or sign-ins, and Undo may not bring everything back.",
           "Use \(plural ? "them" : "it") only for testing, never on anything you can't afford to lose. Before you go on, make your own copy of anything you need.",
           "cl_audit is provided as is, without warranty of any kind. As far as the law allows, its authors aren't liable for any loss or damage that comes from using it (PolyForm Perimeter License 1.0.1, No Liability)." ]
@@ -133,7 +133,7 @@ public struct ConsentApp {
 extension View {
     /// The consent sheet for `request` (nil: none): Cancel drops it and nothing runs; Continue (the box ticked) has it noted
     /// and runs it.
-    public func experimentalConsent(_ request: Binding<ConsentRequest?>, app: ConsentApp, width: CGFloat = 460) -> some View {
+    func experimentalConsent(_ request: Binding<ConsentRequest?>, app: ConsentApp, width: CGFloat = 460) -> some View {
         sheet(item: request) { r in
             ConsentSheet(request: r, app: app, width: width, close: { request.wrappedValue = nil })
                 .face(app.face())

@@ -186,15 +186,15 @@ public struct StorageInspectorCards: View {
     }
 }
 
-public struct StorageInspectorView: View {
+struct StorageInspectorView: View {
     let state: StorageInspectorState
     let actions: StorageInspectorActions
     @Environment(\.face) private var face
     @Environment(\.accessibilityReduceMotion) private var still
 
-    public init(state: StorageInspectorState, actions: StorageInspectorActions) { self.state = state; self.actions = actions }
+    init(state: StorageInspectorState, actions: StorageInspectorActions) { self.state = state; self.actions = actions }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: SettingsColumns.spacing) {
             StorageBudgetCard(budget: state.budget, actions: actions)
             // (under the first card, so no key above it moves)

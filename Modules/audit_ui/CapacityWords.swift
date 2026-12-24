@@ -53,12 +53,12 @@ public enum CapacityWords {
     }
 
     /// "Tue 15": the weekday and the day of the month.
-    public static func weekdayDate(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+    static func weekdayDate(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
         OverviewFormat.formatter("EEEd", calendar: calendar, locale: locale).string(from: d)
     }
 
     /// "Fri 18 Dec": the weekday, the day and the month (a plan's end, which is a day, not a time).
-    public static func weekdayDay(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
+    static func weekdayDay(_ d: Date, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String {
         OverviewFormat.formatter("EEEdMMM", calendar: calendar, locale: locale).string(from: d)
     }
 

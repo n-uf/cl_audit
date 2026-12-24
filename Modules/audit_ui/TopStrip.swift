@@ -112,7 +112,7 @@ public struct AccountChips: View {
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
     /// Offscreen renders only: a key shown mid-drag (never saved).
-    nonisolated(unsafe) public static var renderDrag: ProfileDrag?
+    nonisolated(unsafe) static var renderDrag: ProfileDrag?
 
     public init(live: LiveValue<[Chip]>, toggle: @escaping (_ id: String) -> Void, move: @escaping (_ id: String, _ to: Int, _ ids: [String]) -> Void) {
         self.live = live; self.toggle = toggle; self.move = move

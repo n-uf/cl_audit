@@ -77,14 +77,14 @@ private struct MenuAnchorView: NSViewRepresentable {
 }
 
 /// A key that opens an AppKit menu under itself: `pop` opens it from the key's own frame each time it is pressed.
-public struct MenuPopButton<Label: View>: View {
+struct MenuPopButton<Label: View>: View {
     let pop: (NSView) -> Void
     let label: Label
     @State private var anchor = MenuAnchor()
 
-    public init(pop: @escaping (NSView) -> Void, @ViewBuilder label: () -> Label) { self.pop = pop; self.label = label() }
+    init(pop: @escaping (NSView) -> Void, @ViewBuilder label: () -> Label) { self.pop = pop; self.label = label() }
 
-    public var body: some View {
+    var body: some View {
         Button { if let v = anchor.view { pop(v) } } label: { label }
             .background(MenuAnchorView(anchor: anchor))
             // (the SwiftUI Menu this replaces was read as a pop-up button: VoiceOver still says it opens a menu)

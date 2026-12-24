@@ -54,7 +54,7 @@ public struct CapacityLauncherBlock: View {
     public static let hint = "Opens the Dashboard at its capacity card"
     public static let tip = hint
     /// The timeline's height: the sketch's, 332 × 104, at the palette's width.
-    public static let chartHeight: CGFloat = 118
+    static let chartHeight: CGFloat = 118
 
     public init(feed: Feed<CapacityLauncherValue>, privacy: AddressPrivacy, open: @escaping () -> Void) {
         self.feed = feed; self.privacy = privacy; self.open = open

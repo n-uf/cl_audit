@@ -17,7 +17,7 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   UserDefaults, FileManager, Process, NSWorkspace, open/save panels, `DispatchQueue.global`, `.shared`;
   `module_rules` in `scripts/modules.sh` is the lint, and it fails the build before the module compiles.
 - To add a type: put it in `Modules/audit_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
-  static members), put `import audit_ui` in each Sources/ or Checks/ file that uses it.
+  static members) and nothing else (a suite reaches the rest with `@testable import`), put `import audit_ui` in each Sources/ or Checks/ file that uses it.
 - The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh`) fails the build for any view type in `Sources/` (a subclass of a
   view type, a conformance given in an extension, a `*Style`, a `Layout`, an `NSMenu`, a CALayer count too) and any file there that
   imports SwiftUI. There is no list of allowed ones and no key that makes one: the old list, `scripts/ui-legacy.txt`, fails the

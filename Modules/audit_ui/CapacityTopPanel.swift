@@ -17,7 +17,7 @@ public struct CapacityTopPanel: View {
     @Environment(\.face) private var face
 
     /// The widest the panel gets (the sketch's), however much room the header has.
-    public static let widest: CGFloat = 560
+    static let widest: CGFloat = 560
     public static let height: CGFloat = 36
 
     /// `billing`: the Billing source the opened card's payments edit (nil: they are plain text).

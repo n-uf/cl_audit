@@ -4,17 +4,17 @@
 import CLUI
 import SwiftUI
 
-public struct TileName: View {
-    public let title: String
-    public let chosen: Bool
-    public var size: CGFloat = 10
+struct TileName: View {
+    let title: String
+    let chosen: Bool
+    var size: CGFloat = 10
     @Environment(\.face) private var face
 
-    public init(title: String, chosen: Bool, size: CGFloat = 10) {
+    init(title: String, chosen: Bool, size: CGFloat = 10) {
         self.title = title; self.chosen = chosen; self.size = size
     }
 
-    public var body: some View {
+    var body: some View {
         let semibold = Font.system(size: size, weight: .semibold)
         Text(title).font(semibold).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             .hidden()

@@ -20,7 +20,7 @@ public struct CapacityWidgetView: View {
         self.frame = frame; self.now = now; self.size = size; self.ink = ink; self.calendar = calendar; self.locale = locale
     }
 
-    public static let openWords = "Open cl_audit"
+    static let openWords = "Open cl_audit"
 
     public var body: some View {
         Group {

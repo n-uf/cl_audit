@@ -5,70 +5,70 @@ import CLUI
 import SwiftUI
 
 /// One limit as a full limit's row shows it: its name, bar and percentage, and the words under them.
-public struct FullLimitRow<Bar: View>: Identifiable {
-    public let id: String
+struct FullLimitRow<Bar: View>: Identifiable {
+    let id: String
     /// "5-hour"
-    public let name: String
+    let name: String
     /// "45%"
-    public let percent: String
+    let percent: String
     /// The percentage's level colour; nil: muted (no number, or old numbers).
-    public let tone: LevelTone?
+    let tone: LevelTone?
     /// Old numbers: the percentage semibold.
-    public let stale: Bool
+    let stale: Bool
     /// "full", "full · resets 15:28" or "in 3 days".
-    public let words: String
+    let words: String
     /// The limit is full: its words in red.
-    public let full: Bool
-    public let bar: Bar
+    let full: Bool
+    let bar: Bar
 
-    public init(id: String, name: String, percent: String, tone: LevelTone?, stale: Bool, words: String, full: Bool, bar: Bar) {
+    init(id: String, name: String, percent: String, tone: LevelTone?, stale: Bool, words: String, full: Bool, bar: Bar) {
         self.id = id; self.name = name; self.percent = percent; self.tone = tone; self.stale = stale
         self.words = words; self.full = full; self.bar = bar
     }
 }
 
 /// The box's words, about the full limit that holds the profile back.
-public struct FullLimitBox {
+struct FullLimitBox {
     /// "Week full · 5-hour too"
-    public let title: String
+    let title: String
     /// "Week"
-    public let name: String
+    let name: String
     /// The other limit, when it is full too: "5-hour"
-    public let other: String?
+    let other: String?
     /// "2d 9h"; nil: the reset time isn't known.
-    public let countdown: String?
+    let countdown: String?
     /// "back Thu 21:04"
-    public let back: String
+    let back: String
 
-    public init(title: String, name: String, other: String?, countdown: String?, back: String) {
+    init(title: String, name: String, other: String?, countdown: String?, back: String) {
         self.title = title; self.name = name; self.other = other; self.countdown = countdown; self.back = back
     }
 }
 
 /// The box's last line while credits pay, or when they are used up.
-public struct FullLimitCredits {
+struct FullLimitCredits {
     /// "on credits"
-    public let words: String
+    let words: String
     /// Used up: in red.
-    public let usedUp: Bool
+    let usedUp: Bool
     /// The credits were read too long ago: the line muted, its lamp unlit.
-    public let stale: Bool
+    let stale: Bool
     /// The lamp and words while they pay (on the Silver plate, the face's own amber).
-    public let amber: Color
+    let amber: Color
 
-    public init(words: String, usedUp: Bool, stale: Bool, amber: Color) {
+    init(words: String, usedUp: Bool, stale: Bool, amber: Color) {
         self.words = words; self.usedUp = usedUp; self.stale = stale; self.amber = amber
     }
 }
 
 /// On the dashboard: each row takes a slot of its row of cards, and the box spans them.
-public struct FullLimitSlots {
+struct FullLimitSlots {
     /// The space between slots.
-    public let spacing: CGFloat
+    let spacing: CGFloat
     /// Puts a row in its slot.
-    public let place: (AnyView) -> AnyView
+    let place: (AnyView) -> AnyView
 
-    public init(spacing: CGFloat, place: @escaping (AnyView) -> AnyView) { self.spacing = spacing; self.place = place }
+    init(spacing: CGFloat, place: @escaping (AnyView) -> AnyView) { self.spacing = spacing; self.place = place }
 }
 
 /// The sizes of the rows and the box. `under`: the box under the rows, their full width, instead of beside them.
@@ -132,7 +132,7 @@ private struct FullLimitRowView<Bar: View>: View {
 /// are narrower, and where the box doesn't fit beside them it goes under them.
 /// Drawn by the app's CardLimits: the dashboard's cards (322 pt inside at their narrowest), the panels by the Dock icon
 /// (420 large, 330 compact), Settings ▸ Accounts' boxes (290) and the preview under Settings ▸ Dock icon ▸ Usage panel (274).
-public struct FullLimitsView<Bar: View>: View {
+struct FullLimitsView<Bar: View>: View {
     let rows: [FullLimitRow<Bar>]
     let held: FullLimitBox
     let credits: FullLimitCredits?
@@ -141,17 +141,17 @@ public struct FullLimitsView<Bar: View>: View {
     @Environment(\.face) private var face
 
     /// `slots`: nil but on the dashboard. `marks`: offscreen renders only (FullRowMarks).
-    public init(rows: [FullLimitRow<Bar>], box: FullLimitBox, credits: FullLimitCredits? = nil, slots: FullLimitSlots? = nil,
-                marks: Bool = false) {
+    init(rows: [FullLimitRow<Bar>], box: FullLimitBox, credits: FullLimitCredits? = nil, slots: FullLimitSlots? = nil,
+         marks: Bool = false) {
         self.rows = rows; self.held = box; self.credits = credits; self.slots = slots; self.marks = marks
     }
 
     /// One row, for the slots of a row of cards that has a full limit's card: a slot is at least this tall.
-    public static func slotSample(_ r: FullLimitRow<Bar>) -> some View {
+    static func slotSample(_ r: FullLimitRow<Bar>) -> some View {
         FullLimitRowView(row: r, all: [r], metrics: .narrow, marked: false)
     }
 
-    public var body: some View {
+    var body: some View {
         // the first that fits: the sketch's sizes, the narrow ones (a card at its narrowest), or those with the box under
         // the rows (a long model name, or long reset words in a narrow host)
         ViewThatFits(in: .horizontal) {
@@ -272,9 +272,9 @@ public struct FullLimitsView<Bar: View>: View {
 
 /// Offscreen renders only (`marks`): where each full-limit row's words ("words"), bar ("bar") and name ("name:<name>") and
 /// the box ("box") are, so the render can see that they stay apart, whole and inside their host.
-public struct FullRowMarks: PreferenceKey {
-    public static var defaultValue: [String: [CGRect]] { [:] }
-    public static func reduce(value: inout [String: [CGRect]], nextValue: () -> [String: [CGRect]]) {
+struct FullRowMarks: PreferenceKey {
+    static var defaultValue: [String: [CGRect]] { [:] }
+    static func reduce(value: inout [String: [CGRect]], nextValue: () -> [String: [CGRect]]) {
         value.merge(nextValue()) { $0 + $1 }
     }
 }
@@ -288,7 +288,7 @@ extension View {
 }
 
 /// The full box's width, for the key the card puts right under it (172 wide, 128 narrow); nil while the box is under the rows.
-public struct FullBoxWidth: PreferenceKey {
-    public static var defaultValue: CGFloat? { nil }
-    public static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
+struct FullBoxWidth: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }

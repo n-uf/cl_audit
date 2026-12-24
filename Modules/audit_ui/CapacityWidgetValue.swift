@@ -227,7 +227,7 @@ public struct CapacityWidgetFrame: Codable, Equatable {
     }
 
     /// "Lab 21 Dec · Work 22 Dec": the payments after the timeline's edge, still to come at `now`.
-    public func thenRenews(now: Date, limit: Int = 2, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
+    func thenRenews(now: Date, limit: Int = 2, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> String? {
         let edge = chart?.to ?? now
         let later = renewals.filter { $0.at > now && $0.at > edge }.prefix(limit)
         guard !later.isEmpty else { return nil }

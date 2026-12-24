@@ -22,17 +22,17 @@ public struct ProfileControlsValue: Equatable {
 
 /// A profile card's two controls: its Claude window (open or quit) and its Dock icon (start or quit), each a
 /// switch. A missing Dock icon app shows Reinstall instead.
-public struct ProfileControls: View {
+struct ProfileControls: View {
     let v: ProfileControlsValue
     let act: (ProfileControlsValue.Act) -> Void
     @Environment(\.face) private var face
 
-    public init(value: ProfileControlsValue, act: @escaping (ProfileControlsValue.Act) -> Void) { v = value; self.act = act }
+    init(value: ProfileControlsValue, act: @escaping (ProfileControlsValue.Act) -> Void) { v = value; self.act = act }
 
     /// A chip's height, the same for every kind (switches, a fix key, usage only).
     static let height: CGFloat = 40
 
-    public var body: some View {
+    var body: some View {
         // side by side, sharing the card's width; one above the other when the card is narrow
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) { chips }
