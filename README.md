@@ -1113,6 +1113,9 @@ under cl_audit; one column keeps the same order, top to bottom. Every row is one
   hides it for that folder, and a folder you pick later shows it again (remembered per folder, since where the copies sit is
   what the line is about; cl_audit's own folder never shows it). See
   [Backups of a profile's sessions](#backups-of-a-profiles-sessions).
+- **Backup space, On this Mac, Compact storage:** what the backups and the rest of cl_audit's data really take on the disk (a clone
+  shares its space with the original) beside what the files add up to, the backups of removed profiles, and the move to compact
+  storage. Everything that takes something away asks first, in its place.
 - **Billing:** what each paid account costs and when it renews; see [Billing](#billing).
 - **Face:** the look of the cl_audit window, as on the home site: **Std** (a dark brushed panel, the
   default), **Black** (black anodised) or **Silver** (light brushed silver; the window takes the Mac's light
@@ -1374,6 +1377,16 @@ overwrite anything (see
 - **How many are kept:** General ▸ Backups sets the last N (3) and any under D days (30). After Back up now the rest are
   deleted, never one named by an old switch that stopped half way (it holds the sessions that switch moved, as they
   were), nor one a restore that stopped half way needs; **Delete…** in the list asks first and refuses those too.
+- **Compact storage** (`<backups folder>/v2/`, `Sources/BackupCAS.swift`): what several backups hold is kept once, by its SHA-256.
+  A new backup is still clones, so it is quick and takes next to no room; once a day the older ones are compressed. Backups that are
+  folders already move there only when you press **Make compact** in General ▸ Compact storage; in a backups folder with no backup yet
+  it is used from the start. Each one that moves is read in, restored again beside, and compared byte by byte; its original then
+  waits in `.retired/` until two later starts of cl_audit have read the compact copy whole, and goes to the Trash only when you say so.
+  Listing, restoring and exporting are the same for both kinds. A backup an unfinished switch, restore or move names is never moved,
+  deleted or trashed, and an older cl_audit doesn't see compact backups.
+- **Nothing compact is deleted by itself:** General ▸ Backup space shows what the backups take on the disk against 10 GB. Over that it
+  offers the oldest that may go (never the last 5, one under 30 days old, one you made yourself, or the two newest whole ones of a profile)
+  and deletes them only after you confirm. Backups of a removed profile are listed on their own and stay until you move them to the Trash.
 
 ### Restoring a backup
 
@@ -2092,8 +2105,9 @@ batteries, gaugeBar).
 `UsageDock --measure-storage` prints, as JSON, what cl_audit's data folder and the Dock icon apps take on the disk, by
 category (`Sources/StorageMeasure.swift`). A backup is made of clones that share their blocks, so there are four numbers:
 the files' lengths, the blocks they name, the blocks that are theirs alone (`uniquePrivateBytes`: what deleting one file gives
-back, so the least a category takes) and the blocks with exact clones counted once (the most it takes). It only looks: nothing
-is written, and no name, path, id or address is printed.
+back, so the least a category takes) and the blocks with exact clones counted once (the most it takes). Compact storage and the
+originals set aside for it are categories of their own (`backupsCompact`, `backupsRetired`). It only looks: nothing is written,
+and no name, path, id or address is printed.
 
 The program is built without its symbols; `build.sh` leaves them in `build/UsageDock.dSYM` (not in the app), which reads a
 crash report of that very build (`atos -o`).

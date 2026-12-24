@@ -8,6 +8,13 @@ the notes before updating.
 
 ## Unreleased
 
+- **Backups can take much less room**: Settings ▸ General shows what they really take on the disk and offers **Make compact**, which keeps
+  what several backups share once and compresses the older ones. Each is compared byte by byte first, its original stays until two
+  later starts have proved the copy, and it goes to the Trash only when you say so. New backups in an empty backups folder are compact from
+  the start. An older cl_audit doesn't see compact backups.
+- **cl_audit asks before a compact backup goes**: over 10 GB it offers the oldest ones that may go, and backups of removed profiles stay
+  until you move them to the Trash. One an unfinished switch or restore needs is never offered.
+- **The billing history stays small**: past months are put away compressed, with every line kept.
 - **The Dock icon apps are small programs of their own**: each was a whole copy of cl_audit; now it is a program of under 1 MB that
   draws the icon and hears the click, with no sign-in, Keychain, network or program-running code in it and no entitlement. The panels a
   click opens are shown by cl_audit's background agent, and look and work as before; if the agent isn't running, a click opens cl_audit.
