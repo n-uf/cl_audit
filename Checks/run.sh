@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|storage|storagecas|render|scan|gallery|uiguard|launcher|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|updates|doctor|storage|storagecas|render|scan|gallery|uiguard|launcher|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -65,6 +65,11 @@
 #             twice the same, edits and an older app's edits, a stop half way, conflicts for review, the library's resolver
 #   removal   Uninstall's moves to the Trash (a stand-in folder) with an outcome each and another try, a chosen backups folder, the
 #             5 s wait before anything is asked and Put Back in it, what either answer does. `Uninstall.run` itself never runs
+#   updates   the word on a newer cl_audit (Sources/Updates.swift) with a stand-in for GitHub and a clock of its own: which release is newer,
+#             asked once a day, off (no request, nothing shown), the page a click opens, let go of, and nothing asked or written once an
+#             uninstall began. No request is made
+#   doctor    Diagnostics (Sources/Doctor.swift) on a made-up Mac: every finding in good order and in each bad one, that a look changes
+#             nothing on the disk, and that no address, id, key, path or name leaves with the copied text or the JSON
 #   storage   what the data folder takes on the disk (Sources/StorageMeasure.swift, `--measure-storage`), on made-up folders of real APFS
 #             clones: shared blocks against those a write made one clone's own, each category (compact storage and the originals set aside
 #             too), hard links once, nothing written, nobody named. It compiles that one file and the suite only, so it takes seconds
@@ -85,7 +90,7 @@
 #   launcher  the agent's launcher (Launcher/main.c): the pinned source, the same file from two builds (its SHA-256 printed, and compared
 #             with Launcher/PIN), and that it starts the agent of the app it lies in and nothing else, on a stand-in agent
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, storage, storagecas, render, scan, uiguard, launcher, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, updates, doctor, storage, storagecas, render, scan, uiguard, launcher, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -134,12 +139,12 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|storage|storagecas|render|scan|gallery|uiguard|launcher|audit_ui)
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|updates|doctor|storage|storagecas|render|scan|gallery|uiguard|launcher|audit_ui)
       if [[ $disturb -eq 0 ]] && why="$(disturbs "$a")"; then
         echo "refusing $a: $why. Set CL_AUDIT_DISTURB=1 when it may run now." >&2; exit 64
       fi
       suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal storage storagecas render scan uiguard launcher audit_ui) ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal updates doctor storage storagecas render scan uiguard launcher audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,/^set -/p' "$0" | sed '$d'; exit 0 ;;
@@ -604,6 +609,20 @@ run_removal() {
   local dir="$WORK/removal"; mkdir -p "$dir"
   compile "$dir/cl_audit-checks-removal" "$HERE/removal/main.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-removal"
+}
+
+# the word on a newer cl_audit (Checks/updates/main.swift): GitHub is a stand-in, no request is made
+run_updates() {
+  local dir="$WORK/updates"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-updates" "$HERE/updates/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-updates"
+}
+
+# Diagnostics (Checks/doctor/main.swift): a made-up Mac in the suite's home
+run_doctor() {
+  local dir="$WORK/doctor"; mkdir -p "$dir"
+  compile "$dir/cl_audit-checks-doctor" "$HERE/doctor/main.swift" || return 1
+  run_binary "$dir" "$dir/cl_audit-checks-doctor"
 }
 
 # the storage measurement (Checks/storage/main.swift): its one source and the suite, none of the app's

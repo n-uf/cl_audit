@@ -752,5 +752,117 @@ MainActor.assumeIsolated {
     check(height() == found, "…which leaves no gap when it goes")
 }
 
+// ---- Diagnostics and the word on a newer release: no key moves or changes its size, whatever is found, pressed or under way
+MainActor.assumeIsolated {
+    // (SwiftUI builds what a screen reader sees only once one has asked for it: this is how VoiceOver asks, as in cl_ui's own audit)
+    _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber, with: "AXEnhancedUserInterface")
+    func read(_ o: NSObject, _ name: String) -> Any? { o.responds(to: NSSelectorFromString(name)) ? o.value(forKey: name) : nil }
+    /// The keys and switches in a view, as a screen reader finds them.
+    func elements(_ host: NSView) -> [(name: String, object: NSObject, frame: CGRect)] {
+        var out: [(name: String, object: NSObject, frame: CGRect)] = []
+        func walk(_ e: Any) {
+            guard let o = e as? NSObject else { return }
+            if ["AXButton", "AXCheckBox"].contains(read(o, "accessibilityRole") as? String ?? "") {
+                let words = ["accessibilityLabel", "accessibilityTitle"].compactMap { read(o, $0) as? String }.first { !$0.isEmpty }
+                out.append((words ?? "?", o, (read(o, "accessibilityFrame") as? NSValue)?.rectValue ?? .null))
+            }
+            for c in (read(o, "accessibilityChildren") as? [Any]) ?? [] { walk(c) }
+        }
+        walk(host)
+        return out
+    }
+    func controls(_ host: NSView) -> [String: CGRect] { Dictionary(elements(host).map { ($0.name, $0.frame) }, uniquingKeysWith: { a, _ in a }) }
+    func same(_ a: CGRect?, _ b: CGRect?) -> Bool {
+        guard let a, let b else { return false }
+        return abs(a.minX - b.minX) <= 0.5 && abs(a.minY - b.minY) <= 0.5 && abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5
+    }
+    func window(_ v: some View, _ size: CGSize) -> (NSWindow, NSView) {
+        let host = NSHostingView(rootView: v)
+        host.frame = CGRect(origin: .zero, size: size)
+        let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        w.contentView = host
+        return (w, host)
+    }
+    func settle(_ host: NSView) { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.6)); host.layoutSubtreeIfNeeded() }
+
+    // the sheet: before the first look, with everything found, looking again, a copy made, a file that couldn't be saved
+    final class Box: ObservableObject { @Published var v = DoctorValue(sections: [], checked: nil, running: true, problem: nil) }
+    let box = Box()
+    var runs = 0, copies = 0, exports = 0
+    let long = "“A profile with quite a long name that goes on” has it on, but Claude Code's settings there don't run it; “Another one” has it on, but Claude Code's settings switch such helpers off"
+    let found: [DoctorValue.Section] = [
+        .init(title: "This cl_audit", findings: [.init(name: "Version", status: .ok, detail: "26.12.1, build 512"), .init(name: "Data folder", status: .ok, detail: "in its place")]),
+        .init(title: "Background agent", findings: [.init(name: "Reading", status: .failed, detail: "not running: no usage is read and no alert sent"), .init(name: "Login item", status: .warning, detail: "macOS waits for you: System Settings ▸ General ▸ Login Items & Extensions ▸ cl_audit")]),
+        .init(title: "Waiting on you", findings: [.init(name: "Helper", status: .warning, detail: long)]),
+        .init(title: "Backups", findings: [.init(name: "Folder", status: .note, detail: "none made yet"), .init(name: "Originals kept for now", status: .ok, detail: "none")])]
+    func sheet(_ face: Face) -> DoctorView {
+        DoctorView(owner: LiveOwner(box), value: { ($0.object as! Box).v }, actions: { _ in DoctorActions(run: { runs += 1 }, copy: { copies += 1; return true }, export: { exports += 1 }, close: {}) }, face: face)
+    }
+    let (w, host) = window(sheet(.std), CGSize(width: DoctorView.width, height: 620))
+    settle(host)
+    let size = host.fittingSize, first = controls(host)
+    check(runs == 1 && first.count == 4 && size.width == DoctorView.width, "Diagnostics looks once when it opens; its four keys are there from the start (\(first.keys.sorted()), \(size))")
+    func stays(_ what: String) {
+        settle(host)
+        let now = controls(host)
+        // (two keys change their words; each is found again where it was. The list's own scroller is one more)
+        check(now.count >= 4 && first.values.allSatisfy { f in now.values.contains { same($0, f) } } && host.fittingSize == size, "…\(what): no key moves or changes its size, nor does the sheet (\(now.values.map(\.minX).sorted()) \(host.fittingSize))")
+    }
+    box.v = DoctorValue(sections: found, checked: "14:02", running: false, problem: nil); stays("everything found")
+    box.v.running = true; stays("looking again")
+    box.v.running = false; box.v.problem = "The file couldn't be saved: you don't have permission to write in that folder, which is on a disk that is read only, and this goes on for longer than a line."
+    stays("a file that couldn't be saved")
+    box.v.problem = nil
+    settle(host)
+    _ = elements(host).first { $0.name.hasPrefix("Copy") }?.object.perform(NSSelectorFromString("accessibilityPerformPress"))
+    stays("copied")
+    check(copies == 1 && exports == 0, "…Copy copies once (\(copies))")
+    w.contentView = nil
+    check(DoctorValue(sections: found, checked: nil, running: false, problem: nil).summary.words == "1 failed, 2 to check" && DoctorValue(sections: [found[0]], checked: nil, running: false, problem: nil).summary.words == "Nothing wrong"
+          && DoctorValue(sections: [found[3]], checked: nil, running: false, problem: nil).summary.status == .ok, "the outcome at a glance: the worst first; a note is nothing wrong")
+
+    // the badge in its row: none, one out, off
+    final class Newer: ObservableObject { @Published var v = NewerRelease(asks: true, version: nil) }
+    struct About: View {
+        @ObservedObject var newer: Newer
+        let open: () -> Void
+        var body: some View {
+            SCard(title: "About") {
+                SRow(label: "Updates", first: true) { SSwitch(isOn: Binding(get: { newer.v.asks }, set: { _ in }), on: "checked daily", off: "not checked") }
+                SRow(label: "Newer version") { NewerBadge(newer: newer.v, open: open) }
+                SRow(label: "Something wrong?") { Button("Diagnostics…") {}.buttonStyle(PillButtonStyle(compact: true)) }
+            }.frame(width: 340).environment(\.face, FaceTheme.of(.std)).environment(\.settingsColumnWidth, 340)
+        }
+    }
+    var opened = 0
+    let newer = Newer(), (aw, ahost) = window(About(newer: newer, open: { opened += 1 }), CGSize(width: 340, height: 200))
+    var frames: [[String: CGRect]] = [], heights: [CGFloat] = []
+    for n in [NewerRelease(asks: true, version: nil), .init(asks: true, version: "26.12.10"), .init(asks: false, version: nil)] {
+        newer.v = n; settle(ahost); frames.append(controls(ahost)); heights.append(ahost.fittingSize.height)
+        _ = elements(ahost).first { $0.name.contains("is out") }?.object.perform(NSSelectorFromString("accessibilityPerformPress"))
+    }
+    aw.contentView = nil
+    let key = "Diagnostics…"
+    // (cl_ui's switch is drawn a point deeper while it is off: its place is its top left corner and its width)
+    let ways = frames.compactMap { $0["Updates"] }.map { [$0.minX, $0.maxY, $0.width] }
+    check(frames[0][key] != nil && same(frames[0][key], frames[1][key]) && same(frames[0][key], frames[2][key]) && ways.count == 3 && Set(ways).count == 1 && Set(heights).count == 1,
+          "a newer release coming out, and the switch above it, move nothing in About (\(heights), \(frames))")
+    check(frames[1].keys.contains { $0.contains("26.12.10 is out") } && !frames[0].keys.contains { $0.contains("is out") } && opened == 1, "…and it is a key only while there is one, which opens its page (\(opened))")
+
+    // pictures of the sheet in each face, for a person to look at
+    for face in [Face.std, .black, .silver] {
+        box.v = DoctorValue(sections: found, checked: "14:02", running: false, problem: nil)
+        let (w, host) = window(sheet(face), size)
+        host.appearance = NSAppearance(named: FaceTheme.of(face).light ? .aqua : .darkAqua)
+        settle(host)
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let out = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent().appendingPathComponent("out")
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("doctor-\(face.rawValue).png"))
+        }
+        w.contentView = nil
+    }
+}
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
