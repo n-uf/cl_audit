@@ -103,7 +103,7 @@ echo "compiling…"
 mkdir -p "$out/obj"
 # (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file, not for the app)
 (cd "$out/obj" && swiftc -O -wmo -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
-  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here/DockTile/Plugin.swift" -I "$mods")
+  "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here"/DockTile/*.swift -I "$mods")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)
 swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
