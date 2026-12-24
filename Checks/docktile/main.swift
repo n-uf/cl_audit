@@ -19,6 +19,7 @@
 
 import AddressPrivacy
 import AppKit
+@testable import audit_ui
 import CLUI
 import ProfileCore
 
@@ -820,6 +821,18 @@ let levelSamples: [Double?] = [nil, 0, 10, 49, 50, 70, 79, 80, 90, 94, 95, 99, 1
 check(levelSamples.allSatisfy { LevelInk.color(LevelTone(Level.of($0))) == Painter.color($0, stale: false) }
       && Set(levelSamples.map { "\(LevelTone(Level.of($0)))" }).count == 5,
       "each usage level's tone draws Painter's colour for it (every level among the samples)")
+// a full limit's words, likewise two copies: the panels' box (FullLimitWords, in audit_ui) and the Dock tile's (TileCountdown.swift)
+do {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let kinds: [(FullLimit.Kind, FullLimit.Kind?)] = [(.fiveHour, nil), (.week, nil), (.week, .fiveHour), (.fiveHour, .week)]
+    let fulls = kinds.flatMap { k in [nil, 90, 3 * 3600, 5 * 86400].map { FullLimit(kind: k.0, resets: $0.map { now.addingTimeInterval($0) }, alsoFull: k.1) } }
+    let apart = fulls.filter { f in
+        let box = FullLimitWords.box(f, now: now)
+        return !(box.title == f.title && box.name == f.name && box.other == f.other && box.countdown.map { "in " + $0 } == f.countdown(now)
+                 && box.back == f.back(now) && FullLimitWords.id(f) == f.id)
+    }
+    check(fulls.count == 16 && apart.isEmpty, "a full limit reads the same in the panels' box and on the Dock tile (\(apart))")
+}
 
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
