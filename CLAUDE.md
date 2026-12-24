@@ -41,6 +41,9 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   modules; a module whose sources, flags and imports are unchanged is skipped). Never plain `./build.sh`.
 - Suites: `~/.claude/bin/heavy.sh -- Checks/run.sh <suite>`, one at a time; never a full render run (`RENDER_ONLY=<prefix>`
   for pictures). `Checks/run.sh audit_ui` checks the UI module on its own, `uiguard` the guard.
+- `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/` are built in the Swift 6 mode, with no warning of it and no new
+  `nonisolated(unsafe)`; `Sources/` is still in the Swift 5 mode. So what they share with the app must compile in both, and what the app calls on
+  the main actor is `@preconcurrency @MainActor`.
 - cl_kit, cl_ui and agent-usage can each be a local checkout for a try: `CL_KIT_LOCAL`, `CL_UI_LOCAL`, `AGENT_USAGE_LOCAL`
   (`scripts/modules.sh`, `scripts/agent-usage.sh`). Such a build is never installed or released.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.

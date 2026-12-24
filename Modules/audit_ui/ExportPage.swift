@@ -290,8 +290,8 @@ private struct ExportPageBody: View {
                     }
                     .disabled(v.phase != .preview || v.imageNeeded || v.isMove)
                     if v.usesImage {
-                        WellSecure(placeholder: "Password", text: Binding(get: { v.password }, set: actions.setPassword))
-                        WellSecure(placeholder: "Again", text: Binding(get: { v.again }, set: actions.setAgain))
+                        WellSecure(placeholder: "Password", text: Binding(get: { v.password }, set: { actions.setPassword($0) }))
+                        WellSecure(placeholder: "Again", text: Binding(get: { v.again }, set: { actions.setAgain($0) }))
                         if let why = v.passwordProblem, !(v.password.isEmpty && v.again.isEmpty) {
                             Text(why).font(.system(size: 10.5)).foregroundStyle(face.danger)
                         } else {

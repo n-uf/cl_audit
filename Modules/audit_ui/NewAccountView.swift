@@ -280,7 +280,7 @@ struct NewAccountPage: View {
     private func profileCard(stacked: Bool, width: CGFloat) -> some View {
         SCard(title: "Profile", info: "The new profile: one Claude account, with its Claude Code folder and, if you want them, a Claude window, a Dock icon and a menu bar icon. Its click and panel settings start as \(v.template).") {
             SRow(label: "Name", info: "What cl_audit calls this profile. Its Dock icon is “cl_audit \(v.name.isEmpty ? "<name>" : v.name)”, and a new Claude Code folder is \(v.name.isEmpty ? "~/.claude-<name>" : v.newFolder).", first: true, stacked: stacked) {
-                SField(placeholder: "e.g. personal", text: Binding(get: { v.name }, set: actions.setName), width: nil).disabled(v.nameFixed)   // (not while a sign-in waits)
+                SField(placeholder: "e.g. personal", text: Binding(get: { v.name }, set: { actions.setName($0) }), width: nil).disabled(v.nameFixed)   // (not while a sign-in waits)
             }
             // (the locked note is said once, under Folder, the last locked row: it covers the name too)
             // a red line only (the name taken, or emptied after a connect); no name yet is Account's one grey line
@@ -299,17 +299,17 @@ struct NewAccountPage: View {
     private func onThisMacCard(stacked: Bool) -> some View {
         SCard(title: "On this Mac", info: "This profile's things on this Mac: a Claude window signed in to its account, a Dock icon and a menu bar icon showing its usage. Each can change later in the profile's settings.") {
             SRow(label: "Claude window", info: "On: a Claude window for this profile, opened from the dashboard or its Dock icon. A folder other than ~/.claude gets its own window, with its own sign-in and Code sidebar; ~/.claude uses the usual Claude app.\nOff: none, and no window sign-in step; Claude Code in Terminal still works.\nIts folder is made in the Claude window step, after Sign in, once the desktop app is closed.\nTurned off, the window this setup started is quit and the folder it made is removed.", first: true, stacked: stacked) {
-                SSwitch(isOn: Binding(get: { v.windowOn }, set: actions.setWindow),
+                SSwitch(isOn: Binding(get: { v.windowOn }, set: { actions.setWindow($0) }),
                         on: v.usualWindow ? "the usual Claude app" : "its own window", off: "none")
                     .disabled(v.busy)
             }
             // one line under the window: the switch's note, else its clash, else (nothing to warn of) what it comes with
             if let l = v.windowLine { line(l) }
             SRow(label: "Dock icon", info: "On: Create installs “cl_audit \(v.name.isEmpty ? "<name>" : v.name)” and puts it in the Dock; how it runs, its click and its look start as \(v.template) and are in the profile's settings afterwards.\nOff: nothing is installed and the Dock isn't touched; cl_audit still reads the usage for the dashboard, the launcher and alerts.", stacked: stacked) {
-                SSwitch(isOn: Binding(get: { v.dockIcon }, set: actions.setDockIcon), on: "shows the usage", off: "no Dock icon")
+                SSwitch(isOn: Binding(get: { v.dockIcon }, set: { actions.setDockIcon($0) }), on: "shows the usage", off: "no Dock icon")
             }
             SRow(label: "Menu bar", info: "On: an icon for this profile in the menu bar, drawn by the cl_audit agent, like its Dock icon. It starts as Two bars in the level colours, with the profile's label and a countdown when full.\nOff: none; the usage is read either way.", stacked: stacked) {
-                SSwitch(isOn: Binding(get: { v.menuBar }, set: actions.setMenuBar), on: "shows the usage", off: "no icon")
+                SSwitch(isOn: Binding(get: { v.menuBar }, set: { actions.setMenuBar($0) }), on: "shows the usage", off: "no icon")
             }
             if v.menuBar { SRowLine(text: v.menuBarWords) }
         }
@@ -342,7 +342,7 @@ struct NewAccountPage: View {
         if v.asking {
             // the address is optional: empty, Sign in runs the same sign-in and the account picked in the browser is taken
             // dimmed (its lamp dark) until it can act (signInWait); without Claude Code it isn't greyed: the click says why
-            AddressRow(email: Binding(get: { v.email }, set: actions.setEmail), canSignIn: v.canSignIn, placeholder: v.emailPlaceholder,
+            AddressRow(email: Binding(get: { v.email }, set: { actions.setEmail($0) }), canSignIn: v.canSignIn, placeholder: v.emailPlaceholder,
                        signIn: actions.signIn, cancel: actions.stopAsking, privacy: privacy)
                 .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
         } else if v.waiting {
@@ -412,7 +412,7 @@ struct NewAccountPage: View {
         let done = v.made                                    // the links are made with the Claude Code folder (Sign in)
         SRow(label: "Share from", info: "The Claude Code folder the items below are linked from, so edits there show up in this profile too. Sign-in, plugins and usage stay separate.", stacked: stacked) {
             Menu {
-                Picker("", selection: Binding(get: { v.shareFrom }, set: actions.setShareFrom)) { ForEach(shareSources()) { Text($0.title).tag($0.id) } }
+                Picker("", selection: Binding(get: { v.shareFrom }, set: { actions.setShareFrom($0) })) { ForEach(shareSources()) { Text($0.title).tag($0.id) } }
                     .pickerStyle(.inline).labelsHidden()
             } label: { MenuWell(text: v.shareFrom, mono: true, fill: true) }
             .faceMenuFill()

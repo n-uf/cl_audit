@@ -38,7 +38,7 @@ extension AtLimit {
 // MARK: - The card's layout while a limit is full (FullLimitsView): what it is given
 
 /// A full limit's card: each row's words and bar, the box's words and the Credits line, from the card's limits.
-enum FullLimits {
+@MainActor enum FullLimits {
     static func view(_ limits: [Limit], design: PanelDesign, full: FullLimit, now: Date, credits: CreditsRow?, creditsStale: Bool,
                      slots: CardSlots?) -> some View {
         FullLimitsView(

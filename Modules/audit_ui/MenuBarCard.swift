@@ -90,7 +90,7 @@ public struct MenuBarCard: View {
         let dark = self.dark(owner)
         SCard(title: "Menu bar", info: "An icon for this profile in the menu bar, like its Dock icon: drawn by the cl_audit agent, so it works with or without the Dock icon. Its menu has the limits, Open Claude window, Refresh now and Profile settings. The icons stand in the order of the profiles in Settings, left to right, and that order wins over a ⌘-drag in the menu bar.") {
             SRow(label: "In the menu bar", info: "On: an icon for this profile in the menu bar. Off: none; the usage is read either way.", first: true) {
-                SSwitch(isOn: Binding(get: { value.on }, set: setOn), on: "shows the usage", off: "no icon",
+                SSwitch(isOn: Binding(get: { value.on }, set: { setOn($0) }), on: "shows the usage", off: "no icon",
                         progress: progress)
             }
             if value.on {

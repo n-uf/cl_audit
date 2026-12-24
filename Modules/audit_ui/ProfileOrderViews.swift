@@ -15,7 +15,7 @@ public struct ProfileTiles: View {
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
     /// Offscreen renders only: a tile shown mid-drag (never saved).
-    nonisolated(unsafe) static var renderDrag: ProfileDrag?
+    @MainActor static var renderDrag: ProfileDrag?
 
     public init<Tile: View>(live: LiveValue<[String]>, move: @escaping (_ id: String, _ to: Int) -> Void, step: @escaping (_ id: String, _ by: Int) -> Void,
                             @ViewBuilder tile: @escaping (_ id: String) -> Tile) {
@@ -57,13 +57,13 @@ public struct ProfileCards: View {
     /// The grid's width, for how many cards a row holds and so each row's slots (CardSlots): the last one measured until
     /// this grid is measured; none yet, no slots (rather than guessed ones that change a frame later).
     @State private var width: CGFloat? = ProfileCards.lastWidth
-    nonisolated(unsafe) private static var lastWidth: CGFloat?
+    @MainActor private static var lastWidth: CGFloat?
     /// Each card's head as drawn, so a row's strips start level (CardSlots.header).
     @State private var headers: [String: CGFloat] = ProfileCards.lastHeaders
-    nonisolated(unsafe) private static var lastHeaders: [String: CGFloat] = [:]       // the last ones measured, for a grid made again
+    @MainActor private static var lastHeaders: [String: CGFloat] = [:]       // the last ones measured, for a grid made again
     @Environment(\.face) private var face
     /// Offscreen renders only: a card shown mid-drag (never saved).
-    nonisolated(unsafe) static var renderDrag: ProfileDrag?
+    @MainActor static var renderDrag: ProfileDrag?
     public static let minWidth: CGFloat = 352, spacing: CGFloat = 12
 
     public init<Card: View>(live: LiveValue<[CardSlots]>, move: @escaping (_ id: String, _ to: Int, _ shown: [String]) -> Void,
@@ -135,7 +135,6 @@ struct SavedOrderDisplay<Content: View>: View {
 
 /// The tile bar's ⓘ: what the order does, and what it leaves alone.
 struct ProfileOrderInfo: View {
-    public init() {}
     var body: some View {
         InfoDot(text: "Drag a profile's tile left or right to change the order. On the dashboard, drag a profile's card, or its key in the top strip: it's the same order. The dashboard, the launcher (⌘1, ⌘2…), the menu bar icons, the widget, the usage history and the Dock menu follow it. It's saved when you let go.\nThe menu bar icons line up in the new order; ⌘-drag still moves them after.\nThe Dock icons stay where they are: the Dock is macOS's, so move them there. (With General ▸ Dock ▸ Keep in order on, cl_audit puts them in this order the next time it arranges the Dock: Arrange Dock, or adding, renaming or removing a profile.)")
     }

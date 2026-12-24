@@ -6,7 +6,7 @@
 import Foundation
 
 /// A weekly reset that brings capacity back: when, how much, and whose.
-public struct CapacityBarReset: Equatable {
+public struct CapacityBarReset: Equatable, Sendable {
     public var at: Date
     /// "Sat 09:00": the weekday and the time, in the Mac's own clock (CapacityWords.moment).
     public var moment: String
@@ -23,10 +23,10 @@ public struct CapacityBarReset: Equatable {
 }
 
 /// What the capacity item shows at one moment's model.
-public struct CapacityBarValue: Equatable {
+public struct CapacityBarValue: Equatable, Sendable {
     /// `quiet`: something is left, and not little. `lit`: less than the level in Settings is left. `allFull`: every account counted is
     /// full (nothing to bring back). `nothing`: no account can be counted (no plan, no reading, signed out): no number.
-    public enum State: Equatable { case quiet, lit, allFull, nothing }
+    public enum State: Equatable, Sendable { case quiet, lit, allFull, nothing }
 
     public var state: State
     /// "188%"; "–" when there is nothing to add up.

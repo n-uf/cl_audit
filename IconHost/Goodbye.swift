@@ -9,13 +9,13 @@
 import AppKit
 import AppLifecycle
 
-final class Goodbye {
+@MainActor final class Goodbye {
     private var watcher: TrashWatcher?
     private static let asked = "trashOfferFor"
 
     /// cl_audit stands in neither Applications folder, its agent isn't running, and the copy the agent last ran from (one kept
     /// elsewhere) isn't there either.
-    private static func managerGone() -> Bool {
+    private nonisolated static func managerGone() -> Bool {
         guard !TrashWatch.installed(), !DockTile.agentRuns() else { return false }
         struct Mark: Decodable { var path: String }
         guard let data = SafeRead.whole(AppPlaces.agentMarkURL.path, max: SafeRead.recordMax), let mark = try? JSONDecoder().decode(Mark.self, from: data),
@@ -30,12 +30,17 @@ final class Goodbye {
         guard defaults.string(forKey: Self.asked) == nil else { return }
         let w = TrashWatcher(gone: { Self.managerGone() })
         watcher = w
-        w.begin { [weak self] answer in
-            self?.watcher = nil
-            guard answer == .ask else { return }
-            UserDefaults.standard.set("gone", forKey: Self.asked)
-            // (from the run loop: inside this block of the main queue the question would hold back every other one, the tile's too)
-            RunLoop.main.perform {
+        // (the watcher asks and answers on the main queue)
+        w.begin { [weak self] answer in MainActor.assumeIsolated { self?.answered(answer) } }
+    }
+
+    private func answered(_ answer: TrashWatcher.Answer) {
+        watcher = nil
+        guard answer == .ask else { return }
+        UserDefaults.standard.set("gone", forKey: Self.asked)
+        // (from the run loop: inside this block of the main queue the question would hold back every other one, the tile's too)
+        RunLoop.main.perform { [weak self] in
+            MainActor.assumeIsolated {
                 self?.ask()
                 // (still here: cl_audit came back while the question stood)
                 UserDefaults.standard.removeObject(forKey: Self.asked)
@@ -61,7 +66,7 @@ final class Goodbye {
         a.addButton(withTitle: "Move Data to Trash")
         a.addButton(withTitle: "Keep Data")
         // (looked at twice a second while the question stands: Put Back or a new copy takes it away)
-        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in if !Self.managerGone() { NSApp.abortModal() } }
+        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in if !Self.managerGone() { MainActor.assumeIsolated { NSApp.abortModal() } } }
         RunLoop.main.add(watch, forMode: .modalPanel)
         let said = a.runModal()
         watch.invalidate()

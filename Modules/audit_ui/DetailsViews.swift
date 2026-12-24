@@ -336,13 +336,13 @@ public struct CompactView: View {
 enum OldLook {
     /// The hatch, cl_ui's (the light plates' stripes on a light one: a light face in the cl_audit window, else, in the Dock panel and the
     /// menus, the light appearance).
-    static func hatch(_ face: FaceTheme, _ scheme: ColorScheme) -> ImagePaint { StaleHatch.paint(face, scheme) }
+    @MainActor static func hatch(_ face: FaceTheme, _ scheme: ColorScheme) -> ImagePaint { StaleHatch.paint(face, scheme) }
     /// The numbers dimmed: the face's muted grey, or the system's secondary where there's no face (the Dock panel).
     static func dim(_ face: FaceTheme) -> Color { face.active ? face.muted : .secondary }
     /// The display's amber (DisplayWindow's, the plan badge's), the darker one on a light plate.
     static func displayAmber(light: Bool) -> Color { light ? .hex(0xa85f00) : .hex(0xffb24a) }
     /// The amber old numbers are said in: BoxNote's caution in the cl_audit window, else the display's amber.
-    public static func amber(_ face: FaceTheme, _ scheme: ColorScheme) -> Color {
+    @MainActor static func amber(_ face: FaceTheme, _ scheme: ColorScheme) -> Color {
         face.active ? BoxNote.color(.caution, face) : displayAmber(light: scheme == .light)
     }
 }

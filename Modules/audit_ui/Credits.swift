@@ -116,12 +116,12 @@ extension Credits {
 
 /// What the Credits row shows (Credits.row): its state, the words under "Credits", the amount on the right with the cap's
 /// words before it, the share of the cap (nil: no cap, no bar) and the amount's colour (by the share of the cap).
-public struct CreditsRow: Equatable {
+public struct CreditsRow: Equatable, Sendable {
     /// on: credits on, no amount known. nothingSpent: $0 this month. spent: spent earlier, no limit full (the plan pays).
     /// spending: a limit full, credits pay. nearCap: spending at 80% of the cap or more. usedUp: the cap reached, or out.
-    public enum State: Equatable { case on, nothingSpent, spent, spending, nearCap, usedUp }
+    enum State: Equatable, Sendable { case on, nothingSpent, spent, spending, nearCap, usedUp }
     /// slate: what was spent, on the bar, while not in use.
-    public enum Tone: Equatable { case grey, slate, amber, red }
+    enum Tone: Equatable, Sendable { case grey, slate, amber, red }
     static let title = "Credits"
     /// From this share of the cap the amount is red (in use or not); in use, the words too, the lit segments past it, and
     /// the part that breathes there.
@@ -253,20 +253,15 @@ public struct CreditsBar: Equatable {
     }
     static func formatter(_ code: String?) -> Money? {
         guard let code = code?.uppercased(), code.count == 3, code.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
-        lock.lock(); defer { lock.unlock() }
-        if let m = formatters[code] { return m }
         func make(whole: Bool) -> NumberFormatter {
             let f = NumberFormatter()
             f.numberStyle = .currency; f.locale = Locale(identifier: "en_US"); f.currencyCode = code
             if whole { f.minimumFractionDigits = 0; f.maximumFractionDigits = 0 }
             return f
         }
-        let m = Money(full: make(whole: false), whole: make(whole: true))
-        formatters[code] = m
-        return m
+        return formatters.kept(code) { Money(full: make(whole: false), whole: make(whole: true)) }
     }
-    nonisolated(unsafe) private static var formatters: [String: Money] = [:]
-    private static let lock = NSLock()
+    private static let formatters = MadeOnce<Money>()
 
     /// An amount already rounded to the currency's minor digits: whole without them ("$10", "¥1,000"), else with them.
     static func say(_ v: Double, _ m: Money) -> String {
@@ -286,7 +281,7 @@ struct Breathing: ViewModifier {
     /// while the bar stays one piece (its glow and its round ends whole). Off or still: no veil.
     var inverted = false
     /// Offscreen renders: drawn still.
-    nonisolated(unsafe) public static var still = false
+    @MainActor static var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var low = false
@@ -312,21 +307,20 @@ struct WindowVisibility: NSViewRepresentable {
 
     final class Probe: NSView {
         var onChange: (Bool) -> Void = { _ in }
-        private var token: NSObjectProtocol?
 
+        // (by selector: macOS forgets the observer by itself when the view goes)
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let t = token { NotificationCenter.default.removeObserver(t); token = nil }
+            let center = NotificationCenter.default, change = NSWindow.didChangeOcclusionStateNotification
+            center.removeObserver(self, name: change, object: nil)
             guard let w = window else { report(false); return }
             report(w.occlusionState.contains(.visible))
-            token = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
-                guard let self, let w = self.window else { return }
-                self.report(w.occlusionState.contains(.visible))
+            center.addObserver(self, selector: #selector(occlusionChanged), name: change, object: w)
         }
-        }
+        /// (AppKit posts it on the main thread)
+        @objc private func occlusionChanged() { if let w = window { report(w.occlusionState.contains(.visible)) } }
         private func report(_ v: Bool) { DispatchQueue.main.async { [weak self] in self?.onChange(v) } }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        deinit { if let t = token { NotificationCenter.default.removeObserver(t) } }
     }
 
     func makeNSView(context: Context) -> Probe { let p = Probe(); p.onChange = { visible = $0 }; return p }

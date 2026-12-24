@@ -55,7 +55,7 @@ struct LimitHistoryCard: View {
         ChartCard(title: "Limit", note: profile.isEmpty ? "the week, from cl_audit's reads" : "\(profile) · the week, from cl_audit's reads") {
             VStack(alignment: .leading, spacing: 10) {
                 if profiles.count > 1 {
-                    KeyPicker(options: profiles.map(\.id), selection: Binding(get: { profileID ?? profiles[0].id }, set: choose)) { id in
+                    KeyPicker(options: profiles.map(\.id), selection: Binding(get: { profileID ?? profiles[0].id }, set: { choose($0) })) { id in
                         profiles.first { $0.id == id }?.name ?? id
                     }
                     .fixedSize()

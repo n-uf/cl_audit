@@ -26,10 +26,12 @@ enum ManagerOpen {
     static let switchNote = NoticeNames.app("open-switch")
 
     /// Open the dashboard (cl_audit opens on it when it starts).
-    static func dashboard() { open(dashboardNote) }
+    // (on the main actor, as handing over is, here and in Handover. `@preconcurrency`: the app itself is still built in the Swift 5 mode, and
+    // says so nowhere)
+    @preconcurrency @MainActor static func dashboard() { open(dashboardNote) }
 
     /// Open the settings window on `account`'s page, scrolled to `section` on it when given.
-    static func settings(account: String? = nil, section: String? = nil) {
+    @preconcurrency @MainActor static func settings(account: String? = nil, section: String? = nil) {
         open(settingsNote, object: account, info: section.map { [sectionKey: $0] }, arguments: settingsArguments(account: account, section: section))
     }
 
@@ -45,6 +47,7 @@ enum ManagerOpen {
 #endif
 
     /// `front`: the app in front, when it isn't this one: it has handed over to cl_audit already (Handover).
+    @preconcurrency @MainActor
     static func open(_ note: Notification.Name, object: String? = nil, info: [String: String]? = nil, arguments: [String] = [], inPlaceOf front: NSRunningApplication? = nil) {
 #if CL_AUDIT_CHECKS
         if let openSeam { openSeam(note, object, front); return }
@@ -82,7 +85,7 @@ enum Handover {
     }
 
     /// Hands over to these apps: only while this app is in front does it do anything.
-    static func yield(to ids: [String]) {
+    @preconcurrency @MainActor static func yield(to ids: [String]) {
         guard #available(macOS 14, *) else { return }
         for r in receivers(ids, running: { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }) {
             switch r {
@@ -98,7 +101,7 @@ enum Handover {
 #endif
 
     /// Brings `app` forward in the place of `front`, which has handed over to it already; nil: in this app's, which does so now.
-    static func bring(_ app: NSRunningApplication, inPlaceOf front: NSRunningApplication?, options: NSApplication.ActivationOptions = []) {
+    @preconcurrency @MainActor static func bring(_ app: NSRunningApplication, inPlaceOf front: NSRunningApplication?, options: NSApplication.ActivationOptions = []) {
 #if CL_AUDIT_CHECKS
         if let bringSeam { bringSeam(app, front); return }
 #endif

@@ -21,10 +21,10 @@ struct CapacityMenuName: View {
     var size: CGFloat = 11
 
     /// How many characters fit the room (the stand-in's own length).
-    static let room = AddressText.standIn.count
+    nonisolated static let room = AddressText.standIn.count
 
     /// `s` cut in the middle to at most `n` characters ("verylongname…@example.com").
-    static func fit(_ s: String, to n: Int = room) -> String {
+    nonisolated static func fit(_ s: String, to n: Int = room) -> String {
         guard s.count > n, n > 2 else { return s }
         let keep = n - 1, head = (keep + 1) / 2, tail = keep - head
         return String(s.prefix(head)) + "…" + String(s.suffix(tail))
@@ -207,7 +207,7 @@ struct CapacityProfileLineView: View {
 
 /// What a menu row says to VoiceOver: the bar's sentence, and who brings the reset back. A name is said as its words ("hidden address") while
 /// the setting hides addresses, now (the menu may stay open while it changes), and as itself otherwise; the bar's own sentence never names one.
-public enum CapacityBarSpoken {
+@preconcurrency @MainActor enum CapacityBarSpoken {
     static func menu(_ v: CapacityBarValue, privacy: AddressPrivacy, now: Date) -> String {
         v.menuSpoken(now: now) { r in
             r.nameHides || AddressText.needsHiding(r.name) ? AddressText.sentence(address: r.name, blur: privacy.blur) : r.name
@@ -216,7 +216,7 @@ public enum CapacityBarSpoken {
 }
 
 /// The views as menu items' views: sized to what they hold, as the profile's own row is.
-public enum CapacityBarHost {
+@preconcurrency @MainActor public enum CapacityBarHost {
     public static func menu(_ v: CapacityBarValue, privacy: AddressPrivacy, now: Date) -> NSView {
         sized(NSHostingView(rootView: CapacityBarMenuView(value: v, privacy: privacy, now: now)))
     }

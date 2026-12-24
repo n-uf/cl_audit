@@ -34,7 +34,7 @@ public enum PanelDesign: String, Codable, CaseIterable, Identifiable {
 }
 
 /// How a look draws how much of a limit's window has gone: the white tick across the usage bar, or a thin neutral bar above it.
-public enum TimeGoneLook: Equatable { case mark, bar }
+public enum TimeGoneLook: Equatable, Sendable { case mark, bar }
 
 /// How much of a limit's window has already passed, in %, from its reset time.
 public func windowElapsed(_ resets: Date?, _ window: TimeInterval) -> Double? {
@@ -169,7 +169,7 @@ extension FaceTheme {
 /// card in the row with the most; a card with fewer leaves the rest blank. Every slot is as tall as the tallest thing a
 /// card in the row puts in one (a bar row, the Credits bar, a full limit's row). Only the dashboard's cards have them;
 /// the Dock icon's panel, the Switch page and the widget don't.
-public struct CardSlots: Equatable {
+public struct CardSlots: Equatable, Sendable {
     /// The limit slots.
     public var count: Int
     /// Some card in the row has the Credits bar, or a full limit's rows (beside the WEEK FULL box): a slot holds one.
@@ -209,7 +209,7 @@ public struct CardSlots: Equatable {
     /// The dashboard's cards' coordinate space, for the slots' marks.
     static let space = "cardSlots"
     /// Offscreen renders only: the slots and keys mark where they are (CardSlotMarks), so the render can check a row.
-    nonisolated(unsafe) public static var marks = false
+    @MainActor static var marks = false
 }
 
 /// Where each slot and each card's keys are, in the dashboard's cards (CardSlots.space): card id → tops, and

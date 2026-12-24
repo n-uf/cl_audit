@@ -67,7 +67,7 @@ struct CapacityScale {
 /// The colours the timeline is drawn in: the plain ink and its soft one, the green of a reset that brings capacity back, the caution
 /// colour of a plan's end and the blue of the 100% line. The Dashboard takes them from its face (`FaceTheme.capacityInk`); the Capacity
 /// widget, which has no face, from its plate.
-public struct CapacityInk: Equatable {
+public struct CapacityInk: Equatable, Sendable {
     public var text: Color
     public var soft: Color
     public var back: Color

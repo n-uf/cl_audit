@@ -170,7 +170,7 @@ private struct MainWindowBody: View {
     }
 
     private var pageKeys: some View {
-        PageKeys(options: [MainPage.dashboard, .settings], selection: Binding(get: { v.page }, set: actions.setPage), height: TopStrip.height) { $0 == .dashboard ? "Dashboard" : "Settings" }
+        PageKeys(options: [MainPage.dashboard, .settings], selection: Binding(get: { v.page }, set: { actions.setPage($0) }), height: TopStrip.height) { $0 == .dashboard ? "Dashboard" : "Settings" }
             .fixedSize()
     }
 

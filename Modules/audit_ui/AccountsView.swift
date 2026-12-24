@@ -181,7 +181,7 @@ public struct BoxNote: View {
 
 #if CL_AUDIT_CHECKS
 /// The checks read a box's lines from its content as built (its builder run), never from its source text.
-public protocol BuiltBoxContent { var builtContent: Any { get } }
+@preconcurrency @MainActor protocol BuiltBoxContent { var builtContent: Any { get } }
 extension AccountBox: BuiltBoxContent { var builtContent: Any { content() } }
 #endif
 

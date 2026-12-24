@@ -90,7 +90,7 @@ struct ClaudeStatusLine: View {
 /// The dot on a menu bar icon: a small amber dot at the icon's top right, red for an outage. It is a view of its own on the
 /// status item's button, so the icon's glyph stays what it was (a template image in the System look, inked by the menu bar
 /// in its dark, light and highlighted states) and the dot keeps its colour in all of them.
-public enum ClaudeStatusIconMark {
+@preconcurrency @MainActor public enum ClaudeStatusIconMark {
     private static let id = NSUserInterfaceItemIdentifier("claudeStatusDot")
 
     /// Puts the dot on `button` (`outage` red, else amber), or takes it off (`tone` nil or resolved). Called at every draw of the

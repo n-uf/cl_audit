@@ -80,8 +80,8 @@ public struct SettingsPage: View {
             } else { page(v) }
         }
         .sheet(item: Binding(get: { v.removing.flatMap { id in parts.removal().map { Removal(id: id, sheet: $0) } } }, set: { if $0 == nil { actions.closeRemoval() } })) { $0.sheet }
-        .sheet(isPresented: Binding(get: { v.uninstalls }, set: actions.setUninstall)) { parts.uninstall() }
-        .sheet(isPresented: Binding(get: { v.installHelp }, set: actions.setInstallHelp)) { parts.install() }
+        .sheet(isPresented: Binding(get: { v.uninstalls }, set: { actions.setUninstall($0) })) { parts.uninstall() }
+        .sheet(isPresented: Binding(get: { v.installHelp }, set: { actions.setInstallHelp($0) })) { parts.install() }
     }
 
     private func page(_ v: SettingsPageValue) -> some View {

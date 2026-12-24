@@ -178,7 +178,7 @@ public final class BillingSource: ObservableObject {
     public func account(profile id: String) -> BillingAccount? { accounts.first { $0.profiles.contains(id) } }
 }
 
-private struct BillingSourceKey: EnvironmentKey { static let defaultValue: BillingSource? = nil }
+private struct BillingSourceKey: EnvironmentKey { static var defaultValue: BillingSource? { nil } }
 
 extension EnvironmentValues {
     /// The source `BillingFields` reads. A view tree that draws them sets it once, near its root (`.billing(_:)`); with none set

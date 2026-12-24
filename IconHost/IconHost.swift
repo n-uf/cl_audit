@@ -11,7 +11,7 @@ import AppKit
 import ProfileCore
 import ServiceManagement
 
-final class IconHost: NSObject, NSApplicationDelegate {
+@MainActor final class IconHost: NSObject, NSApplicationDelegate {
     let id: String
     private var profile: PluginProfile
     private var view: TileView?
@@ -71,16 +71,16 @@ final class IconHost: NSObject, NSApplicationDelegate {
         redraw()
 
         let center = DistributedNotificationCenter.default()
-        center.addObserver(forName: AppPlaces.configChanged, object: nil, queue: .main) { [weak self] _ in self?.profilesChanged() }
-        center.addObserver(forName: AppPlaces.statusChanged, object: nil, queue: .main) { [weak self] n in if self?.isMine(n) == true { self?.redraw() } }
-        center.addObserver(forName: DockTile.windowNote, object: nil, queue: .main) { [weak self] n in if self?.isMine(n) == true { self?.redraw() } }
-        center.addObserver(forName: DockTile.quietQuitNote, object: nil, queue: .main) { [weak self] n in if self?.isMine(n) == true { self?.quietQuit = true } }
+        hear(AppPlaces.configChanged, center) { me, _ in me.profilesChanged() }
+        hear(AppPlaces.statusChanged, center) { me, of in if of == me.id { me.redraw() } }
+        hear(DockTile.windowNote, center) { me, of in if of == me.id { me.redraw() } }
+        hear(DockTile.quietQuitNote, center) { me, of in if of == me.id { me.quietQuit = true } }
         let space = NSWorkspace.shared.notificationCenter
         // logging out or shutting down quits every app: not a reason for its window to quit (macOS reopens it)
-        space.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main) { [weak self] _ in self?.quietQuit = true }
-        space.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.lastBusy = Date() }
+        hear(NSWorkspace.willPowerOffNotification, space) { me, _ in me.quietQuit = true }
+        hear(NSWorkspace.didWakeNotification, space) { me, _ in me.lastBusy = Date() }
 
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         tick()
         // cl_audit itself is gone and its agent isn't running: offer to move what belongs to it to the Trash, after a moment
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
@@ -95,7 +95,13 @@ final class IconHost: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func isMine(_ n: Notification) -> Bool { n.object as? String == id }
+    /// Hears `name` for as long as this program runs, on the main queue; `of`: what the notice is about, when it says (a profile's id).
+    private func hear(_ name: Notification.Name, _ center: NotificationCenter, _ then: @escaping @MainActor (_ me: IconHost, _ of: String?) -> Void) {
+        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+            let of = n.object as? String
+            MainActor.assumeIsolated { if let self { then(self, of) } }
+        }
+    }
 
     private func profilesChanged() {
         // a removed profile: quit quietly (cl_audit takes the app away), never carry on with default settings
