@@ -77,7 +77,7 @@ jobs:
           - shard: 1
             suites: kit backup accounts docktile
           - shard: 2
-            suites: resume window setup claudestatus
+            suites: resume window setup claudestatus updates doctor
           - shard: 3
             suites: render signin move sidefiles statsfacts
           - shard: 4

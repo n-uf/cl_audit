@@ -1,5 +1,6 @@
 import AddressPrivacy
 import AppKit
+import AppLifecycle
 @testable import audit_ui
 import CLUI
 import MenuRows
@@ -769,6 +770,19 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
             snapshot(framed(WaitingCard(entry: .constant(e)), f, w), "labels-waiting-\(f.rawValue)-w\(Int(w))", w + 32, 700)
         }
     }
+    // About while a newer cl_audit is out (a stand-in answers for GitHub), and with the check off
+    let asIs = AppUpdates.shared
+    DashboardSettings.versionPreview = ("26.12.10", "12345")
+    AppUpdates.shared = AppUpdates(current: "26.12.10", file: nil, isOn: true, gate: LifecycleGate(), ask: { _ in .release(tag: "v26.12.11", page: nil) })
+    AppUpdates.shared.start(firstAfter: 0)
+    for _ in 0..<100 where AppUpdates.shared.available == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    for state in ["newer", "off"] {
+        AppUpdates.shared.isOn = state == "newer"
+        for f in [Face.std, .silver] { for w in [CGFloat(460), 340] {
+            snapshot(framed(DashboardSettings(width: w).aboutCard, f, w), "labels-about-\(state)-\(f.rawValue)-w\(Int(w))", w + 32, 500)
+        } }
+    }
+    AppUpdates.shared = asIs; DashboardSettings.versionPreview = nil
     // Capacity settings and Billing: the module's cards, fed as the Capacity renders feed them
     let bill = CapacityBilling.shared
     for f in [Face.std, .silver] { for w in [CGFloat(460), 340] {
