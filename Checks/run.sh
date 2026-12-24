@@ -80,8 +80,8 @@
 #             main control of cl_ui in Std, Black and Silver, into Checks/.work/gallery/out. It builds only cl_ui (Checks/.work/gallery/
 #             modules, the same stamped recipe) and the gallery program, no kit module and no app source, so it takes seconds.
 #             Not part of `all`: ask for it by name (cl_ui's own scripts/gallery.sh draws the same, in its own repository)
-#   uiguard  the UI guard (scripts/ui-guard.sh): a view type or SwiftUI file new in Sources/ fails the build, the baseline
-#             (scripts/ui-legacy.txt) only shrinks, the module's import lint; no compile
+#   uiguard  the UI guard (scripts/ui-guard.sh): any view type or SwiftUI import in Sources/ fails the build; the module's import
+#             lint; no compile
 #   launcher  the agent's launcher (Launcher/main.c): the pinned source, the same file from two builds (its SHA-256 printed, and compared
 #             with Launcher/PIN), and that it starts the agent of the app it lies in and nothing else, on a stand-in agent
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
@@ -685,7 +685,7 @@ run_gallery() {
   return $status
 }
 
-# the UI guard's own checks (Checks/uiguard.sh): plants views in a copy of Sources/, no compile and no home. It is a shell
+# the UI guard's own checks (Checks/uiguard.sh): plants views and imports in a copy of Sources/, which holds none; no compile and no home. It is a shell
 # script with no suite program, so it isn't in the sandbox
 run_uiguard() {
   "$HERE/uiguard.sh"

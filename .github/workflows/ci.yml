@@ -29,7 +29,6 @@ jobs:
       # (each pinned to a commit, v4.2.2, and no token left in the checkout: nothing here needs one)
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0 # the UI baseline is compared with main's at the merge-base
           persist-credentials: false
       - name: scripts/static-gates.sh
         run: scripts/static-gates.sh
