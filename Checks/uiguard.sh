@@ -21,6 +21,10 @@ fresh() {   # a copy of what the guard reads: Sources/, the baseline and the scr
   cp "$repo"/scripts/ui-guard.sh "$repo"/scripts/ui-module.sh "$repo"/scripts/ui-legacy.txt "$repo"/scripts/swift-scan.awk "$work/scripts/"
 }
 guard() { "$work/scripts/ui-guard.sh" --root "$work" "$@"; }
+# the legacy file the checks plant in and take away, and one of its view types: the baseline's first file with two or more (the
+# list shrinks as views move to the module, so no file is named here)
+read -r old_file old_type < <(awk '$1 == "type" { if (++n[$2] == 1) first[$2] = $3; else { print $2, first[$2]; exit } }' "$repo/scripts/ui-legacy.txt")
+if [ -z "${old_type:-}" ]; then echo "FAIL the baseline has no file with two view types to try the guard on"; exit 1; fi
 
 # 1. the real tree passes
 if "$repo/scripts/ui-guard.sh" > "$work.real.txt" 2>&1; then pass "the real tree passes ($(cat "$work.real.txt"))"; else fail "the real tree fails the guard: $(cat "$work.real.txt")"; fi
@@ -38,7 +42,7 @@ if [ "$rc" != 0 ] && grep -q "New UI goes in $ui_module_dir/ (module $ui_module_
 
 # 3. a planted SwiftUI view in a legacy file, and a planted AppKit view and panel
 fresh
-cat >> "$work/Sources/StatsView.swift" <<'EOF'
+cat >> "$work/$old_file" <<'EOF'
 
 struct PlantedRow: View { var body: some View { Text("y") } }
 final class PlantedNSView: NSView {}
@@ -52,7 +56,7 @@ if [ "$rc" != 0 ] && [ "$ok" = 1 ]; then pass "planted views in a legacy file (S
 
 # 4. a delegate and a plain class are not views
 fresh
-cat >> "$work/Sources/StatsView.swift" <<'EOF'
+cat >> "$work/$old_file" <<'EOF'
 
 final class PlantedModel: ObservableObject {}
 final class PlantedDelegate: NSObject, NSWindowDelegate, NSTextViewDelegate {}
@@ -77,21 +81,21 @@ if [ "$rc" != 0 ] && cmp -s "$work/before.txt" "$work/scripts/ui-legacy.txt" && 
 # 7. a type removed from Sources/ leaves a stale baseline entry, which fails (a freed slot) until --update-baseline drops it;
 #    then the same name added again is new and fails
 fresh
-rm "$work/Sources/Credits.swift"
+rm "$work/$old_file"
 out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "no longer in Sources/: run scripts/ui-guard.sh --update-baseline" <<< "$out" && grep -q CreditsLamp <<< "$out"; then
+if [ "$rc" != 0 ] && grep -q "no longer in Sources/: run scripts/ui-guard.sh --update-baseline" <<< "$out" && grep -q "$old_type" <<< "$out"; then
   pass "a baseline entry that is gone from Sources/ fails, naming --update-baseline"; else fail "a stale entry passed or lacks the message: rc=$rc out=$out"; fi
 guard --update-baseline > "$work/update.txt" 2>&1; rc=$?
-if [ "$rc" = 0 ] && ! grep -q CreditsLamp "$work/scripts/ui-legacy.txt" && grep -q CreditsLamp "$work/update.txt"; then
-  pass "--update-baseline drops the removed file's entries"; else fail "--update-baseline did not drop CreditsLamp: rc=$rc $(cat "$work/update.txt")"; fi
+if [ "$rc" = 0 ] && ! grep -q "$old_file" "$work/scripts/ui-legacy.txt" && grep -q "$old_type" "$work/update.txt"; then
+  pass "--update-baseline drops the removed file's entries"; else fail "--update-baseline did not drop $old_type: rc=$rc $(cat "$work/update.txt")"; fi
 if guard > /dev/null 2>&1; then pass "the shrunk baseline passes"; else fail "the shrunk baseline fails"; fi
-printf 'import SwiftUI\nstruct CreditsLamp: View { var body: some View { Text("x") } }\n' > "$work/Sources/Credits.swift"
+printf 'import SwiftUI\nstruct %s: View { var body: some View { Text("x") } }\n' "$old_type" > "$work/$old_file"
 out="$(guard 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "view type CreditsLamp in Sources/Credits.swift" <<< "$out"; then
+if [ "$rc" != 0 ] && grep -q "view type $old_type in $old_file" <<< "$out"; then
   pass "a freed name added again fails (the slot is gone with the entry)"; else fail "a re-added name passed: rc=$rc out=$out"; fi
 # and the freed slot itself: the type is deleted but its entry stays, a new view takes the name: the stale entry alone fails
 fresh
-printf 'import SwiftUI\nstruct CreditsLamp: View { var body: some View { Text("new") } }\n' > "$work/Sources/Credits.swift"
+printf 'import SwiftUI\nstruct %s: View { var body: some View { Text("new") } }\n' "$old_type" > "$work/$old_file"
 out="$(guard 2>&1)"; rc=$?
 if [ "$rc" != 0 ] && grep -q "no longer in Sources/" <<< "$out"; then
   pass "a stale entry cannot be reused by a new view: the guard fails on the stale entries first"; else fail "a stale slot was reused: rc=$rc out=$out"; fi
@@ -102,11 +106,11 @@ grown() { # FILE REFFILE: the lines (no comments) of FILE that REFFILE lacks
 }
 fresh
 cp "$work/scripts/ui-legacy.txt" "$work.standin.txt"
-printf 'type Sources/StatsView.swift PlantedByHand\n' >> "$work/scripts/ui-legacy.txt"
+printf 'type %s PlantedByHand\n' "$old_file" >> "$work/scripts/ui-legacy.txt"
 if [ -n "$(grown "$work/scripts/ui-legacy.txt" "$work.standin.txt")" ]; then pass "a hand-added baseline line is seen as growth over the reference copy"; else fail "a hand-added baseline line was not seen"; fi
 fresh
 if [ -z "$(grown "$work/scripts/ui-legacy.txt" "$work.standin.txt")" ]; then pass "an unchanged baseline is not growth"; else fail "an unchanged baseline reads as growth"; fi
-printf 'type Sources/StatsView.swift PlantedByHand\n' >> "$work/scripts/ui-legacy.txt"
+printf 'type %s PlantedByHand\n' "$old_file" >> "$work/scripts/ui-legacy.txt"
 if guard > /dev/null 2>&1; then fail "the guard accepted a baseline line for a type that is not in Sources/"; else pass "the guard fails on a hand-added baseline line (no such type in Sources/)"; fi
 # the real baseline against main's copy at the merge-base (the guard itself does this on every build): this branch's own copy
 # may only be smaller
@@ -125,12 +129,12 @@ fresh
 gr="$work.gitrepo"; rm -rf "$gr"; mkdir -p "$gr"
 cp -R "$work/Sources" "$work/scripts" "$gr/"
 git_() { git -C "$gr" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
-gline='type Sources/Credits.swift CreditsLamp'
+gline="type $old_file $old_type"
 grep -v -x -F "$gline" "$work/scripts/ui-legacy.txt" > "$gr/scripts/ui-legacy.txt"       # main's baseline lacks one line
 git_ init -q -b main && git_ add -A && git_ commit -q -m main
 git_ checkout -q -b feature && cp "$work/scripts/ui-legacy.txt" "$gr/scripts/ui-legacy.txt" && git_ commit -q -a -m grow
 out="$("$gr/scripts/ui-guard.sh" 2>&1)"; rc=$?
-if [ "$rc" != 0 ] && grep -q "has 1 lines that main's copy (at the merge-base) lacks" <<< "$out" && grep -q CreditsLamp <<< "$out"; then
+if [ "$rc" != 0 ] && grep -q "has 1 lines that main's copy (at the merge-base) lacks" <<< "$out" && grep -q "$old_type" <<< "$out"; then
   pass "a baseline line that main's copy at the merge-base lacks fails the build, naming it"; else fail "a grown baseline was not caught: rc=$rc out=$out"; fi
 rm -rf "$gr"; mkdir -p "$gr"                                    # the same tree with main's baseline equal to the branch's
 cp -R "$work/Sources" "$work/scripts" "$gr/"
