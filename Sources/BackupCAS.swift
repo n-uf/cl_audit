@@ -16,9 +16,10 @@
 // Where the disk can't clone (another volume, not APFS) a backup is cold from the start.
 //
 // Nothing here is deleted on a guess. A blob goes only when no manifest and no work under way names it (`gc`), and not at all while any
-// manifest can't be read. What doesn't come out as it went in is an error, never a shorter file.
+// manifest, any folder of them or the work under way can't be read. What doesn't come out as it went in is an error, never a shorter file.
 //
-// Kept of a file: its bytes, mode and modification date. Links, sockets and devices are refused, not skipped in silence.
+// Kept of a file: its bytes, permissions (0777; setuid, setgid and sticky are neither kept nor ever set) and modification date. Links,
+// sockets and devices are refused, not skipped in silence.
 
 import Compression
 import CryptoKit
@@ -103,7 +104,17 @@ final class BackupCAS {
     /// A check's seam: called with a path right after a file was staged, a first-format backup was taken in, a file was written by a
     /// restore, and before a take-over is compared.
     var seam: ((Stage, String) -> Void)?
+    /// Another: the files (a source's path, a path in a restored backup, a blob's name) the disk is taken not to clone.
+    var uncloneable: ((String) -> Bool)?
     #endif
+
+    /// Whether a clone is tried at all: where it isn't, or the disk can't, the file is copied.
+    private func clones(_ what: String) -> Bool {
+        #if CL_AUDIT_TESTING
+        if uncloneable?(what) == true { return false }
+        #endif
+        return cloning
+    }
 
     // MARK: opening
 
@@ -285,27 +296,62 @@ final class BackupCAS {
         var snapshots: [Manifest] = []
         /// Those whose manifest is there and can't be read, by profile folder and id: what they need isn't known.
         var unreadable: [(profile: String, id: String)] = []
+        /// The first folder of backups that couldn't be listed: which ones lie in it isn't known.
+        var failure: Error?
+        /// Everything there is was read.
+        var whole: Bool { unreadable.isEmpty && failure == nil }
     }
 
     /// Every backup of the store, or one profile's.
     func list(profile only: String? = nil) -> Listed {
         var out = Listed()
-        for profile in Self.names(path("snapshots")) where Self.validProfile(profile) && (only.map { Self.key($0) == Self.key(profile) } ?? true) {
-            for id in Self.names(path("snapshots/\(profile)")) where Self.validID(id) {
-                autoreleasepool {
-                    do { out.snapshots.append(try load(profile, id)) }
-                    catch CASError.missing { }              // being made, or being deleted
-                    catch { out.unreadable.append((profile, id)) }
-                }
+        do {
+            // (`snapshots` is made with the store: one that isn't there is no empty one)
+            for profile in try Self.entries(path("snapshots")) where Self.validProfile(profile) && (only.map { Self.key($0) == Self.key(profile) } ?? true) {
+                do {
+                    // (gone since, with its last backup; or a stray file, which holds none)
+                    for id in try Self.entries(path("snapshots/\(profile)"), noneFor: [ENOENT, ENOTDIR]) where Self.validID(id) {
+                        autoreleasepool {
+                            do { out.snapshots.append(try load(profile, id)) }
+                            catch CASError.missing { }              // being made, or being deleted
+                            catch { out.unreadable.append((profile, id)) }
+                        }
+                    }
+                } catch { out.failure = out.failure ?? error }
             }
-        }
+        } catch { out.failure = error }
         out.snapshots.sort { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : ($0.id, $0.profile) > ($1.id, $1.profile) }
         return out
     }
 
-    static func names(_ folder: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+    /// The names in a folder but hidden ones, in order. A folder that can't be read to its end is an error, but for the `noneFor` codes of
+    /// opening it, which say that it holds none.
+    static func entries(_ folder: String, noneFor: Set<Int32> = []) throws -> [String] {
+        let what = "couldn't list the folder \((folder as NSString).lastPathComponent)"
+        var fd: Int32
+        repeat { fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC) } while fd < 0 && errno == EINTR
+        if fd < 0 {
+            let code = errno
+            if noneFor.contains(code) { return [] }
+            throw CASError.failed(what, code)
+        }
+        guard let dir = fdopendir(fd) else { let code = errno; close(fd); throw CASError.failed(what, code) }
+        defer { closedir(dir) }
+        var out: [String] = []
+        while true {
+            errno = 0
+            guard let e = readdir(dir) else {
+                let code = errno
+                guard code == 0 else { throw CASError.failed(what, code) }
+                return out.sorted()
+            }
+            let name = withUnsafePointer(to: &e.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(e.pointee.d_namlen) + 1) { String(cString: $0) } }
+            if !name.hasPrefix(".") { out.append(name) }
+        }
     }
+
+    /// `entries`, none for a folder that can't be read. Never for what says which blobs are needed (`list`, `marked`).
+    static func names(_ folder: String) -> [String] { (try? entries(folder)) ?? [] }
 
     /// A new backup's manifest in place, once everything it names is on the disk.
     private func publish(_ m: Manifest) throws -> Manifest {
@@ -485,7 +531,7 @@ final class BackupCAS {
         guard !FileManager.default.fileExists(atPath: dir + "/" + Self.manifestFile) else { throw CASError.refused("a backup with that name is there already") }
         let l = try lease()
         defer { l.end() }
-        var kept: [StoredFile] = [], leftOut = 0, cloned = true
+        var kept: [StoredFile] = [], leftOut = 0, anyCloned = false
         var open: (path: String, folder: Folder)?
         for (n, f) in files.enumerated() {
             try autoreleasepool {
@@ -493,7 +539,7 @@ final class BackupCAS {
                 do {
                     if open?.path != parent { open = (parent, try Folder(parent, followingLink: true)) }
                     let one = try take(open!.folder, (f.path as NSString).lastPathComponent, f, staged: "f\(n)", l)
-                    kept.append(one.file); cloned = cloned && one.cloned
+                    kept.append(one.file); anyCloned = anyCloned || one.cloned
                 } catch let e as FSError {
                     guard e.missing, e.step == .open || e.step == .openFolder else { throw CASError.failed("couldn't back up \(f.rel)", e.code == 0 ? EFTYPE : e.code) }
                     leftOut += 1
@@ -501,14 +547,15 @@ final class BackupCAS {
             }
         }
         // the folders the files lie in are there too, named or not
-        var dirs = Dictionary(folders.map { ($0.path, $0.mode) }, uniquingKeysWith: { a, _ in a })
+        var dirs = Dictionary(folders.map { ($0.path, $0.mode & Self.permissions) }, uniquingKeysWith: { a, _ in a })
         for p in files.map(\.rel) + folders.map(\.path) {
             var up = (p as NSString).deletingLastPathComponent
             while !up.isEmpty { if dirs[up] == nil { dirs[up] = 0o700 }; up = (up as NSString).deletingLastPathComponent }
         }
         return try publish(Manifest(id: id, profile: profile, createdAt: Date(timeIntervalSince1970: createdAt.timeIntervalSince1970.rounded(.down)), pinned: pinned,
-                                    kind: kind, folderMode: folderMode, folders: dirs.map { StoredFolder(path: $0.key, mode: $0.value) }.sorted { $0.path < $1.path },
-                                    files: kept.sorted { $0.path < $1.path }, logicalBytes: kept.reduce(0) { $0 + $1.size }, leftOut: leftOut, compacted: !cloned))
+                                    kind: kind, folderMode: folderMode & Self.permissions, folders: dirs.map { StoredFolder(path: $0.key, mode: $0.value) }.sorted { $0.path < $1.path },
+                                    // (one clone among copies is still to be made cold)
+                                    files: kept.sorted { $0.path < $1.path }, logicalBytes: kept.reduce(0) { $0 + $1.size }, leftOut: leftOut, compacted: !anyCloned))
     }
 
     /// A backup of a whole folder, exactly: a link or anything else that is no file and no folder is refused.
@@ -522,7 +569,7 @@ final class BackupCAS {
     /// One file, staged first and looked at only there.
     private func take(_ from: Folder, _ name: String, _ f: Source, staged: String, _ l: Lease) throws -> (file: StoredFile, cloned: Bool) {
         var st = stat(), cloned = false
-        if cloning {
+        if clones(f.path) {
             do { try l.folder.clone(staged, from: from, name); cloned = true }
             catch let e as FSError where e.step == .clone && [ENOTSUP, EXDEV, EINVAL].contains(e.code) {}
         }
@@ -540,7 +587,7 @@ final class BackupCAS {
         seam?(.staged, f.path)
         #endif
         let size = Int64(st.st_size)
-        var out = StoredFile(path: f.rel, mode: UInt16(st.st_mode & 0o7777), size: size, sha256: "",
+        var out = StoredFile(path: f.rel, mode: UInt16(st.st_mode) & Self.permissions, size: size, sha256: "",
                              modifiedNs: Int64(st.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(st.st_mtimespec.tv_nsec), chunks: [])
         if cloned {
             var hash = SHA256(), read: Int64 = 0
@@ -629,18 +676,30 @@ final class BackupCAS {
 
     struct Swept: Equatable { var blobs = 0; var bytes: Int64 = 0; var kept = 0 }
 
-    /// Every blob a manifest or work under way names. Throws when a manifest can't be read (inside the exclusive lock only).
+    /// Every blob a manifest or work under way names. Throws when a manifest, a folder of them or the work's claims can't be read: what they
+    /// name isn't known, so nothing may go (inside the exclusive lock only).
     private func marked() throws -> Set<String> {
         let all = list()
+        if let e = all.failure { throw e }
         if let bad = all.unreadable.first { throw CASError.damaged("the manifest of \(bad.id): nothing is cleared away while it can't be read") }
         var live = Set<String>()
         for m in all.snapshots { live.formUnion(m.blobs) }
-        for token in Self.names(path("staging")) {
-            let dir = path("staging/" + token), fd = open(dir + "/claims", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-            // nobody holds it: the run that made it is dead, and what it left goes
-            guard fd >= 0 else { Self.removeTree(dir); continue }
+        for token in try Self.entries(path("staging"), noneFor: [ENOENT]) {
+            let dir = path("staging/" + token)
+            var fd: Int32
+            repeat { fd = open(dir + "/claims", O_RDONLY | O_NOFOLLOW | O_CLOEXEC) } while fd < 0 && errno == EINTR
+            if fd < 0 {
+                let code = errno
+                // (no claims: a run that ended before it had any, or work that is just being cleared away)
+                guard code == ENOENT else { throw CASError.failed("couldn't read what the work under way needs", code) }
+                Self.removeTree(dir); continue
+            }
             defer { close(fd) }
-            if flock(fd, LOCK_SH | LOCK_NB) == 0 { Self.removeTree(dir); continue }
+            var held: Int32
+            repeat { held = flock(fd, LOCK_SH | LOCK_NB) } while held != 0 && errno == EINTR
+            // nobody holds it: the run that made it is dead, and what it left goes
+            if held == 0 { Self.removeTree(dir); continue }
+            guard errno == EWOULDBLOCK else { throw CASError.failed("couldn't tell whether the work under way lives", errno) }
             var text = Data()
             try Self.pieces(fd) { text.append(contentsOf: $0) }
             live.formUnion(String(decoding: text, as: UTF8.self).split(separator: "\n").map(String.init))
@@ -711,8 +770,10 @@ final class BackupCAS {
         for f in m.files { try autoreleasepool { try write(f, under: partial) } }
         // the folders' own modes last, the deepest first: one may not let anything be written in it
         for f in m.folders.sorted(by: { $0.path > $1.path }) + [StoredFolder(path: "", mode: m.folderMode)] {
-            let p = f.path.isEmpty ? partial : partial + "/" + f.path
-            guard chmod(p, mode_t(f.mode)) == 0, lstat(p, &st) == 0, UInt16(st.st_mode & 0o7777) == f.mode else { throw CASError.failed("couldn't set the mode of \(f.path)", errno) }
+            let p = f.path.isEmpty ? partial : partial + "/" + f.path, mode = mode_t(f.mode & Self.permissions)
+            // (never through a link that took the folder's place)
+            guard fchmodat(AT_FDCWD, p, mode, AT_SYMLINK_NOFOLLOW) == 0, lstat(p, &st) == 0 else { throw CASError.failed("couldn't set the mode of \(f.path)", errno) }
+            guard st.st_mode == S_IFDIR | mode else { throw CASError.damaged("the folder \(f.path) isn't on the disk as it was made") }
         }
         guard renamex_np(partial, dest.path, UInt32(RENAME_EXCL)) == 0 else { throw CASError.failed("couldn't put the restored folder in place", errno) }
         done = true
@@ -722,7 +783,7 @@ final class BackupCAS {
         let full = base + "/" + f.path, name = (full as NSString).lastPathComponent
         let dir = try Folder((full as NSString).deletingLastPathComponent)
         var cloned = false
-        if cloning, f.chunks.count == 1, let c = f.chunks.first, c.codec == .raw {
+        if clones(f.path), f.chunks.count == 1, let c = f.chunks.first, c.codec == .raw {
             do { try dir.clone(name, from: try blobFolder(c.blob), c.blob); cloned = true } catch let e as FSError {
                 if e.missing { throw CASError.damaged("the contents of \(f.path) are gone") }
                 guard e.step == .clone, [ENOTSUP, EXDEV, EINVAL].contains(e.code) else { throw CASError.failed("couldn't restore \(f.path)", e.code) }
@@ -746,12 +807,16 @@ final class BackupCAS {
         guard size == f.size, Self.hex(hash.finalize()) == f.sha256 else { throw CASError.damaged(f.path) }
         let at = timespec(tv_sec: Int(f.modifiedNs / 1_000_000_000), tv_nsec: Int(f.modifiedNs % 1_000_000_000))
         var st = stat()
-        guard futimens(fd, [at, at]) == 0, fchmod(fd, mode_t(f.mode)) == 0, fstat(fd, &st) == 0, UInt16(st.st_mode & 0o7777) == f.mode else {
-            throw CASError.failed("couldn't set the mode of \(f.path)", errno)
-        }
+        let mode = mode_t(f.mode & Self.permissions)
+        guard futimens(fd, [at, at]) == 0, fchmod(fd, mode) == 0, fstat(fd, &st) == 0 else { throw CASError.failed("couldn't set the mode of \(f.path)", errno) }
+        guard st.st_mode == S_IFREG | mode else { throw CASError.damaged("the mode of \(f.path) isn't on the disk as it was set") }
     }
 
     // MARK: files and folders
+
+    /// What is kept of a mode: who may read, write and run. Not setuid, setgid and sticky, which a restore must not hand out (and which the
+    /// system takes off by itself).
+    static let permissions: UInt16 = 0o777
 
     struct Tree: Equatable { var mode: UInt16 = 0; var folders: [StoredFolder] = []; var files: [String] = [] }
 
@@ -764,7 +829,8 @@ final class BackupCAS {
             do { dir = try Folder(rel.isEmpty ? top : top + "/" + rel) } catch let e as FSError { throw CASError.failed("couldn't open \(rel.isEmpty ? "the folder" : rel)", e.code) }
             var st = stat(), entries: [[CChar]] = [], inside: [String] = []
             guard dir.call({ fstat($0, &st) }) == 0 else { throw CASError.failed("couldn't open \(rel)", errno) }
-            if rel.isEmpty { out.mode = UInt16(st.st_mode & 0o7777) } else { out.folders.append(StoredFolder(path: rel, mode: UInt16(st.st_mode & 0o7777))) }
+            let mode = UInt16(st.st_mode) & permissions
+            if rel.isEmpty { out.mode = mode } else { out.folders.append(StoredFolder(path: rel, mode: mode)) }
             guard dir.call({ buffer.list($0) { entries.append($0.name) } }) == 0 else { throw CASError.failed("couldn't list \(rel)", EIO) }
             for e in entries {
                 guard let name = String(validatingUTF8: e) else { throw CASError.refused("a name in \(rel) isn't text") }
@@ -785,7 +851,7 @@ final class BackupCAS {
         return out
     }
 
-    /// The first difference between two folders: a name, a mode, a byte. nil: there is none.
+    /// The first difference between two folders: a name, a mode (its `permissions`), a byte. nil: there is none.
     static func difference(_ a: String, _ b: String) throws -> String? {
         let x = try walk(a), y = try walk(b)
         if x.mode != y.mode { return "the folder's mode" }
@@ -799,7 +865,8 @@ final class BackupCAS {
         let x = open(a, O_RDONLY | O_NOFOLLOW | O_CLOEXEC), y = open(b, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         defer { if x >= 0 { close(x) }; if y >= 0 { close(y) } }
         var p = stat(), q = stat()
-        guard x >= 0, y >= 0, fstat(x, &p) == 0, fstat(y, &q) == 0, p.st_size == q.st_size, p.st_mode == q.st_mode else { return false }
+        guard x >= 0, y >= 0, fstat(x, &p) == 0, fstat(y, &q) == 0, p.st_size == q.st_size,
+              (p.st_mode ^ q.st_mode) & (S_IFMT | mode_t(permissions)) == 0 else { return false }
         var at: Int64 = 0
         while at < Int64(p.st_size) {
             let n = Int(min(1 << 20, Int64(p.st_size) - at))
@@ -978,7 +1045,8 @@ extension BackupCAS {
             }
             throw error
         }
-        return try retire(old, launch: launch, now: now)
+        // (one at a time: a name free in .retired is this one's until the folder has it, and a record without a folder is a dead run's)
+        return try locked(.exclusive) { try retire(old, launch: launch, now: now) }
     }
 
     private func retire(_ old: LegacyBackup, launch: String, now: Date) throws -> Retired {
@@ -1050,23 +1118,31 @@ extension BackupCAS {
     // MARK: a profile's backups on their own
 
     /// A profile's backups as a store of their own in `folder` (made, empty): their manifests and every blob they need, cloned, so it takes
-    /// no room and opens like any other.
+    /// no room (copied, where the disk can't clone) and opens like any other.
     func bundle(_ profile: String, in folder: URL) throws -> BackupCAS {
         let out = try BackupCAS(place: folder, cloning: cloning)
         let all = list(profile: profile)
+        if let e = all.failure { throw e }
         if let bad = all.unreadable.first { throw CASError.damaged("the manifest of \(bad.id)") }
+        var there = Set<String>()                   // (a blob several of them name is put there once)
         for s in all.snapshots {
             try holding(s.profile, s.id) { m, l in
                 try verify(m)
                 let into = try out.lease()
                 defer { into.end() }
-                for blob in m.blobs {
-                    let from = try blobFolder(blob), to = try out.blobFolder(blob, make: true)
-                    do { try to.clone(blob, from: from, blob) } catch let e as FSError {
-                        if e.exists { continue }
-                        guard e.step == .clone, [ENOTSUP, EXDEV, EINVAL].contains(e.code) else { throw CASError.failed("couldn't put a backup aside", e.code) }
-                        _ = try Self.copy(from, blob, to: to, blob)
-                    }
+                for blob in m.blobs.subtracting(there) {
+                    do {
+                        let from = try blobFolder(blob), to = try out.blobFolder(blob, make: true)
+                        var cloned = false
+                        if clones(blob) {
+                            do { try to.clone(blob, from: from, blob); cloned = true }
+                            catch let e as FSError where e.step == .clone && [ENOTSUP, EXDEV, EINVAL].contains(e.code) {}
+                        }
+                        if !cloned { _ = try Self.copy(from, blob, to: to, blob) }
+                    } catch let e as FSError where e.exists {
+                        // (there already: read and compared below, like every other)
+                    } catch let e as FSError { throw CASError.failed("couldn't put a backup aside", e.code == 0 ? EFTYPE : e.code) }
+                    there.insert(blob)
                 }
                 try out.verify(try out.publish(m))
             }

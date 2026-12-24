@@ -183,6 +183,130 @@ do {
     check(refused(thrown { _ = try BackupCAS(place: URL(fileURLWithPath: home + "/trees/foreign")) }), "a v2 folder that isn't a store is left alone")
 }
 
+// ============ some cloned and some copied; modes ============
+do {
+    let s = store("mixed"), src = home + "/mixed-src", id = newID()
+    put(src + "/a.jsonl", transcript(50_000, &rng)); put(src + "/b.jsonl", transcript(50_000, &rng))
+    let before = picture(src)
+    s.uncloneable = { $0.hasSuffix("/b.jsonl") }
+    let m = try! s.ingest(tree: src, profile: "ann", id: id, kind: .auto, createdAt: now)
+    check(m.files.map { $0.chunks[0].codec } == [.raw, .lzfse] && !m.compacted, "one file cloned and one copied: the backup isn't called cold")
+    try! s.gc(only: try! s.compact("ann", id))
+    let cold = try! s.load("ann", id)
+    try! s.restore("ann", id, to: URL(fileURLWithPath: home + "/mixed-out"))
+    check(cold.compacted && cold.files.allSatisfy { $0.chunks[0].codec == .lzfse } && blobsThere(s) == cold.blobs && picture(home + "/mixed-out") == before, "…so the clone is made cold with the next look, and all of it comes back the same")
+    s.uncloneable = { _ in true }
+    let copied = try! s.ingest(tree: src, profile: "ann", id: newID(), kind: .auto, createdAt: now)
+    let none = try! store("mixed-cold", cloning: false).ingest(profile: "ann", id: newID(), kind: .auto, createdAt: now, files: [])
+    check(copied.compacted && none.compacted, "nothing cloned, or no file at all where the disk can't clone: cold from the start")
+
+    // setuid, setgid and sticky: not kept, not set, whatever a manifest says. (The files here are sticky: the suite's sandbox lets no
+    // program set the other two)
+    let t = store("modes"), odd = home + "/modes-src", oddID = newID()
+    put(odd + "/tool", noise(6000), mode: 0o755); put(odd + "/sub/plain", noise(100), mode: 0o640)
+    chmod(odd + "/tool", 0o1755); chmod(odd + "/sub", 0o1755); chmod(odd, 0o1700)
+    func mode(_ p: String) -> mode_t { var st = stat(); return lstat(p, &st) == 0 ? st.st_mode & 0o7777 : 0 }
+    let real = mode(odd + "/tool") == 0o1755 && mode(odd + "/sub") == 0o1755 && mode(odd) == 0o1700
+    func plain(_ out: String) -> Bool { mode(out) == 0o700 && mode(out + "/tool") == 0o755 && mode(out + "/sub") == 0o755 && mode(out + "/sub/plain") == 0o640 }
+    var o = try! t.ingest(tree: odd, profile: "ann", id: oddID, kind: .auto, createdAt: now)
+    try! t.restore("ann", oddID, to: URL(fileURLWithPath: home + "/modes-a"))
+    check(real && o.files.map(\.mode) == [0o640, 0o755] && o.folders.map(\.mode) == [0o755] && o.folderMode == 0o700 && plain(home + "/modes-a"), "a sticky file and sticky folders: backed up and restored with their permissions alone")
+    let given = try! t.ingest(profile: "ann", id: newID(), kind: .auto, createdAt: now, files: [], folders: [.init(path: "x", mode: 0o7750)], folderMode: 0o2700)
+    check(given.folders[0].mode == 0o750 && given.folderMode == 0o700, "…also modes that a caller names")
+    // a manifest that asks for them, sealed as one of the store's own
+    o.folderMode |= 0o1000; o.folders[0].mode |= 0o1000; for i in o.files.indices { o.files[i].mode |= 0o4000 }
+    let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    o.digest = ""; o.digest = BackupCAS.hex(SHA256.hash(data: try! e.encode(o)))
+    put(t.path("snapshots/ann/\(oddID)/manifest.json"), try! e.encode(o))
+    let asks = (try? t.load("ann", oddID))?.files.allSatisfy { $0.mode & 0o4000 != 0 } == true
+    check(asks && thrown { try t.restore("ann", oddID, to: URL(fileURLWithPath: home + "/modes-b")) } == nil && plain(home + "/modes-b"), "a manifest that names setuid: the restore doesn't set it")
+    // a take-over of such a folder isn't stopped by what isn't kept
+    check(try! BackupCAS.difference(odd, home + "/modes-a") == nil, "…and those bits are no difference")
+
+    // a link in a folder's place while a restore is under way
+    let linked = home + "/links-src", linkID = newID(), outside = dir("links-outside")
+    put(linked + "/f", noise(100)); _ = dir("links-src/empty"); chmod(linked + "/empty", 0o755); chmod(outside, 0o700)
+    try! t.ingest(tree: linked, profile: "ann", id: linkID, kind: .auto, createdAt: now)
+    var swapped = false
+    t.seam = { stage, p in
+        guard stage == .written else { return }
+        let empty = (p as NSString).deletingLastPathComponent + "/empty"
+        swapped = rmdir(empty) == 0 && symlink(outside, empty) == 0
+    }
+    let bad = thrown { try t.restore("ann", linkID, to: URL(fileURLWithPath: home + "/links-out")) }
+    t.seam = nil
+    check(swapped && damaged(bad) && mode(outside) == 0o700 && !fm.fileExists(atPath: home + "/links-out") && leftovers(home).isEmpty, "a link put in a folder's place: the restore fails, and what it leads to keeps its mode")
+}
+
+// ============ a store that can't be read whole ============
+do {
+    let s = store("shut"), live = home + "/shut-live"
+    put(live + "/t.bin", noise(20_000))
+    for i in 0..<8 { try! s.ingest(tree: live, profile: "ann", id: newID(), kind: .auto, createdAt: now.addingTimeInterval(Double(i) * day)) }
+    let loose = noise(5000), sha = BackupCAS.hex(SHA256.hash(data: loose)) + ".raw"
+    put(blobPath(s, sha), loose)
+    let l = try! s.lease(); try! l.claim([sha])
+    let all = blobsThere(s), late = now + 900 * day
+    /// With `p` closed to its owner too: no blob goes, whichever way it is asked, and the failure is the system's own.
+    func shut(_ p: String) -> Bool {
+        var st = stat()
+        guard lstat(p, &st) == 0, chmod(p, 0) == 0 else { return false }
+        defer { chmod(p, st.st_mode & 0o7777) }
+        for only in [nil, all] {
+            guard case .failed(_, EACCES)? = thrown({ try s.gc(only: only) }) else { return false }
+        }
+        return blobsThere(s) == all
+    }
+    check(all.count == 2 && shut(s.path("snapshots")), "`snapshots` can't be listed: nothing is cleared away")
+    check(shut(s.path("snapshots/ann")), "…nor when one profile's folder can't")
+    check(shut(s.path("staging")), "…nor when the work under way can't be listed")
+    check(shut(l.path + "/claims") && fm.fileExists(atPath: l.path + "/claims"), "claims that can't be opened: the work isn't taken for dead, and nothing is cleared away")
+    let profile = s.path("snapshots/ann")
+    chmod(profile, 0)
+    let sweep = try? BackupRetention.sweep(s, profiles: ["ann", "bob"], policy: .init(mode: .auto, budgetBytes: 0, keepLast: 0, keepDays: 0), now: late)
+    let nobody = thrown { _ = try BackupRetention.orphans(place: s.place, profiles: ["bob"]) }, aside = thrown { _ = try s.bundle("ann", in: URL(fileURLWithPath: dir("shut-aside"))) }
+    chmod(profile, 0o700)
+    check(sweep?.plan.unreadable == 1 && sweep?.deleted.isEmpty == true && sweep?.plan.candidates.isEmpty == true && nobody != nil && aside != nil, "…a sweep then deletes nothing and says one can't be read; no profile is called gone, and none is put aside in part")
+    check(try! s.gc() == .init(blobs: 0, bytes: 0, kept: 2) && s.list().snapshots.count == 8, "open again: all of it is there, and what the living work names stays")
+    try! fm.moveItem(atPath: s.path("snapshots"), toPath: s.path("moved"))
+    check(thrown { try s.gc() } != nil && blobsThere(s) == all, "no `snapshots` at all is not an empty one")
+    try! fm.moveItem(atPath: s.path("moved"), toPath: s.path("snapshots"))
+    put(s.path("snapshots/notes.txt"), Data("x".utf8))
+    l.end()
+    check(try! s.gc().blobs == 1 && fm.fileExists(atPath: s.path("snapshots/notes.txt")), "a stray file beside the profiles' folders stops nothing")
+}
+
+// ============ a profile's backups on their own, where the disk can't clone ============
+do {
+    for (name, cloning) in [("bundle-cold", false), ("bundle-hot", true)] {
+        let s = store(name, cloning: cloning), live = home + "/\(name)-live"
+        put(live + "/same.jsonl", transcript(5 * mb, &rng)); put(live + "/two/same.bin", noise(9000))
+        var ids: [String] = [], pictures: [[String: String]] = []
+        for i in 0..<3 {
+            put(live + "/own.jsonl", transcript(20_000, &rng)); ids.append(newID()); pictures.append(picture(live))
+            try! s.ingest(tree: live, profile: "ann", id: ids[i], kind: .auto, createdAt: now.addingTimeInterval(Double(i)))
+        }
+        if cloning { s.uncloneable = { _ in true } }
+        let shared = try! ids.map { try s.load("ann", $0).blobs }.reduce(blobsThere(s)) { $0.intersection($1) }
+        let aside = URL(fileURLWithPath: dir(name + "-aside"))
+        let e = thrown { _ = try s.bundle("ann", in: aside) }
+        let out = try! BackupCAS.existing(aside)!
+        var same = out.list().snapshots.count == 3
+        for (id, p) in zip(ids, pictures) {
+            let to = home + "/\(name)-\(id)"
+            same = same && thrown { try out.restore("ann", id, to: URL(fileURLWithPath: to)) } == nil && picture(to) == p
+        }
+        check(e == nil && shared.count >= 2 && same && blobsThere(out) == blobsThere(s), "\(name): 3 backups with \(shared.count) blobs in common, copied: each blob once, and all three come back from it")
+        // a place that takes no copy: said as the store says things
+        let closed = URL(fileURLWithPath: dir(name + "-closed")), c = try! BackupCAS(place: closed)
+        let subs = Set(blobsThere(s).map { c.path("blobs/\($0.prefix(2))") })
+        for d in subs { mkdir(d, 0o500) }
+        let no = thrown { _ = try s.bundle("ann", in: closed) }
+        for d in subs { chmod(d, 0o700) }
+        check(no == .failed("couldn't put a backup aside", EACCES), "…a copy that fails is an error of the store's own")
+    }
+}
+
 // ============ transcripts: written to meanwhile, and grown ============
 do {
     let s = store("grow"), live = home + "/grow-live/t.jsonl"
@@ -384,6 +508,36 @@ do {
     let p2 = dir("migrate2"), s2 = store("migrate2"), id = newID()
     let twins = [legacy(p2, "ann", id, now, &rng), legacy(p2, "bob", id, now, &rng)].map { try! s2.migrate($0, launch: "L") }
     check(twins.map(\.name) == [id, id + "-2"] && s2.retired().count == 2, "two profiles' backups of one name lie side by side")
+    // …also when they are taken over at the same moment
+    let p3 = dir("migrate3"), s3 = store("migrate3"), people = ["ann", "bob", "eve"]
+    var apart = true
+    for n in 0..<6 {
+        let id = newID(), three = people.map { legacy(p3, $0, id, now, &rng) }, pictures = Dictionary(uniqueKeysWithValues: three.map { ($0.profile, picture($0.folder)) })
+        // (each waits, its copy proved, until all three are there: they go for the name together)
+        let gate = NSCondition(); var arrived = 0
+        s3.seam = { stage, _ in
+            guard stage == .compared else { return }
+            gate.lock(); arrived += 1; gate.broadcast()
+            let until = Date() + 30
+            while arrived < 3, gate.wait(until: until) {}
+            gate.unlock()
+        }
+        let ended = DispatchGroup()
+        for o in three {
+            ended.enter()
+            Thread.detachNewThread {
+                let e = thrown { try s3.migrate(o, launch: "L", now: now) }
+                _ = hold(e == nil, "round \(n), \(o.profile): \(String(describing: e))")
+                ended.leave()
+            }
+        }
+        ended.wait()
+        s3.seam = nil
+        let mine = s3.retired().filter { $0.id == id }
+        apart = hold(arrived == 3 && Set(mine.map(\.name)) == [id, id + "-2", id + "-3"] && Set(mine.map(\.profile)) == Set(people)
+                     && mine.allSatisfy { picture(s3.retiredPath + "/" + $0.name) == pictures[$0.profile] }, "round \(n): \(mine.map { $0.name + " " + $0.profile })") && apart
+    }
+    check(apart, "three profiles' backups of one name taken over at once, 6 times: each has its own folder and the record that is its own")
     // stopped after the copy, before the move
     let third = legacy(p2, "ann", newID(), now, &rng)
     try! s2.ingest(tree: third.folder, profile: "ann", id: third.id, kind: .preSwitch, createdAt: now)
@@ -586,13 +740,16 @@ do {
     check(refused(thrown { try BackupRetention.trashOrphan("gone", place: url, profiles: ["ann"], confirmed: false, trash: toBin) })
           && refused(thrown { try BackupRetention.trashOrphan("ann", place: url, profiles: ["ann"], confirmed: true, trash: toBin) })
           && refused(thrown { try BackupRetention.trashOrphan("gone", place: url, profiles: nil, confirmed: true, trash: toBin) }) && binned.isEmpty, "not without a yes, not a listed profile, not with no list")
+    check(refused(thrown { try BackupRetention.trashOrphan("gone", place: url, profiles: ["ann"], held: [theirs[1]], confirmed: true, trash: toBin) })
+          && refused(thrown { try BackupRetention.trashOrphan("older", place: url, profiles: ["ann"], held: [old.id], confirmed: true, trash: toBin) })
+          && binned.isEmpty && s.list(profile: "gone").snapshots.count == 2 && picture(old.folder) == oldPicture, "not while an unfinished switch names one of them, in either format")
     try! s.pin("gone", theirs[0], true)
     check(refused(thrown { try BackupRetention.trashOrphan("gone", place: url, profiles: ["ann"], confirmed: true, trash: toBin) }) && binned.isEmpty, "not while one is pinned")
     try! s.pin("gone", theirs[0], false)
     struct Full: Error {}
     check(thrown { try BackupRetention.trashOrphan("gone", place: url, profiles: ["ann"], confirmed: true, trash: { _ in throw Full() }) } != nil && s.list(profile: "gone").snapshots.count == 2
           && s.list().snapshots.allSatisfy { m in thrown { try s.verify(m) } == nil }, "a Trash that won't take it: they are still there")
-    try! BackupRetention.trashOrphan("gone", place: url, profiles: ["ann"], confirmed: true, trash: toBin)
+    try! BackupRetention.trashOrphan("gone", place: url, profiles: ["ann"], held: [mine, old.id], confirmed: true, trash: toBin)
     check(s.list().snapshots.map(\.id) == [mine] && thrown { try s.verify(try s.load("ann", mine)) } == nil && blobsThere(s) == (try! s.load("ann", mine)).blobs, "a yes: they are gone from the store, and the listed profile's are whole")
     let again = try! BackupCAS.existing(binned[0])!
     try! again.restore("gone", theirs[0], to: URL(fileURLWithPath: home + "/orphans-a")); try! again.restore("gone", theirs[1], to: URL(fileURLWithPath: home + "/orphans-b"))
@@ -615,7 +772,10 @@ do {
 
     let a = dir("journal/a"); var all = Data()
     var j = JournalRotation(folder: URL(fileURLWithPath: a))
-    check(try! j.rotate(now: date("2026-12-05")) == .notDue && j.history() == Data(), "no journal: nothing to do")
+    check(try! j.rotate(now: date("2026-12-05")) == .notDue && j.history() == Data() && !fm.fileExists(atPath: a + "/archive"), "no journal: nothing to do, and nothing is made")
+    let clean = JournalRotation(folder: URL(fileURLWithPath: home + "/journal/none/billing"))
+    check(thrown { guard try clean.rotate(now: date("2026-12-05")) == .notDue, try clean.history() == Data(), try clean.months() == [] else { throw CASError.damaged("") } } == nil
+          && !fm.fileExists(atPath: home + "/journal/none"), "…nor when its folder isn't there yet, on a new Mac")
     for d in ["2026-10-03", "2026-10-30", "2026-11-02"] { let l = line(date(d)); all += l; say(a, l) }
     let october = all.prefix(all.count / 3 * 2)
     let r = try! j.rotate(now: date("2026-12-05"))
@@ -658,17 +818,59 @@ do {
     }
     check(whole && stops > 20, "30 random journals, stopped half way \(stops) times: never a byte lost, doubled or moved")
 
-    // writers that know nothing of it
+    // a clock set back while the closed journal waits for late writers: it waits on, from there
+    do {
+        let c = dir("journal/clock"), at = date("2026-12-05"), back = at - 3600, closing = c + "/archive/closing.jsonl"
+        let r = JournalRotation(folder: URL(fileURLWithPath: c), limit: 10, settle: 60)
+        var expect = line(at); say(c, expect)
+        let first = try! r.rotate(now: at), second = try! r.rotate(now: back)
+        check(first == .settling && second == .settling && fm.fileExists(atPath: closing), "a clock set back an hour: the closed journal isn't taken for settled")
+        let l = line(at); expect += l; append(closing, l)
+        check(try! r.rotate(now: back + 59) == .settling && fm.fileExists(atPath: closing) && r.history() == expect, "…a writer that still had it open loses nothing")
+        check(try! r.rotate(now: back + 60) == .done && !fm.fileExists(atPath: closing) && r.history() == expect, "…and it goes once the wait is over by the clock as it is now, not an hour later")
+    }
+
+    // the very first rotation, right after `history` found no archive
+    do {
+        let f = dir("journal/first"), l = line(date("2026-11-02")); say(f, l)
+        var r = JournalRotation(folder: URL(fileURLWithPath: f))
+        let other = r
+        var ran = 0
+        r.unarchived = { ran += 1; try other.rotate(now: date("2026-12-05")) }
+        check(try! r.history() == l && ran == 1 && !fm.fileExists(atPath: f + "/journal.jsonl"), "the first rotation ever in the middle of a reading: the history is whole")
+        chmod(f + "/archive", 0)
+        let shut = thrown { _ = try r.months() }, unread = thrown { _ = try r.history() }
+        chmod(f + "/archive", 0o700)
+        check(shut == .failed("couldn't list the folder archive", EACCES) && unread != nil && (try! r.months()) == ["2026-11"], "archives that can't be listed are an error, not none")
+    }
+
+    // writers that know nothing of it. The clock is the check's own and goes past `settle` only when no writer is between opening the journal
+    // and having written its line (`writing`, held for each line): what `settle` stands for, however long the machine keeps a thread waiting.
+    // The rotations themselves take no part in that: each runs among the writers
     let w = dir("journal/w"), k = JournalRotation(folder: URL(fileURLWithPath: w), limit: 3000, settle: 60), stamp = utc.string(from: date("2026-12-05"))
+    let writing = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1); pthread_rwlock_init(writing, nil)
+    defer { pthread_rwlock_destroy(writing); writing.deallocate() }
     let writers = DispatchGroup()
     for t in 0..<4 {
-        DispatchQueue.global().async(group: writers) { for i in 0..<1500 { say(w, Data("{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\(i)}\n".utf8)) } }
+        writers.enter()
+        Thread.detachNewThread {
+            for i in 0..<1500 {
+                pthread_rwlock_rdlock(writing); say(w, Data("{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\(i)}\n".utf8)); pthread_rwlock_unlock(writing)
+            }
+            writers.leave()
+        }
     }
-    var turns = 0
-    while writers.wait(timeout: .now()) == .timedOut { try! k.rotate(now: date("2026-12-05") + Double(turns) * 61); turns += 1 }
+    var turns = 0, clock = date("2026-12-05"), closed = 0
+    while writers.wait(timeout: .now()) == .timedOut {
+        if try! k.rotate(now: clock) == .settling { closed += 1 }
+        turns += 1
+        pthread_rwlock_wrlock(writing); pthread_rwlock_unlock(writing)
+        clock += 61
+    }
+    while try! k.rotate(now: clock) == .settling { clock += 61 }
     let said = String(decoding: try! k.history(), as: UTF8.self).split(separator: "\n").map(String.init)
     let inOrder = (0..<4).allSatisfy { t in said.filter { $0.contains("\"w\":\(t),") } == (0..<1500).map { "{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\($0)}" } }
-    check(said.count == 6000 && inOrder, "four writers beside \(turns) rotations: all 6000 lines, each writer's in order")
+    check(said.count == 6000 && inOrder && closed > 1 && !fm.fileExists(atPath: w + "/archive/closing.jsonl"), "four writers beside \(turns) rotations, \(closed) of which closed the journal: all 6000 lines, each writer's in order")
 
     // an archive that is damaged
     let packed = a + "/archive/2026-10.jsonl.lzfse", kept = bytes(packed)

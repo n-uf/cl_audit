@@ -33,6 +33,8 @@ struct JournalRotation {
     enum Stage: CaseIterable { case closed, planned, archived, counted }
     /// A check's seam: throwing ends the run there, as a crash would.
     var seam: ((Stage) throws -> Void)?
+    /// Another: called when `history` has found no archive, before it reads the journal.
+    var unarchived: (() throws -> Void)?
     #endif
 
     enum Outcome: Equatable {
@@ -55,7 +57,9 @@ struct JournalRotation {
     /// One look, and what is due: the closed journal of an earlier run is finished first. Any failure leaves every line where it was.
     @discardableResult
     func rotate(now: Date = Date()) throws -> Outcome {
-        try locked { dir in
+        // (nothing written yet: nothing is made. The journal first: one closed meanwhile is found under its other name)
+        guard try Self.there(folder.appendingPathComponent(name)) || Self.there(archive.appendingPathComponent(Self.closing)) else { return .notDue }
+        return try locked { dir in
             var out = Outcome.notDue
             if try dir.has(Self.closing) {
                 guard try finish(dir, now: now) else { return .settling }
@@ -83,10 +87,12 @@ struct JournalRotation {
     /// Archives what of the closed journal isn't yet; true when it was whole and is gone.
     private func finish(_ dir: Folder, now: Date) throws -> Bool {
         var s = try state(dir) ?? State(closedAt: now)
+        // a clock set back since: the wait begins again from here, as how long it has been isn't known (saved with every step below)
+        if now < s.closedAt { s.closedAt = now }
         let text = try dir.read(Self.closing, max: Self.most)
         // the step of a run that ended half way (of the bytes it was made for, which are still the first ones)
         if !s.step.isEmpty { try carryOut(&s, text, dir) }
-        let settled = abs(now.timeIntervalSince(s.closedAt)) >= settle
+        let settled = now.timeIntervalSince(s.closedAt) >= settle
         // whole lines; what has no line end may still be in the writing, until nobody can be writing
         let end = settled ? text.count : (text.lastIndex(of: 0x0A).map { $0 + 1 } ?? 0)
         if end > s.taken {
@@ -150,15 +156,21 @@ struct JournalRotation {
 
     // MARK: reading
 
-    /// The months there is an archive of, in order.
+    /// The months there is an archive of, in order. A folder that can't be listed is an error, not one without archives.
     func months() throws -> [String] {
-        BackupCAS.names(archive.path).filter { $0.hasSuffix(Self.suffix) }.map { String($0.dropLast(Self.suffix.count)) }.filter(Self.isMonth).sorted()
+        try BackupCAS.entries(archive.path, noneFor: [ENOENT]).filter { $0.hasSuffix(Self.suffix) }.map { String($0.dropLast(Self.suffix.count)) }.filter(Self.isMonth).sorted()
     }
 
     /// Every byte ever written to the journal, in order. An archive that can't be read is an error, never a gap.
     func history() throws -> Data {
-        var st = stat()
-        guard lstat(archive.path, &st) == 0 else { return try current() }
+        if try !Self.there(archive) {
+            #if CL_AUDIT_TESTING
+            try unarchived?()
+            #endif
+            let all = try current()
+            // (the archive's folder is made before a journal is closed: still none, so what was read was all of it)
+            if try !Self.there(archive) { return all }
+        }
         return try locked { dir in
             var out = Data()
             let closed = try dir.has(Self.closing)
@@ -170,6 +182,15 @@ struct JournalRotation {
             if s.taken < text.count { out += text[s.taken...] }
             return out + (try current())
         }
+    }
+
+    /// Whether something has this name; only "no such file" says no.
+    private static func there(_ u: URL) throws -> Bool {
+        var st = stat()
+        if lstat(u.path, &st) == 0 { return true }
+        let code = errno
+        guard code == ENOENT else { throw CASError.failed("couldn't look for \(u.lastPathComponent)", code) }
+        return false
     }
 
     private func current() throws -> Data {

@@ -624,7 +624,8 @@ run_storagecas() {
   # (a run that was cut off left folders nothing may be written in, which can't be emptied)
   [[ ! -d "$dir/home" ]] || find "$dir/home" -type d ! -perm -700 -exec chmod u+rwx {} \;
   rm -rf "$dir/out"
-  run_binary "$dir" "$bin"
+  # (the page's sizes read "10 GB" whatever the Mac's language is, as in run_render)
+  run_binary "$dir" "$bin" -AppleLocale en_GB -AppleLanguages "(en-GB)"
 }
 
 # the stats card's numbers: the app's sources and the suite's fixture replies; no session file is read
