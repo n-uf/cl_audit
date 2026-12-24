@@ -156,12 +156,16 @@ esac
 uuid_path='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 [[ ! "$physical" =~ $uuid_path ]] || echo "WARNING: this checkout's path holds a UUID, which accounts takes for a session ID: it goes red here. Use a checkout elsewhere."
 
-# What a run takes back, also when it is interrupted (Ctrl-C, TERM): the preference domains of the program that was
-# running, the backup suite's disk image, the programs' temporary folder and a copy of a word list
+# hdiutil for a check's own images: a busy moment is waited for, and what a stopped program left attached is let go of
+. "$HERE/support/images.sh"
+
+# What a run takes back, also when it is interrupted (Ctrl-C, TERM): the preference domains and the disk images of the program
+# that was running, the backup suite's own image, the programs' temporary folder and a copy of a word list
 running_bin=""; running_pidfile=""; mounted=""; suite_temp=""; words_copy=""
 at_exit() {
   local status=$?
   trap - EXIT; trap '' INT TERM HUP     # (a second Ctrl-C doesn't cut the cleaning short)
+  [[ -z "$running_bin" ]] || images_let_go "$(dirname "$running_bin")" "${suite_temp:-/nonexistent}" || true
   [[ -z "$running_bin" ]] || clean_prefs "$running_bin" "$(cat "$running_pidfile" 2>/dev/null)"
   [[ -z "$mounted" ]] || WORK_BACKUP="$mounted" bash "$HERE/backup/vol.sh" down >/dev/null 2>&1 || true
   [[ -z "$suite_temp" ]] || rm -rf "${suite_temp:?}"
@@ -300,6 +304,8 @@ fresh_home() {
     *) echo "refusing: $1 is not a Checks/.work/<suite>/home" >&2; exit 2 ;;
   esac
   [[ -n "$HOME" && "$1" != "$HOME" ]] || { echo "refusing: home is the real home" >&2; exit 2; }
+  # (never emptied with an image still mounted in it, which a run that was killed leaves)
+  images_let_go "$1" || { echo "refusing: an image is still attached in $1" >&2; exit 1; }
   rm -rf "$1"; mkdir -p "$1"
 }
 
@@ -355,6 +361,8 @@ run_binary() {
   # (sh writes its process ID and becomes the program, sandbox-exec and all, so the ID is the program's)
   HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$pidfile" \
     ${guard[@]+"${guard[@]}"} "$bin" "$@" || status=$?
+  # (a program that crashed or was stopped lets go of nothing. The backup suite's own volume goes by vol.sh, with whatever else is there)
+  [[ -n "$mounted" ]] || images_let_go "$dir" "${suite_temp:-/nonexistent}" || status=1
   clean_prefs "$bin" "$(cat "$pidfile" 2>/dev/null)"
   running_bin=""
   return $status
@@ -392,7 +400,7 @@ run_signin() {
 run_backup() {
   local dir="$WORK/backup"; mkdir -p "$dir"
   # (-D CL_AUDIT_TESTING: the import's claim of its work folder can be made to fail, a seam only a test build has)
-  compile "$dir/cl_audit-checks-backup" "$HERE/backup/main.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-backup" "$HERE/backup/main.swift" "$HERE/support/Images.swift" -D CL_AUDIT_TESTING || return 1
   # the suite reads the hostile-zip maker and the zlib probe zips next to its home
   cp "$HERE/backup/mkzips.py" "$dir/mkzips.py"
   fresh_home "$dir/other/backup-test/home"; fresh_home "$dir/other-tz/backup-test/home"   # the child roles' homes (under .work only)
@@ -520,7 +528,7 @@ run_setup() {
   local dir="$WORK/setup"; mkdir -p "$dir"
   # (-D CL_AUDIT_TESTING: an export's setup file can be made to go missing at its copy, and hdiutil be a stand-in: seams only
   # a test build has)
-  compile "$dir/cl_audit-checks-setup" "$HERE/setup/main.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-setup" "$HERE/setup/main.swift" "$HERE/support/Images.swift" -D CL_AUDIT_TESTING || return 1
   cp "$HERE/setup/mkhostile.py" "$dir/mkhostile.py"
   run_binary "$dir" "$dir/cl_audit-checks-setup"
 }
@@ -528,7 +536,7 @@ run_setup() {
 # the window suite: the Claude window's MCP settings and scheduled tasks in Export, Import, Backup and Restore
 run_window() {
   local dir="$WORK/window"; mkdir -p "$dir"
-  compile "$dir/cl_audit-checks-window" "$HERE/window/main.swift" || return 1
+  compile "$dir/cl_audit-checks-window" "$HERE/window/main.swift" "$HERE/support/Images.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-window"
 }
 
@@ -536,7 +544,7 @@ run_window() {
 # the file goes between them in Checks/.work/move/shared
 run_move() {
   local dir="$WORK/move"; mkdir -p "$dir"
-  compile "$dir/cl_audit-checks-move" "$HERE/move/main.swift" || return 1
+  compile "$dir/cl_audit-checks-move" "$HERE/move/main.swift" "$HERE/support/Images.swift" || return 1
   fresh_home "$dir/b/home"
   rm -rf "$dir/shared"
   run_binary "$dir" "$dir/cl_audit-checks-move"
@@ -545,7 +553,7 @@ run_move() {
 # the resume suite: like move, a second fresh home (RESUME_ROLE=b); the fake projects and their git repos in Checks/.work/resume/code
 run_resume() {
   local dir="$WORK/resume"; mkdir -p "$dir"
-  compile "$dir/cl_audit-checks-resume" "$HERE/resume/main.swift" || return 1
+  compile "$dir/cl_audit-checks-resume" "$HERE/resume/main.swift" "$HERE/support/Images.swift" || return 1
   fresh_home "$dir/b/home"
   rm -rf "$dir/shared" "$dir/code"
   run_binary "$dir" "$dir/cl_audit-checks-resume"
@@ -554,7 +562,7 @@ run_resume() {
 # the sidefiles suite: like resume, a second fresh home (SIDE_ROLE=b); the fake projects in Checks/.work/sidefiles/code
 run_sidefiles() {
   local dir="$WORK/sidefiles"; mkdir -p "$dir"
-  compile "$dir/cl_audit-checks-sidefiles" "$HERE/sidefiles/main.swift" || return 1
+  compile "$dir/cl_audit-checks-sidefiles" "$HERE/sidefiles/main.swift" "$HERE/support/Images.swift" || return 1
   fresh_home "$dir/b/home"
   rm -rf "$dir/shared" "$dir/code"
   run_binary "$dir" "$dir/cl_audit-checks-sidefiles"
@@ -648,7 +656,7 @@ run_render() {
   dir="$WORK/render/pages"; mkdir -p "$dir"
   rm -rf "$dir/raw" "$dir/out"; mkdir -p "$dir/raw" "$dir/out"
   # (-D CL_AUDIT_TESTING: the render opens the setup row's list from the start, a seam only a test build has)
-  if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" "$HERE/support/Pages.swift" -D CL_AUDIT_TESTING; then
+  if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" "$HERE/support/Pages.swift" "$HERE/support/Images.swift" -D CL_AUDIT_TESTING; then
     # (-AppleLocale/-AppleLanguages: the pictures read the same whatever the Mac's region is, "21 Dec" and not "21. Dec" on an en_DE Mac;
     #  the capacity card and the billing pages format with the process's locale, and only a launch argument sets it, not a default set at run time)
     run_binary "$dir" "$dir/cl_audit-checks-render-pages" "$dir/raw" -AppleLocale en_GB -AppleLanguages "(en-GB)" || status=$?

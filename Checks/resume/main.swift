@@ -90,7 +90,7 @@ if role == "b" {
     MainActor.assumeIsolated {
         let place = BackupPrefs.placeURL
         check(!Store.exists, "B: a fresh home")
-        guard let o = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: place) else { check(false, "B: the move file opens"); return }
+        guard let o = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: place) else { check(false, "B: the move file opens"); return }
         check(o.move && o.export.version == 5 && o.export.checklist?.path == "code.json" && o.checklist != nil && o.parts.allSatisfy { $0.manifest.version == 4 },
               "B: a move with its code checklist is format 5 (its parts stay 4): \(o.export.version)")
         // the checklist as the Import page shows it
@@ -518,19 +518,10 @@ MainActor.assumeIsolated {
     var job = SessionsExport.Job(parts: [part(studio)], keys: .keep, password: pw, destination: URL(fileURLWithPath: moveFile), rootName: "resume move", place: bplace)
     job.move = true; job.profiles = SessionsMove.make(all, parts: ["studio": "p1"], all: all, move: true); job.known = Identities.of(accounts: all)
     job.checklist = CodeChecklist.encode(cl)
-    // (one retry: the app's own hdiutil create can fail with no message when another run creates an image at the same moment)
-    // (only hdiutil's own failure is retried: any other error from the engine is red at once, with its words)
     var mo: SessionsExport.Outcome?
-    for attempt in 0..<2 {
-        do { mo = try SessionsExport.run(job); break } catch {
-            try? fm.removeItem(atPath: moveFile)
-            let said = "\(error)"
-            let imageFailed = said.contains("The disk image couldn't be made") || said.contains("hdiutil couldn't start")
-            if attempt == 1 || !imageFailed { check(false, "export: the move is made: \(error)"); break }
-        }
-    }
+    do { mo = try Images.export(job) } catch { check(false, "export: the move is made: \(error)") }
     check(mo?.checklistCarried == true, "export: the move carries the checklist")
-    if let o = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) {
+    if let o = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) {
         check(o.export.version == 5 && fm.fileExists(atPath: o.tree.path + "/code.json") && o.checklist?.projects.count == 4 && !(read(o.tree.path + "/code.json") ?? "").contains(tok),
               "export: format 5, code.json in the image, no token in it")
         SessionsImport.discard(o.work)
@@ -540,7 +531,7 @@ MainActor.assumeIsolated {
     do {
         var nilJob = job; nilJob.destination = URL(fileURLWithPath: sharedDir + "/nil-running.dmg"); nilJob.rootName = "nil running"
         SessionsRestore.runningSessions = { nil }
-        let nilOut = try? SessionsExport.run(nilJob)
+        let nilOut = try? Images.export(nilJob)
         SessionsRestore.runningSessions = { [] }
         check(nilOut != nil && fm.fileExists(atPath: nilJob.destination.path), "export: still made when running sessions can't be told (it only reads its source)")
         // (a day on, so no transcript is recent: only the unknown makes a session count as in use)
@@ -556,17 +547,17 @@ MainActor.assumeIsolated {
     func olderReads(_ v: Int) -> Bool { v >= 1 && v <= 4 }
     check(!olderReads(5) && olderReads(4), "format: 26.11.11's rule (up to 4) refuses 5")
     var job4 = job; job4.checklist = nil; job4.destination = URL(fileURLWithPath: sharedDir + "/move4.dmg")
-    if let o4 = (try? SessionsExport.run(job4)).flatMap({ try? SessionsImport.open($0.file, password: pw, place: bplace) }) {
+    if let o4 = (try? Images.export(job4)).flatMap({ try? Images.open($0.file, password: pw, place: bplace) }) {
         check(o4.export.version == 4 && o4.checklist == nil && !fm.fileExists(atPath: o4.tree.path + "/code.json"), "format: a move without the checklist stays 4 (the lowest that holds it)")
         SessionsImport.discard(o4.work)
     } else { check(false, "format: the move without a checklist opens") }
     var zipJob = job; zipJob.move = false; zipJob.profiles = nil; zipJob.password = nil; zipJob.destination = URL(fileURLWithPath: sharedDir + "/plain.zip"); zipJob.rootName = "plain zip"
-    if let zo = try? SessionsExport.run(zipJob), let o = try? SessionsImport.open(zo.file, password: nil, place: bplace) {
+    if let zo = try? Images.export(zipJob), let o = try? Images.open(zo.file, password: nil, place: bplace) {
         check(!zo.checklistCarried && o.export.checklist == nil && !fm.fileExists(atPath: o.tree.path + "/code.json") && o.export.version <= 3, "zip: no checklist in a zip, whatever is asked")
         SessionsImport.discard(o.work)
     } else { check(false, "zip: made and opens") }
     var plainJob = job; plainJob.move = false; plainJob.profiles = nil; plainJob.destination = URL(fileURLWithPath: sharedDir + "/plain.dmg"); plainJob.rootName = "plain image"
-    if let po = try? SessionsExport.run(plainJob), let o = try? SessionsImport.open(po.file, password: pw, place: bplace) {
+    if let po = try? Images.export(plainJob), let o = try? Images.open(po.file, password: pw, place: bplace) {
         check(!po.checklistCarried && o.export.checklist == nil && o.export.version <= 4, "image that isn't a move: no checklist")
         SessionsImport.discard(o.work)
     } else { check(false, "plain image: made and opens") }
@@ -591,7 +582,7 @@ MainActor.assumeIsolated {
     let many = CodeChecklist.read(clData(Array(repeating: ["path": "~/p", "git": false], count: 300)))
     check(many?.projects.count == CodeChecklist.maxProjects && many?.notes?.first?.contains("more than") == true, "hostile checklist: 300 projects capped at \(CodeChecklist.maxProjects), said")
     // doctored images: a checklist that isn't one refuses the file; one in a non-move refuses it; a wrong hash refuses it; export.json version 6 refused
-    guard let base0 = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) else { check(false, "(the move opens for doctoring)"); return }
+    guard let base0 = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) else { check(false, "(the move opens for doctoring)"); return }
     func doctored(_ name: String, edit: (URL, inout ExportManifest) throws -> Void) -> String {
         let dir = home + "/doctor-\(name)"
         try? fm.removeItem(atPath: dir); try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -606,16 +597,9 @@ MainActor.assumeIsolated {
         } catch { return "doctoring failed: \(error)" }
         let file = URL(fileURLWithPath: home + "/\(name).dmg")
         try? fm.removeItem(at: file)
-        // a volume name per image and per process, and one retry on a failure (hdiutil create can fail with status 1 and no message when
-        // another run creates an image at the same moment), the half-made image removed first
-        var r: Tool.Output?
-        for _ in 0..<2 {
-            r = Tool.run("/usr/bin/hdiutil", ["create", "-srcfolder", dir, "-volname", "resume-\(name)-\(getpid())", "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", file.path], stdin: Data(pw.utf8), secret: pw)
-            if r?.status == 0 { break }
-            try? fm.removeItem(at: file)
-        }
+        let r = Images.make(file.path, of: dir, volume: "resume-\(name)-\(getpid())", password: pw)
         guard r?.status == 0 else { return "file not made (status \(r.map { String($0.status) } ?? "none")): \(r?.err ?? "") \(r?.out ?? "")" }
-        do { let x = try SessionsImport.open(file, password: pw, place: bplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        do { let x = try Images.open(file, password: pw, place: bplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
     }
     func setCode(_ root: URL, _ ex: inout ExportManifest, _ d: Data) throws {
         try d.write(to: root.appendingPathComponent("code.json"))

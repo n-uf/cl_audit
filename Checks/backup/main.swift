@@ -90,7 +90,7 @@ func stageEImportChild() {
     reset()
     let before0 = worldTree()
     var opened: SessionsImport.Opened?
-    do { opened = try SessionsImport.open(zip, password: nil, place: place) } catch { check(false, "import: the good zip opens (\(error))") }
+    do { opened = try Images.open(zip, password: nil, place: place) } catch { check(false, "import: the good zip opens (\(error))") }
     guard let o = opened else { return }
     // (a file is written in the lowest version that holds it: 2 with no window config or task prompt in it)
     check(o.container == "zip" && o.export.version == 2 && o.export.format == ExportManifest.format && o.parts.count == 1 && o.parts[0].profile == "bk",
@@ -170,7 +170,7 @@ func stageEImportChild() {
           "import: the staged manifest's counts and accounts are made from what was checked: \(m!.counts)")
     if let doc = env["BK_ZIP_DOC"] {
         do {
-            let od = try SessionsImport.open(URL(fileURLWithPath: doc), password: nil, place: place)
+            let od = try Images.open(URL(fileURLWithPath: doc), password: nil, place: place)
             let sd = try SessionsImport.materialize(od, part: od.parts[0], target: "wk")
             let md = SessionsBackup.load(profile: "wk", id: sd.id, place: sd.stage)!
             check(md.counts == m!.counts && md.accounts.allSatisfy { Fingerprint.isValid($0.account) } && md.items.allSatisfy { $0.part == nil || ($0.role == .sidebar && $0.part == "preferences.epitaxyPrefs") },
@@ -242,7 +242,7 @@ func stageEImportChild() {
         reset()
         let pre = worldTree()
         do {
-            let of = try SessionsImport.open(URL(fileURLWithPath: fz), password: nil, place: place)
+            let of = try Images.open(URL(fileURLWithPath: fz), password: nil, place: place)
             let sf = try SessionsImport.materialize(of, part: of.parts[0], target: "wk")
             let bf = try SessionsImport.commit(sf)
             let rf = try SessionsRestore.run(tgt, bf, windowClosed: { true })
@@ -258,7 +258,7 @@ func stageEImportChild() {
 
     // ---- 6. an export of all profiles: two parts
     do {
-        let oa = try SessionsImport.open(allZip, password: nil, place: place)
+        let oa = try Images.open(allZip, password: nil, place: place)
         check(oa.parts.count == 2 && Set(oa.parts.map(\.profile)) == ["bk", "bk2"], "import: an all-profiles export lists both profiles: \(oa.parts.map(\.name))")
         let st2 = try SessionsImport.materialize(oa, part: oa.parts[1], target: "wk")
         check(SessionsRestore.plan(tgt, st2.backup).refusal == nil, "import: and either can be chosen")
@@ -267,12 +267,12 @@ func stageEImportChild() {
 
     // ---- 7. the encrypted image: the password, and what a kept key looks like
     reset()
-    func fails(_ pw: String?) -> String? { do { let x = try SessionsImport.open(img, password: pw, place: place); SessionsImport.discard(x.work); return nil } catch { return "\(error)" } }
+    func fails(_ pw: String?) -> String? { do { let x = try Images.open(img, password: pw, place: place); SessionsImport.discard(x.work); return nil } catch { return "\(error)" } }
     check(fails(nil) == "password needed", "import: an image asks for its password")
     check(fails("wrong-password-1")?.contains("password isn't right") == true, "import: a wrong password is refused: \(fails("wrong-password-1") ?? "nil")")
     check(hidden().filter { $0.hasPrefix(".import-") }.isEmpty && ((try? fm.contentsOfDirectory(atPath: "/Volumes")) ?? []).filter { $0.contains("cl_audit") }.isEmpty, "import: nothing is left mounted or unpacked after a refusal")
     do {
-        let oi = try SessionsImport.open(img, password: pass, place: place)
+        let oi = try Images.open(img, password: pass, place: place)
         check(oi.container == "image" && oi.export.keys == "kept" && oi.export.keysKept == 4, "import: the right password opens it; it says 4 sessions with keys were kept")
         let sti = try SessionsImport.materialize(oi, part: oi.parts[0], target: "wk")
         let pi = SessionsRestore.plan(tgt, sti.backup)
@@ -281,7 +281,7 @@ func stageEImportChild() {
     } catch { check(false, "import: the image opens with its password (\(error))") }
     // a password made on a keyboard that types "é" as e + a combining accent opens with the composed "é", and the other way round
     if let img2 = env["BK_IMG2"], let pw2 = env["BK_PASS2"] {
-        do { let x = try SessionsImport.open(URL(fileURLWithPath: img2), password: pw2, place: place); check(x.container == "image", "import: a password typed composed opens the image made with it typed decomposed (NFC on both sides)"); SessionsImport.discard(x.work) }
+        do { let x = try Images.open(URL(fileURLWithPath: img2), password: pw2, place: place); check(x.container == "image", "import: a password typed composed opens the image made with it typed decomposed (NFC on both sides)"); SessionsImport.discard(x.work) }
         catch { check(false, "import: the NFC password opens the image (\(error))") }
     }
     let mounts = eSh("/sbin/mount", []).out
@@ -309,7 +309,7 @@ func stageETZChild() {
         let ts = idx.entries.filter { $0.name.hasSuffix(".jsonl") }
         check(!ts.isEmpty && ts.allSatisfy { e in e.mtime.map { abs(Date().timeIntervalSince($0) - threeDays) < 900 } ?? false },
               "tz: the zip's transcript times (ditto's Unix extra) are the original UTC times, 3 days old, within 15 minutes, in any zone (\(ts.count) transcripts)")
-        let o = try SessionsImport.open(zip, password: nil, place: place)
+        let o = try Images.open(zip, password: nil, place: place)
         var n = 0, bad = 0
         for f in files(o.tree.path) where f.hasSuffix(".jsonl") {
             var st = stat(); lstat(o.tree.path + "/" + f, &st); n += 1
@@ -1921,7 +1921,7 @@ MainActor.assumeIsolated {
     let zipURL = URL(fileURLWithPath: eDir + "/\(rootName).zip")
     var phases: [String] = []
     let job = SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipURL, rootName: rootName, place: placeE, now: t0)
-    let out = try? SessionsExport.run(job, progress: { p, _ in if phases.last != p { phases.append(p) } })
+    let out = try? Images.export(job, progress: { p, _ in if phases.last != p { phases.append(p) } })
     check(out != nil && fm.fileExists(atPath: zipURL.path), "export: the zip is made")
     guard let o = out else { print("(export failed; stopping the stage E block)"); return }
     check(o.sessions == 6 && o.keysLeftOut == 4 && o.cut == 1 && o.keysKept == 0, "export: 6 sessions, 4 left out for keys, 1 cut at its last full line: \(o.sessions) \(o.keysLeftOut) \(o.cut)")
@@ -1981,14 +1981,14 @@ MainActor.assumeIsolated {
 
     // ---- an export from a chosen backup
     let mBk = try! SessionsBackup.make(src, kind: .manual, place: placeE, now: t0.addingTimeInterval(-3600))
-    let fromBackup = try? SessionsExport.run(SessionsExport.Job(parts: [SessionsExport.Part(profile: "bk", name: "Claude Bk", backup: SessionsRestore.Backup(profile: "bk", id: mBk.id, place: placeE), emails: ["u1@example.com"])],
+    let fromBackup = try? Images.export(SessionsExport.Job(parts: [SessionsExport.Part(profile: "bk", name: "Claude Bk", backup: SessionsRestore.Backup(profile: "bk", id: mBk.id, place: placeE), emails: ["u1@example.com"])],
                                                                    keys: .leaveOut, destination: URL(fileURLWithPath: eDir + "/from-backup.zip"), rootName: "from backup", place: placeE, now: t0))
     check(fromBackup?.sessions == 6 && fromBackup?.keysLeftOut == 4, "export: from a chosen backup, the same 6 sessions and the same 4 left out: \(String(describing: fromBackup?.sessions))")
     check(SessionsBackup.load(profile: "bk", id: mBk.id, place: placeE) == mBk, "export: the chosen backup is left as it was")
     try? fm.removeItem(at: placeE)
 
     // ---- wrong requests are refused with nothing written
-    func refuses(_ j: SessionsExport.Job) -> String? { do { _ = try SessionsExport.run(j); return nil } catch { return "\(error)" } }
+    func refuses(_ j: SessionsExport.Job) -> String? { do { _ = try Images.export(j); return nil } catch { return "\(error)" } }
     check(refuses(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: URL(fileURLWithPath: eDir + "/wrong.dmg"), rootName: "x", place: placeE)) != nil, "export: a .dmg name without a password is refused")
     let shortWhy = refuses(SessionsExport.Job(parts: [part], keys: .keep, password: "shortpw", destination: URL(fileURLWithPath: eDir + "/short.dmg"), rootName: "x", place: placeE)) ?? ""
     check(shortWhy.contains("8 characters") && !shortWhy.contains("shortpw"), "export: a short password is refused, and the message doesn't repeat it")
@@ -2041,21 +2041,21 @@ MainActor.assumeIsolated {
     for (name, wordsText) in must {
         let before = (tree(wd) + "\n" + tree(code), names(importPlace.path))
         var got = ""
-        do { let x = try SessionsImport.open(URL(fileURLWithPath: "\(hostile)/\(name).zip"), password: nil, place: importPlace); SessionsImport.discard(x.work); got = "OPENED" } catch { got = "\(error)" }
+        do { let x = try Images.open(URL(fileURLWithPath: "\(hostile)/\(name).zip"), password: nil, place: importPlace); SessionsImport.discard(x.work); got = "OPENED" } catch { got = "\(error)" }
         let now = (tree(wd) + "\n" + tree(code), names(importPlace.path))
         check(got != "OPENED" && wordsText.split(separator: "|").contains { got.localizedCaseInsensitiveContains($0) } && before == now, "hostile: \(name).zip is refused with nothing written (\(got.prefix(90)))")
     }
     // a bomb that outruns 1.5 s: the directory and the local header agree on 100 bytes, the data is 1.5 GB of zeros; stopped within a fifth of a second's writing
     let tBomb = Date()
     var bombWhy = "OPENED"
-    do { let x = try SessionsImport.open(URL(fileURLWithPath: "\(hostile)/fastbomb.zip"), password: nil, place: importPlace); SessionsImport.discard(x.work) } catch { bombWhy = "\(error)" }
+    do { let x = try Images.open(URL(fileURLWithPath: "\(hostile)/fastbomb.zip"), password: nil, place: importPlace); SessionsImport.discard(x.work) } catch { bombWhy = "\(error)" }
     let bombSecs = Date().timeIntervalSince(tBomb)
     check(bombWhy.contains("more than its directory says") && SessionsImport.peakUsed < 1_000_000 && bombSecs < 4 && names(importPlace.path).filter { $0.hasPrefix(".import-") }.isEmpty,
           "hostile: a zip inflating to 1.5 GB past 100 declared bytes is stopped at its declared size (\(bombWhy.prefix(50))) after \(String(format: "%.1f", bombSecs)) s: nothing of the bomb written (all that was written: \(SessionsBackup.sizeWords(SessionsImport.peakUsed))), nothing left")
     // zips that ARE fine, and must still open: a real export rebuilt by hand, stored entries, zip64 local headers, descriptors of both widths
     for ok in ["plain-by-hand", "stored-ok", "zip64-force", "desc-ok32", "desc-ok64", "z64-true", "mt-future-ut", "mt-ut-signed", "mt-future-dos", "mt-ux-fixed", "mt-ut-fixed", "mt-ut-noflag", "mt-ux-future", "mt-ux-ancient", "mt-dos-zero"] {
         var why = "OPENED", parts = 0
-        do { let x = try SessionsImport.open(URL(fileURLWithPath: "\(hostile)/\(ok).zip"), password: nil, place: importPlace); parts = x.parts.count; SessionsImport.discard(x.work) } catch { why = "\(error)" }
+        do { let x = try Images.open(URL(fileURLWithPath: "\(hostile)/\(ok).zip"), password: nil, place: importPlace); parts = x.parts.count; SessionsImport.discard(x.work) } catch { why = "\(error)" }
         check(why == "OPENED" && parts == 1, "hostile: \(ok).zip is no attack and still imports (\(why == "OPENED" ? "ok" : why))")
     }
     // --- fix round 3: times. ditto writes the UTC time in the Info-ZIP Unix extra (0x5855), not 0x5455; either is preferred to DOS time (local, no zone),
@@ -2105,7 +2105,7 @@ MainActor.assumeIsolated {
         let zipPath = URL(fileURLWithPath: "\(hostile)/plain-by-hand.zip")
         func openWith(_ seam: @escaping (String) -> (free: Int64, total: Int64)?) -> String {
             SessionsImport.spaceSeam = seam; defer { SessionsImport.spaceSeam = nil }
-            do { let x = try SessionsImport.open(zipPath, password: nil, place: importPlace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+            do { let x = try Images.open(zipPath, password: nil, place: importPlace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
         }
         check(openWith { _ in nil }.contains("can't be looked at") , "disk: if the free space is unknown at the start, nothing is unpacked: a clear message")
         check(openWith { _ in (free: GB, total: 100 * GB) }.contains("disk is nearly full"), "disk: not enough room for the declared bytes plus the floor: 'the disk is nearly full', not 'more than it declared'")
@@ -2337,13 +2337,13 @@ MainActor.assumeIsolated {
         let bulkRoot = "bulk-export"
         let bulkZip = URL(fileURLWithPath: eDir + "/\(bulkRoot).zip")
         let bj = SessionsExport.Job(parts: [part], keys: .leaveOut, destination: bulkZip, rootName: bulkRoot, place: placeE, now: t0)
-        let bo = try? SessionsExport.run(bj, progress: { _, _ in })
+        let bo = try? Images.export(bj, progress: { _, _ in })
         let zsize = (try? fm.attributesOfItem(atPath: bulkZip.path)[.size] as? Int) ?? 0
         check(bo != nil && bo!.sessions >= 2000 && zsize > 0, "bulk: an export of \(bo?.sessions ?? 0) sessions is made (\(zsize / 1024) KB)")
         let bplace = URL(fileURLWithPath: home + "/bulk-place"); try? fm.removeItem(at: bplace)
         let tOpen = Date()
         do {
-            let ob = try SessionsImport.open(bulkZip, password: nil, place: bplace)
+            let ob = try Images.open(bulkZip, password: nil, place: bplace)
             let secsOpen = Date().timeIntervalSince(tOpen)
             let tMat = Date()
             let sb = try SessionsImport.materialize(ob, part: ob.parts[0], target: "bk")
@@ -2386,7 +2386,7 @@ MainActor.assumeIsolated {
         }
         done.signal()
     }
-    let imgOut = try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .keep, password: pass, destination: dmgURL, rootName: rootName, place: placeE, now: t0))
+    let imgOut = try? Images.export(SessionsExport.Job(parts: [part], keys: .keep, password: pass, destination: dmgURL, rootName: rootName, place: placeE, now: t0))
     sampler.lock.lock(); sampler.stop = true; sampler.lock.unlock()
     done.wait()
     check(imgOut != nil && fm.fileExists(atPath: dmgURL.path), "image: the encrypted disk image is made (\(imgOut == nil ? "FAILED" : "ok"))")
@@ -2396,14 +2396,14 @@ MainActor.assumeIsolated {
     check(eSh("/usr/bin/hdiutil", ["isencrypted", dmgURL.path]).out.contains("encrypted: YES"), "image: it is AES-encrypted")
     let mntE = eDir + "/mnt"
     try? fm.createDirectory(atPath: mntE, withIntermediateDirectories: true)
-    let noPass = eSh("/usr/bin/hdiutil", ["attach", "-stdinpass", "-readonly", "-nobrowse", "-mountpoint", mntE, dmgURL.path], stdin: Data("not-the-password".utf8))
-    check(noPass.status != 0 && !((try? fm.contentsOfDirectory(atPath: mntE)) ?? []).contains(rootName), "image: it does not open with another password")
+    let noPass = Images.hdiutil(["attach", "-stdinpass", "-readonly", "-nobrowse", "-mountpoint", mntE, dmgURL.path], stdin: Data("not-the-password".utf8))
+    check(noPass != nil && noPass?.status != 0 && !((try? fm.contentsOfDirectory(atPath: mntE)) ?? []).contains(rootName), "image: it does not open with another password")
     check(((try? Data(contentsOf: dmgURL)) ?? Data()).range(of: Data(gh.utf8)) == nil && ((try? Data(contentsOf: dmgURL)) ?? Data()).range(of: Data("cl_audit-export".utf8)) == nil,
           "image: neither a key nor export.json shows in the file's bytes")
-    let ok = eSh("/usr/bin/hdiutil", ["attach", "-stdinpass", "-readonly", "-nobrowse", "-noverify", "-mountpoint", mntE, dmgURL.path], stdin: Data(pass.utf8))
-    check(ok.status == 0 && fm.fileExists(atPath: "\(mntE)/\(rootName)/export.json"), "image: with its password it opens")
+    let ok = Images.hdiutil(["attach", "-stdinpass", "-readonly", "-nobrowse", "-noverify", "-mountpoint", mntE, dmgURL.path], stdin: Data(pass.utf8), secret: pass)
+    check(ok?.status == 0 && fm.fileExists(atPath: "\(mntE)/\(rootName)/export.json"), "image: with its password it opens")
     check(files(mntE + "/" + rootName).contains { (read(mntE + "/" + rootName + "/" + $0) ?? "").contains(gh) }, "image: the kept sessions are inside it, with their keys")
-    _ = eSh("/usr/bin/hdiutil", ["detach", mntE, "-quiet"])
+    check(Images.detach(mntE), "(the image is let go of)")
     try? fm.removeItem(atPath: mntE)
 
     // ---- an image that holds a link, one that is not encrypted
@@ -2413,20 +2413,20 @@ MainActor.assumeIsolated {
     let evilRoot = evilSrc + "/" + rootName
     try? fm.createSymbolicLink(atPath: evilRoot + "/profiles/p1/lnk", withDestinationPath: "/etc")
     let evilDmg = eDir + "/evil-link.dmg"
-    check(eSh("/usr/bin/hdiutil", ["create", "-srcfolder", evilSrc, "-volname", "x", "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", evilDmg], stdin: Data(pass.utf8)).status == 0, "(image with a link made)")
+    check(Images.make(evilDmg, of: evilSrc, volume: "link-\(getpid())", password: pass)?.status == 0, "(image with a link made)")
     let importPlace2 = URL(fileURLWithPath: home + "/hostile-place2")
-    func imgFails(_ path: String, _ pw: String?) -> String { do { let x = try SessionsImport.open(URL(fileURLWithPath: path), password: pw, place: importPlace2); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" } }
+    func imgFails(_ path: String, _ pw: String?) -> String { do { let x = try Images.open(URL(fileURLWithPath: path), password: pw, place: importPlace2); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" } }
     check(imgFails(evilDmg, pass).contains("holds a link"), "hostile: an image with a symbolic link is refused: \(imgFails(evilDmg, pass))")
     try? fm.removeItem(atPath: evilRoot + "/profiles/p1/lnk")
     let victim = files(evilRoot + "/profiles/p1").first { $0.hasSuffix(".jsonl") }!
     try? fm.linkItem(atPath: evilRoot + "/profiles/p1/" + victim, toPath: evilRoot + "/profiles/p1/hardlink.jsonl")
     let evilDmg2 = eDir + "/evil-hard.dmg"
-    check(eSh("/usr/bin/hdiutil", ["create", "-srcfolder", evilSrc, "-volname", "x", "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", evilDmg2], stdin: Data(pass.utf8)).status == 0, "(image with a hard link made)")
+    check(Images.make(evilDmg2, of: evilSrc, volume: "hard-\(getpid())", password: pass)?.status == 0, "(image with a hard link made)")
     let hard = imgFails(evilDmg2, pass)
     check(hard != "OPENED" && (hard.contains("hard link") || hard.contains("don't name")), "hostile: an image with a second hard link is refused: \(hard)")
     try? fm.removeItem(atPath: evilRoot + "/profiles/p1/hardlink.jsonl")
     let plainDmg = eDir + "/plain.dmg"
-    check(eSh("/usr/bin/hdiutil", ["create", "-srcfolder", evilSrc, "-volname", "x", "-fs", "APFS", "-format", "UDZO", "-quiet", plainDmg]).status == 0, "(unencrypted image made)")
+    check(Images.make(plainDmg, of: evilSrc, volume: "plain-\(getpid())", password: nil)?.status == 0, "(unencrypted image made)")
     check(imgFails(plainDmg, nil).contains("isn't encrypted"), "hostile: an image that isn't encrypted is refused: \(imgFails(plainDmg, nil))")
     check(names(importPlace2.path).filter { $0.hasPrefix(".import-") }.isEmpty && !eSh("/sbin/mount", []).out.contains(importPlace2.path), "hostile: nothing left unpacked or mounted after the image refusals")
     // --- fix round 1: an image whose files carry flags, ACLs, attributes or setuid bits is refused (they would land in ~/.claude)
@@ -2437,8 +2437,8 @@ MainActor.assumeIsolated {
         let victim = d + "/" + rootName + "/profiles/p1/" + (files(d + "/" + rootName + "/profiles/p1").first { $0.hasSuffix(".jsonl") } ?? "none")
         apply(victim)
         let dmg = eDir + "/mod-\(label).dmg"
-        let made = eSh("/usr/bin/hdiutil", ["create", "-srcfolder", d, "-volname", "x", "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", dmg], stdin: Data(pass.utf8)).status
-        let msg = made == 0 ? imgFails(dmg, pass) : "(image not made)"
+        let made = Images.make(dmg, of: d, volume: "mod-\(label)-\(getpid())", password: pass)
+        let msg = made?.status == 0 ? imgFails(dmg, pass) : "(image not made)"
         _ = eSh("/usr/bin/chflags", ["-R", "nouchg", d]); _ = eSh("/bin/chmod", ["-R", "-N", d]); try? fm.removeItem(atPath: d); try? fm.removeItem(atPath: dmg)
         return msg
     }
@@ -2467,7 +2467,7 @@ MainActor.assumeIsolated {
     let cdir = eDir + "/cancel-dir"; try? fm.createDirectory(atPath: cdir, withIntermediateDirectories: true)
     var cancelWhy = ""
     do {
-        _ = try SessionsExport.run(SessionsExport.Job(parts: [part], keys: .keep, password: pass, destination: URL(fileURLWithPath: cdir + "/c.dmg"), rootName: "c", place: placeE, now: t0),
+        _ = try Images.export(SessionsExport.Job(parts: [part], keys: .keep, password: pass, destination: URL(fileURLWithPath: cdir + "/c.dmg"), rootName: "c", place: placeE, now: t0),
                                    cancel: { ((try? fm.contentsOfDirectory(atPath: cdir)) ?? []).contains { $0.contains(".partial-") } })
     } catch { cancelWhy = "\(error)" }
     check(cancelWhy == "Stopped." && ((try? fm.contentsOfDirectory(atPath: cdir)) ?? ["x"]).isEmpty, "image: cancelled while hdiutil makes it: nothing at all is left in the folder (\(cancelWhy), \((try? fm.contentsOfDirectory(atPath: cdir)) ?? []))")
@@ -2476,7 +2476,7 @@ MainActor.assumeIsolated {
     // a password typed decomposed (e + combining accent) opens with the composed one (the child checks it): NFC on both sides
     let decomposedPW = "cafe\u{0301}-pass-1x", composedPW = "caf\u{00E9}-pass-1x"
     let nfcDmg = eDir + "/nfc.dmg"
-    let nfcOut = try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, password: decomposedPW, destination: URL(fileURLWithPath: nfcDmg), rootName: "nfc", place: placeE, now: t0))
+    let nfcOut = try? Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, password: decomposedPW, destination: URL(fileURLWithPath: nfcDmg), rootName: "nfc", place: placeE, now: t0))
     check(nfcOut != nil && fm.fileExists(atPath: nfcDmg), "image: made with a decomposed password (the child opens it with the composed one)")
 
     // ---- since 26.11.4 the leak check refuses only identities cl_audit knows (scrubbed to keyed fingerprints; the leak and
@@ -2520,17 +2520,17 @@ MainActor.assumeIsolated {
         let lp = URL(fileURLWithPath: home + "/leave-place"); try? fm.removeItem(at: lp)
         let goodZip = zipURL
         // leaving while the backup is being made from the unpacked file: the work folder is gone and nothing is made again
-        let om = try! SessionsImport.open(goodZip, password: nil, place: lp)
+        let om = try! Images.open(goodZip, password: nil, place: lp)
         var calls = 0, why = ""
         do { _ = try SessionsImport.materialize(om, part: om.parts[0], target: "wk", cancel: { calls += 1; if calls == 2 { SessionsImport.discard(om.work) }; return false }) } catch { why = "\(error)" }
         check(why != "" && !fm.fileExists(atPath: om.work.path) && names(lp.path).isEmpty, "leave: leaving during materialize: it stops (\(why.prefix(40))), the work folder is gone and nothing was made again; the backups place holds nothing")
         // quitting: every work folder of this process goes
-        let os2 = try! SessionsImport.open(goodZip, password: nil, place: lp)
+        let os2 = try! Images.open(goodZip, password: nil, place: lp)
         SessionsImport.shutDown()
         check(!fm.fileExists(atPath: os2.work.path) && names(lp.path).isEmpty && SessionsImport.quitting, "quit: the quit hook takes away the unpacked file (off the main thread, 2 s at most) and stops what unpacks")
         SessionsImport.quitting = false                    // (the checks go on in this process)
         // a work folder knows its owner
-        let ow = try! SessionsImport.open(goodZip, password: nil, place: lp)
+        let ow = try! Images.open(goodZip, password: nil, place: lp)
         check(SessionsImport.ownerRuns(ow.work) == true, "sweep: a work folder this process made says its owner runs")
         func mkWork(_ name: String, owner: String?, ageDays: Double, empty: Bool = false) {
             let d = lp.appendingPathComponent(name).path
@@ -2567,27 +2567,27 @@ MainActor.assumeIsolated {
             let before = names(lp.path).sorted()
             SessionsImport.claimFails = true
             var why = "OPENED"
-            do { let x = try SessionsImport.open(goodZip, password: nil, place: lp); SessionsImport.discard(x.work) } catch { why = "\(error)" }
+            do { let x = try Images.open(goodZip, password: nil, place: lp); SessionsImport.discard(x.work) } catch { why = "\(error)" }
             var whyExp = "EXPORTED"
             let job = SessionsExport.Job(parts: [part], keys: .leaveOut, destination: URL(fileURLWithPath: eDir + "/claim-fail.zip"), rootName: "claim-fail", place: lp, now: t0)
-            do { _ = try SessionsExport.run(job, progress: { _, _ in }) } catch { whyExp = "\(error)" }
+            do { _ = try Images.export(job, progress: { _, _ in }) } catch { whyExp = "\(error)" }
             SessionsImport.claimFails = false
             check(why.contains("couldn't mark its work folder") && why.contains("nothing was unpacked") && whyExp.contains("couldn't mark its work folder") && whyExp.contains("nothing was exported")
                   && names(lp.path).sorted() == before && !fm.fileExists(atPath: eDir + "/claim-fail.zip"),
                   "claim: when the .owner can't be written, open and export stop with a clear message and remove their own fresh folder, leaving nothing: \(why.prefix(70))")
-            let again = try? SessionsImport.open(goodZip, password: nil, place: lp)
+            let again = try? Images.open(goodZip, password: nil, place: lp)
             check(again != nil, "claim: and once the disk is fine again the same file opens")
             if let again { SessionsImport.discard(again.work) }
         }
         // never into a mounted image: a mount point that won't go keeps the folder
         let wk = lp.appendingPathComponent(".import-bbbbbbb1"); try? fm.createDirectory(atPath: wk.path + "/mnt", withIntermediateDirectories: true)
         fm.createFile(atPath: wk.path + "/.owner", contents: Data("999999 0\n".utf8))
-        let att = eSh("/usr/bin/hdiutil", ["attach", "-stdinpass", "-readonly", "-nobrowse", "-noverify", "-mountpoint", wk.path + "/mnt", dmgURL.path], stdin: Data(pass.utf8))
+        let att = Images.hdiutil(["attach", "-stdinpass", "-readonly", "-nobrowse", "-noverify", "-mountpoint", wk.path + "/mnt", dmgURL.path], stdin: Data(pass.utf8), secret: pass)
         let realDetach = SessionsImport.detach
         SessionsImport.detach = { _ in }                                    // a detach that doesn't work
         let kept = SessionsImport.discard(wk)
         SessionsImport.sweep(place: lp)
-        check(att.status == 0 && kept == false && fm.fileExists(atPath: wk.path + "/mnt/\(rootName)/export.json"), "discard: a mount that stays mounted keeps the folder and returns false; the sweep leaves it too, and nothing of the image is removed")
+        check(att?.status == 0 && kept == false && fm.fileExists(atPath: wk.path + "/mnt/\(rootName)/export.json"), "discard: a mount that stays mounted keeps the folder and returns false; the sweep leaves it too, and nothing of the image is removed")
         SessionsImport.detach = realDetach
         check(SessionsImport.discard(wk) == true && !fm.fileExists(atPath: wk.path) && !eSh("/sbin/mount", []).out.contains(wk.path), "discard: once the image detaches, the folder goes (and returns true)")
         SessionsImport.discard(ow.work)
@@ -2604,7 +2604,7 @@ MainActor.assumeIsolated {
     write("\(code2)/projects/-two/\(sid(44)).jsonl", eTranscript(44, cwd: appCwd))
     var e2 = AccountEntry(id: "bk2", name: "Claude Bk2", label: "B2", configDir: code2); e2.seat = a2; e2.desktop = .separate; e2.desktopDataDir = wd2
     let allURL = URL(fileURLWithPath: eDir + "/all.zip")
-    let all = try? SessionsExport.run(SessionsExport.Job(parts: [part, SessionsExport.Part(profile: "bk2", name: "Claude Bk2", source: SessionsBackup.Source(e2), emails: ["u3@example.com"])], keys: .leaveOut,
+    let all = try? Images.export(SessionsExport.Job(parts: [part, SessionsExport.Part(profile: "bk2", name: "Claude Bk2", source: SessionsBackup.Source(e2), emails: ["u3@example.com"])], keys: .leaveOut,
                                                        destination: allURL, rootName: SessionsExport.rootName(for: ["a", "b"], now: t0), place: placeE, now: t0))
     check(all?.parts.count == 2 && all?.parts[1].sessions == 1, "export: all profiles in one file: \(all?.parts.map(\.name) ?? [])")
 
@@ -2616,11 +2616,11 @@ MainActor.assumeIsolated {
         try? fm.removeItem(at: placeV)
         plantWorld()
         let zipV = URL(fileURLWithPath: eDir + "/vol.zip")
-        let oV = try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipV, rootName: rootName, place: placeV, now: t0))
+        let oV = try? Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipV, rootName: rootName, place: placeV, now: t0))
         check(oV?.sessions == 6 && oV?.keysLeftOut == 4 && oV?.cut == 1, "volume: an export whose work folder is on another volume: the same 6 sessions, 4 left out, 1 cut")
         check(names(placeV.path).filter { $0.hasPrefix(".") }.isEmpty, "volume: and no work folder is left on it")
         do {
-            let ov = try SessionsImport.open(zipV, password: nil, place: placeV)
+            let ov = try Images.open(zipV, password: nil, place: placeV)
             let sv = try SessionsImport.materialize(ov, part: ov.parts[0], target: "bk")
             let mv = SessionsBackup.load(profile: "bk", id: sv.id, place: sv.stage)!
             check(mv.cloned == 0 && mv.copied == mv.items.count, "volume: unpacked on a volume without clones, the files are copied for real, and the manifest says so: \(SessionsBackup.summary(mv))")

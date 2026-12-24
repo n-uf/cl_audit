@@ -89,7 +89,7 @@ let configA = #"{"numStartups": 7, "oauthAccount": {"accountUuid": "\#(acct)", "
 if role == "b" {
     MainActor.assumeIsolated {
         let place = BackupPrefs.placeURL
-        guard let o = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: place) else { check(false, "B: the move file opens"); return }
+        guard let o = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: place) else { check(false, "B: the move file opens"); return }
         check(o.move && o.export.version == 6 && o.side?.parts.count == 1, "B: a move with side files is format 6: \(o.export.version)")
         let plan0 = SessionsMove.plan(o.app!, accounts: Store.load())
         _ = try! SessionsMove.apply(plan0, takeSettings: false, file: o.fileName)
@@ -276,7 +276,7 @@ if role == "b" {
         write(cc + "/history.jsonl", histB); write(cc + "/.claude.json", configB)
 
         // ---- the file with Rewind on: its backups land under file-history/<id>/ with their modes
-        guard let ow = try? SessionsImport.open(URL(fileURLWithPath: rewindFile), password: pw, place: place) else { check(false, "B: the Rewind file opens"); return }
+        guard let ow = try? Images.open(URL(fileURLWithPath: rewindFile), password: pw, place: place) else { check(false, "B: the Rewind file opens"); return }
         let stw = try! SessionsImport.materialize(ow, part: ow.parts[0], target: e.id)
         let bw = try! SessionsImport.commit(stw, place: place)
         SessionsImport.discard(ow.work)
@@ -405,19 +405,10 @@ MainActor.assumeIsolated {
                                  destination: URL(fileURLWithPath: moveFile), rootName: "side move", place: bplace)
     job.move = true; job.profiles = SessionsMove.make(all, parts: ["studio": "p1"], all: all, move: true); job.known = Identities.of(accounts: all)
     job.side = .movePreset
-    // (one retry: the app's own hdiutil create can fail with no message when another run creates an image at the same moment)
-    // (only hdiutil's own failure is retried: any other error from the engine is red at once, with its words)
     var mo: SessionsExport.Outcome?
-    for attempt in 0..<2 {
-        do { mo = try SessionsExport.run(job); break } catch {
-            try? fm.removeItem(atPath: moveFile)
-            let said = "\(error)"
-            let imageFailed = said.contains("The disk image couldn't be made") || said.contains("hdiutil couldn't start")
-            if attempt == 1 || !imageFailed { check(false, "export: the move is made: \(error)"); break }
-        }
-    }
+    do { mo = try Images.export(job) } catch { check(false, "export: the move is made: \(error)") }
     check(mo?.side?.historyLines == 4 && mo?.side?.hits.count == 1, "export: the move carries the side files, the key's line left out and listed: \(String(describing: mo?.side?.hits))")
-    guard let o = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) else { check(false, "export: the move opens"); return }
+    guard let o = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) else { check(false, "export: the move opens"); return }
     let tree = o.tree.path
     let sideText = files(tree + "/side").compactMap { read(tree + "/side/" + $0) }.joined(separator: "\n") + (read(tree + "/side.json") ?? "")
     check(o.export.version == 6 && o.export.side?.path == "side.json" && o.side?.parts.first?.sessions.count == 2, "export: format 6, side.json in the image")
@@ -427,23 +418,23 @@ MainActor.assumeIsolated {
     check(o.side?.parts.first?.sessions.first { $0.id == S2 }?.rewind.isEmpty == true && (o.side?.parts.first?.sessions.first { $0.id == S2 }?.rewindBytes ?? 0) > 0, "export: Rewind left out (its size noted)")
     check(!files(tree).contains { ($0 as NSString).lastPathComponent.lowercased().hasPrefix(".claude.json") }, "export: nothing named like .claude.json in the image")
     var jobR = job; jobR.side = { var k = SideFiles.Kinds.movePreset; k.rewind = true; return k }(); jobR.destination = URL(fileURLWithPath: rewindFile); jobR.rootName = "side move rewind"
-    let mr = try? SessionsExport.run(jobR)
+    let mr = try? Images.export(jobR)
     check(mr?.side?.rewindCarried == true, "export: Rewind on: its backups go in")
     // the lowest-version rule: without side files a move stays 5 (with a checklist) or 4
     var job4 = job; job4.side = nil; job4.destination = URL(fileURLWithPath: sharedDir + "/noside.dmg"); job4.rootName = "no side"
-    if let o4 = (try? SessionsExport.run(job4)).flatMap({ try? SessionsImport.open($0.file, password: pw, place: bplace) }) {
+    if let o4 = (try? Images.export(job4)).flatMap({ try? Images.open($0.file, password: pw, place: bplace) }) {
         check(o4.export.version == 4 && o4.side == nil && !fm.fileExists(atPath: o4.tree.path + "/side.json"), "format: a move without side files stays 4")
         SessionsImport.discard(o4.work)
     } else { check(false, "format: the move without side files opens") }
     func olderReads(_ v: Int) -> Bool { v >= 1 && v <= 5 }
     check(!olderReads(6) && olderReads(5), "format: 26.11.12's rule (up to 5) refuses 6")
     var zipJob = job; zipJob.move = false; zipJob.profiles = nil; zipJob.password = nil; zipJob.destination = URL(fileURLWithPath: sharedDir + "/plain.zip"); zipJob.rootName = "plain zip"
-    if let zo = try? SessionsExport.run(zipJob), let oz = try? SessionsImport.open(zo.file, password: nil, place: bplace) {
+    if let zo = try? Images.export(zipJob), let oz = try? Images.open(zo.file, password: nil, place: bplace) {
         check(zo.side == nil && oz.export.side == nil && !fm.fileExists(atPath: oz.tree.path + "/side") && oz.export.version <= 3, "zip: no side files in a zip, whatever is asked")
         SessionsImport.discard(oz.work)
     } else { check(false, "zip: made and opens") }
     var plainJob = job; plainJob.move = false; plainJob.profiles = nil; plainJob.destination = URL(fileURLWithPath: sharedDir + "/plain.dmg"); plainJob.rootName = "plain image"
-    if let po = try? SessionsExport.run(plainJob), let op = try? SessionsImport.open(po.file, password: pw, place: bplace) {
+    if let po = try? Images.export(plainJob), let op = try? Images.open(po.file, password: pw, place: bplace) {
         check(po.side == nil && op.export.side == nil, "an image that isn't a move: no side files")
         SessionsImport.discard(op.work)
     } else { check(false, "plain image: made and opens") }
@@ -569,16 +560,9 @@ MainActor.assumeIsolated {
         } catch { return "doctoring failed: \(error)" }
         let file = URL(fileURLWithPath: home + "/\(name).dmg")
         try? fm.removeItem(at: file)
-        // a volume name per image and per process, and one retry on a failure (hdiutil create can fail with status 1 and no message when
-        // another run creates an image at the same moment), the half-made image removed first
-        var r: Tool.Output?
-        for _ in 0..<2 {
-            r = Tool.run("/usr/bin/hdiutil", ["create", "-srcfolder", dir, "-volname", "side-\(name)-\(getpid())", "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", file.path], stdin: Data(pw.utf8), secret: pw)
-            if r?.status == 0 { break }
-            try? fm.removeItem(at: file)
-        }
+        let r = Images.make(file.path, of: dir, volume: "side-\(name)-\(getpid())", password: pw)
         guard r?.status == 0 else { return "file not made (status \(r.map { String($0.status) } ?? "none")): \(r?.err ?? "") \(r?.out ?? "")" }
-        do { let x = try SessionsImport.open(file, password: pw, place: bplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        do { let x = try Images.open(file, password: pw, place: bplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
     }
     /// side.json rewritten (its hash in export.json too)
     func setSide(_ root: URL, _ ex: inout ExportManifest, _ change: (inout [String: Any]) -> Void) throws {

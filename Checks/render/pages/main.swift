@@ -4439,7 +4439,7 @@ MainActor.assumeIsolated {
     // ---- the Import page: Work's file, made for real
     let exportNow = Date().addingTimeInterval(-7 * 86400)
     let workZip = URL(fileURLWithPath: exportsDir + "/cl_audit Work 2026-10-30.zip")
-    let made = try! SessionsExport.run(SessionsExport.Job(parts: [SessionsExport.Part(profile: "exwork", name: "Work", source: SessionsBackup.Source(exwork), emails: [u3.email!])], keys: .leaveOut,
+    let made = try! Images.export(SessionsExport.Job(parts: [SessionsExport.Part(profile: "exwork", name: "Work", source: SessionsBackup.Source(exwork), emails: [u3.email!])], keys: .leaveOut,
                                                            destination: workZip, rootName: "cl_audit Work 2026-10-30", now: exportNow))
     print("work export:", made.sessions, "sessions", SessionsBackup.sizeWords(made.bytes))
     let ir0 = ImportRunner(profile: "imain", model: model)
@@ -4563,7 +4563,7 @@ MainActor.assumeIsolated {
         let pw2 = "render-password-not-secret"
         let img2 = URL(fileURLWithPath: exportsDir + "/cl_audit Work 2026-11-07.dmg")
         try? fm.removeItem(at: img2)
-        _ = try! SessionsExport.run(SessionsExport.Job(parts: [SessionsExport.Part(profile: "e2work", name: "Work", source: SessionsBackup.Source(e2work), emails: [u3.email!])], keys: .leaveOut,
+        _ = try! Images.export(SessionsExport.Job(parts: [SessionsExport.Part(profile: "e2work", name: "Work", source: SessionsBackup.Source(e2work), emails: [u3.email!])], keys: .leaveOut,
                                                        password: pw2, destination: img2, rootName: "cl_audit Work 2026-11-07", now: Date().addingTimeInterval(-86400)))
         let ir2 = model.importRunner(for: "e2imain")
         ir2.setFile(img2)                              // (an image asks for its password: setFile empties it, so it is typed after)
@@ -4658,7 +4658,7 @@ MainActor.assumeIsolated {
         // 9c/9d the Import page: left out by default, then both added (the servers and the tasks listed)
         let img9 = URL(fileURLWithPath: exportsDir + "/cl_audit Work 2026-11-09.dmg")
         try? fm.removeItem(at: img9)
-        _ = try! SessionsExport.run(SessionsExport.Job(parts: [SessionsExport.Part(profile: "e2bsrc", name: "Work", source: SessionsBackup.Source(e2bsrc), emails: [u3.email!])], keys: .leaveOut,
+        _ = try! Images.export(SessionsExport.Job(parts: [SessionsExport.Part(profile: "e2bsrc", name: "Work", source: SessionsBackup.Source(e2bsrc), emails: [u3.email!])], keys: .leaveOut,
                                                        password: pw2, destination: img9, rootName: "cl_audit Work 2026-11-09", now: Date().addingTimeInterval(-3600)))
         @MainActor func openImport(_ id: String) -> ImportRunner {
             let ir = model.importRunner(for: id)
@@ -4755,7 +4755,7 @@ MainActor.assumeIsolated {
         var jobM = SessionsExport.Job(parts: [mvStudio, mvTravel].map { SessionsExport.Part(profile: $0.id, name: $0.name, source: SessionsBackup.Source($0), emails: [$0.seat?.email].compactMap { $0 }) },
                                       keys: .keep, password: pw2, destination: imgM, rootName: "cl_audit all profiles 2026-11-09", now: Date().addingTimeInterval(-600))
         jobM.move = true; jobM.profiles = SessionsMove.make([mvStudio, mvTravel], parts: ["mvstudio": "p1", "mvtravel": "p2"], all: [mvStudio, mvTravel], move: true)
-        _ = try! SessionsExport.run(jobM)
+        _ = try! Images.export(jobM)
         // the new Mac: Studio's and Travel's folders aren't on it (moved aside in this throwaway home), this Mac's own settings (none
         // stored), and the list without Studio and Travel
         for id in ["mvstudio", "mvtravel"] {

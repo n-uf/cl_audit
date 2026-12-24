@@ -4,13 +4,16 @@
 set -euo pipefail
 dir="${WORK_BACKUP:?set WORK_BACKUP to Checks/.work/backup}"
 case "$dir" in */Checks/.work/backup) ;; *) echo "refusing: $dir" >&2; exit 2 ;; esac
+. "$(cd "$(dirname "$0")" && pwd)/../support/images.sh"
 case "${1:-}" in
   up)
+    # (one an earlier run left there, cut off before its "down")
+    images_let_go "$dir"
     rm -f "$dir/vol.dmg"; mkdir -p "$dir/vol"
-    hdiutil create -size 300m -fs HFS+ -volname bktestvol -ov "$dir/vol.dmg" >/dev/null
-    hdiutil attach "$dir/vol.dmg" -mountpoint "$dir/vol" -nobrowse >/dev/null
+    image_try create -size 300m -fs HFS+ -volname bktestvol -ov "$dir/vol.dmg"
+    image_try attach "$dir/vol.dmg" -mountpoint "$dir/vol" -nobrowse || { images_let_go "$dir"; exit 1; }
     echo up ;;
   down)
-    hdiutil detach "$dir/vol" >/dev/null && rm -f "$dir/vol.dmg" && echo down ;;
+    images_let_go "$dir" && rm -f "$dir/vol.dmg" && echo down ;;
   *) echo "usage: vol.sh up|down" >&2; exit 64 ;;
 esac

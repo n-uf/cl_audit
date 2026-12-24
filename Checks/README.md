@@ -152,6 +152,10 @@ sidefiles/main.swift    the sidefiles suite (a moved session's task list, plan, 
                         Checks/.work/sidefiles/b/home (SIDE_ROLE=b), its fake projects in Checks/.work/sidefiles/code
 render/pages/main.swift the page renders; render/firstrun/main.swift the first-run render; render/trim.py crops them
 support/Pages.swift     the app's pages as signin, surfaces and render make them: on a binding, and a card or box of a page by itself
+support/Images.swift    disk images as the suites make, open and let go of them, the app's own export and import included: a busy moment of
+                        macOS's is waited for, five tries at most; any other failure is red at once (the setup suite checks this)
+support/images.sh       the same for the scripts, and what lets go of an image a program that crashed or was stopped left attached: run.sh asks
+                        after every program, before it empties a home and when it is interrupted
 backup/main.swift       the backup suite (one binary with two child roles in second homes under Checks/.work/backup: other, other-tz);
                         backup/mkzips.py makes its hostile zips (run.sh copies it next to the home); backup/PROVENANCE.md, its lines' origin
 backup/xz.py, xz/*.py   make the ~100 zlib probe zips of the backup suite's "zlib" checks (nothing binary is committed)

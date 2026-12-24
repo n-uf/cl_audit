@@ -77,7 +77,7 @@ if role == "b" {
     MainActor.assumeIsolated {
         let place = BackupPrefs.placeURL
         check(!Store.exists && everything(home).isEmpty, "B: a fresh home, nothing in it: \(everything(home).prefix(5))")
-        guard let o = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: place) else { check(false, "B: the move file opens"); return }
+        guard let o = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: place) else { check(false, "B: the move file opens"); return }
         check(o.move && o.app != nil && o.export.version == 4 && o.parts.count == 2 && o.parts.allSatisfy { $0.manifest.move == true && $0.manifest.version == 4 },
               "B: the file is a move of format 4, with cl_audit's profiles and two parts")
         let f = o.app!
@@ -165,7 +165,7 @@ if role == "b" {
 
         // a second import changes nothing
         let before2 = everything(home).filter { !$0.contains("usage-n-uf") }
-        if let o2 = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: place) {
+        if let o2 = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: place) {
             let plan2 = SessionsMove.plan(o2.app!, accounts: Store.load())
             check(plan2.create.isEmpty && plan2.here.map(\.name) == ["Work", "Home"] && plan2.here.allSatisfy { $0.why == "the same account" } && plan2.settings.count == 1,
                   "B: a second import: both profiles are here already (by their account), only the backups folder still differs: \(plan2.settings.map(\.key))")
@@ -309,23 +309,13 @@ MainActor.assumeIsolated {
     // ---- the move: an encrypted image only, the real ids kept
     var job = SessionsExport.Job(parts: [part(work), part(homeE)], keys: .keep, password: nil, destination: URL(fileURLWithPath: out + "/move.zip"), rootName: "move-zip", place: bplace)
     job.move = true; job.profiles = profilesData; job.known = Identities.of(accounts: all)
-    do { _ = try SessionsExport.run(job); check(false, "a move as a zip is refused") }
+    do { _ = try Images.export(job); check(false, "a move as a zip is refused") }
     catch { check("\(error)".contains("never a zip") && !fm.fileExists(atPath: out + "/move.zip"), "export: a move is never a zip (refused in the engine): \(error)") }
     job.password = pw; job.destination = URL(fileURLWithPath: moveFile); job.rootName = "cl_audit all profiles move"
     var mo: SessionsExport.Outcome?
-    // (one retry: the app's own hdiutil create can fail with no message when another run creates an image at the same moment; the
-    // half-made image is removed first. The engine's own volume name isn't this suite's to change)
-    // (only hdiutil's own failure is retried: any other error from the engine is red at once)
-    for attempt in 0..<2 {
-        do { mo = try SessionsExport.run(job); break } catch {
-            try? fm.removeItem(atPath: moveFile)
-            let said = "\(error)"
-            let imageFailed = said.contains("The disk image couldn't be made") || said.contains("hdiutil couldn't start")
-            if attempt == 1 || !imageFailed { check(false, "export (move): \(error)"); break }
-        }
-    }
+    do { mo = try Images.export(job) } catch { check(false, "export (move): \(error)") }
     check(mo?.move == true && mo?.profilesCarried == true && mo?.profilesLeftOut == false, "export (move): made, with cl_audit's profiles")
-    if mo != nil, let o = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) {
+    if mo != nil, let o = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) {
         let t = o.tree.path
         check(o.export.version == 4 && o.export.move == true && o.export.profiles?.path == "cl_audit.json" && o.parts.allSatisfy { $0.manifest.version == 4 && $0.manifest.move == true },
               "export (move): format 4, a move, cl_audit.json named with its size and hash")
@@ -350,7 +340,7 @@ MainActor.assumeIsolated {
     // ---- every other export: as before (fingerprints, the leak check), and cl_audit's profiles only in an image, fingerprinted
     var plainJob = SessionsExport.Job(parts: [part(work)], keys: .keep, password: pw, destination: URL(fileURLWithPath: out + "/plain.dmg"), rootName: "plain-image", place: bplace)
     plainJob.profiles = SessionsMove.make([work], parts: ["work": "p1"], all: all, move: false); plainJob.known = Identities.of(accounts: all)
-    if let po = try? SessionsExport.run(plainJob), let o = try? SessionsImport.open(po.file, password: pw, place: bplace) {
+    if let po = try? Images.export(plainJob), let o = try? Images.open(po.file, password: pw, place: bplace) {
         let t = o.tree.path
         let windowDirs = everything(t + "/profiles/p1/window").filter { !$0.contains("/") }
         check(o.export.move == nil && o.export.version == 4 && !windowDirs.isEmpty && windowDirs.allSatisfy { Fingerprint.isValid($0) } && !has(t + "/cl_audit.json", sid(1)) && !has(t + "/cl_audit.json", a1)
@@ -364,7 +354,7 @@ MainActor.assumeIsolated {
         SessionsImport.discard(o.work)
     } else { check(false, "export (not a move, image with profiles): made and opens") }
     var zipJob = plainJob; zipJob.password = nil; zipJob.destination = URL(fileURLWithPath: out + "/plain.zip"); zipJob.rootName = "plain-zip"
-    if let zo = try? SessionsExport.run(zipJob), let o = try? SessionsImport.open(zo.file, password: nil, place: bplace) {
+    if let zo = try? Images.export(zipJob), let o = try? Images.open(zo.file, password: nil, place: bplace) {
         check(zo.profilesLeftOut && !zo.profilesCarried && o.export.profiles == nil && o.export.version <= 3 && !fm.fileExists(atPath: o.tree.path + "/cl_audit.json")
               && holds(o.tree.path, a1).filter { !$0.contains("transcripts/") }.isEmpty,
               "export (zip): cl_audit's profiles left out and said; the lowest version (\(o.export.version)); fingerprints as before")
@@ -394,7 +384,7 @@ MainActor.assumeIsolated {
         }
         var imgJob = SessionsExport.Job(parts: [part(u16)], keys: .keep, password: pw, destination: URL(fileURLWithPath: out + "/u16.dmg"), rootName: "u16-image", place: bplace)
         imgJob.known = Identities.of(accounts: [u16])
-        if let io = try? SessionsExport.run(imgJob), let o = try? SessionsImport.open(io.file, password: pw, place: bplace) {
+        if let io = try? Images.export(imgJob), let o = try? Images.open(io.file, password: pw, place: bplace) {
             let w = windowFiles(o.tree.path)
             check(io.unreadableLeftOut == 2 && w[entryName] == nil && w["scheduled-tasks.json"] == nil,
                   "export (image, not a move): the UTF-16 entry and task file are left out and counted (\(io.unreadableLeftOut)): \(w.keys.sorted())")
@@ -402,7 +392,7 @@ MainActor.assumeIsolated {
         } else { check(false, "export (image, UTF-16 window files): made and opens") }
         var mvJob = imgJob; mvJob.move = true; mvJob.destination = URL(fileURLWithPath: out + "/u16-move.dmg"); mvJob.rootName = "u16-move"
         mvJob.profiles = SessionsMove.make([u16], parts: ["u16": "p1"], all: [u16], move: true)
-        if let mo = try? SessionsExport.run(mvJob), let o = try? SessionsImport.open(mo.file, password: pw, place: bplace) {
+        if let mo = try? Images.export(mvJob), let o = try? Images.open(mo.file, password: pw, place: bplace) {
             let w = windowFiles(o.tree.path)
             check(mo.unreadableLeftOut == 0 && w[entryName] == entryBytes && w["scheduled-tasks.json"] == taskBytes,
                   "export (move): the UTF-16 entry and task file are kept as they are, none counted (\(mo.unreadableLeftOut)): \(w.keys.sorted())")
@@ -586,7 +576,7 @@ MainActor.assumeIsolated {
     }
 
     // ---- doctored images and zips
-    guard let base0 = try? SessionsImport.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) else { check(false, "(the move file opens for doctoring)"); return }
+    guard let base0 = try? Images.open(URL(fileURLWithPath: moveFile), password: pw, place: bplace) else { check(false, "(the move file opens for doctoring)"); return }
     func doctored(_ name: String, zip: Bool = false, edit: (URL, inout ExportManifest, inout [SessionsBackup.Manifest]) throws -> Void) -> String {
         let work = home + "/doctor-\(name)"
         try? fm.removeItem(atPath: work); try! fm.createDirectory(atPath: work, withIntermediateDirectories: true)
@@ -608,16 +598,10 @@ MainActor.assumeIsolated {
         } catch { return "doctoring failed: \(error)" }
         let file = URL(fileURLWithPath: out + "/\(name).\(zip ? "zip" : "dmg")")
         try? fm.removeItem(at: file)
-        let vol = "move-\(name)-\(getpid())"
-        var r: Tool.Output?
-        for _ in 0..<2 {
-            r = zip ? Tool.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", root.path, file.path])
-                    : Tool.run("/usr/bin/hdiutil", ["create", "-srcfolder", work, "-volname", vol, "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", file.path], stdin: Data(pw.utf8), secret: pw)
-            if r?.status == 0 { break }
-            try? fm.removeItem(at: file)
-        }
+        let r = zip ? Tool.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", root.path, file.path])
+                    : Images.make(file.path, of: work, volume: "move-\(name)-\(getpid())", password: pw)
         guard r?.status == 0 else { return "file not made (status \(r.map { String($0.status) } ?? "none")): \(r?.err ?? "")" }
-        do { let x = try SessionsImport.open(file, password: zip ? nil : pw, place: bplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        do { let x = try Images.open(file, password: zip ? nil : pw, place: bplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
     }
     func setProfiles(_ root: URL, _ ex: inout ExportManifest, _ d: Data) throws {
         try d.write(to: root.appendingPathComponent("cl_audit.json"))
