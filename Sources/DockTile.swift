@@ -76,6 +76,8 @@ extension DockTile {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
         guard let m = try? dec.decode(MarkBeat.self, from: data) else { return false }
         let age = now.timeIntervalSince(m.beat)
+        // (5: SurfaceSnapshot.clockSkew, as far ahead as any observation may be. The number, not its name: naming it would link the snapshot and all
+        // it is made of into the Dock tile plug-in. Checks/docktile holds the two together)
         return age >= -5 && age < AppPlaces.agentBeatSeconds * 3 && (m.pausedUntil.map { $0 <= now } ?? true)
     }
 

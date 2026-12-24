@@ -555,6 +555,8 @@ do {
     check(!DockTile.agentRuns(), "a mark an hour in the future: not running")
     mark(Date().addingTimeInterval(3))
     check(DockTile.agentRuns(), "a mark 3 s ahead (a small clock step): running")
+    mark(Date().addingTimeInterval(SurfaceSnapshot.clockSkew + 4))
+    check(!DockTile.agentRuns(), "…further ahead than any observation may be (\(Int(SurfaceSnapshot.clockSkew)) s): not running")
     var paused = AgentMark(pid: getpid(), started: Date(), beat: Date(), version: "check", build: "check", path: "/check")
     paused.pausedUntil = Date().addingTimeInterval(300)
     Agent.writeMark(paused)

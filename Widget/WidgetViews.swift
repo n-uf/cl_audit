@@ -50,10 +50,10 @@ struct WidgetProfile: Identifiable {
     }
 
     /// How much of each window has gone, 0…1, for the bars' time-gone mark: none for old numbers or without a reset time.
-    func fiveElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fiveResets, window: 5 * 3600, now: now) }
-    func weekElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(weekResets, window: 7 * 86400, now: now) }
+    func fiveElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fiveResets, window: Pace.fiveHourWindow, now: now) }
+    func weekElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(weekResets, window: Pace.weeklyWindow, now: now) }
     /// Fable's own week.
-    func fableElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fableResets, window: 7 * 86400, now: now) }
+    func fableElapsed(now: Date) -> Double? { old ? nil : WKit.elapsed(fableResets, window: Pace.weeklyWindow, now: now) }
 
     /// Whether the 5-hour limit is the fuller of the two.
     var fullerIsFive: Bool { !noFive && (five ?? -1) >= (week ?? -1) }
@@ -276,16 +276,13 @@ enum WKit {
     }
 
     /// How much of a limit's window has passed, 0…1, for the pace marker.
-    static func elapsed(_ resets: Date?, window: TimeInterval, now: Date) -> Double? {
-        guard let resets else { return nil }
-        return min(max(1 - resets.timeIntervalSince(now) / window, 0), 1)
-    }
+    static func elapsed(_ resets: Date?, window: TimeInterval, now: Date) -> Double? { Pace.elapsed(resets, window, now: now).map { $0 / 100 } }
 
-    /// The window's share gone (0…1) when a bar carries the time-gone mark: the app's rule (PaceVerdict, which the widget doesn't
-    /// compile; `TimeGoneMarkRule`): none without a number, for a limit that is full, in the window's first percent or once it is
-    /// over. (Old numbers are the caller's: it passes no `elapsed` for them.)
+    /// The window's share gone (0…1) when a bar carries the time-gone mark: where ProfileCore's Pace shows one and the window isn't over,
+    /// as in the app (audit_ui's TimeGoneMarkRule): none without a number, for a limit that is full, or in the window's first percent.
+    /// (Old numbers are the caller's: it passes no `elapsed` for them.)
     static func markElapsed(_ p: Double?, _ elapsed: Double?) -> Double? {
-        guard let p, let elapsed, !AtLimit.isFull(p), elapsed >= 0.01, elapsed < 1 else { return nil }
+        guard let elapsed, elapsed < 1, Pace.shown(used: p, elapsed: elapsed * 100, stale: false) != nil else { return nil }
         return elapsed
     }
 }

@@ -38,8 +38,7 @@ public enum TimeGoneLook: Equatable { case mark, bar }
 
 /// How much of a limit's window has already passed, in %, from its reset time.
 public func windowElapsed(_ resets: Date?, _ window: TimeInterval) -> Double? {
-    guard let resets else { return nil }
-    return min(max(1 - resets.timeIntervalSince(ViewClock.now()) / window, 0), 1) * 100
+    Pace.elapsed(resets, window, now: ViewClock.now())
 }
 
 /// Where a limit is heading at its present rate: the percent it will have at the reset, and when it fills if it does before.

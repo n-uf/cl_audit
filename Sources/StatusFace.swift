@@ -56,16 +56,12 @@ struct StatusFace: Equatable {
     /// The profile's Claude window is open, and the look marks it.
     var windowOpen: Bool
 
-    /// The five-hour and weekly windows, for the elapsed shares.
-    static let fiveHourWindow: TimeInterval = 5 * 3600
-    static let weeklyWindow: TimeInterval = 7 * 86400
-
     /// The picture for a display value (ProfileDisplay.of) and look at `now`; `windowOpen`: the profile's Claude window runs.
     static func of(_ d: ProfileDisplay, look: ProfileLook, windowOpen: Bool, now: Date = Date()) -> StatusFace {
         let u = d.usage
         return StatusFace(label: look.shownLabel, fiveHour: u?.fiveHour, weekly: u?.weekly,
-                          fiveHourElapsed: elapsed(u?.fiveHourResets, fiveHourWindow, now: now),
-                          weeklyElapsed: elapsed(u?.weeklyResets, weeklyWindow, now: now),
+                          fiveHourElapsed: Pace.elapsed(u?.fiveHourResets, Pace.fiveHourWindow, now: now),
+                          weeklyElapsed: Pace.elapsed(u?.weeklyResets, Pace.weeklyWindow, now: now),
                           grey: d.grey, otherAccount: d.otherAccount, full: d.full(now: now),
                           windowOpen: windowOpen && look.windowDot)
     }
@@ -73,11 +69,5 @@ struct StatusFace: Equatable {
     /// The picture straight from a record (nil: none yet), its look and the caller's `source` words (ProfileDisplay.of).
     static func of(record: StatusRecord?, look: ProfileLook, windowOpen: Bool, source: String, now: Date = Date()) -> StatusFace {
         of(ProfileDisplay.of(record, ages: look.ages, source: source, now: now), look: look, windowOpen: windowOpen, now: now)
-    }
-
-    /// How much of a window ending at `resets` has gone at `now`, 0–100.
-    static func elapsed(_ resets: Date?, _ window: TimeInterval, now: Date) -> Double? {
-        guard let resets, window > 0 else { return nil }
-        return min(max(1 - resets.timeIntervalSince(now) / window, 0), 1) * 100
     }
 }
