@@ -174,6 +174,15 @@ do {
         on = c
     }
     check(pump { on == nil && late.state.withLock { $0.dropped } == 1 }, "one that was just turned on goes the same way")
+    // turned off while the one asked for by turning it on is under way
+    let off = Fake("v26.12.2"), d = off.make(isOn: false)
+    d.start(firstAfter: 600)
+    off.state.withLock { $0.takes = 30 }
+    d.isOn = true
+    check(pump { off.requests == 1 }, "(turned on: asked)")
+    d.isOn = false
+    check(pump { off.state.withLock { $0.dropped } == 1 }, "turned off: the request under way is given up at once")
+    d.stop()
 }
 
 // MARK: 6. an uninstall

@@ -98,8 +98,9 @@ extension DashboardSettings {
     /// Offscreen renders only: a made-up version and build (a render has no Info.plist).
     static var versionPreview: (version: String, build: String)? = nil
     /// The app's version and build, as About's Version row shows them; the Settings display reads the same when idle.
-    static var appVersion: (version: String, build: String) {
-        if let p = versionPreview { return p }
+    static var appVersion: (version: String, build: String) { versionPreview ?? bundleVersion }
+    /// The same, from the bundle's Info.plist alone ("?" for what it lacks).
+    nonisolated static var bundleVersion: (version: String, build: String) {
         let info = Bundle.main.infoDictionary
         return (info?["CFBundleShortVersionString"] as? String ?? "?", info?["CFBundleVersion"] as? String ?? "?")
     }

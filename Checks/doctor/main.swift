@@ -310,8 +310,10 @@ MainActor.assumeIsolated {
     check(run.problem == nil && (try? run.json()) == written && (try? JSONSerialization.jsonObject(with: written)) is [String: Any] && !secrets.contains { !$0.isEmpty && String(decoding: written, as: UTF8.self).localizedCaseInsensitiveContains($0) },
           "saved: the redacted JSON, whole")
     weak var gone: DiagnosticsRun?
-    do { let r = DiagnosticsRun { mac() }; r.start(); gone = r }
+    var look: Task<Void, Never>?
+    do { let r = DiagnosticsRun { mac() }; r.start(); look = r.looking; gone = r }
     check(gone == nil, "a sheet closed while it looks keeps nothing")
+    check(look?.isCancelled == true, "…and its look is cancelled")
     check(DiagnosticsUI.shared.show == false, "(it isn't open)")
     DashboardSettings().actions.diagnostics()
     check(DiagnosticsUI.shared.show, "About ▸ Diagnostics… opens it")
