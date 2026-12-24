@@ -2984,5 +2984,258 @@ MainActor.assumeIsolated {
     try? fm.removeItem(atPath: idCode); try? fm.removeItem(at: idPlace)
 }
 
+// ================================================================ compact storage (SessionsBackupStore.swift, StorageKeeper.swift)
+// --- stage 5a-3W ---
+/// A restore of `b` as a page makes it: planned, run, and undone again; what each step came to, for two forms of one backup to be compared.
+/// (The entry from another account is written anew, as a switch would, its keys in whatever order they come: compared as JSON, not by its bytes.)
+func thereAndBack(_ b: SessionsRestore.Backup) -> [String] {
+    let anew = "local_\(iY).json"
+    func window() -> String { tree(wd).split(separator: "\n").filter { !$0.contains(anew) }.joined(separator: "\n") }
+    func rewritten() -> String {
+        guard let d = fm.contents(atPath: "\(scopeA)/\(anew)"), let j = try? JSONSerialization.jsonObject(with: d) else { return "-" }
+        return String(decoding: (try? JSONSerialization.data(withJSONObject: j, options: .sortedKeys)) ?? Data(), as: UTF8.self)
+    }
+    let live = tree(wd) + "\n" + tree(code)
+    let p = SessionsRestore.plan(tgt, b)
+    var said = ["\(p.refusal ?? "-") \(p.count) \(p.entries.map(\.leaf).sorted()) \(p.transcripts.map(\.dest).sorted()) \(p.changed.sorted()) \(p.backEntries) \(p.backTranscripts) \(p.grownTranscripts) \(p.old)"]
+    guard let r = try? SessionsRestore.run(tgt, b, windowClosed: { true }) else { return said + ["not run"] }
+    said.append("\(r.finished != nil) \(r.back) \(r.problems)")
+    said.append(window() + "\n" + rewritten() + "\n" + tree(code) + "\n\(mtimeOf("\(code)/projects/-new/\(iZ).jsonl"))\n" + (read(entryA1) ?? "-") + (read("\(code)/projects/-p/\(c1).jsonl") ?? "-"))
+    let u = try? SessionsRestore.undo(r.id, windowClosed: { true })
+    said.append("\(u?.undone != nil) \(tree(wd) + "\n" + tree(code) == live)")
+    return said
+}
+func holdsView(_ s: BackupCAS) -> Int { ((try? fm.contentsOfDirectory(atPath: s.path("staging"))) ?? []).count }
+
+MainActor.assumeIsolated {
+    // ---- a backup restores the same from a folder, from the store as clones, and from the store compressed
+    let (m, place) = b2World()
+    let b = SessionsRestore.Backup(profile: "bk", id: m.id, place: place), folder = thereAndBack(b)
+    check(folder.count == 4 && folder[1].hasPrefix("true 4") && folder[3] == "true true", "a backup that is a folder: 4 back, and Undo takes them away again (\(folder[1]))")
+    check(SessionsBackup.stored(profile: "bk", id: m.id, place: place) == nil && SessionsBackup.there(profile: "bk", id: m.id, place: place) == true, "no store there: nothing is said to be in one")
+    let own = b.own.path, was = files(own)
+    let old = StorageWork.movable(place, held: []).now
+    check(old.map(\.id) == [m.id], "it may move to compact storage")
+    check(try! StorageWork.takeOver(old[0], place: place, launch: "start-1") && !fm.fileExists(atPath: own), "it is taken over: its folder is out of its place")
+    let store = SessionsBackup.store(place)!
+    check(store.retired().map(\.id) == [m.id] && files(store.retiredPath + "/" + m.id) == was, "…and kept, file for file, in .retired")
+    check(SessionsBackup.list(profile: "bk", place: place) == [m] && SessionsBackup.load(profile: "bk", id: m.id, place: place) == m && SessionsBackup.there(profile: "bk", id: m.id, place: place) == true,
+          "it is listed and read from the store, its manifest as it was")
+    let hot = thereAndBack(b)
+    check(hot == folder, "restored from the store: the same plan, files, dates and Undo as from its folder")
+    _ = try! store.compact("bk", m.id); try! store.gc()
+    SessionsBackup.letGo(idle: 0)
+    check(try! store.load("bk", m.id).compacted && holdsView(store) == 0, "made cold; nothing of it is left unpacked")
+    let cold = thereAndBack(b)
+    check(cold == folder, "…and restored from there, compressed: still the same")
+    let shown = SessionsBackup.shown(profile: "bk", id: m.id, place: place).path
+    check(shown == place.path + "/v2/snapshots/bk/\(m.id)" && fm.fileExists(atPath: shown), "Show in Finder has its record to select")
+    // the receipts of restores from it stay: the backup is there, though its folder isn't
+    SessionsRestore.prune(profile: "bk")
+    check(SessionsRestore.receipts().count == 3 && SessionsRestore.backupThere(profile: "bk", backup: m.id, place: place.path) == true, "the restores' receipts aren't taken for those of a backup that is gone")
+    // an export of it reads the same files
+    let part = SessionsExport.Part(profile: "bk", name: "Bk", source: nil, backup: b, emails: [], windowOpen: false, windowClosed: { true })
+    let (refs, counts) = SessionsExport.files(of: part)
+    check(counts == m.counts && refs.count == m.items.filter { $0.role == .window || $0.role == .transcript }.count && refs.allSatisfy { fm.fileExists(atPath: $0.src) }, "an export of it finds every file")
+    // unpacked for as long as it is read, and no longer
+    check(holdsView(store) == 1, "it is unpacked once, whoever asks")
+    var hold = try! b.unpacked()
+    SessionsBackup.letGo(idle: 0)
+    check(hold != nil && fm.fileExists(atPath: hold!.folder.path + "/backup.json") && b.dir == hold!.folder, "a reader that holds it keeps it")
+    hold = nil; SessionsBackup.letGo(idle: 0)
+    check(holdsView(store) == 0, "…and with the last reader gone it goes")
+    // damaged: refused, never a shorter restore
+    let blob = try! store.load("bk", m.id).files.first { $0.path.hasSuffix("\(c1).jsonl") }!.chunks[0].blob
+    try! Data("x".utf8).write(to: URL(fileURLWithPath: store.path("blobs/\(blob.prefix(2))/\(blob)")))
+    let live = tree(wd) + "\n" + tree(code), bad = SessionsRestore.plan(tgt, b)
+    check(bad.refusal?.contains("compact storage") == true && bad.count == 0 && (try? SessionsRestore.run(tgt, b, windowClosed: { true })) == nil && tree(wd) + "\n" + tree(code) == live, "one file of it damaged: the restore is refused, and nothing is written (\(bad.refusal ?? "-"))")
+    // its original proves nothing without it, so it can't be deleted from under it
+    check((try? SessionsBackup.delete(profile: "bk", id: m.id, place: place)) == nil && SessionsBackup.stored(profile: "bk", id: m.id, place: place) == true, "Delete waits while the original is kept beside it")
+    check((try? StorageWork.trashOriginals(place: place, trash: { _ in check(false, "nothing goes to the Trash unproved") })) == 0 && !store.retired().isEmpty, "no start has proved it: the original stays")
+}
+
+MainActor.assumeIsolated {
+    // ---- new backups where there is a store
+    resetRestores(); fixture()
+    let place = URL(fileURLWithPath: home + "/cas-new")
+    try? fm.removeItem(at: place); try! fm.createDirectory(at: place, withIntermediateDirectories: true)
+    let first = try! SessionsBackup.make(src, kind: .manual, place: place, now: t0)
+    check(fm.fileExists(atPath: place.path + "/bk/\(first.id)/backup.json") && !fm.fileExists(atPath: place.path + "/v2"), "no store: a new backup is a folder, and no store is made for it")
+    let store = try! BackupCAS(place: place)
+    let two = try! SessionsBackup.make(src, kind: .beforeSwitch("r"), place: place, now: t0.addingTimeInterval(1))
+    let kept = try! store.load("bk", two.id)
+    check(!fm.fileExists(atPath: place.path + "/bk/\(two.id)") && names(place.path + "/bk") == [first.id] && kept.kind == .preSwitch && !kept.compacted && kept.files.allSatisfy { $0.chunks.allSatisfy { $0.codec == .raw } },
+          "a store: a new backup goes into it, as clones, and nothing is left beside it")
+    check(SessionsBackup.list(profile: "bk", place: place) == [two, first], "both forms are listed together, newest first")
+    check((try? SessionsBackup.make(src, id: two.id, kind: .manual, place: place)) == nil && SessionsBackup.load(profile: "bk", id: two.id, place: place) == two, "a name that is taken in the store is refused")
+    SessionsBackup.nextIDs = [two.id, "20260101-000000-0d0d"]
+    check((try? SessionsBackup.make(src, kind: .manual, place: place, now: t0))?.id == "20260101-000000-0d0d" && SessionsBackup.nextIDs.isEmpty, "…and passed over when make picks one")
+    SessionsBackup.discard(profile: "bk", id: "20260101-000000-0d0d", place: place)
+    check(SessionsBackup.load(profile: "bk", id: "20260101-000000-0d0d", place: place) == nil && (try! store.gc()).blobs == 0, "one that is taken back leaves nothing in the store")
+    // an export's own copy never goes there
+    let copy = try! SessionsBackup.make(src, kind: .manual, place: place, now: t0.addingTimeInterval(2), forExport: true)
+    check(fm.fileExists(atPath: place.path + "/bk/\(copy.id)/backup.json"), "the copy an export is made from stays a folder")
+    SessionsBackup.discard(profile: "bk", id: copy.id, place: place)
+    // a store that can't take it
+    chmod(store.path("snapshots"), 0o500)
+    let odd = try? SessionsBackup.make(src, kind: .manual, place: place, now: t0.addingTimeInterval(3))
+    chmod(store.path("snapshots"), 0o700)
+    // (the profile's folder is in the store already, so what is refused is only a new one: both are backups)
+    check(odd.map { SessionsBackup.load(profile: "bk", id: $0.id, place: place) == $0 } == true, "a store that refuses is no reason to have no backup")
+    let other = SessionsBackup.Source(profile: "bk2", dataDir: wd, codeDir: code)
+    chmod(store.path("snapshots"), 0o500)
+    let plain = try? SessionsBackup.make(other, kind: .manual, place: place, now: t0.addingTimeInterval(4))
+    chmod(store.path("snapshots"), 0o700)
+    check(plain.map { fm.fileExists(atPath: place.path + "/bk2/\($0.id)/backup.json") } == true, "…it is a folder then, whole")
+    // the clean-up after a backup never deletes from the store by itself
+    let gone = SessionsBackup.prune(profile: "bk", place: place, keepLast: 0, keepDays: 0, now: t0.addingTimeInterval(400 * 86400))
+    check(gone == [first.id] && SessionsBackup.stored(profile: "bk", id: two.id, place: place) == true, "Back up now's clean-up takes old folders as before, and nothing out of the store")
+    try! SessionsBackup.delete(profile: "bk", id: two.id, place: place)
+    check(SessionsBackup.load(profile: "bk", id: two.id, place: place) == nil && SessionsBackup.there(profile: "bk", id: two.id, place: place) == false, "Delete takes one out of it")
+    try? fm.removeItem(at: place)
+}
+
+MainActor.assumeIsolated {
+    // ---- what a switch, a restore or a move that isn't finished names stays, in every step that could take it
+    resetRestores(); fixture()
+    let place = URL(fileURLWithPath: home + "/cas-held")
+    try? fm.removeItem(at: place); try! fm.createDirectory(at: place, withIntermediateDirectories: true)
+    func back(_ i: Int, _ kind: SessionsBackup.Kind = .beforeSwitch("r"), profile: String = "bk") -> SessionsBackup.Manifest {
+        try! SessionsBackup.make(SessionsBackup.Source(profile: profile, dataDir: wd, codeDir: code), kind: kind, place: place, now: t0.addingTimeInterval(Double(i - 100) * 86400))
+    }
+    let ids = (0..<4).map { back($0).id }
+    var r = SwitchReceipt(id: SwitchEngine.receiptID(t0, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: t0)
+    r.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
+    r.backup = ids[0]; r.backupPlace = place.path
+    saveSwitchReceipt(r)
+    check(SessionsBackup.held(place: place) == [ids[0]], "an unfinished switch holds its backup")
+    var done = r; done.undone = t0; saveSwitchReceipt(done)
+    check(SessionsBackup.held(place: place).isEmpty, "…an undone one doesn't")
+    saveSwitchReceipt(r)
+    // a restore that stopped half way: its receipt with one step written down
+    var h = SessionsRestore.Receipt(id: SessionsRestore.receiptID(t0, "bk"), profile: "bk", dataDir: wd, codeDir: code, backup: ids[1], backupPlace: place.path, target: nil, started: t0)
+    try! SessionsRestore.store.save(h)
+    check(SessionsBackup.held(place: place) == [ids[0]], "a restore that wrote nothing holds nothing")
+    write(SessionsRestore.root.path + "/\(h.id)/journal.jsonl", #"{"op":"intent","kind":"transcript","path":"\#(code)/projects/-p/x.jsonl","sha":"00","bytes":1}"# + "\n")
+    check(SessionsBackup.held(place: place) == [ids[0], ids[1]], "an unfinished restore holds the backup it reads from")
+    // the move to the default profile
+    var mv = DefaultProfile.Record(id: "00000000-0000-4000-8000-0000000000d0", kind: .windowOnly, profile: "bk", backup: ids[2], backupPlace: place.path, defaultBackup: ids[3], started: t0)
+    mv.flipped = true; DefaultProfile.save(mv)
+    check(SessionsBackup.held(place: place) == Set(ids), "an open move to the default profile holds both of its backups")
+    mv.finished = t0; DefaultProfile.save(mv)
+    check(SessionsBackup.held(place: place) == [ids[0], ids[1]], "…a finished one neither")
+    try? fm.removeItem(at: DefaultProfile.folder); DefaultProfile.forgetCache()
+
+    // taking over: the held ones stay folders, asked for or not
+    let m = StorageWork.movable(place, held: SessionsBackup.held(place: place))
+    check(m.now.map(\.id) == [ids[2], ids[3]] && m.waiting == 2, "only the other two are offered")
+    let all = LegacyBackup.all(place)
+    check(all.filter { (try! StorageWork.takeOver($0, place: place, launch: "s")) }.map(\.id) == [ids[2], ids[3]] && fm.fileExists(atPath: place.path + "/bk/\(ids[0])") && fm.fileExists(atPath: place.path + "/bk/\(ids[1])"),
+          "a held backup isn't taken over, though it is asked for")
+    let look1 = try! StorageWork.look(place: place, profiles: ["bk"], folder: Store.folder, now: t0)
+    check(look1.state.compaction == .proving(backups: 2, starts: 0, needed: 2), "the page: two moved, their originals kept (\(look1.state.compaction))")
+
+    // two starts, then the person's word
+    let store = SessionsBackup.store(place)!
+    StorageWork.begin(place: place, launch: "s"); StorageWork.begin(place: place, launch: "s2"); StorageWork.begin(place: place, launch: "s2")
+    check(store.retired().allSatisfy { $0.verifiedStarts == 1 }, "the start that moved them and a start asked twice count as one")
+    StorageWork.begin(place: place, launch: "s3")
+    var binned: [String] = []
+    func bin(_ u: URL) throws { binned.append(u.lastPathComponent); try fm.removeItem(at: u) }
+    if case .ready(2, let bytes) = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state.compaction { check(bytes >= 0, "two starts: the originals may go, when the person says so") } else { check(false, "two starts: the originals may go") }
+    check(binned.isEmpty && store.retired().count == 2, "…and nothing went by itself")
+    r.backup = ids[2]; saveSwitchReceipt(r)
+    check(try! StorageWork.trashOriginals(place: place, trash: bin) == 1 && binned == [ids[3]], "the original of a held backup stays; the other goes to the Trash")
+    r.undone = t0; saveSwitchReceipt(r)
+    check(try! StorageWork.trashOriginals(place: place, trash: bin) == 1 && store.retired().isEmpty, "…and once nothing names it, it goes too")
+
+    // over the budget: asked, and only what may go
+    h.finished = t0; try! SessionsRestore.store.save(h)
+    for i in 4..<12 { write("\(code)/projects/-p/grow\(i).jsonl", String(repeating: "\(i) line\n", count: 2000)); _ = back(i) }
+    try! BackupRetention.setPolicy(.init(budgetBytes: 1), store)
+    check(SessionsBackup.list(profile: "bk", place: place).count == 12, "eight more, straight into the store")
+    r.undone = nil; r.backup = ids[3]; saveSwitchReceipt(r)
+    let over = try! StorageWork.look(place: place, profiles: ["bk"], now: t0)
+    let may = Set(over.candidates.map(\.id))
+    check(over.state.budget.mode == .ask && over.state.budget.usedBytes > 1 && over.state.budget.candidates == over.candidates.count && over.state.budget.keepLast == 5 && over.state.budget.keepDays == 30
+          && may.contains(ids[2]) && !may.contains(ids[3]) && may.isDisjoint(with: SessionsBackup.list(profile: "bk", place: place).prefix(5).map(\.id)), "over the budget: counted for the person, never the held one nor the last five (\(may.count))")
+    try! StorageWork.daily(place: place, profiles: ["bk"], now: t0)
+    check(SessionsBackup.list(profile: "bk", place: place).count == 12 && (try! store.load("bk", ids[2])).compacted, "the daily look makes the older ones cold and deletes nothing")
+    r.backup = ids[2]; saveSwitchReceipt(r)                 // (named since the question was put)
+    let went = try! StorageWork.deleteCandidates(over.candidates, place: place, profiles: ["bk"], now: t0)!
+    check(!went.deleted.map(\.id).contains(ids[2]) && went.deleted.count == over.candidates.count - 1 && SessionsBackup.stored(profile: "bk", id: ids[2], place: place) == true, "yes: those that may still go, not one a switch names by now")
+
+    // a removed profile's
+    let theirs = back(20, profile: "gone").id
+    r.profile = "gone"; r.id = SwitchEngine.receiptID(t0, "gone"); r.backup = theirs; saveSwitchReceipt(r)
+    let orphan = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state.orphans
+    check(orphan.map(\.id) == ["gone"] && orphan[0].backups == 1 && !orphan[0].pinned, "a removed profile's backups are shown")
+    check(try! StorageWork.look(place: place, profiles: nil, now: t0).state.orphans.isEmpty, "…and nobody's when the profile list can't be read")
+    binned = []
+    check((try? StorageWork.trashOrphan("gone", place: place, profiles: ["bk"], trash: bin)) == nil && binned.isEmpty && SessionsBackup.stored(profile: "gone", id: theirs, place: place) == true, "not while an unfinished switch names one of them")
+    r.linked = t0; saveSwitchReceipt(r)
+    try! StorageWork.trashOrphan("gone", place: place, profiles: ["bk"], trash: bin)
+    check(binned.count == 1 && SessionsBackup.stored(profile: "gone", id: theirs, place: place) == false, "…then they go to the Trash")
+
+    // receipts nobody can read hold what they may be about
+    resetRestores()
+    let named = back(30, .beforeSwitch("20270101-000000-abcd-bk")).id, everyone = Set(SessionsBackup.list(profile: "bk", place: place).map(\.id))
+    write(SwitchEngine.root.path + "/20270101-000000-abcd-bk/receipt.json", "{ half")
+    check(SessionsBackup.held(place: place) == [named], "an unreadable switch receipt holds the backup made for that switch")
+    write(SessionsRestore.root.path + "/20270101-000001-abcd-bk/receipt.json", #"{"id":1,"backup":"\#(ids[2])"}"#)
+    check(SessionsBackup.held(place: place) == [named, ids[2]], "an unreadable restore's receipt that still names its backup holds that one")
+    write(SessionsRestore.root.path + "/20270101-000001-abcd-bk/receipt.json", "{ half")
+    check(SessionsBackup.held(place: place) == everyone, "…and one that says nothing holds every backup of its profile")
+    resetRestores()
+    // a run that holds the profile's window closed at this moment
+    check(SwitchMarker.claim("w", profile: "bk", standby: "restore-1") && SessionsBackup.held(place: place) == everyone, "a window held closed right now: every backup of its profile stays")
+    SwitchMarker.release("w", profile: "bk", standby: "restore-1")
+    check(SessionsBackup.held(place: place).isEmpty, "…until it is let go")
+    // another flow under way: nothing is even looked at
+    let lock = try! Flows.takeLock()
+    var busy = false
+    do { _ = try StorageWork.deleteCandidates(over.candidates, place: place, profiles: ["bk"]) } catch SwitchError.busy { busy = true } catch {}
+    lock.release()
+    check(busy, "while a switch, a restore or a backup runs, nothing is swept")
+
+    // an import's side files keep it a folder until they are gone
+    let imp = URL(fileURLWithPath: home + "/cas-import"); try? fm.removeItem(at: imp); try! fm.createDirectory(at: imp, withIntermediateDirectories: true)
+    let im = try! SessionsBackup.make(src, kind: .imported("x.dmg"), place: imp, now: t0)
+    write(imp.path + "/bk/\(im.id)/side/side.json", "{}")
+    let w = StorageWork.movable(imp, held: [])
+    check(w.now.isEmpty && w.waiting == 1 && !(try! StorageWork.takeOver(LegacyBackup.all(imp)[0], place: imp, launch: "s")), "an import that still has its side files isn't taken over")
+    if case .stopped(let why) = try! StorageWork.look(place: imp, profiles: ["bk"], now: t0).state.compaction { check(why.contains("1 backup stays"), "…and the page says why (\(why))") } else { check(false, "the page says a backup waits") }
+    SideFiles.retire(restore: "20270101-000002-abcd-bk", backup: SessionsRestore.Backup(profile: "bk", id: im.id, place: imp))
+    check(!fm.fileExists(atPath: imp.path + "/bk/\(im.id)/side") && StorageWork.movable(imp, held: []).now.count == 1, "…once they are gone, it may")
+    try? fm.removeItem(at: imp); try? fm.removeItem(at: place)
+}
+
+MainActor.assumeIsolated {
+    // ---- where compact storage begins, and what the page says of a store that isn't this version's
+    let place = URL(fileURLWithPath: home + "/cas-begin")
+    try? fm.removeItem(at: place)
+    StorageWork.begin(place: place, launch: "x")
+    check(!fm.fileExists(atPath: place.path), "a picked folder that isn't there (a disk that isn't plugged in): nothing is made")
+    try! fm.createDirectory(at: place, withIntermediateDirectories: true); write(place.path + "/holiday.txt", "x")
+    fixture()
+    let m = try! SessionsBackup.make(src, kind: .manual, place: place, now: t0)
+    StorageWork.begin(place: place, launch: "x")
+    check(!fm.fileExists(atPath: place.path + "/v2"), "backups there already: it waits for the person")
+    var offers = false
+    if case .offered(1, _) = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state.compaction { offers = true }
+    check(offers, "…and the page offers it")
+    try! SessionsBackup.delete(profile: "bk", id: m.id, place: place)
+    StorageWork.begin(place: place, launch: "x")
+    check(BackupCAS.isStore(place) && read(place.path + "/holiday.txt") == "x", "none: it begins, beside whatever else is there")
+    let s = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state
+    check(s.compaction == .none && s.orphans.isEmpty && s.note.isEmpty && s.measured.hasPrefix("measured ") && s.categories.contains { $0.id == "compact" }, "the page of an empty store")
+    write(place.path + "/v2/store.json", #"{"version":3}"#)
+    let n = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state
+    check(n.note.contains("newer cl_audit") && n.orphans.isEmpty && SessionsBackup.list(profile: "bk", place: place).isEmpty, "a newer version's store: said, and left alone (\(n.note))")
+    let plain = try! SessionsBackup.make(src, kind: .manual, place: place, now: t0)
+    check(fm.fileExists(atPath: place.path + "/bk/\(plain.id)/backup.json") && read(place.path + "/v2/store.json") == #"{"version":3}"#, "…a new backup is a folder beside it")
+    try? fm.removeItem(at: place); resetRestores()
+}
+
 print("\(checks - failures) of \(checks) checks passed")
 exit(failures == 0 ? 0 : 1)
