@@ -19,6 +19,9 @@ passes `CLUI` on under its old name.
   `scripts/modules.sh`, the kit's and cl_ui's `modules.sh` — `swiftc --version`, the stamps of what it imports) sits beside its
   library in `build/modules/` (the app) and `Checks/.work/kit-modules/` (the checks, built at `-Onone -enable-testing`, so
   a suite reaches internals with `@testable import`). cl_ui is stamped and built into the same folders.
+- They are compiled in the Swift 6 mode. For the app each is compiled as a whole and for size (`ship_flags`), which makes it one object
+  that is linked whole; the widget draws one screen, so it links a copy of its own, compiled file by file (`build/modules/widget/`).
+  Only what the app or the widget uses is `public`: the rest is the module's own, which the compiler can then leave out.
 - A module whose folder is deleted loses its stamp and library there at the next build, so nothing compiles against it.
 - `./build.sh --clean` and `Checks/run.sh --clean` remove those folders first, so every module is compiled again.
 - A module imports only what's below it (cl_ui, the kit's modules), never the app: the app imports the modules.

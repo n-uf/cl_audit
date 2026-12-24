@@ -33,13 +33,19 @@
 #
 #   build_module NAME SRCDIR OUT [swiftc flags...]             lints SRCDIR (module_lint), then builds NAME into OUT as a
 #                                                              static library and its .swiftmodule (OUT must hold what it
-#                                                              imports), in the Swift 6 mode
+#                                                              imports, or the folder $module_from names), in the Swift 6 mode
 #   build_local_modules OUT [swiftc flags...]                  builds every Modules/<name>/ in module_order into OUT, after
 #                                                              cl_kit's and cl_ui's; removes what OUT still holds of a module
-#                                                              whose folder is gone
+#                                                              whose folder is gone. -O is ship_flags here (below)
+#   build_widget_modules OUT [swiftc flags...]                 the same modules once more, into OUT/widget, file by file as the flags
+#                                                              say: for the widget, which takes little of them (below)
 #   local_modules_link OUT                                     prints the flags that link them and cl_ui's, one per line, a module
 #                                                              before the ones it imports: put them before the kit's
+#   widget_modules_link OUT                                    the same with the widget's copies of them
 #   module_lint NAME SRCDIR                                    what NAME may import and must not contain (module_rules)
+#
+#   ship_flags                                                 how the programs that ship are compiled where their size counts: the app,
+#                                                              its own modules, the Dock tile plug-in and the Dock icon host
 #
 # Every module, the libraries' included, is skipped when nothing it's built from changed: a content stamp (module_stamp: a hash
 # of its sorted sources, its flags, the recipe (the target, this file, the kit's modules.sh and cl_ui's), `swiftc --version` and the
@@ -187,6 +193,12 @@ build_ui() {
 
 # ---- cl_audit's own modules (Modules/<name>/)
 
+# For size, each as a whole: the app comes out some 3.5 MB (a fifth) smaller than with -O. The kit's modules and cl_ui stay -O and file by
+# file, their libraries' own recipe. A library compiled as a whole is one object, and a program that needs any of it takes all of it: right for
+# the app, which draws every screen, and four times too much for the widget, which draws one. So the widget links a copy of its own, file by
+# file (build_widget_modules).
+ship_flags=(-Osize -wmo)
+
 # The order they're built in: each may import only those before it (and the kit's, and cl_ui). A Modules/<name>/ not named
 # here fails the build until it's added, with its rules in module_rules. (cl_ui is no Modules/ folder since it has its own
 # repository: a Modules/cl_ui/ would fail the build here.)
@@ -240,19 +252,19 @@ module_lint() {
 }
 
 build_module() {
-  local name="$1" dir="$2" out="$3"; shift 3
+  local name="$1" dir="$2" out="$3" from="${module_from:-$3}"; shift 3
   local srcs=() f deps=() d
   for f in "$dir"/*.swift; do [ -e "$f" ] && srcs+=("$f"); done
   [ "${#srcs[@]}" -gt 0 ] || { echo "build_module: no sources in $dir" >&2; return 1; }
   module_lint "$name" "$dir" || return 1
   for d in $module_imports; do d="$(module_dep_stamp "$d")"; [ -n "$d" ] && deps+=("$d"); done
-  local s; s="$(printf '%s\n' "${srcs[@]}" | module_stamp "$name" "$out" "${module_flags[*]-} $*" ${deps[@]+"${deps[@]}"})"
+  local s; s="$(printf '%s\n' "${srcs[@]}" | module_stamp "$name" "$from" "${module_flags[*]-} $*" ${deps[@]+"${deps[@]}"})"
   if module_fresh "$name" "$out" "$s" "lib$name.a" "$name.swiftmodule"; then
     echo "  $name: unchanged, skipped"; return 0
   fi
   mkdir -p "$out"; rm -f "$out/$name.stamp" "$out/lib$name.a"
   swiftc -swift-version 6 -parse-as-library -target "$kit_target" ${module_flags[@]+"${module_flags[@]}"} "$@" \
-    -module-name "$name" -I "$out" -emit-module -emit-module-path "$out/$name.swiftmodule" \
+    -module-name "$name" -I "$from" -emit-module -emit-module-path "$out/$name.swiftmodule" \
     -emit-library -static -o "$out/lib$name.a" "${srcs[@]}" || return 1
   printf '%s\n' "$s" > "$out/$name.stamp"
 }
@@ -274,7 +286,8 @@ local_modules() {
 
 build_local_modules() {
   local out="$1"; shift
-  local names n st
+  local names n st a flags=()
+  for a in "$@"; do if [ "$a" = -O ]; then flags+=("${ship_flags[@]}"); else flags+=("$a"); fi; done
   names="$(local_modules)" || return 1
   # a module whose Modules/<name>/ is gone: its stamp and library go too, so nothing compiles against what's left of it
   # (cl_ui is no folder of Modules/ but build_ui's, and stays)
@@ -287,9 +300,22 @@ build_local_modules() {
   done
   for n in $names; do
     echo "compiling ${n}…"      # (braces: bash 3.2 under a UTF-8 locale reads "$n…" as one variable name, and set -u fails)
-    build_module "$n" "$repo/Modules/$n" "$out" "$@" || return 1
+    build_module "$n" "$repo/Modules/$n" "$out" ${flags[@]+"${flags[@]}"} || return 1
   done
 }
+
+# (after build_local_modules into the same OUT, whose modules they import)
+build_widget_modules() {
+  local out="$1" module_from="$1"; shift
+  local names n
+  names="$(local_modules)" || return 1
+  for n in $names; do
+    echo "compiling $n for the widget…"
+    build_module "$n" "$repo/Modules/$n" "$out/widget" "$@" || return 1
+  done
+}
+
+widget_modules_link() { printf '%s\n' -I "$1/widget" -L "$1/widget"; local_modules_link "$1"; }
 
 local_modules_link() {
   local names n list=()

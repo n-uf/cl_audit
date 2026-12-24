@@ -72,10 +72,13 @@ echo "compiling MenuRows…"
 build_menurows "$mods" -O
 echo "compiling cl_ui…"
 build_ui "$mods" -O
-# and cl_audit's own modules (Modules/<name>/, in module_order; today audit_ui), over the kit's and cl_ui
+# and cl_audit's own modules (Modules/<name>/, in module_order; today audit_ui), over the kit's and cl_ui: for size, each as a whole
+# (ship_flags), and once more file by file for the widget, which takes little of them
 build_local_modules "$mods" -O
+build_widget_modules "$mods" -O
 echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
 local_link=(); while IFS= read -r f; do local_link+=("$f"); done < <(local_modules_link "$mods")
+widget_link=(); while IFS= read -r f; do widget_link+=("$f"); done < <(widget_modules_link "$mods")
 kit_flags=(); while IFS= read -r f; do kit_flags+=("$f"); done < <(app_link "$mods" "$usage_lib")
 privacy=(); while IFS= read -r f; do privacy+=("$f"); done < <(menurows_link "$mods"; privacy_link "$mods")
 strip_link=(-Xlinker -dead_strip -Xlinker -dead_strip_dylibs)
@@ -101,9 +104,9 @@ echo "compiling…"
 # One compile for the app (its Dock tile plug-in's sources included, so the app and the checks have its code too); the plug-in
 # itself is compiled on its own below, from its few sources, ProfileCore and CLUITokens.
 mkdir -p "$out/obj"
-# (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file, not for the app. Still the Swift 5
-# mode, which its modules, the widget and the two Dock programs have left)
-(cd "$out/obj" && swiftc -O -wmo -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
+# (ship_flags: for size, and the whole module at once, so what nothing uses is found; the line tables are for the symbol file, not for the
+# app. Still the Swift 5 mode, which its modules, the widget and the two Dock programs have left)
+(cd "$out/obj" && swiftc "${ship_flags[@]}" -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
   "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here"/DockTile/*.swift -I "$mods")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)
@@ -215,7 +218,7 @@ echo "compiling the widget…"
 swiftc -O -wmo -swift-version 6 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Widget/CapacityWidgetFeed.swift" \
   "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
-  ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore "${privacy[@]}" \
+  "${widget_link[@]}" -L "$mods" -lProfileCore "${privacy[@]}" \
   -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts "${strip_link[@]}" \
   -Xlinker -e -Xlinker _NSExtensionMain
 cat > "$wx/Contents/Info.plist" <<PLIST
