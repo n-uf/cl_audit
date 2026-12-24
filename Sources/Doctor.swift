@@ -25,7 +25,7 @@ import UniformTypeIdentifiers
 struct Diagnostics: @unchecked Sendable {
     /// What lies outside cl_audit's folder and the profiles' own, handed in so that a check can have a Mac of its own.
     struct Mac: Sendable {
-        var version = DashboardSettings.appVersion.version, build = DashboardSettings.appVersion.build
+        var version = DashboardSettings.bundleVersion.version, build = DashboardSettings.bundleVersion.build
         /// The app this runs in.
         var app = Bundle.main.bundleURL
         var loginItem: @Sendable () -> SMAppService.Status = { Agent.service.status }
@@ -55,12 +55,20 @@ struct Diagnostics: @unchecked Sendable {
     static func examine(_ mac: Mac = Mac()) async -> (report: Doctor.Report, redactor: Redactor) {
         let d = await offMain { Diagnostics(mac) }
         let report = await Doctor.examine(app: "cl_audit", version: mac.version, d.checks)
+        // (given up: nobody is left to send it to, and the redactor reads every profile's record)
+        if Task.isCancelled { return (report, Redactor(home: mac.home, names: [])) }
         return (report, await offMain { d.redactor })
     }
 
-    /// One look, on a queue for blocking work.
+    /// What a look that was given up finds: nothing, and it reads nothing.
+    private static let givenUp: Found = (.note, "")
+
+    /// One look, on a queue for blocking work. (Asked before it goes there: the queue knows no task.)
     private func look(_ section: String, _ name: String, _ body: @escaping @Sendable (Diagnostics) -> Found) -> Doctor.Check {
-        Doctor.Check(section, name) { await offMain { body(self) } }
+        Doctor.Check(section, name) {
+            guard !Task.isCancelled else { return Self.givenUp }
+            return await offMain { body(self) }
+        }
     }
 
     var checks: [Doctor.Check] {
@@ -168,6 +176,7 @@ struct Diagnostics: @unchecked Sendable {
 
     /// One program's records: how many files, how old the newest, and how many accounts the library reads from them.
     private func readings(_ folder: URL, own: Bool) async -> Found {
+        guard !Task.isCancelled else { return Self.givenUp }
         let files = await offMain { Self.records(in: folder) }
         guard let newest = files.max() else { return (.note, own ? "nothing shared yet" : "none: it isn't here, or has shared nothing") }
         let detail = "\(Self.count(files.count, "reading")), the newest \(AccountBook.ago(newest, now: mac.clock()))"
@@ -290,6 +299,7 @@ struct Diagnostics: @unchecked Sendable {
 
     /// As the Dashboard's card has them, from what is kept: none is asked.
     private func others() async -> Found {
+        guard !Task.isCancelled else { return Self.givenUp }
         let rows = await OtherProducts(owner: Store.folder, home: mac.home, defaults: CapacityPrefsStore.defaults, gate: mac.gate, clock: mac.clock).rowsNow()
         guard !rows.isEmpty else { return (.note, "none signed in on this Mac") }
         return (.ok, rows.map { $0.offer ? "\($0.name), not read until you ask for it" : "\($0.name), \(Self.count($0.limits.count, "limit")), \($0.measured)" }.joined(separator: "; "))

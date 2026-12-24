@@ -28,7 +28,7 @@ final class AppUpdates: ObservableObject, @unchecked Sendable {
     /// A check build asks nobody and keeps nothing, unless a check puts one of its own here.
     nonisolated(unsafe) static var shared = AppUpdates(current: "?", file: nil, isOn: true, gate: LifecycleGate(), ask: { _ in .none })
 #else
-    static let shared = AppUpdates(current: DashboardSettings.appVersion.version, file: file, isOn: UserDefaults.standard.object(forKey: key) as? Bool ?? true,
+    static let shared = AppUpdates(current: DashboardSettings.bundleVersion.version, file: file, isOn: UserDefaults.standard.object(forKey: key) as? Bool ?? true,
                                    gate: AppGate.writers, keep: { UserDefaults.standard.set($0, forKey: key) }, ask: UpdateChecker.github)
 #endif
 
@@ -62,8 +62,12 @@ final class AppUpdates: ObservableObject, @unchecked Sendable {
             guard newValue, running != nil else { return }
             let checker = checker, gate = gate
             asking = Task { [weak self] in
-                guard let update = try? await gate.write({ await checker.checkIfDue() }) else { return }
-                await MainActor.run { [weak self] in self?.known = update }
+                // (given up by turning it off, even if it is on again by now: what it brings is old, and a newer one is asking)
+                guard let update = try? await gate.write({ await checker.checkIfDue() }), !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard !Task.isCancelled, self?.isOn == true else { return }
+                    self?.known = update
+                }
             }
         }
     }

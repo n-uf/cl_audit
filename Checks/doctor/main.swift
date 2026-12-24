@@ -291,6 +291,21 @@ do {
     check(Diagnostics.redactor(home: home, names: ["address", "Ann <address>", "", " ", "~"]).redact("Ann ann@example.com, address") != "Ann ann@example.com, address", "odd names do no harm")
 }
 
+// MARK: 4b. a look that was given up
+do {
+    let m = mac()
+    let (report, redactor) = off { () -> (Doctor.Report, Redactor) in
+        await Task { () -> (Doctor.Report, Redactor) in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await Diagnostics.examine(m)
+        }.value
+    }
+    // ("Writing" asks the gate alone and reads nothing)
+    let looked = report.sections.flatMap(\.findings).filter { $0.name != "Writing" && !($0.status == .note && $0.detail.isEmpty) }
+    check(!report.sections.isEmpty && looked.isEmpty, "given up: no look reads on (\(looked.map(\.name)))")
+    check(redactor.names.isEmpty && !examine().redactor.names.isEmpty, "…nor are the records read for the redactor")
+}
+
 // MARK: 5. the sheet's run
 MainActor.assumeIsolated {
     let run = DiagnosticsRun { mac(iconApps: []) }
