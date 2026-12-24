@@ -2714,6 +2714,14 @@ do {
           "stage E: ...with nothing written and nothing left unpacked")
     ir.leave()
 
+    // opened with no file chosen: nothing opens, and what was typed doesn't stay either
+    let irNone = ImportRunner(profile: "es", model: m)
+    irNone.password = "typed-for-nothing"; irNone.open()
+    check(irNone.password == "" && irNone.phase == .choose, "stage E: Open with no file: the password is emptied all the same")
+    // the same file chosen twice is two choices (the page empties its password field at each)
+    let once = ir.selection
+    irNone.setFile(URL(fileURLWithPath: "/nowhere/a.dmg")); irNone.setFile(URL(fileURLWithPath: "/nowhere/a.dmg"))
+    check(irNone.selection == 2 && ir.selection == once && irNone.phase == .password(nil), "stage E: each file chosen counts, the same one again too")
     // the image: its password
     ir.setFile(pngURL)
     check(ir.phase == .password(nil), "stage E: an image asks for its password")

@@ -96,7 +96,7 @@ extension ImportValue {
         name = target.name.isEmpty ? "this profile" : target.name
         inUse = AccountNames.short(target.seat?.email ?? "its account")
         window = target.windowWordsCap
-        file = runner.fileWords
+        file = runner.fileWords; selection = runner.selection
         parts = runner.opened?.parts.map(\.name) ?? []; part = runner.partIndex
         profiles = runner.profiles.map { ChoiceOption(id: $0.id, title: $0.name.isEmpty ? $0.id : $0.name) }
         suggested = runner.suggestedInto.map { ChoiceOption(id: $0.id, title: $0.name) }
