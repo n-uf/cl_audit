@@ -70,6 +70,7 @@ enum BackupRetention {
         }
         if let store {
             let all = store.list(), sizes = try store.blobSizes()
+            if let e = all.failure { throw e }
             var users: [String: Set<String>] = [:]
             for m in all.snapshots { for b in m.blobs { users[b, default: []].insert(BackupCAS.key(m.profile)) } }
             for m in all.snapshots where !known.contains(BackupCAS.key(m.profile)) {
@@ -88,13 +89,19 @@ enum BackupRetention {
     }
 
     /// Moves a gone profile's backups to the Trash, after the person said so. Those of the new store go as a store of their own, which
-    /// opens again like any other; its manifests leave the list only once that is in the Trash. A pinned backup stops it.
-    static func trashOrphan(_ profile: String, place: URL, profiles: Set<String>?, confirmed: Bool, trash: (URL) throws -> Void = BackupCAS.toTrash) throws {
+    /// opens again like any other; its manifests leave the list only once that is in the Trash. A pinned backup stops it, and so does one, in
+    /// either format, that an unfinished switch or restore names (`held`): then all of them stay.
+    static func trashOrphan(_ profile: String, place: URL, profiles: Set<String>?, held: Set<String> = [], confirmed: Bool,
+                            trash: (URL) throws -> Void = BackupCAS.toTrash) throws {
         guard confirmed else { throw CASError.refused("only after the person said so") }
         guard let orphan = try orphans(place: place, profiles: profiles)?.first(where: { BackupCAS.key($0.profile) == BackupCAS.key(profile) }) else {
             throw CASError.refused("the profile is in the list, or the list can't be read")
         }
-        if let store = try BackupCAS.existing(place), orphan.snapshots > 0 {
+        let store = try BackupCAS.existing(place), kept = store?.list(profile: profile)
+        let ids = Set((kept?.snapshots.map(\.id) ?? []) + (kept?.unreadable.map(\.id) ?? [])
+                      + (orphan.hasFolder ? try BackupCAS.entries(place.path + "/" + orphan.profile) : []))
+        guard ids.isDisjoint(with: held) else { throw CASError.refused("a switch or a restore that stopped half way names one of these backups") }
+        if let store, orphan.snapshots > 0 {
             let all = store.list(profile: profile)
             guard !all.snapshots.contains(where: \.pinned) else { throw CASError.refused("a pinned backup stays until it is unpinned") }
             let l = try store.lease()
@@ -128,7 +135,8 @@ enum BackupRetention {
         var candidates: [Candidate] = []
         /// What deleting all the candidates gives back: the blobs nothing else names.
         var reclaimableBytes: Int64 = 0
-        /// Backups whose manifest can't be read: with any, nothing can be cleared away and nothing is a candidate.
+        /// Backups whose manifest can't be read (a folder of them that can't be listed is one): with any, nothing can be cleared away and
+        /// nothing is a candidate.
         var unreadable = 0
         var overBudget: Bool { physicalBytes > budgetBytes }
     }
@@ -162,11 +170,11 @@ enum BackupRetention {
 
     private static func look(_ store: BackupCAS, profiles: Set<String>?, held: Set<String>, policy: Policy, now: Date) throws -> Look {
         let all = store.list()
-        var out = Look(plan: Plan(mode: policy.mode, budgetBytes: policy.budgetBytes, unreadable: all.unreadable.count))
+        var out = Look(plan: Plan(mode: policy.mode, budgetBytes: policy.budgetBytes, unreadable: all.unreadable.count + (all.failure == nil ? 0 : 1)))
         out.sizes = try store.blobSizes()
         let old = LegacyBackup.all(store.place).map(\.folder) + store.retired().map { store.retiredPath + "/" + $0.name }
         out.plan.physicalBytes = out.sizes.values.reduce(0, +) + (DiskSize.measure(old)?.exclusive ?? 0)
-        guard let known = profiles.map({ Set($0.map(BackupCAS.key)) }), all.unreadable.isEmpty else { return out }
+        guard let known = profiles.map({ Set($0.map(BackupCAS.key)) }), all.whole else { return out }
         let waiting = Set(store.retired().map { BackupCAS.key($0.profile) + "/" + $0.id })
         var gone = Set<String>()
         for (key, mine) in Dictionary(grouping: all.snapshots, by: { BackupCAS.key($0.profile) }) where known.contains(key) {
@@ -221,7 +229,7 @@ enum BackupRetention {
     /// deleted while the budget is exceeded.
     static func sweep(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], policy: Policy, now: Date = Date()) throws -> Report {
         // (with a manifest that can't be read nothing is cleared away, so nothing is made cold either: both would only take more room)
-        let whole = store.list().unreadable.isEmpty
+        let whole = store.list().whole
         let cold = whole ? try store.compactOlder(active: profiles) : (compacted: 0, failed: [])
         if whole { try store.gc() }
         let l = try look(store, profiles: profiles, held: held, policy: policy, now: now)
