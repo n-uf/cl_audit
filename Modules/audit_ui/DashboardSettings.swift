@@ -53,17 +53,29 @@ public struct BackupsKept: Equatable {
     }
 }
 
-/// Which build this is, and what the agent's clean-up did.
+/// Whether cl_audit asks if a newer one is out, and the one that is.
+public struct NewerRelease: Equatable {
+    public var asks: Bool
+    /// "26.12.3"; nil: none that is known of.
+    public var version: String?
+    public init(asks: Bool, version: String?) { self.asks = asks; self.version = version }
+
+    /// What stands in the badge's place while there is none.
+    var words: String { asks ? "none seen" : "not known" }
+}
+
+/// Which build this is, whether a newer one is out, and what the agent's clean-up did.
 public struct AboutValue: Equatable {
     public var version: String
     public var build: String
+    public var newer: NewerRelease
     /// The clean-up's words, and the short ones for a narrow column.
     public var cleanup: String
     public var cleanupShort: String
     public var removed: [String]
 
-    public init(version: String, build: String, cleanup: String, cleanupShort: String, removed: [String]) {
-        self.version = version; self.build = build; self.cleanup = cleanup; self.cleanupShort = cleanupShort; self.removed = removed
+    public init(version: String, build: String, newer: NewerRelease, cleanup: String, cleanupShort: String, removed: [String]) {
+        self.version = version; self.build = build; self.newer = newer; self.cleanup = cleanup; self.cleanupShort = cleanupShort; self.removed = removed
     }
 }
 
@@ -97,6 +109,9 @@ public struct GeneralActions {
     public var setCardStyle: (PanelDesign) -> Void
     public var setTimeGone: (TimeGoneLook) -> Void
     public var whatsNew: () -> Void
+    public var setUpdates: (Bool) -> Void
+    /// The newer release's page, in the browser.
+    public var openRelease: () -> Void
     public var uninstall: () -> Void
 
     public init(refreshAlerts: @escaping () -> Void, allowAlerts: @escaping () -> Void, startReading: @escaping () -> Void,
@@ -104,11 +119,13 @@ public struct GeneralActions {
                 showPlace: @escaping () -> Void, defaultPlace: @escaping () -> Void, dismissNote: @escaping () -> Void,
                 setLast: @escaping (Int) -> Void, setDays: @escaping (Int) -> Void, setFace: @escaping (Face) -> Void,
                 setCardStyle: @escaping (PanelDesign) -> Void, setTimeGone: @escaping (TimeGoneLook) -> Void,
-                whatsNew: @escaping () -> Void, uninstall: @escaping () -> Void) {
+                whatsNew: @escaping () -> Void, setUpdates: @escaping (Bool) -> Void, openRelease: @escaping () -> Void,
+                uninstall: @escaping () -> Void) {
         self.refreshAlerts = refreshAlerts; self.allowAlerts = allowAlerts; self.startReading = startReading
         self.setHistory = setHistory; self.setStatusShown = setStatusShown; self.changePlace = changePlace; self.showPlace = showPlace
         self.defaultPlace = defaultPlace; self.dismissNote = dismissNote; self.setLast = setLast; self.setDays = setDays
-        self.setFace = setFace; self.setCardStyle = setCardStyle; self.setTimeGone = setTimeGone; self.whatsNew = whatsNew; self.uninstall = uninstall
+        self.setFace = setFace; self.setCardStyle = setCardStyle; self.setTimeGone = setTimeGone; self.whatsNew = whatsNew
+        self.setUpdates = setUpdates; self.openRelease = openRelease; self.uninstall = uninstall
     }
 }
 
@@ -343,6 +360,10 @@ public struct DashboardSettings: View {
             SRow(label: "Changes") {
                 Button("What's new", action: actions.whatsNew).buttonStyle(PillButtonStyle(compact: true))
             }
+            SRow(label: "Updates", info: "While cl_audit is open it asks GitHub about once a day whether a newer cl_audit is out, with nothing about you, your accounts or this Mac in the request. It only says so, here and in the Settings display: it never downloads or installs anything. Off: it doesn't ask, and nothing shows.") {
+                SSwitch(isOn: Binding(get: { v.newer.asks }, set: { actions.setUpdates($0) }), on: "checked daily", off: "not checked")
+            }
+            SRow(label: "Newer version") { NewerBadge(newer: v.newer, open: actions.openRelease) }
             let items = v.removed.prefix(6).joined(separator: "\n")
             SRow(label: "Clean-up", info: "The agent tidies up on its own: at login, after every change and every 6 hours. It removes only what is provably cl_audit's: Dock icon apps no profile wants, second copies, what macOS keeps for them, saved usage of removed profiles, Dock pins of apps that are gone and old Terminal scripts. Never a Claude Code folder, a Claude window's data or a sign-in." + (items.isEmpty ? "" : "\nLast removed:\n" + items)) {
                 // one line: the full words, or the short ones in a narrow column
@@ -382,6 +403,28 @@ public struct DashboardSettings: View {
     static var sampleLimits: [Limit] {
         [Limit(id: "5h", title: "5-hour session", name: "5-hour", p: 34, resets: Date().addingTimeInterval(3 * 3600 + 12 * 60), window: 5 * 3600),
          Limit(id: "wk", title: "Week", name: "Week", p: 61, resets: Date().addingTimeInterval(3 * 86400), window: 7 * 86400)]
+    }
+}
+
+/// The newer release as a key that opens its page, or that there is none to tell of. As tall either way, in a row that is always there: one
+/// coming out, or the switch above it, moves nothing.
+struct NewerBadge: View {
+    let newer: NewerRelease
+    let open: () -> Void
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if let version = newer.version {
+                Button("\(version) is out", action: open).buttonStyle(PillButtonStyle(tint: face.ok, compact: true, sentence: true)).fixedSize()
+                    .help("Opens its page on GitHub in your browser. cl_audit downloads and installs nothing.").transition(.opacity)
+            } else {
+                Text(newer.words).font(.system(size: 12)).foregroundStyle(face.muted).lineLimit(1).id(newer.words).transition(.opacity)
+            }
+        }
+        .frame(height: 22)
+        .animation(face.animation(.standard, reduceMotion: still), value: newer)
     }
 }
 

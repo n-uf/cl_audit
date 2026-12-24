@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // the backups' and the billing journal's own upkeep (StorageKeeper.swift): nothing it does takes a backup away
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { StorageKeeper.shared.start() }
+        AppUpdates.shared.start()                      // whether a newer cl_audit is out: a word in Settings (nothing at all while it's off)
         launched = true
         manager.watchAuthReturn()                      // a sign-in's page is remembered, and shown again on the way back (AuthReturn)
         let plan = LaunchPlan.decide(launchAction: (note.userInfo?[NSApplication.launchUserNotificationUserInfoKey] as? UNNotificationResponse)?.actionIdentifier,

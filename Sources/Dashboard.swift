@@ -58,7 +58,7 @@ extension DashboardSettings {
         let starter = AgentStarter.shared, alerts = AlertsPermission.shared, capacity = CapacityBilling.shared
         self.init(
             width: width,
-            live: LiveValue([prefs, facePrefs, backups, starter, alerts]) {
+            live: LiveValue([prefs, facePrefs, backups, starter, alerts, AppUpdates.shared]) {
                 GeneralChoices(history: prefs.history, face: facePrefs.face, cardStyle: prefs.cardStyle, timeGone: prefs.timeGone.look)
             },
             read: GeneralReadings(usage: Self.usage, backups: {
@@ -74,6 +74,7 @@ extension DashboardSettings {
                 dismissNote: { backups.dismissNote(place: backups.place) }, setLast: { backups.last = $0 }, setDays: { backups.days = $0 },
                 setFace: { facePrefs.face = $0 }, setCardStyle: { prefs.cardStyle = $0 }, setTimeGone: { prefs.timeGone = $0 == .bar ? .bar : .mark },
                 whatsNew: { NSWorkspace.shared.open(URL(string: "https://github.com/n-uf/cl_audit/blob/main/CHANGELOG.md")!) },
+                setUpdates: { AppUpdates.shared.isOn = $0 }, openRelease: { AppUpdates.shared.openPage() },
                 uninstall: { UninstallUI.shared.show = true }),
             cards: GeneralCards(
                 defaultProfile: {
@@ -146,7 +147,8 @@ extension DashboardSettings {
     private static func about() -> AboutValue {
         let (version, build) = appVersion
         let r = cleanupPreview ?? Cleanup.lastRecord()
-        return AboutValue(version: version, build: build, cleanup: Cleanup.summary(r), cleanupShort: Cleanup.summary(r, short: true), removed: r?.removed ?? [])
+        let updates = AppUpdates.shared
+        return AboutValue(version: version, build: build, newer: NewerRelease(asks: updates.isOn, version: updates.available?.version), cleanup: Cleanup.summary(r), cleanupShort: Cleanup.summary(r, short: true), removed: r?.removed ?? [])
     }
 
     /// Asks for the folder the backups go to, and takes it unless it can't be used.
