@@ -3,9 +3,9 @@
 cl_audit's own internal modules, one folder each (`Modules/<name>/*.swift`), built as static libraries before the app by
 the generic recipe in `scripts/modules.sh` (`build_module`), in the order of its `module_order`:
 
-- `audit_ui`: the screens. It takes the app's new UI (see `CLAUDE.md`); it may import cl_ui's `CLUI` and `CLUITokens` and the kit's
-  ProfileCore (whose `Feed` carries a live value), AddressPrivacy and MenuRows. The build's UI guard, `scripts/ui-guard.sh`, fails when a view type lands in
-  `Sources/` instead (its baseline is `scripts/ui-legacy.txt`).
+- `audit_ui`: the screens, all of them (see `CLAUDE.md`); it may import cl_ui's `CLUI` and `CLUITokens` and the kit's
+  ProfileCore (whose `Feed` carries a live value), AddressPrivacy and MenuRows. The build's UI guard, `scripts/ui-guard.sh`, fails on any
+  view type or SwiftUI import in `Sources/`.
 
 The look library, cl_ui, is not here: it is its own repository, [n-uf/cl_ui](https://github.com/n-uf/cl_ui), vendored in
 `Vendor/cl_ui-<tag>/` like the kit (its controls in every face: `Checks/run.sh gallery`). It is three modules: `CLUITokens` (the look
