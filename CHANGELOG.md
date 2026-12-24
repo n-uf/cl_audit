@@ -14,6 +14,14 @@ the notes before updating.
   the start. An older cl_audit doesn't see compact backups.
 - **cl_audit asks before a compact backup goes**: over 10 GB it offers the oldest ones that may go, and backups of removed profiles stay
   until you move them to the Trash. One an unfinished switch or restore needs is never offered.
+- **Settings says when a newer cl_audit is out**: about once a day, while it's open, cl_audit asks GitHub for the latest release, with nothing
+  about you in the request. "26.12.3 is out" on Settings ▸ General ▸ About opens its page; nothing is downloaded or installed. **Updates**
+  there turns it off, and then nothing is asked.
+- **Diagnostics**: Settings ▸ General ▸ About ▸ **Diagnostics…** looks at cl_audit itself, its agent, your profiles' folders and account records,
+  shared readings, the Waiting on you helper, the backups and the Dock icons, and says what is fine and what isn't. It only reads. The
+  report can be copied or saved as JSON to send to someone, without addresses, ids, keys, folders, your name or your profiles' names.
+- **An encrypted export that macOS won't open without saying why** now says that macOS gave no reason, where it said nothing.
+- **The list of backups that may go leaves the page once it isn't true any more**: it stayed when another look found others.
 - **The billing history stays small**: past months are put away compressed, with every line kept.
 - **cl_audit takes less room itself**: its program is a fifth smaller (15 MB, in the app and in its background agent alike), with nothing you
   see or wait for changed.
