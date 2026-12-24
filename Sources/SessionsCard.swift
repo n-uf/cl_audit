@@ -158,7 +158,7 @@ extension SessionsCard {
                     undoLastImport: { if let l = s.lastImport { model.showRestore(RestoreKey(profile: entry.id, backup: l.backup, place: l.backupPlace, resume: l.id)) } },
                     backUpNow: { s.backUpNow(entry) },
                     restore: { if let l = listed($0) { model.showRestore(RestoreKey(profile: entry.id, backup: l.m.id, place: l.folder.path)) } },
-                    reveal: { if let l = listed($0) { NSWorkspace.shared.activateFileViewerSelecting([SessionsBackup.folder(profile: l.m.profile, place: l.folder).appendingPathComponent(l.m.id)]) } },
+                    reveal: { if let l = listed($0) { NSWorkspace.shared.activateFileViewerSelecting([SessionsBackup.shown(profile: l.m.profile, id: l.m.id, place: l.folder)]) } },
                     deleteWords: { listed($0).map { Self.deleteWords($0, held: s.targets[$0.m.id], profile: entry.id) } ?? "" },
                     delete: { if let l = listed($0) { s.delete(l, entry) } },
                     openGeneral: { model.selection = SettingsModel.dashboardID })

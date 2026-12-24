@@ -1465,9 +1465,10 @@ enum SessionsImport {
     /// session only where its folder is): the sessions count, by the folder the transcript says it ran in.
     static func foldersMissing(_ p: SessionsRestore.Plan, backup: SessionsRestore.Backup) -> Int {
         var byProject: [String: (sample: String, sessions: Int)] = [:]
+        let dir = backup.dir
         for t in p.transcripts where t.rel.count == 3 {
             let project = t.rel[1]
-            byProject[project] = (byProject[project]?.sample ?? backup.dir.appendingPathComponent(t.rel.joined(separator: "/")).path, (byProject[project]?.sessions ?? 0) + 1)
+            byProject[project] = (byProject[project]?.sample ?? dir.appendingPathComponent(t.rel.joined(separator: "/")).path, (byProject[project]?.sessions ?? 0) + 1)
         }
         var missing = 0
         for (project, v) in byProject {

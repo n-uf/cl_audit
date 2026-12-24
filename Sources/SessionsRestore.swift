@@ -82,7 +82,11 @@ enum SessionsRestore {
         var profile: String
         var id: String
         var place: URL
-        var dir: URL { SessionsBackup.folder(profile: profile, place: place).appendingPathComponent(id) }
+        /// The folder to read it from: its own, or, for one in compact storage, where it is unpacked now (every file is read once: off the
+        /// main thread). A long reader keeps `unpacked()` meanwhile.
+        var dir: URL { (try? unpacked())?.folder ?? own }
+        /// Its own folder, there or not: what may be changed or taken away.
+        var own: URL { SessionsBackup.folder(profile: profile, place: place).appendingPathComponent(id) }
     }
 
     // MARK: the plan
@@ -184,7 +188,10 @@ enum SessionsRestore {
         p.manifest = m
         guard foreign || m.profile == t.profile else { return refuse("That backup is another profile's.") }
         guard m.version >= 1, m.version <= SessionsBackup.backupVersion else { return refuse("That backup is from a newer cl_audit; nothing is restored from it.") }
-        guard let reader = Reader(path: b.dir.path) else { return refuse("The backup's folder isn't a plain folder (a link, or gone).") }
+        let open: BackupCAS.Unpacked?
+        do { open = try b.unpacked() } catch { return refuse("The backup couldn't be read from compact storage: \(PlainWords.why(error)). Nothing is restored from it.") }
+        defer { withExtendedLifetime(open) {} }
+        guard let reader = Reader(path: (open?.folder ?? b.own).path) else { return refuse("The backup's folder isn't a plain folder (a link, or gone).") }
         let imported = m.kind.isImport
         p.isImport = imported
         // a move's part (format 4): its window folders are the real account ids, and each entry and task file goes back into its own
@@ -1017,6 +1024,9 @@ enum SessionsRestore {
             if let j = openJournal(cid) { reconcile(o, journal: j, windowOK: !o.windowTouched || windowClosed()) }
             old = load(cid)
         }
+        // (one in compact storage stays unpacked from the count to the last file; one that can't be is the plan's to refuse)
+        let open = try? b.unpacked()
+        defer { withExtendedLifetime(open) {} }
         let p = plan(t, b, foreign: foreign, addMemory: addMemory, addSetup: addSetup, addConfig: addConfig, addTasks: addTasks, now: now)
         if let why = p.refusal { throw RestoreError(why) }
         guard p.manifest != nil else { throw RestoreError("That backup isn't there any more.") }
@@ -1059,7 +1069,7 @@ enum SessionsRestore {
         r.inUseCount = p.inUse.count; r.inUse = Array(p.inUse.prefix(200)); r.deletedCount = p.deletedSince.count
         do { try store.save(r) } catch { throw RestoreError("The restore's receipt couldn't be saved; nothing written.") }
         receiptWritten?(r.id)               // the caller learns the receipt before the first file is written
-        guard let journal = openJournal(r.id), let reader = Reader(path: b.dir.path) else {
+        guard let journal = openJournal(r.id), let reader = Reader(path: (open?.folder ?? b.own).path) else {
             if fresh { try? FileManager.default.removeItem(at: store.folder(r.id)) }
             throw RestoreError("The restore's receipt couldn't be written; nothing written.")
         }
@@ -1405,11 +1415,7 @@ enum SessionsRestore {
     /// Whether a backup is there, or nil when its place can't be looked at (as prune: its folder for this profile isn't there,
     /// a disk that isn't plugged in, say).
     static func backupThere(profile: String, backup: String, place: String) -> Bool? {
-        let fm = FileManager.default
-        let profileDir = SessionsBackup.folder(profile: profile, place: URL(fileURLWithPath: place)).path
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: profileDir, isDirectory: &isDir), isDir.boolValue else { return nil }
-        return fm.fileExists(atPath: (profileDir as NSString).appendingPathComponent(backup))
+        SessionsBackup.there(profile: profile, id: backup, place: URL(fileURLWithPath: place))
     }
 
     /// Whether this restore is the move to the default profile's: the one a move's record names, or, for a crash between the
@@ -1474,12 +1480,9 @@ enum SessionsRestore {
             // half undone: Undo again still has files to take back (it needs no backup); not once it was left as it is
             if h.undone == nil, h.leftAsIs == nil, h.undoLeft > 0 { continue }
             let end = h.finished ?? h.undone ?? h.leftAsIs ?? h.started
-            // gone only when the place can be looked at (its folder for this profile is there) and the backup's own isn't: a
-            // place on a disk that isn't plugged in says nothing
-            let profileDir = SessionsBackup.folder(profile: h.profile, place: URL(fileURLWithPath: h.backupPlace)).path
-            var isDir: ObjCBool = false
-            let reachable = fm.fileExists(atPath: profileDir, isDirectory: &isDir) && isDir.boolValue
-            let backupGone = reachable && !fm.fileExists(atPath: (profileDir as NSString).appendingPathComponent(h.backup))
+            // gone only when the place can be looked at (its folder for this profile, or the store there) and the backup isn't in either
+            // form: a place on a disk that isn't plugged in says nothing
+            let backupGone = backupThere(profile: h.profile, backup: h.backup, place: h.backupPlace) == false
             if backupGone || now.timeIntervalSince(end) > 30 * 86400 {
                 // (an import's side files go with it: SessionsSideApply.swift)
                 if h.importedFrom != nil { SideFiles.retire(restore: n, backup: Backup(profile: h.profile, id: h.backup, place: URL(fileURLWithPath: h.backupPlace))) }

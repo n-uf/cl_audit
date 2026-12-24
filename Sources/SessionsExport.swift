@@ -658,11 +658,12 @@ enum SessionsExport {
             return (f.files, f, Setup.heldUnits(known: f.hookUnits, files: f.files.map { ($0.rel, $0.exec) }), f.hookUnits != nil)
         }
         guard let b = part.backup, let m = SessionsBackup.load(profile: b.profile, id: b.id, place: b.place) else { return ([], nil, [], true) }
+        let dir = b.dir
         let list = m.items.filter { $0.role == .setup }.compactMap { it -> Setup.FileRec? in
             guard it.path.hasPrefix("setup/") else { return nil }
-            return Setup.FileRec(rel: String(it.path.dropFirst(6)), src: b.dir.appendingPathComponent(it.path).path, bytes: it.bytes, exec: it.exec ?? false)
+            return Setup.FileRec(rel: String(it.path.dropFirst(6)), src: dir.appendingPathComponent(it.path).path, bytes: it.bytes, exec: it.exec ?? false)
         }
-        return (list, nil, hookHeld(m, dir: b.dir), m.setupHookUnits != nil)
+        return (list, nil, hookHeld(m, dir: dir), m.setupHookUnits != nil)
     }
 
     /// The units of a backup's setup that a zip leaves out for holding what a hook or the status line runs: as its backup.json
@@ -735,8 +736,9 @@ enum SessionsExport {
             return (inv.files.map { FileRef(role: $0.role, rel: $0.rel, src: $0.src, bytes: $0.bytes) }, inv.counts)
         }
         guard let b = part.backup, let m = SessionsBackup.load(profile: b.profile, id: b.id, place: b.place) else { return ([], SessionsBackup.Counts()) }
+        let dir = b.dir
         let list = m.items.filter { $0.role == .window || $0.role == .transcript }
-            .map { FileRef(role: $0.role, rel: $0.path, src: b.dir.appendingPathComponent($0.path).path, bytes: $0.bytes) }
+            .map { FileRef(role: $0.role, rel: $0.path, src: dir.appendingPathComponent($0.path).path, bytes: $0.bytes) }
         return (list, m.counts)
     }
 
@@ -744,6 +746,9 @@ enum SessionsExport {
     /// nil: stopped. `progress` is told bytes as they are scanned.
     static func preview(_ part: Part, now: Date = Date(), cancel: () -> Bool = { false }, progress: ((Int64) -> Void)? = nil) -> Preview? {
         var pv = Preview(profile: part.profile, name: part.name)
+        // (a backup in compact storage stays unpacked while its files are scanned)
+        let open = try? part.backup?.unpacked()
+        defer { withExtendedLifetime(open) {} }
         let (list, counts) = files(of: part)
         pv.tasks = counts.tasks                 // (the entries are counted per file below: an older backup's own count took odd names)
         pv.windowLeftOut = part.windowOpen && part.source != nil
@@ -1226,6 +1231,11 @@ enum SessionsExport {
         let fm = FileManager.default
         guard let m = SessionsBackup.load(profile: b.profile, id: b.id, place: b.place) else { throw ArchiveError("The backup isn't there any more.") }
         guard m.version >= 1, m.version <= SessionsBackup.backupVersion else { throw ArchiveError("That backup is from a newer cl_audit.") }
+        // (one in compact storage stays unpacked until the part is built)
+        let open: BackupCAS.Unpacked?
+        do { open = try b.unpacked() } catch { throw ArchiveError("The backup couldn't be read from compact storage: \(PlainWords.why(error)).") }
+        defer { withExtendedLifetime(open) {} }
+        let backupDir = open?.folder ?? b.own
         try fm.createDirectory(at: out, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var po = PartOutcome(name: part.name)
 
@@ -1236,7 +1246,7 @@ enum SessionsExport {
             if let c = SessionsRestore.components(it.path), c.count == 4 { ids.insert(c[1].lowercased()); ids.insert(c[2].lowercased()) }
         }
         func recordData(_ rel: String) -> Data? {
-            guard let c = SessionsRestore.components(rel), let r = SessionsRestore.Reader(path: b.dir.path), let f = r.file(c) else { return nil }
+            guard let c = SessionsRestore.components(rel), let r = SessionsRestore.Reader(path: backupDir.path), let f = r.file(c) else { return nil }
             defer { close(f.fd) }
             return SessionsRestore.read(f.fd, size: f.st.st_size)
         }
@@ -1267,7 +1277,7 @@ enum SessionsExport {
         let scrubber = Scrubber(ident, fp: fp)
         func map(_ s: String) -> String { ids2.contains(s.lowercased()) ? fp.of(s.lowercased()) : s }
 
-        guard let reader = SessionsRestore.Reader(path: b.dir.path) else { throw ArchiveError("The backup's folder isn't a plain folder.") }
+        guard let reader = SessionsRestore.Reader(path: backupDir.path) else { throw ArchiveError("The backup's folder isn't a plain folder.") }
         var made = Set<String>()
         // the names given in the file so far: two of the backup's names that become the same one once an id or address in them is
         // replaced (a tool result named for an address beside one already named for its fingerprint) get a free name, never a
@@ -1417,7 +1427,7 @@ enum SessionsExport {
             if cancel() { throw ArchiveError("Stopped.") }
             var kinds = Set<Secret>()
             for (it, _) in members {
-                let path = b.dir.appendingPathComponent(it.path).path
+                let path = backupDir.appendingPathComponent(it.path).path
                 guard let k = SecretScan.scan(path: path, cancel: cancel, progress: { n in scanned += n; progress(Double(scanned) / Double(totalBytes) * 0.5) }) else {
                     if cancel() { throw ArchiveError("Stopped.") }
                     throw ArchiveError("A transcript couldn't be read to check it for keys (\((it.path as NSString).lastPathComponent)); nothing was made.")
@@ -1431,7 +1441,7 @@ enum SessionsExport {
             }
             var counted = false
             for (it, _) in members {
-                let src = b.dir.appendingPathComponent(it.path).path
+                let src = backupDir.appendingPathComponent(it.path).path
                 // the name it gets in the file: a known account id or address in a path (a tool result named for it, a project
                 // folder named for an address) becomes its fingerprint, so the file's own names carry nothing known either
                 let rel = free(it.path)
@@ -1492,7 +1502,7 @@ enum SessionsExport {
             // a skill (an agent, a command …) that holds a file a hook or the status line runs is sensitive like the script itself: as
             // the backup recorded them from the live settings.json (a linked one too, which is never carried), else every unit with an
             // executable file
-            let holders = hookHeld(m, dir: b.dir)
+            let holders = hookHeld(m, dir: backupDir)
             var carry: [(Setup.Unit, [SessionsBackup.Item])] = []
             // the units counted in setupKeysKept: one that doesn't go after all (gone while copied, an include left out with what
             // includes it) is taken out of that count again
@@ -1505,7 +1515,7 @@ enum SessionsExport {
                 if !sensitive {
                     var kinds = Set<Secret>()
                     for it in list {
-                        guard let k = SecretScan.scan(path: b.dir.appendingPathComponent(it.path).path, cancel: cancel) else {
+                        guard let k = SecretScan.scan(path: backupDir.appendingPathComponent(it.path).path, cancel: cancel) else {
                             if cancel() { throw ArchiveError("Stopped.") }
                             throw ArchiveError("A setup file couldn't be read to check it for keys (\((it.path as NSString).lastPathComponent)); nothing was made.")
                         }
@@ -1533,7 +1543,7 @@ enum SessionsExport {
             func copyUnit(_ u: Setup.Unit, _ list: [SessionsBackup.Item]) throws {
                 var any = false                 // a file of it landed
                 for it in list {
-                    let src = b.dir.appendingPathComponent(it.path).path
+                    let src = backupDir.appendingPathComponent(it.path).path
                     let dst = try create(it.path)
                     SessionsExport.beforeSetupCopy?(src)
                     switch SessionsBackup.copyOne(src, dst, single: true) {
@@ -1559,7 +1569,7 @@ enum SessionsExport {
             if !includes.isEmpty {
                 let candidates = landed.union(includes.flatMap { $0.1.map { String($0.path.dropFirst(6)) } })
                 let reached = Setup.includeClosure(carried: candidates) { rel in
-                    SafeFiles.readPlain(b.dir.appendingPathComponent("setup/" + rel).path, max: 4 << 20)
+                    SafeFiles.readPlain(backupDir.appendingPathComponent("setup/" + rel).path, max: 4 << 20)
                 }
                 for (u, list) in includes {
                     if cancel() { throw ArchiveError("Stopped.") }
@@ -1571,7 +1581,7 @@ enum SessionsExport {
                 // what it no longer reaches is taken out again.
                 if gone {
                     let still = Setup.includeClosure(carried: landed) { rel in
-                        SafeFiles.readPlain(b.dir.appendingPathComponent("setup/" + rel).path, max: 4 << 20)
+                        SafeFiles.readPlain(backupDir.appendingPathComponent("setup/" + rel).path, max: 4 << 20)
                     }
                     for (u, list) in includes where landed.contains(u.name) && !still.contains(u.name) {
                         for it in list {

@@ -167,8 +167,9 @@ enum SessionsRepoint {
     /// The sessions a staged backup would add (an import's preview): the transcripts the plan writes, with the entries it writes.
     static func staged(_ p: SessionsRestore.Plan, backup: SessionsRestore.Backup) -> [Session] {
         var byCli: [String: [(path: String, facts: EntryFacts)]] = [:]
+        let dir = backup.dir
         for e in p.entries {
-            let path = backup.dir.appendingPathComponent(e.rel.joined(separator: "/")).path
+            let path = dir.appendingPathComponent(e.rel.joined(separator: "/")).path
             guard let d = SafeFiles.readPlain(path, max: maxEntry), let f = entryFacts(d) else { continue }
             byCli[f.cli, default: []].append((path, f))
         }
@@ -176,7 +177,7 @@ enum SessionsRepoint {
         for t in p.transcripts where t.rel.count == 3 && t.rel[2].hasSuffix(".jsonl") {
             let id = String(t.rel[2].dropLast(6)).lowercased()
             guard ClaudeFiles.isUUID(id) else { continue }
-            let path = backup.dir.appendingPathComponent(t.rel.joined(separator: "/")).path
+            let path = dir.appendingPathComponent(t.rel.joined(separator: "/")).path
             if let s = session(id: id, project: t.rel[1], transcript: path, entries: byCli[id] ?? []) { out.append(s) }
         }
         return out.sorted { ($0.folder, $0.id) < ($1.folder, $1.id) }
