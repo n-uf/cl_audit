@@ -5,8 +5,6 @@ import Foundation
 
 extension OverviewPeriod {
     var facts: FactsRange { self == .week ? .week : self == .month ? .month : .all }
-    /// The card starts on the dashboard's period (24 h has no overview of its own: 7 d is the shortest).
-    init(_ range: StatsRange) { self = range == .month ? .month : .week }
 }
 
 extension StatsFacts {

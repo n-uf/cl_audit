@@ -11,12 +11,13 @@
 // signed in, nothing of its own). Anyone who has set a profile up (a name, a look, a setting, a sign-in) never sees it.
 // Done adds the profile like New profile does (NewAccountDraft, NewAccountSetup.createOrConnect, finishNew's seat link),
 // and takes the implicit "main" out of the list in the same save, which removes its icon app.
+//
+// Here: the logic, the model's part and what the page is given. The page is audit_ui's (FirstRunViews.swift).
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import ProfileCore
-import CLUI
-import SwiftUI
 
 // MARK: - Logic (no views: the checks drive it)
 
@@ -203,313 +204,69 @@ extension SettingsModel {
     }
 }
 
-// MARK: - The page
+// MARK: - What the page shows, and Claude Code wherever a sign-in needs it
 
-/// "Claude Code isn't installed on this Mac · Install…", wherever a sign-in key needs it.
-struct ClaudeMissingLine: View {
-    @ObservedObject var model: SettingsModel
-    @Environment(\.face) private var face
-
-    var body: some View {
-        if model.claudeKnownMissing {
-            let warning = HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(face.caution)
-                Text(ClaudeInstall.missing + " ·").font(.system(size: 11)).foregroundStyle(face.caution).lineLimit(1).fixedSize()
-            }
-            let install = Button("Install") { model.showInstallHelp() }
-                .buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-            // one line when it fits, else the key under the words (never cut off)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { warning; install }
-                VStack(alignment: .leading, spacing: 4) { warning; install }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-            // while this note shows, cl_audit looks again every few seconds (backing off); when it goes, it stops
-            .onAppear { model.claudeNotes += 1 }
-            .onDisappear { model.claudeNotes = max(0, model.claudeNotes - 1) }
+extension ClaudeHere {
+    /// Whether Claude Code is on this Mac, as the model last looked.
+    static func now(_ model: SettingsModel) -> ClaudeHere {
+        if let c = model.claude {
+            return .found(line: "Claude Code\(model.claudeVersion.map { " " + $0 } ?? "") · \(c.fromApp ? "from the Claude app" : tilde(c.path))",
+                          path: tilde(c.path), fromApp: c.fromApp)
         }
+        return model.claudeLooked ? .missing(command: ClaudeInstall.command) : .looking
     }
 }
 
-/// How to get Claude Code, or that it's here: step 1 of the first-run page and the install sheet's content.
-struct ClaudeInstallCard: View {
-    @ObservedObject var model: SettingsModel
-    var title = "Claude Code"
-    @State private var copied = false
-    @State private var checking = false
-    @Environment(\.face) private var face
-
-    var body: some View {
-        SCard(title: title, info: "cl_audit signs in through Claude Code's own sign-in and reads its usage the way Claude Code does. It looks in the usual places, in the login shell and in the Claude app's own copy, and looks again by itself every few seconds while this is showing.") {
-            if let c = model.claude { found(c) }
-            else if !model.claudeLooked { looking }
-            else { missing }
-        }
-    }
-
-    /// Before the first full look is done nothing is known: never "isn't installed" yet.
-    private var looking: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Looking for Claude Code…").font(.system(size: 12.5)).foregroundStyle(face.muted)
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func found(_ c: ClaudeFound) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(FaceTheme.ledOn).font(.system(size: 14))
-                // the Claude app's copy lives in a long path: said as "from the Claude app", the path is in the tooltip
-                Text("Claude Code\(model.claudeVersion.map { " " + $0 } ?? "") · \(c.fromApp ? "from the Claude app" : tilde(c.path))")
-                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(face.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(tilde(c.path))
-            }
-            if c.fromApp {
-                SRowLine(text: "The Claude app keeps its own copy, and it works for signing in. If you install Claude Code itself later, cl_audit uses that one.")
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var command: some View {
-        Text(ClaudeInstall.command).font(.system(size: 11, design: .monospaced)).foregroundStyle(face.text)
-            .textSelection(.enabled)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(WellShape(well: face.track, radius: 5))
-    }
-
-    private var copyKey: some View {
-        Button(copied ? "Copied" : "Copy") {
-            ClaudeInstall.copyCommand()
-            copied = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
-        }
-        .buttonStyle(.pill(FaceTheme.ledOn, compact: true)).fixedSize()
-    }
-
-    private var missing: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(face.caution).font(.system(size: 13))
-                Text("Claude Code isn't on this Mac").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(face.text)
-            }
-            Text("Open Terminal, paste this and press Return (it takes a minute). cl_audit notices by itself when it's done.")
-                .font(.system(size: 11.5)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-            // the command on one line beside Copy; in a narrow card it wraps whole under no key (never cut off), Copy under it
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { command.lineLimit(1).fixedSize(horizontal: true, vertical: false); copyKey }
-                VStack(alignment: .leading, spacing: 8) { command.fixedSize(horizontal: false, vertical: true); copyKey }
-            }
-            HStack(spacing: 8) {
-                Button("Install page") { NSWorkspace.shared.open(ClaudeInstall.docs) }
-                    .buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-                Button {
-                    checking = true
-                    model.detectClaude(force: true) { checking = false }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 9.5, weight: .semibold))
-                        Text(checking ? "Checking…" : "Check again")
-                    }
-                }
-                .buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize().disabled(checking)
-            }
-        }
-        .padding(.vertical, 4)
+extension ClaudeInstallActions {
+    init(_ model: SettingsModel) {
+        self.init(copyCommand: { ClaudeInstall.copyCommand() }, openPage: { NSWorkspace.shared.open(ClaudeInstall.docs) },
+                  checkAgain: { done in model.detectClaude(force: true) { done() } })
     }
 }
 
-/// The install help as a sheet, for a sign-in key somewhere else in Settings.
-struct ClaudeInstallSheet: View {
-    @ObservedObject var model: SettingsModel
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ClaudeInstallCard(model: model, title: "Install Claude Code")
-            HStack {
-                Spacer()
-                Button(model.claude == nil ? "Close" : "Done") { model.installHelp = false }
-                    .buttonStyle(.primaryKey(compact: true))
-            }
-        }
-        .padding(16).frame(width: 440)
-        .background(ChassisBackground())
-        .face(FacePrefs.shared.face)
+extension ClaudeMissingLine {
+    init(model: SettingsModel) {
+        self.init(live: LiveValue([model]) { model.claudeKnownMissing ? ClaudeInstall.missing : nil }, install: { model.showInstallHelp() },
+                  shown: { model.claudeNotes += 1 }, gone: { model.claudeNotes = max(0, model.claudeNotes - 1) })
     }
 }
 
-struct FirstRunPage: View {
-    @ObservedObject var model: SettingsModel
-    var width: CGFloat = 708
-    @Environment(\.face) private var face
-    @ObservedObject private var privacy = AddressPrivacy.shared
-    @State private var finishing: String?
+extension ClaudeInstallCard {
+    init(model: SettingsModel, title: String = "Claude Code") {
+        self.init(live: LiveValue([model]) { .now(model) }, actions: ClaudeInstallActions(model), title: title)
+    }
+}
 
-    private var step: FirstRun.Step { FirstRun.step(claude: model.claude != nil, draft: model.firstRun) }
-    private var tint: Color { Color(nsColor: model.firstRun.color.color(fiveHour: nil, stale: false)) }
-    private var cardWidth: CGFloat { min(520, max(300, width - 32)) }
+extension ClaudeInstallSheet {
+    init(model: SettingsModel) {
+        self.init(live: LiveValue([model]) { .now(model) }, actions: ClaudeInstallActions(model), face: FacePrefs.shared.face,
+                  close: { model.installHelp = false })
+    }
+}
 
-    var body: some View {
-        let _ = model.tick                                  // the folders on this Mac are looked at again every few seconds
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Set up cl_audit").font(.system(size: 17, weight: .semibold)).foregroundStyle(face.text)
-            Text("cl_audit shows how much of its limits each Claude account has used. Three steps, about a minute.")
-                .font(.system(size: 12)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-            DisplayWindow(text: topText, dim: topDim, tone: step == .claudeCode ? .amber : .normal, height: 24, size: 10)
-            claudeCard
-            accountCard
-            nameCard
-        }
-        .frame(width: cardWidth, alignment: .topLeading)
-        .environment(\.settingsColumnWidth, cardWidth)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+extension FirstRunPage {
+    init(model: SettingsModel, width: CGFloat = 708) {
+        self.init(live: LiveValue([model]) { Self.value(model) }, actions: FirstRunActions(
+            pick: { model.firstRunPick($0) }, changeAccount: { model.firstRunChangeAccount() },
+            setEmail: { model.firstRun.email = $0; model.firstRun.problem = nil }, signIn: { model.firstRunSignIn() },
+            showTerminal: { _ = Installer.run("/usr/bin/open", ["-a", "Terminal"]) }, cancelSignIn: { model.firstRunCancelSignIn() },
+            setName: { model.firstRun.name = $0; model.firstRun.nameEdited = true },
+            setColour: { id in if let c = TileColor(rawValue: id) { model.firstRun.color = c } },
+            finish: { model.finishFirstRun() }),
+            claude: LiveValue([model]) { .now(model) }, install: ClaudeInstallActions(model), width: width, privacy: AddressPrivacy.shared)
     }
 
-    private var topText: String { "Step \(step.rawValue) of 3" }
-    private var topDim: String {
-        switch step {
-        case .claudeCode: return "· Claude Code"
-        case .account: return model.firstRun.waiting ? "· signing in…" : "· the account"
-        case .name: return "· name it"
-        }
-    }
-
-    // MARK: 1
-
-    private var claudeCard: some View { ClaudeInstallCard(model: model, title: "1 · Claude Code") }
-
-    // MARK: 2
-
-    private var accountCard: some View {
-        let ready = model.claude != nil
-        let found = FirstRun.foundFolders(among: model.accounts)
-        return SCard(title: "2 · Account", info: "The claude.ai account the first profile watches. The first profile is the default one: Claude Code's default folder ~/.claude with the usual Claude app (the one from the Dock or Applications). A signed-in ~/.claude is listed (its address only, never the sign-in). Otherwise Sign in… opens Claude Code's own sign-in in Terminal, in ~/.claude; the browser's claude.ai account decides which account it is. More accounts come later by themselves (the accounts found on this Mac are listed on the profile), and more profiles with New profile, each with its own folder and its own window.") {
-            VStack(alignment: .leading, spacing: 8) {
-                if !ready {
-                    Text("Needs Claude Code first (step 1).").font(.system(size: 11.5)).foregroundStyle(face.muted)
-                } else if let folder = model.firstRun.folder {
-                    chosen(folder)
-                } else if model.firstRun.waiting {
-                    waiting
-                } else {
-                    if found.isEmpty {
-                        Text("Claude Code isn't signed in to ~/.claude yet.").font(.system(size: 11.5)).foregroundStyle(face.muted)
-                        signInRow
-                    } else {
-                        Text("Found on this Mac").font(.system(size: 11, weight: .semibold)).foregroundStyle(face.muted)
-                        ForEach(found) { f in foundRow(f) }
-                        SRowLine(text: FirstRun.usesDefaultLine)
-                    }
-                }
-                if let p = model.firstRun.problem { Text(p).font(.system(size: 11)).foregroundStyle(face.danger).fixedSize(horizontal: false, vertical: true) }
-            }
-            .padding(.vertical, 4)
-            .opacity(ready ? 1 : 0.55)
-        }
-    }
-
-    private func foundRow(_ f: FirstRun.FoundFolder) -> some View {
-        Button { model.firstRunPick(f.path) } label: {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    AccountValue(text: f.email).font(.system(size: 12.5, weight: .medium)).foregroundStyle(face.text)
-                    Text(([f.detail].filter { !$0.isEmpty } + ["in \(f.path)"]).joined(separator: " · "))
-                        .font(.system(size: 10.5)).foregroundStyle(face.muted)
-                }
-                Spacer(minLength: 6)
-                Text("Use").font(.system(size: 11, weight: .semibold)).foregroundStyle(face.soft)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 7).fill(face.text.opacity(0.06)))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func chosen(_ folder: String) -> some View {
-        let email = Account.expectedEmail(configDir: folder) ?? "signed in"
-        return HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(FaceTheme.ledOn).font(.system(size: 14))
-            VStack(alignment: .leading, spacing: 1) {
-                AccountValue(text: email).font(.system(size: 12.5, weight: .medium)).foregroundStyle(face.text)
-                    .lineLimit(1).truncationMode(.middle)
-                Text("in \(folder)").font(.system(size: 10.5)).foregroundStyle(face.muted)
-            }
-            Spacer(minLength: 6)
-            Button("Change") { model.firstRunChangeAccount() }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-        }
-    }
-
-    private var signInRow: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(model.firstRun.signInDir == nil ? "Sign in to a Claude account" : "Sign in again").font(.system(size: 11, weight: .semibold)).foregroundStyle(face.muted)
-            HStack(spacing: 6) {
-                AddressWellField(placeholder: "Address (optional)", text: Binding(get: { model.firstRun.email },
-                                                                                          set: { model.firstRun.email = $0; model.firstRun.problem = nil }),
-                                 onSubmit: { model.firstRunSignIn() }, onCancel: {})
-                Button("Sign in") { model.firstRunSignIn() }
-                    .buttonStyle(.pill(FaceTheme.ledOn, compact: true)).fixedSize()
-            }
-            SRowLine(text: FirstRun.signsIntoDefaultLine)
-            SRowLine(text: "Terminal opens with Claude Code's sign-in; approve in the browser. The address only fills it in: the browser's claude.ai account decides.")
-        }
-    }
-
-    private var waiting: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            let state = HStack(spacing: 8) {
-                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-                    LED(color: FaceTheme.ledAmber, lit: Int(ctx.date.timeIntervalSinceReferenceDate * 2) % 2 == 0)
-                }
-                Text("signing in…").font(.system(size: 12)).foregroundStyle(face.caution).lineLimit(1).fixedSize()
-            }
-            let keys = HStack(spacing: 6) {
-                Button("Show Terminal") { _ = Installer.run("/usr/bin/open", ["-a", "Terminal"]) }
-                    .buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-                Button("Cancel") { model.firstRunCancelSignIn() }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-            }
-            // one line when it fits; in a narrow card the keys go on a line of their own
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { state; Spacer(minLength: 6); keys }
-                VStack(alignment: .leading, spacing: 6) { state; keys }
-            }
-            SRowLine(text: "Finish in the browser\(model.firstRun.email.isEmpty ? "" : " as \(AddressSettings.words(model.firstRun.email))"); cl_audit goes on by itself once the account shows up.")
-        }
-    }
-
-    // MARK: 3
-
-    private var nameCard: some View {
-        let ready = step == .name
-        return SCard(title: "3 · Name and colour", info: "What cl_audit calls this profile, and its colour in the dashboard and panels. Both can be changed later in Settings.") {
-            VStack(spacing: 0) {
-                SRow(label: "Name", first: true, stacked: cardWidth < 400) {
-                    SField(placeholder: "e.g. work", text: Binding(get: { model.firstRun.name },
-                                                                    set: { model.firstRun.name = $0; model.firstRun.nameEdited = true; finishing = nil }), width: nil)
-                        .disabled(!ready)
-                }
-                SRow(label: "Colour", stacked: cardWidth < 400) {
-                    FlowLayout(spacing: 6) {
-                        ForEach(TileColor.accents, id: \.self) { c in
-                            Swatch(color: c, selected: model.firstRun.color == c, size: 16).onTapGesture { if ready { model.firstRun.color = c } }
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
-                }
-                HStack(spacing: 8) {
-                    if let f = finishing { Text(f).font(.system(size: 11)).foregroundStyle(face.danger).lineLimit(2) }
-                    Spacer(minLength: 6)
-                    Button("Done") { finishing = model.finishFirstRun() }
-                        .buttonStyle(.primaryKey(compact: true)).disabled(!ready || model.firstRun.name.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                .padding(.top, 8)
-            }
-            .opacity(ready ? 1 : 0.55)
-        }
+    /// (asked again with the model's every tick: the folders on this Mac are looked at again every few seconds)
+    private static func value(_ model: SettingsModel) -> FirstRunValue {
+        let d = model.firstRun
+        let step = FirstRun.step(claude: model.claude != nil, draft: d)
+        return FirstRunValue(
+            step: step == .claudeCode ? .claudeCode : step == .account ? .account : .name, ready: model.claude != nil,
+            chosen: d.folder.map { .init(path: $0, email: Account.expectedEmail(configDir: $0) ?? "signed in", detail: "") },
+            waiting: d.waiting, asked: d.signInDir != nil,
+            found: FirstRun.foundFolders(among: model.accounts).map { .init(path: $0.path, email: $0.email, detail: $0.detail) },
+            email: d.email, emailWords: AddressSettings.words(d.email), problem: d.problem, name: d.name,
+            colours: TileColor.accents.map { .init(id: $0.rawValue, title: $0.title, color: $0.color(fiveHour: nil, stale: false)) }, colour: d.color.rawValue,
+            usesDefaultLine: FirstRun.usesDefaultLine, signsIntoDefaultLine: FirstRun.signsIntoDefaultLine)
     }
 }

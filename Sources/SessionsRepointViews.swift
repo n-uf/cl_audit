@@ -1,137 +1,63 @@
-// SessionsRepointViews: the pages' parts for a moved session's folder and code (SessionsRepoint.swift, CodeChecklist.swift).
+// SessionsRepointViews: what the pages' parts for a moved session's folder and code show and do (SessionsRepoint.swift,
+// CodeChecklist.swift). The parts themselves, FoldersRow, CodeCard and MissingFoldersRow, are audit_ui's (MovedSessionsViews.swift).
 //
-//   FoldersRow        Import (and Restore of an imported backup): the sessions whose folder isn't on this Mac, each with "Pick its folder on
-//                     this Mac…"; the picks are re-pointed right after the import. Once it ran: what each re-point did.
-//   CodeCard          Import of a move: the code checklist per project (clone source, path, branch, what wasn't pushed or committed on the
-//                     old Mac) with the commands as text to copy. cl_audit never runs git on this Mac.
-//   MissingFoldersRow Settings ▸ a profile ▸ Sessions: imported sessions whose folder isn't on this Mac, each with "Pick folder…", so the
-//                     code can be cloned first and the session pointed at it afterwards. The Code-tab entry is written with the window
-//                     closed: the same quit (only that window) and reopen as a restore, through RepointRunner. Undo takes back the last.
+// The Code-tab entry is written with the window closed: the same quit (only that window) and reopen as a restore, through
+// RepointRunner. Undo takes back the last.
 
 import AppKit
-import CLUI
-import SwiftUI
+import audit_ui
+import Combine
+
+extension MovedSession {
+    init(_ s: SessionsRepoint.Session, now: String? = nil, done: Bool = false) {
+        self.init(id: s.id, title: RepointWords.title(s),
+                  was: "was in \(tilde(s.folder))" + (s.worktree.map { " · worktree \(($0 as NSString).lastPathComponent)" } ?? ""), now: now, done: done)
+    }
+}
 
 // MARK: - Import: Folder not here
 
-struct FoldersRow: View {
-    let entry: AccountEntry
-    @ObservedObject var runner: RestoreRunner
-    var undone = false
-    @Environment(\.face) private var face
-
-    private func n(_ k: Int, _ one: String, _ many: String) -> String { "\(k) \(k == 1 ? one : many)" }
-    private var ran: Bool { runner.phase == .done || runner.phase == .sidebar || runner.phase == .undone }
-
-    var body: some View {
-        SRow(label: "Folder not here", info: "Claude Code files a session under the folder it ran in, and the Code tab runs it there. A session whose folder isn't on this Mac (not cloned yet, or cloned somewhere else) is added anyway; pick where its folder is on this Mac and the session is pointed there right after the import: its saved chat moves to the folder named for the new place, the folder paths inside it and in its Code-tab entry are updated (nothing else changes), and a worktree that isn't here is dropped so it runs in the project folder. The profile's Claude window closes for a moment while an entry changes. Undo this import takes that back too (a session you have resumed since stays where it is, and Undo says so). You can also leave it and pick later, once the code is here, under the profile's Sessions.", stacked: true) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(summary).font(.system(size: 12.5)).foregroundStyle(face.soft).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(runner.folderSessions.prefix(40)) { s in item(s) }
-                if runner.folderSessions.count > 40 { line("…and \(runner.folderSessions.count - 40) more: pick them later under \(entry.name)'s Sessions.") }
-                if let nt = runner.repointNote { line(nt, face.caution) }
-            }
-        }
+extension FoldersRow {
+    init(entry: AccountEntry, runner: RestoreRunner, undone: Bool = false) {
+        self.init(live: LiveValue([runner]) { Self.value(entry, runner, undone: undone) },
+                  pick: { runner.pickFolder($0) }, leave: { runner.setPick($0, nil) })
     }
 
-    private var summary: String {
-        let k = runner.folderSessions.count
+    private static func value(_ entry: AccountEntry, _ runner: RestoreRunner, undone: Bool) -> FoldersValue {
+        let ran = runner.phase == .done || runner.phase == .sidebar || runner.phase == .undone
+        let list = runner.folderSessions, listed = 40
+        return FoldersValue(
+            summary: summary(entry, runner, undone: undone, ran: ran),
+            sessions: list.prefix(listed).map { s in
+                if let d = runner.repointed?.sessions.first(where: { $0.session == s.id && !$0.undone }) { return MovedSession(s, now: RepointWords.done(d), done: true) }
+                return MovedSession(s, now: runner.picks[s.id].map { "→ \(tilde($0))" + (ran ? "" : ": pointed there when it is imported") })
+            },
+            more: list.count > listed ? "…and \(list.count - listed) more: pick them later under \(entry.name)'s Sessions." : nil,
+            note: runner.repointNote, picking: runner.phase == .ready)
+    }
+
+    private static func summary(_ entry: AccountEntry, _ runner: RestoreRunner, undone: Bool, ran: Bool) -> String {
+        let k = runner.folderSessions.count, sessions = "\(k) \(k == 1 ? "session" : "sessions")"
         if k == 0 { return runner.foldersMissing == 0 ? "none: each session's folder is on this Mac" : "\(runner.foldersMissing): added, shown once that folder exists" }
-        if undone { return "\(n(k, "session", "sessions")) whose folder wasn't here: were added, and taken away again" }
+        if undone { return "\(sessions) whose folder wasn't here: were added, and taken away again" }
         if ran {
             let moved = runner.repointed?.sessions.filter { !$0.undone }.count ?? 0
             return moved == 0 ? "\(k): added; pick each one's folder later under \(entry.name)'s Sessions" : "\(k): \(moved) pointed at the folder you picked" + (k > moved ? "; the rest: pick later under \(entry.name)'s Sessions" : "")
         }
         let picked = runner.picks.count
-        return "\(n(k, "session", "sessions")) whose folder isn't on this Mac: added anyway" + (picked > 0 ? "; \(picked) will be pointed at the folder you picked" : ". Pick where each one's folder is here, or later under Sessions")
-    }
-
-    private func item(_ s: SessionsRepoint.Session) -> some View {
-        let done = runner.repointed?.sessions.first { $0.session == s.id && !$0.undone }
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(RepointWords.title(s)).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(face.text).lineLimit(1).truncationMode(.tail)
-            line("was in \(tilde(s.folder))" + (s.worktree.map { " · worktree \(($0 as NSString).lastPathComponent)" } ?? ""))
-            if let d = done {
-                line(RepointWords.done(d), face.soft)
-            } else if let p = runner.picks[s.id] {
-                line("→ \(tilde(p))" + (ran ? "" : ": pointed there when it is imported"), face.soft)
-                if runner.phase == .ready {
-                    HStack(spacing: 8) {
-                        Button("Change") { runner.pickFolder(s.id) }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-                        Button("Leave it") { runner.setPick(s.id, nil) }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(face.muted).fixedSize()
-                    }
-                }
-            } else if runner.phase == .ready {
-                Button("Pick folder") { runner.pickFolder(s.id) }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-                    .help("Pick its folder on this Mac")
-            }
-        }
-        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(face.text.opacity(0.05)))
-    }
-
-    private func line(_ s: String, _ color: Color? = nil) -> some View {
-        Text(s).font(.system(size: 10.5)).foregroundStyle(color ?? face.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        return "\(sessions) whose folder isn't on this Mac: added anyway" + (picked > 0 ? "; \(picked) will be pointed at the folder you picked" : ". Pick where each one's folder is here, or later under Sessions")
     }
 }
 
 // MARK: - Import: the code checklist
 
-struct CodeCard: View {
-    let list: CodeChecklist.File
-    @Environment(\.face) private var face
-
-    var body: some View {
-        SCard(title: "Code", info: "A move carries the sessions, not the code they ran in. On the old Mac, cl_audit read each project with read-only git: where to clone it from (any user name, password or token taken out of the address), the branch and latest commit, and how many commits weren't pushed and files weren't committed there. It travels only in the encrypted disk image. cl_audit never runs git on this Mac: the commands are here for you to copy. Clone first or after: once a folder is here, point its sessions at it (Pick folder…).") {
-            if list.projects.isEmpty {
-                SRow(label: "Projects", first: true, stacked: true) { value("none: the sessions named no folder") }
-            }
-            ForEach(Array(list.projects.enumerated()), id: \.offset) { i, p in
-                let here = SessionsRepoint.folderHere(expand(p.path))
-                SRow(label: CodeChecklist.name(p.path), first: i == 0, stacked: true) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(CodeChecklist.lines(p, here: here).enumerated()), id: \.offset) { k, s in
-                            Text(s).font(.system(size: k == 0 ? 12 : 11)).foregroundStyle(k == 0 ? face.soft : face.caution)
-                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        let cmds = CodeChecklist.commands(p, here: here)
-                        if !cmds.isEmpty {
-                            commands(cmds)
-                            if !here {
-                                Text("Clone it into the folder you picked, or pick the folder you cloned it to.").font(.system(size: 10.5)).foregroundStyle(face.muted)
-                                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-            }
-            if let g = list.git { SRowLine(text: "Read without git: \(g), so only the folders are listed.", color: face.caution) }
-            ForEach(Array((list.notes ?? []).prefix(8).enumerated()), id: \.offset) { _, s in SRowLine(text: s, color: face.caution) }
-            SRowLine(text: "Read on the old Mac on \(SessionsBackup.dateWords(list.created)). cl_audit runs nothing here: copy the commands into Terminal yourself.")
-        }
-    }
-
-    private func value(_ s: String) -> some View {
-        Text(s).font(.system(size: 12.5)).foregroundStyle(face.soft).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func commands(_ cmds: [String]) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(cmds.enumerated()), id: \.offset) { _, c in
-                    Text(c).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(face.text).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            Button("Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(cmds.joined(separator: "\n"), forType: .string)
-            }
-            .buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize()
-            .help("Copies the commands; cl_audit doesn't run them")
-        }
-        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(face.text.opacity(0.05)))
+extension CodeCard {
+    init(list: CodeChecklist.File) {
+        self.init(value: CodeValue(projects: list.projects.map { p in
+            let here = SessionsRepoint.folderHere(expand(p.path))
+            return .init(name: CodeChecklist.name(p.path), lines: CodeChecklist.lines(p, here: here), commands: CodeChecklist.commands(p, here: here), here: here)
+        }, notes: (list.git.map { ["Read without git: \($0), so only the folders are listed."] } ?? []) + (list.notes ?? []).prefix(8),
+        read: SessionsBackup.dateWords(list.created)))
     }
 }
 
@@ -218,53 +144,14 @@ final class RepointRunner: ObservableObject {
     }
 }
 
-struct MissingFoldersRow: View {
-    let entry: AccountEntry
-    @ObservedObject var runner: RepointRunner
-    @Environment(\.face) private var face
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if runner.sessions.isEmpty {
-                text("Every imported session's folder is on this Mac.")
-            } else {
-                text("\(runner.sessions.count) imported \(runner.sessions.count == 1 ? "session's folder isn't" : "sessions' folders aren't") on this Mac. Clone or copy the code first, then point each session at it.")
-            }
-            ForEach(runner.sessions.prefix(30)) { s in
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(RepointWords.title(s)).font(.system(size: 12, weight: .semibold)).foregroundStyle(face.text).lineLimit(1).truncationMode(.tail)
-                        Text("was in \(tilde(s.folder))" + (s.worktree.map { " · worktree \(($0 as NSString).lastPathComponent)" } ?? ""))
-                            .font(.system(size: 10.5)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Button("Pick folder") { runner.pick(s, entry: entry) }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize().disabled(runner.busy)
-                        .help("Pick its folder on this Mac")
-                }
-                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(face.text.opacity(0.05)))
-            }
-            if runner.sessions.count > 30 { note("…and \(runner.sessions.count - 30) more.") }
-            if let l = runner.last {
-                let undo = Button("Undo") { runner.undo(entry: entry) }.buttonStyle(PillButtonStyle(tint: nil, compact: true)).fixedSize().disabled(runner.busy)
+extension MissingFoldersRow {
+    init(entry: AccountEntry, runner: RepointRunner) {
+        self.init(live: LiveValue([runner]) {
+            MissingFoldersValue(sessions: runner.sessions.prefix(30).map { MovedSession($0) }, count: runner.sessions.count, last: runner.last.map { l in
                 let more = l.sessions.count > 1 ? " (and \(l.sessions.count - 1) more: Undo takes back all of them)" : ""
-                let words = text("Last change \(SessionsBackup.dateWords(l.started)): " + (l.sessions.first.map { "\($0.title.map { "“\($0)”" } ?? "a session") \(RepointWords.done($0))" } ?? "nothing") + more)
-                // (Undo beside the words when they have room, under them in a narrow column)
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) { undo; words.frame(minWidth: 300) }
-                    VStack(alignment: .leading, spacing: 6) { words; undo }
-                }
-            }
-            if runner.busy { note("Working… the window closes only if a Code-tab entry changes.") }
-            if let n = runner.note { note(n, color: face.caution) }
-        }
-        .task(id: entry.id) { runner.load(entry) }
-    }
-
-    private func text(_ s: String) -> some View {
-        Text(s).font(.system(size: 12)).foregroundStyle(face.soft).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private func note(_ s: String, color: Color? = nil) -> some View {
-        Text(s).font(.system(size: 10.5)).foregroundStyle(color ?? face.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                return "Last change \(SessionsBackup.dateWords(l.started)): " + (l.sessions.first.map { "\($0.title.map { "“\($0)”" } ?? "a session") \(RepointWords.done($0))" } ?? "nothing") + more
+            }, busy: runner.busy, note: runner.note)
+        }, profile: entry.id, load: { runner.load(entry) },
+        pick: { id in if let s = runner.sessions.first(where: { $0.id == id }) { runner.pick(s, entry: entry) } }, undo: { runner.undo(entry: entry) })
     }
 }

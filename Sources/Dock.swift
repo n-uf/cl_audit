@@ -6,8 +6,8 @@
 // change so it can be restored.
 
 import AppKit
-import CLUI
-import SwiftUI
+import audit_ui
+import Combine
 import os
 
 /// What cl_audit does to the Dock, for `log show --predicate 'subsystem == "local.usage-n-uf"'`.
@@ -448,173 +448,53 @@ enum DockManager {
 
 }
 
-/// Settings ▸ Dashboard ▸ Dock. Written so each part says what it does: one switch with its effect spelled
-/// out, the Dock as a picture, then the two choices as plain options, and an undo.
-struct DockCard: View {
-    @ObservedObject private var prefs = DockPrefs.shared
-    @State private var tick = 0
-    @Environment(\.face) private var face
+/// Settings ▸ Dashboard ▸ Dock: audit_ui's card (DockCard.swift) on the app's choices and the Dock as it is.
+extension DockCard {
+    init() {
+        let prefs = DockPrefs.shared
+        func tidy() { DockManager.tidy(accounts: Store.load()) }
+        self.init(live: LiveValue([prefs]) { Self.value(prefs) }, actions: DockActions(
+            manage: { on in prefs.manage = on; if on { tidy() } },
+            progress: { on, since in
+                guard on else { return .done }
+                if DockManager.status(accounts: Store.load(), prefs: DockPrefs.shared).tidy { return .done }
+                return Date().timeIntervalSince(since) < 45 ? .working : .failed("The Dock didn't match in 45 s")
+            },
+            arrange: { tidy() },
+            pickClaudePin: { id in if let v = DockPrefs.ClaudePins(rawValue: id) { prefs.claude = v; tidy() } },
+            pickIcons: { id in if let v = DockPrefs.Icons(rawValue: id) { prefs.icons = v; tidy() } },
+            restore: { DockManager.restore() }))
+    }
 
-    var body: some View {
-        let _ = tick
+    private static func value(_ prefs: DockPrefs) -> DockValue {
         let accounts = Store.load()
         let st = DockManager.status(accounts: accounts, prefs: prefs)
-        let now = DockManager.pins()
-        let after = DockManager.plan(now, accounts: accounts, prefs: prefs)
-        return SCard(title: "Dock") {
-            // a normal row (its switch at the value line, like Show emails), then, at the card's full width, the
-            // Experimental display, what it does and the warning (the display beside the switch cut its words in a
-            // narrow column)
-            SRow(label: "Keep in order", first: true) {
-                // on: pulses until the Dock really matches (the tidy restarts it); off changes nothing in the Dock
-                SSwitch(isOn: Binding(get: { prefs.manage }, set: { on in
-                    prefs.manage = on
-                    if on { DockManager.tidy(accounts: accounts); refreshSoon() }
-                }), on: "on", off: "off", progress: { on, since in
-                    guard on else { return .done }
-                    if DockManager.status(accounts: Store.load(), prefs: DockPrefs.shared).tidy { return .done }
-                    return Date().timeIntervalSince(since) < 45 ? .working : .failed("The Dock didn't match in 45 s")
-                })
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                DisplayWindow(text: "Experimental", tone: .amber, height: 18, size: 9)
-                Text("Pins the profile icons side by side, in profile order, with at most one Claude pin before them. Redone when you add or remove a profile.")
-                    .font(.system(size: 11)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9.5)).foregroundStyle(face.caution)
-                    Text("Invasive: it rewrites your Dock's pin list and restarts the Dock. “Restore my Dock” puts back the pins saved before the first change.")
-                        .font(.system(size: 11)).foregroundStyle(face.caution).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 4)
-
-            if prefs.manage {
-                divider
-                // The Dock as it is (and as it would be), with its status and the one action.
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        LED(color: st.tidy ? FaceTheme.ledOn : FaceTheme.led)
-                        Text(st.tidy ? "Your Dock matches these choices" : "Your Dock doesn't match yet").font(.system(size: 12))
-                        Spacer(minLength: 6)
-                        if !st.tidy {
-                            Button("Arrange Dock") { DockManager.tidy(accounts: accounts); refreshSoon() }
-                                .buttonStyle(PillButtonStyle(tint: nil, compact: true))
-                                .help("Rearranges the pins as chosen below; the Dock restarts once")
-                        }
-                    }
-                    if st.tidy {
-                        DockStrip(label: "now", tiles: now, marks: DockManager.managedMarks(now, accounts: accounts), color: Color(nsColor: Painter.green))
-                        caption("Your Dock: pinned apps, then running ones after the divider. Outlined: the pins cl_audit keeps in order. Hover an icon for its name.")
-                    } else {
-                        caption(st.text, color: face.caution)
-                        DockStrip(label: "now", tiles: now, marks: DockManager.removedMarks(now, after), color: .red)
-                        DockStrip(label: "after", tiles: after, marks: DockManager.changedMarks(now, after), color: Color(nsColor: Painter.green))
-                        caption("Red: pins Arrange Dock removes or moves away. Green: where they go, and new pins. Running apps are shown in launch order; the Dock may order them differently.")
-                    }
-                }
-                .padding(.vertical, 8)
-
-                divider
-                choices(title: "Claude pins", options: [
-                    (DockPrefs.ClaudePins.one, "One Claude pin, just before the profile icons", "It opens the standard Claude window"),
-                    (.none, "No Claude pin", "Open each Claude window from its cl_audit icon"),
-                    (.leave, "Don't touch Claude pins", "Leave them as you placed them")],
-                        selected: prefs.claude) { prefs.claude = $0; DockManager.tidy(accounts: accounts); refreshSoon() }
-                divider
-                choices(title: "Profile icons", options: [
-                    (DockPrefs.Icons.together, "Side by side, in profile order", "The cl_audit app last"),
-                    (.leave, "Don't move them", "Leave them as you placed them")],
-                        selected: prefs.icons) { prefs.icons = $0; DockManager.tidy(accounts: accounts); refreshSoon() }
-            }
-
-            if let date = prefs.backupDate {
-                divider
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Undo cl_audit's Dock changes").font(.system(size: 12))
-                        caption("Puts back your pins as they were on \(date.formatted(.dateTime.day().month(.abbreviated).hour().minute()))")
-                    }
-                    Spacer(minLength: 6)
-                    Button("Restore my Dock") { DockManager.restore(); refreshSoon() }.buttonStyle(PillButtonStyle(tint: nil, compact: true))
-                }
-                .padding(.vertical, 6)
-            }
-        }
-        .onAppear { tick += 1 }
+        // (the pictures of the Dock only while the card shows them)
+        let now = prefs.manage ? DockManager.pins() : []
+        let after = prefs.manage && !st.tidy ? DockManager.plan(now, accounts: accounts, prefs: prefs) : []
+        let none = DockValue.Strip(pinned: [], running: [])
+        return DockValue(
+            manage: prefs.manage, tidy: st.tidy, differs: st.text,
+            now: !prefs.manage ? none : strip(now, marks: st.tidy ? DockManager.managedMarks(now, accounts: accounts) : DockManager.removedMarks(now, after)),
+            after: !prefs.manage || st.tidy ? nil : strip(after, marks: DockManager.changedMarks(now, after)),
+            claudePins: [
+                .init(id: DockPrefs.ClaudePins.one.rawValue, title: "One Claude pin, just before the profile icons", note: "It opens the standard Claude window"),
+                .init(id: DockPrefs.ClaudePins.none.rawValue, title: "No Claude pin", note: "Open each Claude window from its cl_audit icon"),
+                .init(id: DockPrefs.ClaudePins.leave.rawValue, title: "Don't touch Claude pins", note: "Leave them as you placed them")],
+            claudePin: prefs.claude.rawValue,
+            icons: [
+                .init(id: DockPrefs.Icons.together.rawValue, title: "Side by side, in profile order", note: "The cl_audit app last"),
+                .init(id: DockPrefs.Icons.leave.rawValue, title: "Don't move them", note: "Leave them as you placed them")],
+            icon: prefs.icons.rawValue,
+            saved: prefs.backupDate.map { $0.formatted(.dateTime.day().month(.abbreviated).hour().minute()) })
     }
 
-    private var divider: some View { EngravedRule() }
-
-    private func caption(_ s: String, color: Color? = nil) -> some View {
-        Text(s).font(.system(size: 11)).foregroundStyle(color ?? face.muted).fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// A small group of radio choices, each with a one-line note.
-    private func choices<T: Hashable>(title: String, options: [(T, String, String)], selected: T, pick: @escaping (T) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 11)).foregroundStyle(face.muted).padding(.bottom, 2)
-            ForEach(options.indices, id: \.self) { i in
-                let o = options[i], on = o.0 == selected
-                Button { pick(o.0) } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        LEDRadio(on: on).padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(o.1).font(.system(size: 12, weight: on ? .medium : .regular))
-                            Text(o.2).font(.system(size: 10.5)).foregroundStyle(face.muted)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 3)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.vertical, 8)
-    }
-
-    /// The Dock rewrites its list as it restarts; look again shortly after.
-    private func refreshSoon() {
-        tick += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { tick += 1 }
-    }
-}
-
-/// A row of pinned apps drawn with their real icons; marked ones get a coloured outline.
-struct DockStrip: View {
-    let label: String
-    let tiles: [[String: Any]]
-    let marks: Set<Int>
-    let color: Color
-    @Environment(\.face) private var face
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Printed(text: label, size: 8.5).frame(width: 34, alignment: .leading)
-            // As the Dock shows it: Finder, the pinned apps, a divider, then running apps that aren't pinned.
-            HStack(spacing: 3) {
-                tile(DockManager.icon(DockManager.finderURL), name: "Finder", mark: false)
-                ForEach(tiles.indices, id: \.self) { i in
-                    let url = DockManager.fileURL(tiles[i])
-                    tile(url.map { DockManager.tileImage($0) } ?? NSImage(), name: url?.deletingPathExtension().lastPathComponent ?? "", mark: marks.contains(i))
-                }
-                let running = DockManager.running(besides: tiles)
-                if !running.isEmpty {
-                    Rectangle().fill(Color.primary.opacity(0.3)).frame(width: 1, height: 16).padding(.horizontal, 3)
-                    ForEach(running.indices, id: \.self) { i in tile(running[i].image, name: running[i].name + " (running)", mark: false) }
-                }
-            }
-            .padding(.horizontal, 6).padding(.vertical, 4)
-            .faceWindow(radius: 6)
-        }
-    }
-
-    private func tile(_ image: NSImage, name: String, mark: Bool) -> some View {
-        Image(nsImage: image)
-            .resizable().interpolation(.high).frame(width: 18, height: 18)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(mark ? color : .clear, lineWidth: 1.5).padding(-1.5))
-            .opacity(mark && color == .red ? 0.55 : 1)
-            .help(name)
+    /// The Dock with these pins, as it shows them, with their real icons.
+    private static func strip(_ tiles: [[String: Any]], marks: Set<Int>) -> DockValue.Strip {
+        let finder = DockValue.Tile(image: DockManager.icon(DockManager.finderURL), name: "Finder")
+        return DockValue.Strip(pinned: [finder] + tiles.indices.map { i in
+            let url = DockManager.fileURL(tiles[i])
+            return .init(image: url.map { DockManager.tileImage($0) } ?? NSImage(), name: url?.deletingPathExtension().lastPathComponent ?? "", marked: marks.contains(i))
+        }, running: DockManager.running(besides: tiles).map { .init(image: $0.image, name: $0.name + " (running)") })
     }
 }

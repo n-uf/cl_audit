@@ -14,6 +14,7 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import CLUI
 import SwiftUI
 
@@ -517,31 +518,4 @@ struct RestorePage: View {
     }
 }
 
-/// Beside a profile's tile while a restore of it runs, its page is open, or one stopped half way (SwitchView.swift's
-/// SwitchTileDisplay chooses): "Restoring ● / 52 of 86", "Restored / 86 back", amber "Restore stopped / Finish or undo".
-struct RestoreTileDisplay: View {
-    let entry: AccountEntry
-    @ObservedObject var model: SettingsModel
-    @ObservedObject var runner: RestoreRunner
-
-    var body: some View {
-        let open = (model.selection == SettingsModel.restoreID && model.restoring == runner.key) || (model.selection == SettingsModel.importID && model.restoring == runner.key)
-        let imp = runner.isImport
-        switch runner.phase {
-        case .closing, .writing, .undoing, .sidebar:
-            TileDisplayGlass(l1: runner.undoing || runner.phase == .undoing ? "Undoing ●" : imp ? "Importing ●" : "Restoring ●", l2: runner.phase == .writing ? "\(runner.progress.done) of \(runner.progress.total)" : "the window", tone: .mint, l1Lit: true) { model.showRestore(runner.key) }
-        case .done where open:
-            TileDisplayGlass(l1: imp ? "Imported" : "Restored", l2: imp ? "\(runner.receipt?.back ?? 0) files" : "\(runner.receipt?.back ?? 0) back", tone: .ok) { }
-        case .stopped:
-            TileDisplayGlass(l1: imp ? "Import stopped" : "Restore stopped", l2: "Finish or undo", tone: .amber) { model.showRestore(runner.key) }
-        case .failed where open:
-            TileDisplayGlass(l1: imp ? "Import stopped" : "Restore stopped", l2: "nothing written", tone: .warn) { }
-        case .ready where open:
-            TileDisplayGlass(l1: imp ? "Import from" : "Restore from", l2: imp ? "a file" : "a backup", tone: .normal, unlit: true) { }
-        default:
-            if let u = model.unfinishedRestore(of: entry.id) {
-                TileDisplayGlass(l1: u.importedFrom != nil ? "Import stopped" : "Restore stopped", l2: "Finish or undo", tone: .amber) { model.showRestore(finishing: u) }
-            }
-        }
-    }
-}
+// (what stands beside a profile's tile while a restore of it runs, or one stopped half way, is SwitchView.swift's to say)

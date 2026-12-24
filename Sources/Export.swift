@@ -3,6 +3,7 @@
 // the period and the profiles the dashboard shows. Projects are folder names, never full paths.
 
 import AppKit
+import audit_ui
 import UniformTypeIdentifiers
 
 enum UsageExport {

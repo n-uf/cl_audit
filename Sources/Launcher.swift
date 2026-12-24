@@ -209,7 +209,8 @@ struct AccountRow: Identifiable {
                           weeklyResets: usage?.weeklyResets, scoped: usage?.scoped ?? [], noFiveHour: status?.noFiveHour == true,
                           fable: entry.showFable).map { l0 in
             var l = l0
-            l.stale = allOld || some.contains(l.id); l.pace = l.stale ? nil : paceMarks?.pace(for: l.id)
+            l.stale = allOld || some.contains(l.id)
+            if !l.stale, let m = paceMarks?.pace(for: l.id) { l.pace = LimitForecast(m) }
             return l
         }
     }
@@ -726,7 +727,9 @@ struct TopStrip: View {
             if dashboard {
                 // profile keys | one display | the refresh key
                 let st = StripState.of(model, starter)
-                SavedOrderDisplay(settings: settings) { StripDisplay(state: st, open: openGeneral) }   // a card or key dropped
+                SavedOrderDisplay(saved: LiveValue(settings.map { [$0] } ?? []) { settings?.savedNote == "order" }, height: Self.height) {   // a card or key dropped
+                    StripDisplay(state: st, open: openGeneral)
+                }
                 RefreshKey(model: model, starter: starter, state: st, refresh: refresh)
             } else if let settings {
                 if fill { Spacer(minLength: 6) }
@@ -754,13 +757,9 @@ struct OpenBadge: View {
     }
 }
 
-struct Kbd: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-    }
+extension ProfileLED {
+    /// A key that stands for a profile, its LED in the profile's own colour (nil: none, a plain key).
+    static func keyTint(_ c: TileColor?) -> Color? { tint(lamp(c).color) }
 }
 
 struct MiniLimit: View {
@@ -848,7 +847,7 @@ struct PaletteView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Open Claude for…", text: $model.query).textFieldStyle(.plain)
                     .onChange(of: model.query) { _ in model.selectMostRoom() }
-                if model.rows.count > 1 { Kbd(text: "⌘1–\(min(model.rows.count, 9))") }
+                if model.rows.count > 1 { KbdBadge(text: "⌘1–\(min(model.rows.count, 9))") }
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
@@ -944,7 +943,7 @@ struct PaletteView: View {
                         }
                         if !row.show.planEnded { MiniLimit(tag: "wk", p: row.weekly, elapsed: Limit.markElapsed("wk", in: limits)) }
                     }
-                    if i < 9 { Kbd(text: "⌘\(i + 1)") }
+                    if i < 9 { KbdBadge(text: "⌘\(i + 1)") }
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 10)
@@ -1143,195 +1142,17 @@ struct MainScreenView: View {
     }
 }
 
-/// Marks the capacity card the grid holds in its first place (CardGrid).
-struct CapacityLead: LayoutValueKey { static let defaultValue = false }
-
-/// Cards in columns of at least `minWidth`; every card in a row gets the row's tallest height, so the
-/// cards line up whatever panel design each account uses.
-struct CardGrid: Layout {
-    var minWidth: CGFloat = 270
-    var spacing: CGFloat = 12
-    /// While a card is dragged (ProfileCards, ProfileOrder.swift): which one, how far, and where it lands.
-    var dragged: Int? = nil
-    var offset: CGSize = .zero
-    var landing: ProfileDragLanding? = nil
-
-    /// A usable width: SwiftUI also asks with no width or an infinite one (e.g. inside a scroll view while it
-    /// measures), which can't be turned into a number of columns; then it's the width of up to three cards.
-    private func usable(_ width: CGFloat?, count: Int) -> CGFloat {
-        Self.usable(width, count: count, minWidth: minWidth, spacing: spacing)
-    }
-    static func usable(_ width: CGFloat?, count: Int, minWidth: CGFloat, spacing: CGFloat) -> CGFloat {
-        guard let width, width.isFinite, width > 0 else {
-            let n = CGFloat(max(1, min(count, 3)))
-            return n * minWidth + (n - 1) * spacing
-        }
-        return width
-    }
-
-    /// How many cards a row holds at `width` (the dashboard's rows, and so its slots: ProfileCards, CardSlots).
-    static func columns(_ width: CGFloat?, count: Int, minWidth: CGFloat, spacing: CGFloat) -> Int {
-        let width = usable(width, count: count, minWidth: minWidth, spacing: spacing)
-        let fit = ((width + spacing) / (minWidth + spacing)).rounded(.down)
-        // empty columns stay empty, so a single card keeps a column's width instead of filling the window
-        return max(1, fit.isFinite ? Int(min(fit, 1000)) : 1)
-    }
-
-    /// `lead`: the capacity card in the first place (Settings ▸ General ▸ Capacity ▸ On the Dashboard ▸ First card). It is a card of the grid
-    /// without being one of the profiles' cards: it takes the first column's place and the cards follow it, it can't be dragged, and it
-    /// never counts among the cards a drag moves.
-    private func grid(_ subviews: [LayoutSubview], lead: LayoutSubview?, width rawWidth: CGFloat) -> (cols: Int, colWidth: CGFloat, heights: [CGFloat]) {
-        let all = (lead.map { [$0] } ?? []) + subviews
-        let width = usable(rawWidth, count: all.count)
-        let cols = Self.columns(width, count: all.count, minWidth: minWidth, spacing: spacing)
-        let colWidth = (width - CGFloat(cols - 1) * spacing) / CGFloat(cols)
-        let heights = stride(from: 0, to: all.count, by: cols).map { start in
-            all[start..<min(start + cols, all.count)]
-                .map { $0.sizeThatFits(ProposedViewSize(width: colWidth, height: nil)).height }.max() ?? 0
-        }
-        return (cols, colWidth, heights)
-    }
-
-    /// The cards, not the drop socket shown while one is dragged, and not the capacity card in the first place.
-    private func cards(_ subviews: Subviews) -> [LayoutSubview] { subviews.filter { !$0[ProfileDragSocket.self] && !$0[CapacityLead.self] } }
-    private func lead(_ subviews: Subviews) -> LayoutSubview? { subviews.first { $0[CapacityLead.self] } }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let cards = cards(subviews), lead = lead(subviews)
-        let width = usable(proposal.width, count: cards.count + (lead == nil ? 0 : 1))
-        let g = grid(cards, lead: lead, width: width)
-        var height = g.heights.reduce(0, +) + CGFloat(max(0, g.heights.count - 1)) * spacing
-        if dragged != nil {     // the rows around where a dragged card lands can stand taller: room for them
-            let heights = cards.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
-            let leadHeight = lead.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
-            let plan = ProfileDragPlan(count: cards.count, dragged: dragged, offset: offset,
-                                       arrange: Self.arrange(heights, lead: leadHeight, cols: g.cols, colWidth: g.colWidth, spacing: spacing,
-                                                             in: CGRect(x: 0, y: 0, width: width, height: height)))
-            height = max(height, (plan.frames + [plan.socket ?? .zero]).map(\.maxY).max() ?? 0)
-        }
-        return CGSize(width: width, height: height)
-    }
-
-    /// The cards in `order`, with the capacity card (its height, if there is one) before them in the first place.
-    static func arrange(_ heights: [CGFloat], lead: CGFloat?, cols: Int, colWidth: CGFloat, spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
-        guard let lead else { return arrange(heights, cols: cols, colWidth: colWidth, spacing: spacing, in: bounds) }
-        let all = arrange([lead] + heights, cols: cols, colWidth: colWidth, spacing: spacing, in: bounds)
-        return { order in Array(all([0] + order.map { $0 + 1 }).dropFirst()) }
-    }
-
-    /// The cards in `order`, row by row: a column's width each, every card in a row the row's tallest height.
-    static func arrange(_ heights: [CGFloat], cols: Int, colWidth: CGFloat, spacing: CGFloat, in bounds: CGRect) -> ([Int]) -> [CGRect] {
-        { order in
-            var out: [CGRect] = [], y = bounds.minY
-            for start in stride(from: 0, to: order.count, by: cols) {
-                let row = order[start..<min(start + cols, order.count)]
-                let h = row.map { heights[$0] }.max() ?? 0
-                for (c, _) in row.enumerated() {
-                    out.append(CGRect(x: bounds.minX + CGFloat(c) * (colWidth + spacing), y: y, width: colWidth, height: h))
-                }
-                y += h + spacing
-            }
-            return out
-        }
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let cards = cards(subviews), lead = lead(subviews)
-        let g = grid(cards, lead: lead, width: bounds.width)
-        let heights = cards.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
-        let leadHeight = lead.map { $0.sizeThatFits(ProposedViewSize(width: g.colWidth, height: nil)).height }
-        // without a drag, the cards in their order; while one is dragged, the others around where it lands
-        let plan = ProfileDragPlan(count: cards.count, dragged: dragged, offset: offset,
-                                   arrange: Self.arrange(heights, lead: leadHeight, cols: g.cols, colWidth: g.colWidth, spacing: spacing, in: bounds))
-        plan.place(cards, socket: subviews.first { $0[ProfileDragSocket.self] }, landing: landing)
-        // the capacity card keeps the first place: as tall as the first row's tallest card
-        if let lead, let leadHeight {
-            let first = Self.arrange([leadHeight] + heights, cols: g.cols, colWidth: g.colWidth, spacing: spacing, in: bounds)(Array(0...heights.count))[0]
-            lead.place(at: first.origin, proposal: ProposedViewSize(first.size))
+extension ProfileCards {
+    /// The dashboard's cards (audit_ui's grid of them, dragged into another order: ProfileOrderViews.swift), each an AccountCard.
+    init(model: LauncherModel, actions: LauncherActions, lead: AnyView? = nil) {
+        self.init(live: LiveValue([model]) { model.shownRows.map { AccountCard.slots($0) } }, lead: lead,
+                  move: { model.move($0, to: $1, among: $2, save: actions.moveProfile) }) { id in
+            if let row = model.shownRows.first(where: { $0.id == id }) { AccountCard(row: row, actions: actions) }
         }
     }
 }
 
-/// A dashboard row's limit slots: every card in a visual row gets the same, so their bars and keys line up. In order: the
-/// strip (ProfileControls, one height for every kind), then one slot per limit, Credits counting as one, as many as the
-/// card in the row with the most; a card with fewer leaves the rest blank. Every slot is as tall as the tallest thing a
-/// card in the row puts in one (a bar row, the Credits bar, a full limit's row). Only the dashboard's cards have them;
-/// the Dock icon's panel, the Switch page and the widget don't.
-struct CardSlots: Equatable {
-    /// The limit slots.
-    var count: Int
-    /// Some card in the row has the Credits bar, or a full limit's rows (beside the WEEK FULL box): a slot holds one.
-    var credits = false
-    var fullRows = false
-    /// The head and the strip under it (icon, name, account and its note line; the switches, stacked in a narrow card), as
-    /// tall as the row's tallest (its own as measured, CardHeaderHeights), so slot 1 starts level.
-    var header: CGFloat = 0
-    /// The card it's for (the render's marks).
-    var card = ""
-
-    /// Every card, the slots of its row: the cards in rows of `cols`, in order. One card per row has its own, so no
-    /// blank slots.
-    /// `lead`: the capacity card holds the first place of the first row, so that row has one account card fewer (none when a row holds one).
-    static func rows(_ cards: [CardSlots], cols: Int, lead: Bool = false) -> [CardSlots] {
-        let cols = max(1, cols)
-        var rows: [ArraySlice<CardSlots>] = []
-        var start = 0
-        if lead { rows.append(cards[0..<min(cols - 1, cards.count)]); start = min(cols - 1, cards.count) }
-        while start < cards.count { rows.append(cards[start..<min(start + cols, cards.count)]); start += cols }
-        return rows.flatMap { row in
-            row.map { c in
-                CardSlots(count: row.map(\.count).max() ?? 0, credits: row.contains { $0.credits },
-                          fullRows: row.contains { $0.fullRows }, header: row.map(\.header).max() ?? 0, card: c.card)
-            }
-        }
-    }
-
-    /// Slots, for a card style that draws its limits in rows; the rings and the big numbers put them side by side.
-    func on(_ design: PanelDesign) -> CardSlots? { design == .glow || design == .segments || design == .pace ? self : nil }
-    /// The space between slots: the style's own between its bar rows (LimitsView).
-    static func spacing(_ design: PanelDesign) -> CGFloat { design == .glow ? 8 : 9 }
-    /// The dashboard's cards' coordinate space, for the slots' marks.
-    static let space = "cardSlots"
-    /// Offscreen renders only: the slots and keys mark where they are (CardSlotMarks), so the render can check a row.
-    static var marks = false
-}
-
-/// Where each slot and each card's keys are, in the dashboard's cards (CardSlots.space): card id → tops, and
-/// "keys:" + id → the keys' top. Only the render reads it, to check that a row lines up.
-struct CardSlotMarks: PreferenceKey {
-    static var defaultValue: [String: [CGFloat]] = [:]
-    static func reduce(value: inout [String: [CGFloat]], nextValue: () -> [String: [CGFloat]]) {
-        value.merge(nextValue()) { $0 + $1 }
-    }
-}
-
-/// Each dashboard card's head and strip as it draws them (card id → height), for its row's CardSlots.header.
-struct CardHeaderHeights: PreferenceKey {
-    static var defaultValue: [String: CGFloat] = [:]
-    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) {
-        value.merge(nextValue()) { max($0, $1) }
-    }
-}
-
-private struct CardSlotsKey: EnvironmentKey { static let defaultValue: CardSlots? = nil }
-extension EnvironmentValues {
-    /// The slots of a dashboard card's row (ProfileCards); nil everywhere else.
-    var cardSlots: CardSlots? {
-        get { self[CardSlotsKey.self] }
-        set { self[CardSlotsKey.self] = newValue }
-    }
-}
-
-extension View {
-    /// Marks this view's top for CardSlotMarks under `key`, in the render only (CardSlots.marks); nothing without a key.
-    @ViewBuilder func cardSlotMark(_ key: String?) -> some View {
-        if let key, CardSlots.marks {
-            background(GeometryReader { g in
-                Color.clear.preference(key: CardSlotMarks.self, value: [key: [g.frame(in: .named(CardSlots.space)).minY]])
-            })
-        } else { self }
-    }
-}
+// (a dashboard row's limit slots, CardSlots, are audit_ui's: LimitValues.swift)
 
 struct AccountCard: View {
     let row: AccountRow
@@ -1566,7 +1387,7 @@ struct AccountCard: View {
     /// so nothing about their usage), then Sign in to another account…. An account opens the Switch page with it picked.
     private var switchMenu: some View {
         let hasStandby = !switchAccountMenu.standby.isEmpty
-        return MenuPopButton(make: { switchAccountMenu }) {
+        return MenuPopButton(pop: { switchAccountMenu.pop(from: $0) }) {
             FaceKeyLabel(tint: .orange, width: fullBox) {
                 HStack(spacing: 6) {
                     Text("Switch account")

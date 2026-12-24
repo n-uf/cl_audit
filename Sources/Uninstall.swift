@@ -11,8 +11,8 @@
 
 import AppKit
 import AppLifecycle
-import CLUI
-import SwiftUI
+import audit_ui
+import Combine
 
 enum Uninstall {
     /// What always goes, in words.
@@ -271,164 +271,57 @@ final class UninstallUI: ObservableObject {
     @Published var show = false
 }
 
-/// Settings ▸ General ▸ Uninstall cl_audit…: what always goes, a choice per profile for its folders (off by default),
-/// and Claude that must be closed first.
-struct UninstallSheet: View {
-    @ObservedObject var model: SettingsModel
-    @StateObject private var monitor = RunsMonitor()
-    @StateObject private var gate = ClickGate()    // the click-time look; closing the sheet calls it off
-    @State private var config: Set<String> = []
-    @State private var window: Set<String> = []
-    @State private var sizes: [String: Int64] = [:]
-    @State private var working: String?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.face) private var face
-
-    private var accounts: [AccountEntry] { model.saved }
-    private var deleting: Set<String> { config.union(window) }
-    /// Claude still using a folder that's about to go, each once (a Claude Code whose folder is unknown uses every profile's).
-    private var running: [ClaudeRun] { Uninstall.running(accounts, config: config, window: window, runs: monitor.runs) }
-    /// What RunsMonitor saw: nil when it couldn't check which Claude runs.
-    private var seen: [ClaudeRun]? { monitor.failed ? nil : monitor.runs }
-    private var ready: Bool {
-        working == nil && (deleting.isEmpty || (monitor.checked && Uninstall.runsBlock(accounts, config: config, window: window, runs: seen) == nil))
-    }
-    /// The Claude Code folders asked to go: a folder others share items from may go only together with theirs.
-    private func opts(_ e: AccountEntry) -> (config: String?, window: String?, block: String?) {
-        Uninstall.options(e, accounts: accounts, deleting: config)
+/// Settings ▸ General ▸ Uninstall cl_audit…: audit_ui's sheet (RemovalSheets.swift) over every profile.
+extension UninstallSheet {
+    init(model: SettingsModel) {
+        func watch(_ o: LiveOwner) -> RemovalWatch { o.object as! RemovalWatch }
+        self.init(owner: LiveOwner(RemovalWatch()), value: { Self.value(watch($0), model.saved, $1) }, actions: { o in
+            let w = watch(o)
+            return UninstallActions(
+                opened: { w.open(model.saved, folders: model.saved.flatMap(AccountRemoval.folders)) }, closed: { w.close() },
+                checkAgain: { w.monitor.refresh() }, uninstall: { Self.confirmThenGo(w, model.saved, $0) })
+        })
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Uninstall cl_audit").font(.system(size: 15, weight: .semibold))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("ALWAYS REMOVED").font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
-                ForEach(Uninstall.always(), id: \.self) { bullet($0) }
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(accounts) { e in profileRow(e) }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .faceWindow(radius: 6)
-            Text("Dock: cl_audit's pins go; your other pins stay as they are.").font(.system(size: 11)).foregroundStyle(.secondary)
-            if monitor.failed, let why = Uninstall.runsBlock(accounts, config: config, window: window, runs: nil) { failedBox(why) }
-            else if !running.isEmpty { runningBox }
-            HStack(spacing: 10) {
-                Button("Cancel") { dismiss() }.buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
-                    .disabled(working != nil)
-                Spacer()
-                if let w = working { ProgressView().controlSize(.small); Text(w).font(.system(size: 11.5)).foregroundStyle(.secondary) }
-                Button(deleting.isEmpty ? "Uninstall" : "Uninstall and delete folders") { confirmThenGo() }
-                    .buttonStyle(.pill(.red, compact: true)).disabled(!ready)
-            }
-        }
-        .padding(20)
-        .frame(width: 480)
-        .onAppear {
-            monitor.start(folders: accounts.map(\.configDir))
-            let list = accounts.flatMap(AccountRemoval.folders)
-            DispatchQueue.global(qos: .utility).async {
-                let s = Dictionary(list.map { ($0, AccountRemoval.size($0)) }, uniquingKeysWith: { a, _ in a })
-                DispatchQueue.main.async { sizes = s }
-            }
-        }
-        .onDisappear { gate.cancel(); monitor.stop() }
-    }
-
-    @ViewBuilder private func profileRow(_ e: AccountEntry) -> some View {
-        let o = opts(e)
-        VStack(alignment: .leading, spacing: 5) {
-            Text(e.name).font(.system(size: 12.5, weight: .medium))
-            if let c = o.config {
-                check("Delete \(c)\(size(c)), signed out first", on: config.contains(e.id), disabled: o.block != nil, note: o.block) { toggle(&config, e.id) }
-            } else {
-                Text("\(e.configDir) · never deleted").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            if let w = o.window {
-                check("Delete its Claude window data\(size(w))", on: window.contains(e.id)) { toggle(&window, e.id) }
-            } else {
-                Text(e.desktop == .standard ? "The standard window · never deleted" : "No window data of its own").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 11).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04))
-    }
-
-    private func size(_ path: String) -> String {
-        sizes[path].map { " (\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)))" } ?? ""
-    }
-
-    private func toggle(_ set: inout Set<String>, _ id: String) { if set.contains(id) { set.remove(id) } else { set.insert(id) } }
-
-    private func check(_ title: String, on: Bool, disabled: Bool = false, note: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? face.danger : .secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 11.5))
-                    if let note { Text(note).font(.system(size: 10.5)).foregroundStyle(.secondary) }
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).disabled(disabled || working != nil).opacity(disabled ? 0.5 : 1)
-    }
-
-    private func bullet(_ s: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Circle().fill(Color.secondary.opacity(0.6)).frame(width: 4, height: 4).alignmentGuide(.firstTextBaseline) { $0.height / 2 + 4 }
-            Text(s).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// Which Claude runs couldn't be checked: no folder goes until it can be.
-    private func failedBox(_ why: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(why).font(.system(size: 12, weight: .semibold)).foregroundStyle(.red)
-            Button("Check again") { monitor.refresh() }.buttonStyle(PillButtonStyle(tint: nil, compact: true))
-        }
-        .padding(10)
-        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    /// Claude still using folders that are about to go: they must be closed first.
-    private var runningBox: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Close Claude first: it's using folders that would be deleted").font(.system(size: 12, weight: .semibold)).foregroundStyle(.red)
-            ForEach(running, id: \.id) { r in
-                Text(r.words)
-                    .font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
-            }
-            Button("Check again") { monitor.refresh() }.buttonStyle(PillButtonStyle(tint: nil, compact: true))
-        }
-        .padding(10)
-        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+    private static func value(_ w: RemovalWatch, _ accounts: [AccountEntry], _ choice: UninstallChoice) -> UninstallValue {
+        // what keeps the chosen folders, from what RunsMonitor saw (nil when it couldn't check)
+        func block(_ runs: [ClaudeRun]?) -> String? { Uninstall.runsBlock(accounts, config: choice.config, window: choice.window, runs: runs) }
+        return UninstallValue(
+            always: Uninstall.always(),
+            profiles: accounts.map { e in
+                // (a folder others share items from may go only together with theirs)
+                let o = Uninstall.options(e, accounts: accounts, deleting: choice.config)
+                return .init(id: e.id, name: e.name, config: o.config.map { "Delete \($0)\(w.size($0)), signed out first" }, configLine: "\(e.configDir) · never deleted",
+                             configBlock: o.config == nil ? nil : o.block, window: o.window.map { "Delete its Claude window data\(w.size($0))" },
+                             windowLine: e.desktop == .standard ? "The standard window · never deleted" : "No window data of its own")
+            },
+            unchecked: w.monitor.failed ? block(nil) : nil,
+            running: Uninstall.running(accounts, config: choice.config, window: choice.window, runs: w.monitor.runs).map(\.words),
+            ready: w.working == nil && (choice.isEmpty || (w.monitor.checked && block(w.seen) == nil)), working: w.working)
     }
 
     /// Folders chosen: they go only on a look made now (couldn't check, or Claude using one, keeps them all; the box says why).
     /// The choices can't change meanwhile (`working` disables them).
-    private func confirmThenGo() {
-        guard !gate.busy, working == nil else { return }
-        guard !deleting.isEmpty else { go(); return }
-        let c = config, w = window
-        working = "Checking which Claude is running…"
+    private static func confirmThenGo(_ watch: RemovalWatch, _ accounts: [AccountEntry], _ choice: UninstallChoice) {
+        guard !watch.gate.busy, watch.working == nil else { return }
+        guard !choice.isEmpty else { go(watch, choice); return }
+        watch.working = "Checking which Claude is running…"
         // closing the sheet meanwhile drops the look, and nothing is uninstalled or deleted
-        gate.look(monitor) { fresh in
-            working = nil
-            guard Uninstall.runsBlock(accounts, config: c, window: w, runs: fresh) == nil else { return }
-            go()
+        watch.gate.look(watch.monitor) { fresh in
+            watch.working = nil
+            guard Uninstall.runsBlock(accounts, config: choice.config, window: choice.window, runs: fresh) == nil else { return }
+            go(watch, choice)
         }
     }
 
-    private func go() {
-        let c = config, w = window, app = Bundle.main.bundleURL
-        working = "Uninstalling…"
+    private static func go(_ watch: RemovalWatch, _ choice: UninstallChoice) {
+        let app = Bundle.main.bundleURL
+        watch.working = "Uninstalling…"
         AgentStarter.shared.suspended = true          // the agent is meant to stop now
         DispatchQueue.global(qos: .userInitiated).async {
             // a full look, here: the sign-outs must run with the `claude` that is really there, never with nothing
-            let first = Uninstall.run(deleteConfig: c, deleteWindow: w, trash: app, claude: ClaudeCLI.find(),
-                                      log: { line in DispatchQueue.main.async { working = line } })
+            let first = Uninstall.run(deleteConfig: choice.config, deleteWindow: choice.window, trash: app, claude: ClaudeCLI.find(),
+                                      log: { line in DispatchQueue.main.async { watch.working = line } })
             DispatchQueue.main.async {
                 let report = Uninstall.sayProblems(first)
                 let a = NSAlert()

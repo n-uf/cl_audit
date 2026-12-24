@@ -18,6 +18,7 @@
 
 import AddressPrivacy
 import AgentUsageDirect
+import audit_ui
 import ClaudeAuth
 import Foundation
 import ProfileCore

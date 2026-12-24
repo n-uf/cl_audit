@@ -22,6 +22,7 @@
 // ending well (the script leaves a marker, ClaudeCLI.openLogin) says it's done.
 
 import AppKit
+import audit_ui
 import ProfileCore
 
 final class SwitchRunner: ObservableObject {

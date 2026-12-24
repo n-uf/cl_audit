@@ -764,12 +764,12 @@ struct MenuBarCard: View {
             }
             if entry.menuBar {
                 SRow(label: "Style", info: "How the icon draws the usage: two bars (the 5-hour limit over the week), a ring (the week outside, the 5-hour limit inside), with or without the fuller limit as a number, or just numbers.", stacked: true) {
-                    STiles(tiles: MenuBarStyle.allCases.map { st in
+                    TileGrid(tiles: MenuBarStyle.allCases.map { st in
                         .init(id: st, title: st.title, help: "\(st.title): \(st.blurb)", picture: tilePicture { $0.style = st })
                     }, selected: look.style, minWidth: 96, pictureHeight: 24) { st in set { $0.style = st } }
                 }
                 SRow(label: "Colours", info: "Levels: green, amber, red, then crimson from 95 % as the limits fill up. System: the menu bar's own colour, like Apple's icons (a full limit shows by its countdown, as macOS doesn't colour these icons). Accent: your Mac's accent colour, following it when it changes. Profile colour: this profile's colour.", stacked: true) {
-                    STiles(tiles: MenuBarColours.allCases.map { c in
+                    TileGrid(tiles: MenuBarColours.allCases.map { c in
                         .init(id: c, title: c.title, help: "\(c.title): \(c.blurb)", picture: tilePicture { $0.colours = c })
                     }, selected: look.colours, minWidth: 96, pictureHeight: 24) { c in set { $0.colours = c } }
                 }

@@ -1,55 +1,10 @@
 // WindowRows: the "MCP settings" and "Scheduled tasks" rows of What happens, for an import and for a restore (ImportPage.swift,
 // RestorePage.swift). The rules are SessionsRestoreWindow.swift's: MCP settings are left out unless asked and added only where the
 // profile has no claude_desktop_config.json; an import's tasks are left out unless asked, and come paused.
+// Here: the rows' words and what they say of a plan. The rows themselves are audit_ui's (ComingRows.swift).
 
-import CLUI
-import SwiftUI
-
-private struct RowText {
-    let face: FaceTheme
-    func value(_ s: String, color: Color? = nil) -> some View {
-        Text(s).font(.system(size: 12.5)).foregroundStyle(color ?? face.soft).fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    func small(_ s: String, color: Color? = nil) -> some View {
-        Text(s).font(.system(size: 10.5)).foregroundStyle(color ?? face.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-    }
-    func key(_ show: String, _ hide: String, _ on: Binding<Bool>) -> some View {
-        Button { on.wrappedValue.toggle() } label: {
-            Text(on.wrappedValue ? hide : show).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-        }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(face.muted)
-    }
-    func lines(_ list: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(list.prefix(60).enumerated()), id: \.offset) { _, s in
-                Text(s).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(face.muted).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if list.count > 60 { Text("…and \(list.count - 60) more").font(.system(size: 10.5)).foregroundStyle(face.muted) }
-        }
-        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(face.text.opacity(0.05)))
-    }
-    /// The MCP servers' list: each server's lines (WindowWords.serverLines), its whole command line on pointing at it, and the
-    /// line of what to look at in the caution colour.
-    func servers(_ list: [SessionsRestore.ConfigPlan.Server], more: Int, caution: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(list.prefix(60).enumerated()), id: \.offset) { _, s in
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(Array(WindowWords.serverLines(s).enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(line.hasPrefix("  look first:") ? caution : face.muted)
-                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .help(s.full.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-            }
-            let rest = max(0, list.count - 60) + more
-            if rest > 0 { Text("…and \(rest) more").font(.system(size: 10.5)).foregroundStyle(face.muted) }
-        }
-        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(face.text.opacity(0.05)))
-    }
-}
+import audit_ui
+import Foundation
 
 /// The words of the two rows (so a check can read them).
 enum WindowWords {
@@ -198,94 +153,71 @@ enum WindowWords {
     }
 }
 
-struct McpRow: View {
-    let entry: AccountEntry
-    @ObservedObject var runner: RestoreRunner
-    var imported: Bool
-    var choose: ((Bool) -> Void)? = nil
-    @State private var showServers = SetupRow.renderOpen
-    @Environment(\.face) private var face
+extension McpRow {
+    init(entry: AccountEntry, runner: RestoreRunner, imported: Bool, choose: ((Bool) -> Void)? = nil) {
+        let name = entry.name.isEmpty ? "this profile" : entry.name
+        self.init(live: LiveValue([runner]) { Self.value(runner, name: name, imported: imported, chooses: choose != nil) }, choose: choose)
+    }
 
-    private var name: String { entry.name.isEmpty ? "this profile" : entry.name }
-
-    var body: some View {
-        let t = RowText(face: face)
-        if let cp = runner.plan?.config, cp.present || cp.leftOutAtSource != nil {
-            SRow(label: "MCP settings", info: "The MCP servers in the Claude window's claude_desktop_config.json in the \(imported ? "file" : "backup"), and nothing else of that file: the window's other settings, its permission and consent settings among them, never come. MCP servers run commands on their own, so they are left out unless you add them. Adding writes a claude_desktop_config.json that holds only those servers, and only where \(name) has none yet: one that is here stays as it is, byte for byte, and nothing is merged into it. Undo is meant to take back what was added; it may not bring everything back.", stacked: true) {
-                VStack(alignment: .leading, spacing: 6) {
-                    let undone = runner.phase == .undone
-                    if let r = runner.receipt, undone || runner.phase == .done || runner.phase == .sidebar {
-                        t.value(WindowWords.configDone(cp, added: r.configAdded, undone: undone, name: name, imported: imported,
-                                                       leftByUndo: r.problems.contains(WindowWords.configChangedProblem)))
-                        if !undone, r.configAdded { t.small(WindowWords.configUndoNote) }
-                    } else {
-                        t.value(WindowWords.configValue(cp, name: name, imported: imported), color: cp.unreadable ? face.caution : nil)
-                    }
-                    if runner.phase == .ready, cp.present, !cp.unreadable, cp.status == .new, let choose {
-                        Menu {
-                            Button("Leave them out") { choose(false) }
-                            Button("Add them") { choose(true) }
-                        } label: { MenuWell(text: cp.leftOut ? "Leave them out" : "Add them", fill: true) }
-                        .faceMenuFill()
-                    }
-                    if !undone, let l = WindowWords.lacking(cp, name: name, imported: imported) { t.small(l, color: face.caution) }
-                    if !undone, cp.present, !cp.unreadable, cp.status == .new, let o = WindowWords.otherKeys(cp) { t.small(o) }
-                    if !cp.servers.isEmpty {
-                        if !undone, cp.status == .new, let f = WindowWords.flagged(cp) { t.small(f, color: face.caution) }
-                        let k = WindowWords.serversKey(cp, imported: imported)
-                        t.key(k.show, k.hide, $showServers)
-                        if showServers {
-                            t.servers(cp.servers, more: cp.moreServers, caution: face.caution)
-                            t.small(WindowWords.neverShown)
-                        }
-                    }
-                }
-            }
+    private static func value(_ runner: RestoreRunner, name: String, imported: Bool, chooses: Bool) -> ComingValue? {
+        guard let cp = runner.plan?.config, cp.present || cp.leftOutAtSource != nil else { return nil }
+        var parts: [ComingValue.Part] = []
+        let undone = runner.phase == .undone
+        if let r = runner.receipt, undone || runner.phase == .done || runner.phase == .sidebar {
+            parts.append(.value(WindowWords.configDone(cp, added: r.configAdded, undone: undone, name: name, imported: imported,
+                                                       leftByUndo: r.problems.contains(WindowWords.configChangedProblem))))
+            if !undone, r.configAdded { parts.append(.small(WindowWords.configUndoNote)) }
+        } else {
+            parts.append(.value(WindowWords.configValue(cp, name: name, imported: imported), caution: cp.unreadable))
         }
+        if runner.phase == .ready, cp.present, !cp.unreadable, cp.status == .new, chooses {
+            parts.append(.choice(leave: "Leave them out", add: "Add them", adding: !cp.leftOut))
+        }
+        if !undone, let l = WindowWords.lacking(cp, name: name, imported: imported) { parts.append(.small(l, caution: true)) }
+        if !undone, cp.present, !cp.unreadable, cp.status == .new, let o = WindowWords.otherKeys(cp) { parts.append(.small(o)) }
+        if !cp.servers.isEmpty {
+            if !undone, cp.status == .new, let f = WindowWords.flagged(cp) { parts.append(.small(f, caution: true)) }
+            let k = WindowWords.serversKey(cp, imported: imported)
+            // each server's lines, its whole command line on pointing at it, and the line of what to look at in the caution colour
+            // (the ones past the first sixty are counted, not listed: 100000 servers in a file are never all worded)
+            parts.append(.list(.init(id: "servers", show: k.show, hide: k.hide, groups: cp.servers.prefix(60).map { s in
+                let lines = WindowWords.serverLines(s)
+                return .init(lines, help: s.full.replacingOccurrences(of: NSHomeDirectory(), with: "~"),
+                             caution: Set(lines.indices.filter { lines[$0].hasPrefix("  look first:") }))
+            }, more: max(0, cp.servers.count - 60) + cp.moreServers, note: WindowWords.neverShown)))
+        }
+        return ComingValue(label: "MCP settings", info: "The MCP servers in the Claude window's claude_desktop_config.json in the \(imported ? "file" : "backup"), and nothing else of that file: the window's other settings, its permission and consent settings among them, never come. MCP servers run commands on their own, so they are left out unless you add them. Adding writes a claude_desktop_config.json that holds only those servers, and only where \(name) has none yet: one that is here stays as it is, byte for byte, and nothing is merged into it. Undo is meant to take back what was added; it may not bring everything back.", parts: parts)
     }
 }
 
-struct TasksRow: View {
-    let entry: AccountEntry
-    @ObservedObject var runner: RestoreRunner
-    var choose: ((Bool) -> Void)? = nil
-    @State private var showTasks = SetupRow.renderOpen
-    @Environment(\.face) private var face
+extension TasksRow {
+    init(entry: AccountEntry, runner: RestoreRunner, choose: ((Bool) -> Void)? = nil) {
+        self.init(live: LiveValue([runner]) { Self.value(runner, entry: entry, chooses: choose != nil) }, choose: choose)
+    }
 
-    private var name: String { entry.name.isEmpty ? "this profile" : entry.name }
-
-    var body: some View {
-        let t = RowText(face: face)
-        if let tp = runner.plan?.taskPlan, tp.present {
-            let imported = tp.imported
-            SRow(label: "Scheduled tasks", info: imported
-                 ? "The file's scheduled tasks, each with its prompt. Left out unless you add them; added, they come into the folder of the account \(name) works on now, only when that folder has no task file (one that is here stays), and every one paused, so nothing runs twice. A task comes only with its prompt. The sessions a task ran come in with it. Undo is meant to take back what was added; it may not bring everything back."
-                 : "The account in use's task file comes back only when none is here, as it was in the backup (its own tasks, not paused), with the prompts that are missing.", stacked: true) {
-                VStack(alignment: .leading, spacing: 6) {
-                    let undone = runner.phase == .undone
-                    if imported, let r = runner.receipt, undone || runner.phase == .done || runner.phase == .sidebar {
-                        t.value(WindowWords.tasksDone(r.tasksAdded, count: r.tasksAddedCount, risky: r.tasksRisky, undone: undone, leftOut: tp.leftOut))
-                        if !undone, !r.tasksAdded.isEmpty { t.small(WindowWords.turnOn(WindowWords.window(entry)), color: face.caution) }
-                    } else {
-                        t.value(WindowWords.tasksValue(tp, imported: imported))
-                        if imported, runner.phase == .ready, tp.status == .new, tp.comingCount > 0, let choose {
-                            Menu {
-                                Button("Leave them out") { choose(false) }
-                                Button("Add them, paused") { choose(true) }
-                            } label: { MenuWell(text: tp.leftOut ? "Leave them out" : "Add them, paused", fill: true) }
-                            .faceMenuFill()
-                        }
-                        if imported, !undone, tp.status == .new, tp.comingCount > 0 { t.small((tp.leftOut ? "If added: " : "") + WindowWords.turnOn(WindowWords.window(entry))) }
-                        if imported, !undone, tp.status == .new, let w = WindowWords.riskyWords(tp) { t.small(w, color: face.caution) }
-                    }
-                    let lines = WindowWords.taskLines(tp)
-                    if !undone, !lines.isEmpty {
-                        let notAdded = tp.status == .new ? tp.tasks.filter { $0.why != nil }.count : 0
-                        t.key(WindowWords.tasksKey(notAdded, imported: imported), "Hide the tasks", $showTasks)
-                        if showTasks { t.lines(lines) }
-                    }
-                }
+    private static func value(_ runner: RestoreRunner, entry: AccountEntry, chooses: Bool) -> ComingValue? {
+        guard let tp = runner.plan?.taskPlan, tp.present else { return nil }
+        let imported = tp.imported, name = entry.name.isEmpty ? "this profile" : entry.name
+        var parts: [ComingValue.Part] = []
+        let undone = runner.phase == .undone
+        if imported, let r = runner.receipt, undone || runner.phase == .done || runner.phase == .sidebar {
+            parts.append(.value(WindowWords.tasksDone(r.tasksAdded, count: r.tasksAddedCount, risky: r.tasksRisky, undone: undone, leftOut: tp.leftOut)))
+            if !undone, !r.tasksAdded.isEmpty { parts.append(.small(WindowWords.turnOn(WindowWords.window(entry)), caution: true)) }
+        } else {
+            parts.append(.value(WindowWords.tasksValue(tp, imported: imported)))
+            if imported, tp.status == .new, tp.comingCount > 0 {
+                if runner.phase == .ready, chooses { parts.append(.choice(leave: "Leave them out", add: "Add them, paused", adding: !tp.leftOut)) }
+                if !undone { parts.append(.small((tp.leftOut ? "If added: " : "") + WindowWords.turnOn(WindowWords.window(entry)))) }
             }
+            if imported, !undone, tp.status == .new, let w = WindowWords.riskyWords(tp) { parts.append(.small(w, caution: true)) }
         }
+        let lines = WindowWords.taskLines(tp)
+        if !undone, !lines.isEmpty {
+            let notAdded = tp.status == .new ? tp.tasks.filter { $0.why != nil }.count : 0
+            parts.append(.list(.init(id: "tasks", show: WindowWords.tasksKey(notAdded, imported: imported), hide: "Hide the tasks", lines: lines)))
+        }
+        return ComingValue(label: "Scheduled tasks", info: imported
+            ? "The file's scheduled tasks, each with its prompt. Left out unless you add them; added, they come into the folder of the account \(name) works on now, only when that folder has no task file (one that is here stays), and every one paused, so nothing runs twice. A task comes only with its prompt. The sessions a task ran come in with it. Undo is meant to take back what was added; it may not bring everything back."
+            : "The account in use's task file comes back only when none is here, as it was in the backup (its own tasks, not paused), with the prompts that are missing.", parts: parts)
     }
 }

@@ -4,8 +4,6 @@
 
 import AppKit
 import audit_ui
-import CLUI
-import SwiftUI
 
 enum AppIconStyle: String, CaseIterable, Identifiable {
     case panel, stack, meter, levels, knob, monogram
@@ -448,92 +446,38 @@ enum AppIcon {
     }
 }
 
-/// Settings ▸ General ▸ App icon: the designs in rows like the profiles' Icon gallery; the chosen one opens into a
-/// lane under its row — Front panel's choices (each drawn as the icon it gives), or the icon at Dock sizes.
-struct AppIconPicker: View {
-    @ObservedObject private var prefs = AppIconPrefs.shared
-    @Environment(\.face) private var face
-    static let labelWidth: CGFloat = 50
-    /// "Monogram" in semibold 9 pt is about 49 pt wide: the tile and its padding.
-    static let tileMinWidth: CGFloat = 56
-
-    /// The six designs in one sunken row (the chosen one raised), then, in one pane, Front panel's choices as label
-    /// rows, or how the chosen design looks at Dock sizes.
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // a tile is at least as wide as its longest name ("Monogram", never broken): a narrow card puts the rest on a second row
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.tileMinWidth), spacing: 2)], spacing: 2) {
-                ForEach(AppIconStyle.allCases, id: \.self) { tile($0) }
-            }
-                .padding(4)
-                .faceWindow(radius: 6)
-            lane
-                .padding(.horizontal, 9).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SurfaceShape(surface: face.strip, radius: 7))
-        }
+/// Settings ▸ General ▸ App icon: audit_ui's picker (AppIconPicker.swift) on the app's preference.
+extension AppIconPicker {
+    init() {
+        let prefs = AppIconPrefs.shared
+        self.init(live: LiveValue([prefs]) { Self.choices(prefs) },
+                  pick: { id in if let s = AppIconStyle(rawValue: id) { prefs.style = s } },
+                  pickInRow: { row, id in
+                      switch row {
+                      case "plate": if let v = PanelPlate(rawValue: id) { prefs.look.plate = v }
+                      case "display": if let v = PanelDisplay(rawValue: id) { prefs.look.display = v }
+                      case "keys": if let v = PanelKeys(rawValue: id) { prefs.look.keys = v }
+                      case "slot": if let v = PanelSlot(rawValue: id) { prefs.look.slot = v }
+                      default: break
+                      }
+                  })
     }
 
-    func tile(_ s: AppIconStyle) -> some View {
-        let on = prefs.style == s
-        return VStack(spacing: 3) {
-            Image(nsImage: AppIcon.image(s, look: prefs.look, pixels: 96)).resizable().frame(width: 36, height: 36)
-            TileName(title: s.title, chosen: on, size: 9)       // whole, on two lines if it must, the same height chosen or not
+    private static func choices(_ prefs: AppIconPrefs) -> AppIconChoices {
+        let style = prefs.style, look = prefs.look
+        /// One of Front panel's choices, each drawn as the icon it gives.
+        func row<V: RawRepresentable & CaseIterable>(_ id: String, _ label: String, _ path: WritableKeyPath<PanelLook, V>,
+                                                     _ title: (V) -> String) -> AppIconChoices.Row where V.RawValue == String {
+            AppIconChoices.Row(id: id, label: label, choices: V.allCases.map { v in
+                var l = look; l[keyPath: path] = v
+                return .init(id: v.rawValue, title: title(v), picture: AppIcon.image(.panel, look: l, pixels: 56))
+            }, chosen: look[keyPath: path].rawValue)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .padding(.vertical, 5).padding(.horizontal, 1)
-        .background { if on { RaisedShape(finish: face.key, radius: 5, pressed: false) } }
-        .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeOut(duration: 0.15)) { prefs.style = s } }
-        .help("\(s.title) app icon")
-    }
-
-    @ViewBuilder var lane: some View {
-        if prefs.style == .panel {
-            VStack(alignment: .leading, spacing: 6) {
-                optionRow("Plate", PanelPlate.allCases, \.plate) { $0.title }
-                optionRow("Display", PanelDisplay.allCases, \.display) { $0.title }
-                optionRow("Keys", PanelKeys.allCases, \.keys) { $0.title }
-                optionRow("Slot", PanelSlot.allCases, \.slot) { $0.title }
-            }
-        } else {
-            HStack(alignment: .center, spacing: 8) {
-                Text("Dock sizes").font(.system(size: 11, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                    .frame(width: Self.labelWidth + 14, alignment: .leading)
-                    .cutLabelWatch("Dock sizes", font: .system(size: 11, weight: .semibold))
-                HStack(alignment: .bottom, spacing: 12) {
-                    ForEach([48, 40, 32, 24], id: \.self) { pt in
-                        Image(nsImage: AppIcon.image(prefs.style, look: prefs.look, pixels: pt * 2)).resizable()
-                            .frame(width: CGFloat(pt), height: CGFloat(pt))
-                    }
-                }
-            }
-        }
-    }
-
-    /// One of Front panel's choices: its label on the left, the choices after it (wrapping in a narrow column).
-    func optionRow<V: Hashable>(_ label: String, _ options: [V], _ path: WritableKeyPath<PanelLook, V>,
-                                title: @escaping (V) -> String) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(label).font(.system(size: 11, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                .frame(width: Self.labelWidth, alignment: .leading)
-                .cutLabelWatch(label, font: .system(size: 11, weight: .semibold))
-            FlowLayout(spacing: 2) {
-                ForEach(options, id: \.self) { o in
-                    let on = prefs.look[keyPath: path] == o
-                    VStack(spacing: 2) {
-                        Image(nsImage: AppIcon.image(.panel, look: { var l = prefs.look; l[keyPath: path] = o; return l }(), pixels: 56))
-                            .resizable().frame(width: 26, height: 26)
-                        Text(title(o)).font(.system(size: 9, weight: on ? .semibold : .regular))
-                            .foregroundStyle(on ? face.text : face.muted).lineLimit(1).fixedSize()
-                    }
-                    .padding(.horizontal, 3).padding(.vertical, 3)
-                    .background { if on { RaisedShape(finish: face.key, radius: 5, pressed: false) } }
-                    .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { prefs.look[keyPath: path] = o } }
-                    .help("\(label): \(title(o))")
-                }
-            }
-        }
+        return AppIconChoices(
+            designs: AppIconStyle.allCases.map { .init(id: $0.rawValue, title: $0.title, picture: AppIcon.image($0, look: look, pixels: 96)) },
+            chosen: style.rawValue,
+            rows: style != .panel ? [] : [row("plate", "Plate", \.plate) { $0.title }, row("display", "Display", \.display) { $0.title },
+                                          row("keys", "Keys", \.keys) { $0.title }, row("slot", "Slot", \.slot) { $0.title }],
+            sizes: style == .panel ? [] : [48, 40, 32, 24].map { .init(points: $0, picture: AppIcon.image(style, look: look, pixels: $0 * 2)) })
     }
 }

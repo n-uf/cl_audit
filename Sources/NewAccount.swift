@@ -8,6 +8,7 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import ProfileCore
 import CLUI
 import SwiftUI
@@ -678,9 +679,9 @@ struct NewAccountView: View {
     static let column: CGFloat = 340
     static let rowsFit = SRow<EmptyView>.stackBelow   // Claude Code's rows side by side from here (Settings uses it too)
     static let smallRowsFit: CGFloat = 330     // the small cards' rows (a name, swatches, a switch) fit down to here
-    /// The ten colour swatches (SwatchRow: 22 pt each with 2 pt between) beside the label column, with the card's padding:
+    /// The ten colour swatches (SwatchRow: 24 pt each with 2 pt between) beside the label column, with the card's padding:
     /// narrower, the Colour row stacks so they stay one row.
-    static let swatchesInline: CGFloat = 430
+    static let swatchesInline: CGFloat = 450
     static let pad: CGFloat = 16, gap: CGFloat = 12
 
     static func columns(for w: CGFloat) -> Columns {
@@ -1334,7 +1335,7 @@ struct NewAccountView: View {
                 .help(runLines.joined(separator: "\n"))
         }
         if windowHeld { sub("The window's folder is made once the desktop app is closed.") }
-        FlowLayout(spacing: 8) {
+        WrapFlowLayout(spacing: 8, alignment: .top) {
             if monitor.failed {
                 checkAgain
             } else if windowHeld {
@@ -1568,51 +1569,6 @@ struct Segments<Value: Hashable>: View {
         .padding(3)
         .background(WellShape(well: face.track, radius: 5))
         .fixedSize()
-    }
-}
-
-/// Toggle chips that wrap onto more lines when narrow.
-struct WrapChips: View {
-    let items: [(String, Bool)]
-    var tint: Color = .accentPill
-    let toggle: (Int) -> Void
-
-    /// Keys: a chosen one is latched down with its orange strip lit (no ticks, no frames).
-    var body: some View {
-        FlowLayout(spacing: 6) {
-            ForEach(items.indices, id: \.self) { i in
-                Button { toggle(i) } label: {
-                    KeyLook(latched: items[i].1, height: 22, hPad: 10) { Text(items[i].0) }
-                }
-                .buttonStyle(PressableKey())
-            }
-        }
-    }
-}
-
-extension Color { static let accentPill = Color(red: 0.85, green: 0.47, blue: 0.34) }
-
-/// Lays children out left to right, wrapping to new lines.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = (proposal.width.map { $0.isFinite ? $0 : 600 }) ?? 600
-        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
-        for s in subviews {
-            let z = s.sizeThatFits(.unspecified)
-            if x > 0 && x + z.width > maxW { y += row + spacing; x = 0; row = 0 }
-            x += z.width + spacing; row = max(row, z.height); widest = max(widest, x - spacing)
-        }
-        return CGSize(width: min(maxW, widest), height: y + row)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
-        for s in subviews {
-            let z = s.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + z.width > bounds.maxX { y += row + spacing; x = bounds.minX; row = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(z))
-            x += z.width + spacing; row = max(row, z.height)
-        }
     }
 }
 

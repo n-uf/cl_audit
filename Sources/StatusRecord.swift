@@ -456,19 +456,12 @@ enum StatusAges {
 }
 
 /// Where a limit is heading at its present rate: its percent at the reset (it may pass 100), and when it reaches 100% when
-/// that is before the reset (LimitHistory.pace works it out; the bars' tick and words draw it).
+/// that is before the reset (LimitHistory.pace works it out; the bars' tick and words draw it, while it holds: audit_ui's LimitForecast).
 struct PaceMark: Codable, Equatable {
     var projected: Double
     var reaches: Date? = nil
     /// The reset it was worked out against: a tick is drawn only for that very reset (the next window has its own rate).
     var resets: Date? = nil
-
-    /// The tick and its words are drawn only for the limit it was worked out for: the limit has a percent, the reset is the
-    /// same one (within ten minutes, as Anthropic's wobbles) and still ahead, and the time it fills, if any, is too.
-    func holds(percent: Double?, resets now: Date?, at date: Date = Date()) -> Bool {
-        guard percent != nil, let mine = resets, let now, now > date, abs(mine.timeIntervalSince(now)) < 600 else { return false }
-        return reaches.map { $0 > date } ?? true
-    }
 
     /// Past the end of the bar: the one rule for the tick's red and the words' red.
     var over: Bool { projected >= 100 }

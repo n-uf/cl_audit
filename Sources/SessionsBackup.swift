@@ -32,6 +32,7 @@
 // A source file is never changed, and a backup is a new folder: it is built under a hidden name and renamed into place
 // only when whole, never over an existing one.
 
+import audit_ui
 import Foundation
 import ProfileCore
 

@@ -6,6 +6,7 @@
 
 import AddressPrivacy
 import AppKit
+@testable import audit_ui
 import ProfileCore
 import SwiftUI
 

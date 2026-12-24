@@ -1,5 +1,6 @@
 import AddressPrivacy
 import AppKit
+@testable import audit_ui
 import CLUI
 import SwiftUI
 import UserNotifications

@@ -11,7 +11,7 @@
 
 import AddressPrivacy
 import AppKit
-import audit_ui
+@testable import audit_ui
 import ClaudeAuth
 @testable import CLUI
 import MenuRows
@@ -89,7 +89,7 @@ func previewShowsNone(_ p: AccountEntry, _ rec: StatusRecord?) -> Bool {
 func panelShowsNone(_ p: AccountEntry, _ rec: StatusRecord?) -> Bool {
     func none(_ info: DetailsInfo) -> Bool {
         info.fiveHour == nil && info.weekly == nil && info.fiveHourResets == nil && info.weeklyResets == nil
-            && info.limits.allSatisfy { $0.p == nil && $0.resets == nil } && info.full == nil
+            && info.limits.allSatisfy { $0.p == nil && $0.resets == nil } && !info.value.full
     }
     return none(samplePanel(p, status: rec)) && none(samplePanel(p, status: nil))      // (a missing record: none either)
 }
@@ -1492,7 +1492,11 @@ do {
         ("Import", "ImportPage.swift", ["runner.commit()", "runner.applyMove()"]),
         ("Restoring a backup / Import", "RestorePage.swift", ["runner.start()"]),
         ("Export and Move to another Mac", "ExportPage.swift", ["runner.start()"]),
-        ("Making the default profile", "DefaultProfilePage.swift", ["runner.start()"])]
+        // (the page is the module's: its button asks the app to start, and the app's only start is that answer)
+        ("Making the default profile", "../Modules/audit_ui/DefaultProfilePage.swift", ["actions.start()"])]
+    let defaultStarts = ((try? String(contentsOf: src.appendingPathComponent("DefaultProfilePage.swift"), encoding: .utf8)) ?? "")
+        .components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.contains("runner.start()") }
+    check(defaultStarts == ["start: { runner.start() },"], "Making the default profile: the app starts it only as the page's answer (\(defaultStarts))")
     for (flow, f, calls) in finals {
         let t = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? ""
         // (a sign-in again's retry moves nothing: it stays outside the sheet, on the same line as the switch's request)
@@ -1500,7 +1504,7 @@ do {
             !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") && calls.contains { l.contains($0) } && !l.contains("ConsentRequest(")
         }
         let uses = t.components(separatedBy: "\n").filter { l in calls.contains { l.contains($0) } }.count
-        check(uses > 0 && bare.isEmpty && t.contains(".experimentalConsent($consent)"),
+        check(uses > 0 && bare.isEmpty && (t.contains(".experimentalConsent($consent)") || t.contains(".experimentalConsent($consent, app: consentApp)")),
               "\(flow): every final button goes through the consent sheet (\(uses) found): \(bare.map { $0.trimmingCharacters(in: .whitespaces).prefix(70) })")
     }
 
@@ -2263,7 +2267,7 @@ MainActor.assumeIsolated {
     let knownDock = dockOf(e, known)
     check(known.display.tier == .lastKnown && known.display.usage?.weekly == nil && known.display.usage?.fiveHour == 12 && known.display.full == nil
           && !known.display.grey && MenuBarItems.item(MenuBarItems.Profile(show: known), now: now).countdown == nil
-          && knownDock.face.countdown == nil && !knownDock.face.stale && knownDock.panel.full == nil,
+          && knownDock.face.countdown == nil && !knownDock.face.stale && !knownDock.panel.value.full,
           "10 minutes old: last known, a full week left out, no countdown anywhere, not grey")
     check(show(rec(age: 29 * 60)).display.tier == .lastKnown, "29 minutes old: last known, not grey yet")
     let old = show(rec(age: 40 * 60))
@@ -3850,15 +3854,18 @@ do {
     // menu, the Dock panels
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     var flat: [String] = [], lights: [String: Int] = [:]
-    for f in ["Launcher.swift", "MenuBar.swift", "Details.swift", "Settings.swift"] {
+    // (the Dock panels are the module's: they draw the light they are given, and Details.swift gives them the profile's own)
+    let panels = "../Modules/audit_ui/DetailsViews.swift"
+    for f in ["Launcher.swift", "MenuBar.swift", "Details.swift", "Settings.swift", panels] {
         let lines = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? ["(missing \(f))"]
         for (i, l) in lines.enumerated() where l.contains("Circle().fill") && l.contains("accent") {
             flat.append("\(f):\(i + 1)")
         }
-        lights[f] = lines.filter { $0.contains("ProfileLED(color:") && $0.contains("ownColor") }.count
+        lights[f] = lines.filter { $0.contains("ProfileLED(color:") && $0.contains("ownColor") || $0.contains("ProfileLED(light: value.light)")
+            || $0.contains("light: ProfileLED.lamp(ownColor).color") }.count
     }
     check(flat.isEmpty && lights["Launcher.swift", default: 0] >= 2 && lights["MenuBar.swift", default: 0] >= 1
-          && lights["Details.swift", default: 0] >= 2 && lights["Settings.swift", default: 0] >= 1,
+          && lights["Details.swift", default: 0] >= 1 && lights[panels, default: 0] >= 2 && lights["Settings.swift", default: 0] >= 1,
           "every dot before a profile's name is its own light (ownColor, unlit for none), never an orange fallback: flat \(flat), lights \(lights)")
     // the Dock panel takes the profile's own colour as the icon app builds it (DetailsInfo.of): pink lit, none unlit
     e.accent = .pink
@@ -3882,9 +3889,9 @@ do {
     var noneA = e; noneA.id = "s-none-a"; noneA.accent = nil; noneA.color = .usage
     var noneB = e; noneB.id = "s-none-b"; noneB.accent = nil; noneB.color = .graphite
     let all = [noneB, pinkE, noneA]
-    let series = ProfileLED.seriesColors(all, among: all).mapValues { hex($0) }
-    let shownOnlyB = ProfileLED.seriesColors([noneB], among: all).mapValues { hex($0) }
-    let reordered = ProfileLED.seriesColors(all.reversed(), among: all.reversed()).mapValues { hex($0) }
+    let series = ProfileLED.series(all, among: all).mapValues { hex(Color(nsColor: $0)) }
+    let shownOnlyB = ProfileLED.series([noneB], among: all).mapValues { hex(Color(nsColor: $0)) }
+    let reordered = ProfileLED.series(all.reversed(), among: all.reversed()).mapValues { hex(Color(nsColor: $0)) }
     check(series["s-pink"] == "ec4899" && series["s-none-a"].map { $0 != nil } == true && series["s-none-a"] != series["s-none-b"]
           && !series.values.contains(orange),
           "a chart's series: the profile's own colour, a grey of its own each for profiles with none, never orange: \(series)")
@@ -4258,8 +4265,10 @@ MainActor.assumeIsolated {
         do {
             let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             func text(_ path: String) -> String { (try? String(contentsOf: src.appendingPathComponent(path), encoding: .utf8)) ?? "" }
-            let sources = ((try? FileManager.default.contentsOfDirectory(atPath: src.appendingPathComponent("Sources").path)) ?? [])
-                .filter { $0.hasSuffix(".swift") }.sorted().map { ($0, text("Sources/" + $0).components(separatedBy: "\n")) }
+            let sources = ["Sources/", "Modules/audit_ui/"].flatMap { dir in
+                ((try? FileManager.default.contentsOfDirectory(atPath: src.appendingPathComponent(dir).path)) ?? [])
+                    .filter { $0.hasSuffix(".swift") }.sorted().map { ($0, text(dir + $0).components(separatedBy: "\n")) }
+            }
             // no Menu builds its label from the title any more (AddressPopUp does), and what it takes as `whole` is not clickable
             let inLabel = sources.flatMap { f in f.1.enumerated().filter { $0.element.contains("label: { AccountBoxTitle(") }.map { "\(f.0):\($0.offset + 1)" } }
             check(inLabel.isEmpty, "no Menu's label holds AccountBoxTitle by itself (a hidden address there could never be clicked): \(inLabel)")
@@ -4267,11 +4276,13 @@ MainActor.assumeIsolated {
             check(wholes.count == 2 && wholes.allSatisfy { $0.0.contains("clickable: false") }, "AddressPopUp's whole title (the Menu's label) takes no click: \(wholes.map(\.1))")
             // a stand-in in a pop-up's label or a well takes no click (MenuWell(address:) is always a Menu's label; AddressWellField's
             // stand-in has hit testing off and the click focuses the field)
-            let faces = text("Sources/FacesApp.swift").components(separatedBy: "BlurredAddress(").dropFirst()
+            // (AccountValue, in the same file, takes the click as its caller says)
+            let faces = text("Modules/audit_ui/AddressViews.swift").components(separatedBy: "BlurredAddress(").dropFirst()
+                .filter { !$0.hasPrefix("address: text, size: size, reserve: reserve, clickable: clickable") }
             check(faces.count == 2 && faces.allSatisfy { $0.prefix(80).contains("clickable: false") },
                   "MenuWell(address:) and AddressWellField draw the stand-in with clickable: false")
             // the words: a click shows it (menus keep pointing: SwitchAccountMenu, DockMenu, README's menu line)
-            let dash = text("Sources/Dashboard.swift"), readme = text("README.md")
+            let dash = text("Modules/audit_ui/DashboardSettings.swift"), readme = text("README.md")
             check(dash.contains("(click one to see it)") && !dash.contains("point at one"), "Show emails' info says a click shows an address")
             check(!readme.contains("the address only while the pointer is on it)") && readme.contains("a click on it shows the address"),
                   "README says a click shows an address in Settings")
@@ -4313,7 +4324,8 @@ MainActor.assumeIsolated {
         // (file, a snippet of the line, why it is fine)
         let allowed: [(String, String, String)] = [
             ("Accounts.swift", "move to \\(email)", "switchWords' parameter: its one caller hands AddressSettings.words (SwitchPage), as its comment says"),
-            ("AppIcon.swift", ".help(\"\\(label): ", "the profile's icon label (\"MAIN\") in the icon designs' picker, not an account"),
+            ("AppIconPicker.swift", ".help(\"\\(row.label): ", "the profile's icon label (\"MAIN\") in the icon designs' picker, not an account"),
+            ("FirstRunViews.swift", "\" as \\(v.emailWords)\"", "the account's words as the app gives them (FirstRun.swift hands AddressSettings.words)"),
             ("ExportPage.swift", "\\($0.label) points to", "a linked setup folder's label (a path), not an account"),
             ("SessionsMove.swift", "\\(k.label): changed since", "a setting's label (\"Emails\"), not an account"),
             ("SessionsMove.swift", "\\(d.label): \\(d.hereWords)", "a setting's label and its words (\"hidden\"/\"shown\"), not an account"),
@@ -4321,8 +4333,13 @@ MainActor.assumeIsolated {
             ("SetupRow.swift", "out.append(label + \":\")", "a setup row's label (\"Skills\"), not an account"),
         ]
         var flagged: [String] = [], usedAllow = Set<Int>()
-        for f in ((try? FileManager.default.contentsOfDirectory(atPath: srcDir.path)) ?? []).filter({ $0.hasSuffix(".swift") && !skipFiles.contains($0) }).sorted() {
-            let lines = (try? String(contentsOf: srcDir.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? []
+        // (the app's sources and its UI module's: the pages' words are in both)
+        let scanned = [srcDir, srcDir.appendingPathComponent("../Modules/audit_ui").standardizedFileURL].flatMap { dir in
+            ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".swift") && !skipFiles.contains($0) }.sorted().map { (dir, $0) }
+        }
+        check(Set(scanned.map(\.0)).count == 2, "the scan reads the app's sources and its UI module")
+        for (dir, f) in scanned {
+            let lines = (try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? []
             for (i, l) in lines.enumerated() {
                 let t = l.trimmingCharacters(in: .whitespaces)
                 if t.hasPrefix("//") { continue }
@@ -4441,7 +4458,9 @@ MainActor.assumeIsolated {
 
     // no first-letter-and-dots mask left anywhere in the app's sources
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
-    let files = (try? FileManager.default.contentsOfDirectory(atPath: src.path))?.filter { $0.hasSuffix(".swift") } ?? []
+    let files = ["", "../Modules/audit_ui/"].flatMap { dir in
+        ((try? FileManager.default.contentsOfDirectory(atPath: src.appendingPathComponent(dir).path)) ?? []).filter { $0.hasSuffix(".swift") }.map { dir + $0 }
+    }
     var masks: [String] = []
     for f in files {
         let lines = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? []

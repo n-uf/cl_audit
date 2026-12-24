@@ -7,8 +7,7 @@
 // can't be read is taken to hold something: it is left alone.
 
 import AppKit
-import CLUI
-import SwiftUI
+import audit_ui
 
 enum OldQuickChats {
     /// The quick chat's own folder: its work folders, one per profile, and its settings.json.
@@ -159,40 +158,24 @@ enum OldQuickChats {
     }
 }
 
-/// Settings ▸ General ▸ Backups: one quiet line while old quick chats from cl_audit are left, with Show in Finder and
-/// Move to Trash…. Nothing when none are.
-struct OldQuickChatsLine: View {
-    @State private var left = OldQuickChats.Left()
-    @Environment(\.face) private var face
-
-    var body: some View {
-        Group {
-            if !left.isEmpty {
-                HStack(spacing: 8) {
-                    Text(OldQuickChats.lineWords(left)).font(.system(size: 11)).foregroundStyle(face.muted)
-                        .help("cl_audit's own quick chat is gone.\ncl_quick is the quick chat now.\nThese are the chats the old one kept.")
-                    Spacer(minLength: 6)
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(left.folders) }
-                    Button("Move to Trash") { askTrash() }
-                }
-                .buttonStyle(PillButtonStyle(tint: nil, compact: true))
-            }
+/// Settings ▸ General ▸ Backups: the quiet line about them (audit_ui's OldQuickChatsLine).
+extension OldQuickChatsLine {
+    init() {
+        func words(_ l: OldQuickChats.Left) -> OldQuickChatsLeft? {
+            l.isEmpty ? nil : OldQuickChatsLeft(words: OldQuickChats.lineWords(l), folders: l.folders, chats: l.chats)
         }
-        .task { await look() }
-    }
-
-    private func look() async {
-        let entries = Store.load()
-        left = await Task.detached(priority: .utility) { OldQuickChats.left(entries) }.value
-    }
-
-    private func askTrash() {
-        let a = NSAlert()
-        a.messageText = "Move cl_audit's old quick chats to the Trash?"
-        a.informativeText = OldQuickChats.trashWords(left)
-        a.addButton(withTitle: "Move to Trash")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        left = OldQuickChats.trashAll(Store.load())
+        self.init(look: {
+            let entries = Store.load()
+            return words(await Task.detached(priority: .utility) { OldQuickChats.left(entries) }.value)
+        }, show: { NSWorkspace.shared.activateFileViewerSelecting($0.folders) },
+        trash: { shown in
+            let a = NSAlert()
+            a.messageText = "Move cl_audit's old quick chats to the Trash?"
+            a.informativeText = OldQuickChats.trashWords(OldQuickChats.Left(folders: shown.folders, chats: shown.chats))
+            a.addButton(withTitle: "Move to Trash")
+            a.addButton(withTitle: "Cancel")
+            guard a.runModal() == .alertFirstButtonReturn else { return shown }
+            return words(OldQuickChats.trashAll(Store.load()))
+        })
     }
 }
