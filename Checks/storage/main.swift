@@ -107,6 +107,39 @@ let blind = StorageMeasure.measure(folder: data, profiles: nil)
 check(!blind.profileListRead && blind[.backupsUnclassified] == r[.backupsActive] && blind[.backupsActive].files + blind[.backupsOrphaned].files == 0
       && blind.orphanedProfileFolders == 0, "no profile list: no backup is called orphaned")
 
+// ============ compact storage and the originals set aside ============
+write(at("backups/v2/x/y"), mb)
+check(measure()[.backupsOrphaned] == plain(mb) && measure()[.backupsCompact].files == 0 && measure().orphanedProfileFolders == 1, "a folder v2 that no store.json is in: a profile's, as any other")
+write(at("backups/v2/store.json"), 4096)
+let hot = "\(home)/live/hot.jsonl"
+write(hot, 3 * mb)
+clone(hot, at("backups/v2/blobs/ab/ab.raw"))
+write(at("backups/v2/snapshots/ann/20261204-000000-eeee/manifest.json"), 4096)
+write(at("backups/.retired/20261101-000000-ffff/transcripts/t.jsonl"), 2 * mb)
+write(at("backups/.retired/20261101-000000-ffff.json"), 4096)
+do {
+    let s = measure([app])
+    check(s[.backupsCompact] == sizes(files: 4, logical: 4 * mb + 8192, allocated: 4 * mb + 8192, unique: mb + 8192, once: 4 * mb + 8192),
+          "compact storage on its own: what its files are long, and of it only the blocks no original shares (\(s[.backupsCompact]))")
+    check(s[.backupsRetired] == plain(2 * mb + 4096, files: 2), "the originals set aside, on their own")
+    check(s[.backupsActive] == r[.backupsActive] && s[.backupsOrphaned].files == 0 && s[.other] == r[.other] && s.activeProfileFolders == 2 && s.orphanedProfileFolders == 0,
+          "…and neither is a profile's folder, a removed one's or the rest")
+    check(StorageMeasure.Category.allCases.map { s[$0].uniquePrivateBytes }.reduce(0, +) == s.total.uniquePrivateBytes, "the total is still their sum")
+    let none = StorageMeasure.measure(folder: data, profiles: nil)
+    check(none[.backupsCompact] == s[.backupsCompact] && none[.backupsRetired] == s[.backupsRetired], "…whether or not the profile list can be read")
+    // every field and category an earlier version printed is still there
+    let old = ["backupsActive", "backupsOrphaned", "backupsUnclassified", "restores", "billing", "limitHistory", "readingsV2", "dockIconApps", "other"]
+    let said = (try? JSONSerialization.jsonObject(with: Data(s.json.utf8))) as? [String: Any], kinds = said?["categories"] as? [String: [String: Any]]
+    check(Set(said?.keys.map { $0 } ?? []) == ["version", "categories", "total", "activeProfileFolders", "orphanedProfileFolders", "dockIconAppCount", "profileListRead", "backupsKeptElsewhere", "filesWithoutPrivateSize", "foldersNotMeasured"]
+          && said?["version"] as? Int == 1 && old.allSatisfy { Set(kinds?[$0]?.keys.map { $0 } ?? []) == ["files", "logicalBytes", "allocatedBytes", "uniquePrivateBytes", "allocatedOncePerCloneBytes"] }
+          && Set(kinds?.keys.map { $0 } ?? []) == Set(old + ["backupsCompact", "backupsRetired"]), "the JSON has every field it had, and two categories more")
+    // backups elsewhere: only the folders the caller names
+    write("\(home)/picked/v2/blobs/cd/cd.lzfse", mb); write("\(home)/picked/holiday.jpg", mb)
+    let more = StorageMeasure.measure(folder: data, profiles: profiles, also: [("\(home)/picked/v2", .backupsCompact), ("\(home)/picked/.retired", .backupsRetired)])
+    check(more[.backupsCompact].files == 5 && more[.backupsRetired] == s[.backupsRetired] && more.foldersNotMeasured == 0, "folders elsewhere count as what the caller says; one that isn't there, nothing; nothing beside them is looked at")
+}
+for p in [at("backups/v2"), at("backups/.retired"), hot, "\(home)/picked"] { try! fm.removeItem(atPath: p) }
+
 // ============ hard links, links, holes, a closed folder ============
 link(at("restores/1/journal.jsonl"), at("restores/1/again.jsonl"))
 symlink(at("limit-history"), at("restores/1/elsewhere"))

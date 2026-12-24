@@ -24,6 +24,8 @@ enum StorageMeasure {
         case backupsActive                  // backups/<a profile in the list>/
         case backupsOrphaned                // backups/<a profile no longer in it>/
         case backupsUnclassified            // the profile list couldn't be read, so nobody can say which of the two
+        case backupsCompact                 // backups/v2/: every profile's, kept by their contents (BackupCAS)
+        case backupsRetired                 // backups/.retired/: originals kept until their compact copies are proved
         case restores, billing, limitHistory
         case readingsV2                     // readings/v2/
         case dockIconApps                   // the per-profile Dock icon apps, in /Applications
@@ -67,11 +69,13 @@ enum StorageMeasure {
     }
 
     /// `folder`: cl_audit's data folder. `profiles`: the ids in the profile list, nil when it couldn't be read. `dockIconApps`:
-    /// the Dock icon apps. One that isn't there counts nothing.
-    static func measure(folder: URL, profiles: Set<String>?, dockIconApps: [URL] = []) -> Report {
+    /// the Dock icon apps. One that isn't there counts nothing. `also`: folders elsewhere, each with what it counts as (backups in a
+    /// folder the person picked, where only cl_audit's own may be looked at: the caller knows which).
+    static func measure(folder: URL, profiles: Set<String>?, dockIconApps: [URL] = [], also: [(folder: String, as: Category)] = []) -> Report {
         var walk = Walk(profiles: profiles.map { Set($0.map(key)) })
         walk.report.profileListRead = profiles != nil
         walk.root(folder.path, .top)
+        for a in also { walk.root(a.folder, .inside(a.as)) }
         for app in dockIconApps where walk.root(app.path, .inside(.dockIconApps)) { walk.report.dockIconAppCount += 1 }
         return walk.report
     }
@@ -128,7 +132,7 @@ enum StorageMeasure {
                 switch st.st_mode & S_IFMT {
                 case S_IFDIR:
                     guard st.st_dev == volume else { report.foldersNotMeasured += 1; return }
-                    folders.append((e.name, child(place, String(cString: e.name))))
+                    folders.append((e.name, child(place, String(cString: e.name), in: dir)))
                 case S_IFREG: count(e, st, as: category(place))
                 default: break                  // a link, a socket: no size of its own worth a number
                 }
@@ -147,7 +151,7 @@ enum StorageMeasure {
             return .other
         }
 
-        private mutating func child(_ place: Place, _ name: String) -> Place {
+        private mutating func child(_ place: Place, _ name: String, in dir: Int32) -> Place {
             switch place {
             case .inside: return place
             case .readings: return .inside(name == "v2" ? .readingsV2 : .other)
@@ -161,6 +165,10 @@ enum StorageMeasure {
                 default: return .inside(.other)
                 }
             case .backups:
+                if name == ".retired" { return .inside(.backupsRetired) }
+                // (the store, by the file it is known by: a profile may be called v2 where there is none)
+                var st = stat()
+                if name == "v2", fstatat(dir, "v2/store.json", &st, AT_SYMLINK_NOFOLLOW) == 0, (st.st_mode & S_IFMT) == S_IFREG { return .inside(.backupsCompact) }
                 // (a hidden one is an export's or an import's work folder, no profile's: SessionsBackup.validProfile)
                 guard !name.hasPrefix(".") else { return .inside(.other) }
                 guard let profiles else { return .inside(.backupsUnclassified) }
