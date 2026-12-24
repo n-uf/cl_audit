@@ -446,7 +446,13 @@ func legacy(_ place: String, _ profile: String, _ id: String, _ created: Date, k
 }
 do {
     let place = dir("migrate"), s = store("migrate")
-    let olds = (0..<5).map { legacy(place, $0 == 4 ? "bob" : "ann", newID(), now.addingTimeInterval(Double($0) * day), kind: $0 == 3 ? "manual" : "beforeSwitch", &rng) }
+    var olds: [LegacyBackup] = []
+    for i in 0..<5 {
+        let profile = i == 4 ? "bob" : "ann"
+        let created = now.addingTimeInterval(Double(i) * day)
+        let kind = i == 3 ? "manual" : "beforeSwitch"
+        olds.append(legacy(place, profile, newID(), created, kind: kind, &rng))
+    }
     check(LegacyBackup.all(s.place) == olds && olds[3].kind == .manual && olds[0].kind == .preSwitch, "the first format's backups are found, with their dates and kinds, and the store beside them is none")
     let before = olds.map { picture($0.folder) }
     func untouched(_ i: Int) -> Bool { picture(olds[i].folder) == before[i] && s.retired().isEmpty && (try? s.load(olds[i].profile, olds[i].id)) == nil }
@@ -486,8 +492,10 @@ do {
     try! s.recordStart("L1"); try! s.recordStart("L1")
     check(s.retired().allSatisfy { $0.verifiedStarts == 1 && !$0.eligible } && refused(thrown { try s.trashRetired(name, confirmed: true, trash: toBin) }) && binned.isEmpty, "one start, asked twice, counts once: the original can't go")
     // a start that finds a copy damaged starts that one again
-    let m2 = try! s.load("ann", olds[2].id), others = try! [0, 1, 3, 4].map { try s.load(olds[$0].profile, olds[$0].id) }
-    let only = m2.blobs.subtracting(others.flatMap(\.blobs)).sorted()[0], kept = bytes(blobPath(s, only))
+    let m2 = try! s.load("ann", olds[2].id)
+    let others: [BackupCAS.Manifest] = try! [0, 1, 3, 4].map { try s.load(olds[$0].profile, olds[$0].id) }
+    let only = m2.blobs.subtracting(others.flatMap { $0.blobs }).sorted()[0]
+    let kept = bytes(blobPath(s, only))
     flip(blobPath(s, only))
     try! s.recordStart("L2")
     let after = Dictionary(uniqueKeysWithValues: s.retired().map { ($0.id, $0) })
