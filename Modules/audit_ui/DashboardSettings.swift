@@ -119,6 +119,8 @@ public struct GeneralCards {
     /// (the id is where the menu bar's "Capacity settings" scrolls to)
     let capacity: CapacitySettingsCard
     let capacityID: String
+    /// What the backups and the rest of cl_audit's data take, and what to do about it (StorageInspectorView.swift), under Backups.
+    let storage: StorageInspectorCards
     let billing: BillingCard
     let widget: AnyView
     let appIcon: AppIconPicker
@@ -126,8 +128,8 @@ public struct GeneralCards {
     let oldChats: OldQuickChatsLine
 
     public init<Widget: View>(defaultProfile: @escaping () -> DefaultProfileCard?, capacity: CapacitySettingsCard, capacityID: String,
-                              billing: BillingCard, widget: Widget, appIcon: AppIconPicker, dock: DockCard, oldChats: OldQuickChatsLine) {
-        self.defaultProfile = defaultProfile; self.capacity = capacity; self.capacityID = capacityID; self.billing = billing
+                              storage: StorageInspectorCards, billing: BillingCard, widget: Widget, appIcon: AppIconPicker, dock: DockCard, oldChats: OldQuickChatsLine) {
+        self.defaultProfile = defaultProfile; self.capacity = capacity; self.capacityID = capacityID; self.storage = storage; self.billing = billing
         self.widget = AnyView(widget); self.appIcon = appIcon; self.dock = dock; self.oldChats = oldChats
     }
 }
@@ -163,11 +165,11 @@ public struct DashboardSettings: View {
     public var body: some View {
         SettingsColumns(width: width,
                         groups: [[AnyView(ColumnHead(text: "cl_audit"))] + defaultCard + [AnyView(usageCard), AnyView(emailsCard), AnyView(backupsCard),
-                                  AnyView(cards.billing), AnyView(aboutCard)],
+                                  AnyView(cards.storage), AnyView(cards.billing), AnyView(aboutCard)],
                                  [AnyView(ColumnHead(text: "How usage looks")), AnyView(faceCard), AnyView(cardsCard), cards.widget, capacityCard],
                                  [AnyView(ColumnHead(text: "The Dock")), AnyView(appIconCard), AnyView(cards.dock)]],
                         two: [[AnyView(ColumnHead(text: "cl_audit · the Dock"))] + defaultCard + [AnyView(usageCard), AnyView(emailsCard),
-                               AnyView(backupsCard), AnyView(cards.billing), AnyView(aboutCard), AnyView(appIconCard), AnyView(cards.dock)],
+                               AnyView(backupsCard), AnyView(cards.storage), AnyView(cards.billing), AnyView(aboutCard), AnyView(appIconCard), AnyView(cards.dock)],
                               [AnyView(ColumnHead(text: "How usage looks")), AnyView(faceCard), AnyView(cardsCard),
                                cards.widget, capacityCard]])
     }
@@ -295,7 +297,7 @@ public struct DashboardSettings: View {
                              down: { actions.setLast(max(1, v.last - 1)) }, up: { actions.setLast(min(50, v.last + 1)) })
                     .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             }
-            SRow(label: "And any under", info: "Backups made within this many days are kept too. After Back up now, the ones past both are deleted; one an old switch that stopped half way names is never deleted. 0 keeps only the last few.") {
+            SRow(label: "And any under", info: "Backups made within this many days are kept too. After Back up now, the ones past both are deleted; one an old switch that stopped half way names is never deleted. 0 keeps only the last few. Backups in compact storage (below) are never deleted on their own: cl_audit asks first.") {
                 ValueStepper(text: Self.daysWords(v.days), values: Self.keepValues, down: { step(v.days, -1) }, up: { step(v.days, 1) })
                     .alignmentGuide(.rowLine) { d in d[VerticalAlignment.center] }
             }

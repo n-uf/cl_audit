@@ -83,6 +83,7 @@ extension DashboardSettings {
                 // Capacity's display choices and the Billing list, fed by CapacityBilling
                 capacity: CapacitySettingsCard(feed: capacity.choices, options: CapacityBilling.options, change: capacity.setChoices, appear: { capacity.reloadPrefs() }),
                 capacityID: CapacityBarItem.settingsSection,
+                storage: StorageInspectorCards(keeper: .shared),
                 billing: BillingCard(source: capacity.source, appear: { capacity.shown() }, disappear: { capacity.hidden() }),
                 widget: WidgetCard(), appIcon: AppIconPicker(), dock: DockCard(), oldChats: OldQuickChatsLine()),
             statusShown: ClaudeStatusSetting.on, privacy: AddressPrivacy.shared)
