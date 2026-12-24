@@ -717,10 +717,27 @@ do {
           && IconAsk.click.leadsTo(opensClaude: false) == [ManagerOpen.appID, ManagerOpen.agentID]
           && [IconAsk.details, .hold].allSatisfy { $0.leadsTo(opensClaude: true) == [ManagerOpen.appID, ManagerOpen.agentID] },
           "a click hands over to cl_audit and the agent whatever it is for, and to Claude when it opens it")
-    let copies = Handover.receivers(["a", "b"], running: { $0 == "a" ? [11, 12] : [] }).map { r in
-        switch r { case .running(let n): return "\(n)"; case .notRunning(let id): return id }
+    func receivers(_ ids: [String], _ running: [String: [Int]]) -> [String] {
+        Handover.receivers(ids, running: { running[$0] ?? [] }).map { r in
+            switch r { case .running(let n): return "\(n)"; case .starting(let id): return id }
+        }
     }
-    check(copies == ["11", "12", "b"], "…to every running copy of an app (Claude runs once a profile), and by its identifier to one that isn't running (\(copies))")
+    let copies = receivers(["a", "b"], ["a": [11, 12]])
+    check(copies == ["11", "12", "b"], "…to every running copy of an app, and by its identifier to one that isn't running (\(copies))")
+    // another profile's Claude window runs while this one's is still to start: a new instance, known by its identifier alone
+    let beside = receivers([ManagerOpen.appID, Handover.claudeID], [ManagerOpen.appID: [21], Handover.claudeID: [31, 32]])
+    check(beside == ["21", "31", "32", Handover.claudeID],
+          "…to Claude by its identifier too, beside the profiles' windows that run (\(beside))")
+    check(receivers([Handover.claudeID], [:]) == [Handover.claudeID], "…and once when none runs")
+    // the click that starts the icon's app opens the window with Open Claude on; the agent's or an update's start opens nothing
+    let clicked = IconAsk.click.leadsTo(opensClaude: true)
+    check(IconAsk.startLeadsTo(["AuditIconHost"], opensClaude: true) == clicked
+          && IconAsk.startLeadsTo(["AuditIconHost"], opensClaude: false).isEmpty
+          && IconAsk.startLeadsTo(["AuditIconHost", "--no-follow"], opensClaude: true).isEmpty
+          && IconAsk.startLeadsTo(["AuditIconHost", "--no-follow", DockTile.startedByYou], opensClaude: true).isEmpty,
+          "the click that starts the icon's app hands over as any click that opens Claude; a quiet start to nobody")
+    check(DockTileMenu.Act.allCases.filter { !IconAsk.menuLeadsTo($0).isEmpty } == [.openWindow] && IconAsk.menuLeadsTo(.openWindow) == clicked,
+          "of the icon's menu only Open Claude window hands over, to the same apps")
 
     // (any other app stands in for the Dock icon's, and this program for the profile's Claude window: neither is touched)
     let me = NSRunningApplication.current, icon = NSWorkspace.shared.runningApplications.first { $0 != me && !$0.isTerminated }
@@ -766,6 +783,14 @@ do {
     iconRuns = false
     let alone = answers(.click)
     check(alone == ["Claude window for own"], "no Dock icon app any more: from the agent (\(alone))")
+    // the rules' own opens (AgentRules): the click that started the icon's app, and Open Claude window in its menu
+    func opens(_ front: NSRunningApplication?) -> [String] { did = []; AgentRules.openWindow(hand, inPlaceOf: front); return did }
+    check(opens(icon) == ["Claude window for icon"], "the click that started the icon's app, or its menu: Claude in the icon's place (\(did))")
+    check(SwitchMarker.claim(window, profile: "hand", standby: "s9"), "a switch holds the window again")
+    check(opens(icon) == ["switch \(AccountEntry.switchKey("hand", "s9")) for icon"], "…while a switch keeps it closed: cl_audit, in the icon's place (\(did))")
+    SwitchMarker.release(window, profile: "hand", standby: "s9")
+    check(opens(nil) == ["Claude window for own"], "the Dock tile's own menu, with no icon app: from the agent (\(did))")
+    check(Installer.iconApp(hand) == nil, "a profile whose icon app doesn't run has none to come in place of")
 
     // the panel follows the profiles, and reads nothing while it isn't open
     check(panels.shown?.entry.id == "hand" && panels.shown?.show != nil, "the profile asked for last")

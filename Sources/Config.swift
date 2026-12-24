@@ -1206,6 +1206,9 @@ enum Installer {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID(e))
     }
 
+    /// The one that was clicked, for what comes forward in its place (Handover); nil: none runs.
+    static func iconApp(_ e: AccountEntry) -> NSRunningApplication? { running(e).first { !$0.isTerminated } }
+
     /// The app at `url` while it runs: by its bundle id when it's a Dock icon app, else by its path.
     static func running(_ url: URL) -> [NSRunningApplication] {
         if let id = info(url)?["CFBundleIdentifier"] as? String, id.hasPrefix(managerID + ".") {

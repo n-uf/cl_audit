@@ -103,7 +103,7 @@ final class DockIconPanels {
     private let iconApp: (AccountEntry) -> NSRunningApplication?
 
     /// `away`: nothing is shown or opened now (cl_audit is in the Trash). `iconApp`: a profile's Dock icon app while it runs.
-    init(away: @escaping () -> Bool, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = { Installer.running($0).first { !$0.isTerminated } }) {
+    init(away: @escaping () -> Bool, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = Installer.iconApp) {
         self.iconApp = iconApp
         let center = DistributedNotificationCenter.default()
         observers.append(center.addObserver(forName: DockTile.iconNote, object: nil, queue: .main) { [weak self] note in
