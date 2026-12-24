@@ -1413,6 +1413,23 @@ do {
     mkfifo(expand("~/.claude-fifo/usage.json"), 0o600)
     t = Date()
     check(UsageParser.fromStatusLine(Account(pf)) == nil && Date().timeIntervalSince(t) < 1, "a FIFO usage.json returns at once, no numbers")
+    // a status line dated ahead of this clock counts as any other observation does: up to agent-usage's 5 seconds, no further
+    do {
+        let ahead = profile("pahead", "~/.claude-ahead", u1), now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
+        try? fm.createDirectory(atPath: expand("~/.claude-ahead"), withIntermediateDirectories: true)
+        func week(_ s: TimeInterval) -> Double? {
+            let at = Int(now.timeIntervalSince1970 + s), reset = Int(now.timeIntervalSince1970) + 86400
+            fm.createFile(atPath: expand("~/.claude-ahead/usage.json"), contents: Data(#"{"seven_day":{"used_percentage":40,"resets_at":\#(reset)},"updated_at":\#(at)}"#.utf8))
+            return UsageParser.fromStatusLine(Account(ahead), now: now)?.weekly
+        }
+        func drawn(_ s: TimeInterval) -> Bool {
+            let m = SurfaceSnapshot.Meter(id: "weekly", used: ExactDecimal("40"), observedAt: now.addingTimeInterval(s))
+            return !SurfaceSnapshot(asOf: now, maxAge: 900, meters: [m]).degraded(at: now).meters[0].isCleared
+        }
+        for s in [-60, 0, 4, 5, 6, 30, 59, 61] as [TimeInterval] {
+            check((week(s) == 40) == drawn(s) && drawn(s) == (s <= 5), "a status line dated \(Int(s)) s ahead: \(s <= 5 ? "its numbers" : "none"), as a surface's snapshot")
+        }
+    }
     // a .claude.json larger than the cap: not read, and said as too large, never as signed out
     try? fm.createDirectory(atPath: expand("~/.claude-huge12"), withIntermediateDirectories: true)
     fm.createFile(atPath: expand("~/.claude-huge12/.claude.json"), contents: nil)

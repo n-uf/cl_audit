@@ -150,7 +150,7 @@ struct SavedProfile {
         let label = entry.label.isEmpty ? "?" : entry.label
         return [.init(title: "not running", image: Painter.image(Painter.notRunning(label: label, style: entry.style, tint: entry.color, frame: entry.frame), pixels: 96))]
             + PreviewStates.all.dropFirst().map { s in
-                let full = (s.five ?? 0) >= 100
+                let full = AtLimit.isFull(s.five)
                     ? AtLimit.tileCountdown(fiveHour: s.five, fiveHourResets: Date().addingTimeInterval(102 * 60), weekly: s.week, weeklyResets: nil) : nil
                 return .init(title: s.title, image: Painter.image(icon(entry.style, status, s.five, s.week, countdown: full), pixels: 96))
             }

@@ -271,15 +271,17 @@ extension UsageParser {
 
 
     /// The file the status line script writes: {five_hour:{used_percentage,resets_at}, seven_day:{…}, updated_at}.
-    /// Used only while it is fresh: written in the last 15 minutes (Freshness); otherwise it is ignored as if it weren't
-    /// there (Claude Code writes it only while it runs, so an old one is old numbers). A limit whose reset has passed is
-    /// left out (the week stays when the 5-hour reset just passed); nil when no limit is left.
+    /// Used only while it is fresh: written in the last 15 minutes (Freshness), and dated no further ahead of this clock than any
+    /// other observation may be (SurfaceSnapshot.clockSkew, agent-usage's 5 s; Freshness's own 60 s let one in that the shared
+    /// readings refuse); otherwise it is ignored as if it weren't there (Claude Code writes it only while it runs, so an old one is
+    /// old numbers). A limit whose reset has passed is left out (the week stays when the 5-hour reset just passed); nil when no
+    /// limit is left.
     static func fromStatusLine(_ account: Account, now: Date = Date()) -> Usage? {
         let url = URL(fileURLWithPath: account.configDir).appendingPathComponent("usage.json")
         // bounded and never blocking (a FIFO named usage.json returns at once): this runs on the agent's main-thread tick
         guard let data = SafeRead.whole(url.path, max: SafeRead.recordMax),
               let j = try? JSONDecoder().decode(StatusLine.self, from: data),
-              let updated = date(j.updated_at), Freshness.isFresh(updated, now: now) else { return nil }
+              let updated = date(j.updated_at), Freshness.isFresh(updated, now: now, skew: SurfaceSnapshot.clockSkew) else { return nil }
         var u = Usage(fetchedAt: updated, source: "Claude Code status line")
         if let w = j.five_hour?.object { u.fiveHour = percent(w); u.fiveHourResets = date(w["resets_at"]) }
         if let w = j.seven_day?.object { u.weekly = percent(w); u.weeklyResets = date(w["resets_at"]) }

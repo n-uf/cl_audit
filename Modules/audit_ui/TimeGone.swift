@@ -1,43 +1,31 @@
 // audit_ui · time gone: how much of a limit's window has passed, and the pace that says whether the limit is used faster than time.
 //
 // Two ways to draw it, set per surface ("Time gone": Mark · Bar): the Mark, a white tick across the usage bar (TimeGoneMark),
-// and the Bar, a thin neutral bar above it (TimeGoneBar). The rules of when a pace shows at all are PaceVerdict's, shared with
-// cl_quick's usage menu: none for a full limit, none in the first percent of the window, none for old numbers. Nothing here
-// reads anything: the app hands in the numbers.
+// and the Bar, a thin neutral bar above it (TimeGoneBar). How much is gone, when a pace shows at all and what it is called are ProfileCore's
+// (Pace: none for a full limit, none in the first percent of the window, none for old numbers), the same in cl_quick's usage menu.
+// Nothing here reads anything: the app hands in the numbers.
 import ProfileCore
 import SwiftUI
 
 /// Where a limit stands against the time: the chip's words ("ahead of pace") and its colour's meaning.
-public enum PaceVerdict: Equatable {
-    case ahead, onPace, spare
+typealias PaceVerdict = Pace.Verdict
 
+extension PaceVerdict {
     /// The limit's `percent` used against the `elapsed` share of its window gone (both 0…100), or nil when no pace shows:
     /// old numbers (`stale`), no number or no reset time, a limit that is 100% used, or less than 1% of the window gone.
     /// Within ±10 points of each other it is on pace.
-    public static func of(percent: Double?, elapsed: Double?, stale: Bool = false) -> PaceVerdict? {
-        guard !stale, let p = percent, let e = elapsed, !AtLimit.isFull(p), e >= 1 else { return nil }
-        let d = p - e
-        return d > 10 ? .ahead : d < -10 ? .spare : .onPace
-    }
-
-    public var words: String {
-        switch self {
-        case .ahead: return "ahead of pace"
-        case .onPace: return "on pace"
-        case .spare: return "room to spare"
-        }
-    }
+    static func of(percent: Double?, elapsed: Double?, stale: Bool = false) -> PaceVerdict? { Pace.shown(used: percent, elapsed: elapsed, stale: stale) }
 }
 
 /// The words of time gone, one spelling for the line under a bar and for a screen reader.
 public enum TimeGoneWords {
     /// "31% of the window gone"
-    public static func gone(_ elapsed: Double) -> String { "\(Int(elapsed.rounded()))% of the window gone" }
+    static func gone(_ elapsed: Double) -> String { Pace.gone(elapsed) }
 
     /// What a screen reader says of one limit: "Week 38%, resets in 4 days, 31% of the window gone, on pace". `resets` is the
     /// line's own words ("resets in 4 days", "full · back at 14:20"), nil when it has none; `gone` the time-gone words, nil
     /// when the limit shows none; `verdict` the chip, nil when no chip shows.
-    public static func spoken(name: String, percent: Double?, resets: String?, gone: String?, verdict: PaceVerdict?) -> String {
+    static func spoken(name: String, percent: Double?, resets: String?, gone: String?, verdict: PaceVerdict?) -> String {
         let head = percent.map { "\(name) \(Int($0.rounded()))%" } ?? name
         return ([head] + [resets, gone, verdict?.words].compactMap { $0 }).joined(separator: ", ")
     }

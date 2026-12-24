@@ -45,7 +45,7 @@ enum AccountBook {
             // a week that started again since it was read counts as empty
             func used(_ s: StandbyAccount) -> Double {
                 guard let w = s.lastWeek else { return 101 }
-                return (s.lastWeekResets.map { $0 <= now } ?? false) ? 0 : w
+                return Freshness.passed(s.lastWeekResets, now: now) ? 0 : w
             }
             if used(x) != used(y) { return used(x) < used(y) }
             let (p, q) = (x.lastInUse ?? .distantPast, y.lastInUse ?? .distantPast)

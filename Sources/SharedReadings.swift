@@ -332,7 +332,7 @@ final class SharedReadings: Sendable {
         var from: [String: (at: Date, source: String)] = [:]
         /// One's own number still stands: it has one, and its reset hasn't passed.
         func keep(_ key: String, _ percent: Double?, _ resets: Date?) {
-            if let own, percent != nil, resets.map({ $0 > now }) ?? true { from[key] = (own.fetchedAt, own.source) }
+            if let own, percent != nil, !Freshness.passed(resets, now: now) { from[key] = (own.fetchedAt, own.source) }
         }
         func take(_ key: String, _ w: UsageWindow) { from[key] = (w.observedAt.date, words(w.source)); took = true }
 
