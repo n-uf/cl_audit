@@ -329,9 +329,9 @@ MainActor.assumeIsolated {
     // ---- Export: a zip
     let zipURL = URL(fileURLWithPath: out + "/A.zip")
     var zo: SessionsExport.Outcome?
-    do { zo = try SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipURL, rootName: "a-export", place: place)) } catch { check(false, "export (zip): \(error)") }
+    do { zo = try Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipURL, rootName: "a-export", place: place)) } catch { check(false, "export (zip): \(error)") }
     check(zo != nil && zo!.configLeftOut && !zo!.configCarried && zo!.taskPrompts == 3, "export (zip): made; the MCP settings left out; 3 prompts go with their tasks (the orphan doesn't)")
-    guard zo != nil, let oz = try? SessionsImport.open(zipURL, password: nil, place: place) else { print("(zip export failed; stopping)"); return }
+    guard zo != nil, let oz = try? Images.open(zipURL, password: nil, place: place) else { print("(zip export failed; stopping)"); return }
     let mz = oz.parts[0].manifest
     check(oz.export.version == 3 && mz.version == 3 && !mz.items.contains { $0.role == .config } && mz.configLeftOut == "needs the encrypted disk image", "export (zip): format 3, no config item, and why it isn't there")
     check(Set(mz.items.filter { $0.role == .setup && $0.path.hasPrefix("setup/scheduled-tasks/") }.map(\.path)) == ["setup/scheduled-tasks/nightly-digest/SKILL.md", "setup/scheduled-tasks/weekly-report/SKILL.md", "setup/scheduled-tasks/elsewhere-task/SKILL.md"]
@@ -345,9 +345,9 @@ MainActor.assumeIsolated {
         let cP = w + "/.claude-plain"
         write(cP + "/CLAUDE.md", "rules\n")
         let plainZip = URL(fileURLWithPath: out + "/plain.zip")
-        let pz = try? SessionsExport.run(SessionsExport.Job(parts: [SessionsExport.Part(profile: "p", name: "P", source: SessionsBackup.Source(profile: "p", dataDir: "", codeDir: cP), emails: [])],
+        let pz = try? Images.export(SessionsExport.Job(parts: [SessionsExport.Part(profile: "p", name: "P", source: SessionsBackup.Source(profile: "p", dataDir: "", codeDir: cP), emails: [])],
                                                            keys: .leaveOut, destination: plainZip, rootName: "plain-export", place: place))
-        if pz != nil, let o = try? SessionsImport.open(plainZip, password: nil, place: place) {
+        if pz != nil, let o = try? Images.open(plainZip, password: nil, place: place) {
             check(o.export.version == 2 && o.parts[0].manifest.version == 2 && SessionsBackup.formatVersion == 6 && SessionsBackup.backupVersion == 4,
                   "format: a file with no format-3 part is written as version 2 (the constants: 6 the highest export.json, 4 the highest backup.json)")
             SessionsImport.discard(o.work)
@@ -358,7 +358,7 @@ MainActor.assumeIsolated {
     }
     // an export without the setup row still carries the prompts with their tasks
     let nz = URL(fileURLWithPath: out + "/A-nosetup.zip")
-    if (try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, setup: false, destination: nz, rootName: "a-nosetup", place: place))) != nil, let o = try? SessionsImport.open(nz, password: nil, place: place) {
+    if (try? Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, setup: false, destination: nz, rootName: "a-nosetup", place: place))) != nil, let o = try? Images.open(nz, password: nil, place: place) {
         let rels = o.parts[0].manifest.items.filter { $0.role == .setup }.map(\.path)
         check(rels.count == 3 && rels.allSatisfy { $0.hasPrefix("setup/scheduled-tasks/") }, "export (setup left out): only the tasks' prompts are in it, with their tasks: \(rels)")
         SessionsImport.discard(o.work)
@@ -367,10 +367,10 @@ MainActor.assumeIsolated {
     // ---- Export: an encrypted image
     let dmgURL = URL(fileURLWithPath: out + "/A.dmg")
     var io: SessionsExport.Outcome?
-    do { io = try SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, password: pw, destination: dmgURL, rootName: "a-image", place: place)) } catch { check(false, "export (image): \(error)") }
+    do { io = try Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, password: pw, destination: dmgURL, rootName: "a-image", place: place)) } catch { check(false, "export (image): \(error)") }
     check(io?.configCarried == true && io?.configLeftOut == false, "export (image): the MCP settings are carried")
     var oiMaybe: SessionsImport.Opened?
-    if io != nil { do { oiMaybe = try SessionsImport.open(dmgURL, password: pw, place: place) } catch { check(false, "import (image): opens: \(error)") } }
+    if io != nil { do { oiMaybe = try Images.open(dmgURL, password: pw, place: place) } catch { check(false, "import (image): opens: \(error)") } }
     guard let oi = oiMaybe else { print("(image export failed; stopping)"); return }
     let imgConfigData = fm.contents(atPath: oi.tree.path + "/profiles/p1/config/claude_desktop_config.json")
     let imgConfig = json(imgConfigData)
@@ -522,8 +522,8 @@ MainActor.assumeIsolated {
           && !ExportWords.setupNotes(bpv0, setup: true, image: false).contains { $0.contains("env values blank") } && !bpv0.config.present,
           "export (from a plain backup): the page says settings.json comes with blank env values (image); no MCP settings to carry")
     let fromBk = URL(fileURLWithPath: out + "/A-from-backup.dmg")
-    if (try? SessionsExport.run(SessionsExport.Job(parts: [bpart0], keys: .leaveOut, password: pw, destination: fromBk, rootName: "a-from-backup", place: place))) != nil,
-       let ob = try? SessionsImport.open(fromBk, password: pw, place: place) {
+    if (try? Images.export(SessionsExport.Job(parts: [bpart0], keys: .leaveOut, password: pw, destination: fromBk, rootName: "a-from-backup", place: place))) != nil,
+       let ob = try? Images.open(fromBk, password: pw, place: place) {
         check((json(fm.contents(atPath: ob.tree.path + "/profiles/p1/setup/settings.json"))?["env"] as? [String: String]) == ["DEPLOY_TOKEN": "", "REGION": ""]
               && holds(ob.tree.path, settingsEnvValue).isEmpty && !files(ob.tree.path).contains { $0.contains("config/") } && ob.parts[0].manifest.envBlanked == true,
               "export (image from a plain backup): the blank settings.json, no env value and no MCP settings in it")
@@ -674,8 +674,8 @@ MainActor.assumeIsolated {
               && !kNotesZip.contains { $0.contains("held a key") || $0.contains("found a key") },
               "export (from a plain backup): the page says which values are blank and which files the image lacks (an image only): \(kNotesImg)")
         let kDmg = URL(fileURLWithPath: out + "/K-from-backup.dmg")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [kPart], keys: .leaveOut, password: pw, destination: kDmg, rootName: "k-from-backup", place: place))) != nil,
-           let ok = try? SessionsImport.open(kDmg, password: pw, place: place) {
+        if (try? Images.export(SessionsExport.Job(parts: [kPart], keys: .leaveOut, password: pw, destination: kDmg, rootName: "k-from-backup", place: place))) != nil,
+           let ok = try? Images.open(kDmg, password: pw, place: place) {
             let km = ok.parts[0].manifest
             check(allKeys.allSatisfy { holds(ok.tree.path, $0).isEmpty } && km.secretBlanked == bK.secretBlanked && km.secretLeftOut == bK.secretLeftOut
                   && km.secretHooksDropped == bK.secretHooksDropped && km.secretRulesDropped == bK.secretRulesDropped
@@ -687,8 +687,8 @@ MainActor.assumeIsolated {
         // The export image of the profile as it is now, the hidden export copy and an import's staged backup keep every key
         let nowPart = SessionsExport.Part(profile: "k", name: "K", source: srcK)
         let nowDmg = URL(fileURLWithPath: out + "/K-now.dmg")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [nowPart], keys: .leaveOut, password: pw, destination: nowDmg, rootName: "k-now", place: place))) != nil,
-           let on = try? SessionsImport.open(nowDmg, password: pw, place: place) {
+        if (try? Images.export(SessionsExport.Job(parts: [nowPart], keys: .leaveOut, password: pw, destination: nowDmg, rootName: "k-now", place: place))) != nil,
+           let on = try? Images.open(nowDmg, password: pw, place: place) {
             let nm = on.parts[0].manifest
             let kept = Set(nm.items.map(\.path))
             check(nm.secretBlanked == nil && nm.secretLeftOut == nil && nm.secretHooksDropped == nil && nm.secretRulesDropped == nil && !holds(on.tree.path, ghK).isEmpty && !holds(on.tree.path, awsK).isEmpty && !holds(on.tree.path, skK).isEmpty && !holds(on.tree.path, jwtK).isEmpty
@@ -766,8 +766,8 @@ MainActor.assumeIsolated {
     check(!bpv.config.present && bpv.config.leftOut == "it is over 8 MB" && ExportWords.mcpWords(bpv, image: true).value == "claude_desktop_config.json left out (it is over 8 MB)",
           "export: a claude_desktop_config.json over 8 MB is left out at the source, and the page says so: \(ExportWords.mcpWords(bpv, image: true).value)")
     let bigURL = URL(fileURLWithPath: out + "/A-big.dmg")
-    if (try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, password: pw, destination: bigURL, rootName: "a-big", place: place))) != nil {
-        let o = try? SessionsImport.open(bigURL, password: pw, place: place)
+    if (try? Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, password: pw, destination: bigURL, rootName: "a-big", place: place))) != nil {
+        let o = try? Images.open(bigURL, password: pw, place: place)
         check(o != nil && o?.parts[0].manifest.items.contains { $0.role == .config } == false && o?.parts[0].manifest.configLeftOut == "it is over 8 MB", "export (image): made without it, and its own import opens it")
         if let o { SessionsImport.discard(o.work) }
     } else { check(false, "export (image) with a config over 8 MB at the source: made") }
@@ -799,16 +799,8 @@ MainActor.assumeIsolated {
         } catch { return (nil, "doctoring failed: \(error)") }
         let file = URL(fileURLWithPath: out + "/\(name).\(zip ? "zip" : "dmg")")
         try? fm.removeItem(at: file)
-        // a volume name per image and per process: two hdiutil creates with one name at once (another suite, another worktree) fail with
-        // status 1 and no message; and one retry on a failure, the half-made file removed first
-        let vol = "doctored-\(name)-\(getpid())"
-        var r: Tool.Output?
-        for _ in 0..<2 {
-            r = zip ? Tool.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", root.path, file.path])
-                    : Tool.run("/usr/bin/hdiutil", ["create", "-srcfolder", work, "-volname", vol, "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", file.path], stdin: Data(pw.utf8), secret: pw)
-            if r?.status == 0 { break }
-            try? fm.removeItem(at: file)
-        }
+        let r = zip ? Tool.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", root.path, file.path])
+                    : Images.make(file.path, of: work, volume: "doctored-\(name)-\(getpid())", password: pw)
         guard r?.status == 0 else { return (nil, "file not made (status \(r.map { String($0.status) } ?? "none")): \(r?.err ?? "") \(r?.out ?? "")") }
         return (file, "")
     }
@@ -816,7 +808,7 @@ MainActor.assumeIsolated {
     func doctored(_ name: String, zip: Bool = false, edit: (inout SessionsBackup.Manifest, inout ExportManifest, URL) throws -> Void) -> String {
         let made = doctoredFile(name, zip: zip, edit: edit)
         guard let file = made.file else { return made.why }
-        do { let x = try SessionsImport.open(file, password: zip ? nil : pw, place: place); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        do { let x = try Images.open(file, password: zip ? nil : pw, place: place); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
     }
     func setConfig(_ m: inout SessionsBackup.Manifest, _ p: URL, _ data: Data) throws {
         try data.write(to: p.appendingPathComponent("config/claude_desktop_config.json"))
@@ -846,7 +838,7 @@ MainActor.assumeIsolated {
             m.items.append(SessionsBackup.Item(role: .transcript, original: tr, path: tr, bytes: Int64(trBody.utf8.count)))
             m.counts.sessions += 1; m.counts.transcripts += 1                   // as an older build counted them
         }
-        if let file = made.file, let o = try? SessionsImport.open(file, password: pw, place: place) {
+        if let file = made.file, let o = try? Images.open(file, password: pw, place: place) {
             let (tX, _, _) = target("x")
             do {
                 let st = try SessionsImport.materialize(o, part: o.parts[0], target: "x")
@@ -935,7 +927,7 @@ MainActor.assumeIsolated {
         if let i = m.items.firstIndex(where: { $0.path == it.path }) { m.items[i].bytes = Int64(data.count) }
     }
     check(crafted == "OPENED", "hostile (image): crafted tasks in the task file are only data: the file opens (\(crafted.prefix(80)))")
-    if crafted == "OPENED", let oc = try? SessionsImport.open(URL(fileURLWithPath: out + "/\(craftedName).dmg"), password: pw, place: place) {
+    if crafted == "OPENED", let oc = try? Images.open(URL(fileURLWithPath: out + "/\(craftedName).dmg"), password: pw, place: place) {
         let (tG, dG, cG) = target("g")
         let stG = try! SessionsImport.materialize(oc, part: oc.parts[0], target: "g")
         let pG = SessionsRestore.plan(tG, stG.backup, addTasks: true)
@@ -968,7 +960,7 @@ MainActor.assumeIsolated {
         try oldData.write(to: sb)
         if let i = m.items.firstIndex(where: { $0.role == .sidebar }) { m.items[i].bytes = Int64(oldData.count) }
     }
-    if withSidebar == "OPENED", let os = try? SessionsImport.open(URL(fileURLWithPath: out + "/\(sidebarName).dmg"), password: pw, place: place) {
+    if withSidebar == "OPENED", let os = try? Images.open(URL(fileURLWithPath: out + "/\(sidebarName).dmg"), password: pw, place: place) {
         let (tS, dS, _) = target("s")
         let stS = try! SessionsImport.materialize(os, part: os.parts[0], target: "s")
         let bS = try! SessionsImport.commit(stS)
@@ -986,8 +978,8 @@ MainActor.assumeIsolated {
         let fromOld = URL(fileURLWithPath: out + "/S-from-old.dmg")
         let partS = SessionsExport.Part(profile: "s", name: "S", backup: bS)
         check(SessionsExport.preview(partS)?.config.servers == ["github", "remote"], "old image: an export from its backup lists the 2 servers")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [partS], keys: .leaveOut, password: pw, destination: fromOld, rootName: "s-from-old", place: place))) != nil,
-           let oo = try? SessionsImport.open(fromOld, password: pw, place: place) {
+        if (try? Images.export(SessionsExport.Job(parts: [partS], keys: .leaveOut, password: pw, destination: fromOld, rootName: "s-from-old", place: place))) != nil,
+           let oo = try? Images.open(fromOld, password: pw, place: place) {
             check(allowlistOnly(fm.contents(atPath: oo.tree.path + "/profiles/p1/config/claude_desktop_config.json")),
                   "old image: an export made from its backup carries the allowlist alone (write side filters again)")
             check(sidebarOnly(fm.contents(atPath: oo.tree.path + "/profiles/p1/sidebar/epitaxyPrefs.json")),
@@ -1017,7 +1009,7 @@ MainActor.assumeIsolated {
     // "Add them", and the row says the file holds no MCP servers
     let offName = "w-config-off-list"
     let offImage = doctored(offName) { m, _, p in try setConfig(&m, p, try JSONSerialization.data(withJSONObject: offList.merging(["mcpServers": [String: Any]()]) { a, _ in a })) }
-    if offImage == "OPENED", let oo = try? SessionsImport.open(URL(fileURLWithPath: out + "/\(offName).dmg"), password: pw, place: place) {
+    if offImage == "OPENED", let oo = try? Images.open(URL(fileURLWithPath: out + "/\(offName).dmg"), password: pw, place: place) {
         let (tO, dO, _) = target("o")
         let stO = try! SessionsImport.materialize(oo, part: oo.parts[0], target: "o")
         let bO = try! SessionsImport.commit(stO)
@@ -1038,7 +1030,7 @@ MainActor.assumeIsolated {
     func craftedRead(_ name: String, _ text: String) -> (listed: [String], written: Data?)? {
         let opened = doctored(name, edit: { m, _, p in try setConfig(&m, p, Data(text.utf8)) })
         if opened.contains("isn't a JSON object") { return ([], nil) }
-        guard opened == "OPENED", let o = try? SessionsImport.open(URL(fileURLWithPath: out + "/\(name).dmg"), password: pw, place: place) else { return nil }
+        guard opened == "OPENED", let o = try? Images.open(URL(fileURLWithPath: out + "/\(name).dmg"), password: pw, place: place) else { return nil }
         defer { SessionsImport.discard(o.work) }
         let (tC, dC, _) = target("c-\(name)")
         guard let st = try? SessionsImport.materialize(o, part: o.parts[0], target: "c-\(name)"), let b = try? SessionsImport.commit(st) else { return nil }
@@ -1083,7 +1075,7 @@ MainActor.assumeIsolated {
         for i in 0..<100_000 { servers["s\(i)"] = ["command": "x"] }
         try setConfig(&m, p, try JSONSerialization.data(withJSONObject: ["mcpServers": servers]))
     }
-    if hugeLists == "OPENED", let oh = try? SessionsImport.open(URL(fileURLWithPath: out + "/\(hugeName).dmg"), password: pw, place: place) {
+    if hugeLists == "OPENED", let oh = try? Images.open(URL(fileURLWithPath: out + "/\(hugeName).dmg"), password: pw, place: place) {
         let (tH, _, _) = target("h")
         let stH = try! SessionsImport.materialize(oh, part: oh.parts[0], target: "h")
         let t0 = Date()
@@ -1120,8 +1112,8 @@ MainActor.assumeIsolated {
               && ExportWords.notEntriesNote(pv) == nil,
               "export preview: the one entry; the name like one that isn't, left out and said: \(ExportWords.notEntriesNote(pvO) ?? "none")")
         let zipO = URL(fileURLWithPath: out + "/O.zip")
-        if let oo = try? SessionsExport.run(SessionsExport.Job(parts: [partO], keys: .leaveOut, destination: zipO, rootName: "o-export", place: place)),
-           let opened = try? SessionsImport.open(zipO, password: nil, place: place) {
+        if let oo = try? Images.export(SessionsExport.Job(parts: [partO], keys: .leaveOut, destination: zipO, rootName: "o-export", place: place)),
+           let opened = try? Images.open(zipO, password: nil, place: place) {
             let mo = opened.parts[0].manifest
             let names = mo.items.filter { $0.role == .window }.map { ($0.path as NSString).lastPathComponent }
             check(oo.notEntriesLeftOut == 1 && mo.counts.sessions == 1 && mo.leftOut == 1 && !names.contains("local_notanid.json") && !names.contains("notes.txt")
@@ -1151,9 +1143,9 @@ MainActor.assumeIsolated {
         // an export of that profile carries none of it, and its own import opens it (the guard never refuses a real export)
         let zipF = URL(fileURLWithPath: out + "/F.zip")
         do {
-            _ = try SessionsExport.run(SessionsExport.Job(parts: [SessionsExport.Part(profile: "f", name: "F", source: srcF, emails: [])], keys: .leaveOut,
+            _ = try Images.export(SessionsExport.Job(parts: [SessionsExport.Part(profile: "f", name: "F", source: srcF, emails: [])], keys: .leaveOut,
                                                           destination: zipF, rootName: "f-export", place: place))
-            let o = try SessionsImport.open(zipF, password: nil, place: place)
+            let o = try Images.open(zipF, password: nil, place: place)
             let mo = o.parts[0].manifest
             check(mo.windowExtra == nil && !mo.items.contains { $0.path.contains("backlog") || $0.path.contains("waiting-input") },
                   "export: a profile with a backlog and waiting input exports without them, and its own import opens the file")

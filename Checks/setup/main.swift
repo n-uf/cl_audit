@@ -156,10 +156,10 @@ MainActor.assumeIsolated {
 
     // ---- Export: a zip
     let zipURL = URL(fileURLWithPath: out + "/E2.zip")
-    let zo = try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipURL, rootName: "e2-export", place: eplace))
+    let zo = try? Images.export(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: zipURL, rootName: "e2-export", place: eplace))
     check(zo != nil, "export: a zip with setup is made (an address in CLAUDE.md doesn't stop it)")
     guard let zo else { print("(export failed; stopping part 1)"); return }
-    let op = try! SessionsImport.open(zipURL, password: nil, place: eplace)
+    let op = try! Images.open(zipURL, password: nil, place: eplace)
     let m1 = op.parts[0].manifest
     let setupItems = m1.items.filter { $0.role == .setup }
     check(Set(setupItems.map { String($0.path.dropFirst(6)) }) == zipRels.subtracting(["skills/keyed/SKILL.md", "skills/keyed/run.py"]), "export (zip): the plain setup is in; the skill with a key, settings.json, the scripts and the marketplaces are not: \(Set(setupItems.map { String($0.path.dropFirst(6)) }).symmetricDifference(zipRels).sorted())")
@@ -177,9 +177,9 @@ MainActor.assumeIsolated {
 
     // ---- Export: an encrypted image with keys kept
     let dmgURL = URL(fileURLWithPath: out + "/E2.dmg"), pw = "e2-test-password-not-secret"
-    let io = try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .keep, password: pw, destination: dmgURL, rootName: "e2-image", place: eplace))
+    let io = try? Images.export(SessionsExport.Job(parts: [part], keys: .keep, password: pw, destination: dmgURL, rootName: "e2-image", place: eplace))
     check(io != nil && io!.setupKeysKept == 1 && io!.setupSensitiveLeftOut.isEmpty && io!.keysKept == 2, "export (image): the skill with a key is kept, nothing left out for sensitivity, 2 sessions kept")
-    let oi = try! SessionsImport.open(dmgURL, password: pw, place: eplace)
+    let oi = try! Images.open(dmgURL, password: pw, place: eplace)
     let mi = oi.parts[0].manifest.items.filter { $0.role == .setup }
     check(Set(mi.map { String($0.path.dropFirst(6)) }) == allRels, "export (image): everything is carried, settings.json, the scripts and the marketplaces too")
     check(mi.filter { $0.exec == true }.map(\.path).sorted() == ["setup/bin/guard.sh", "setup/bin/status.sh", "setup/skills/alpha/run.sh"], "export (image): the execute flag of the scripts settings.json points to is carried")
@@ -217,6 +217,7 @@ MainActor.assumeIsolated {
             let url = URL(fileURLWithPath: out + "/E2-retry-\(mode).dmg")
             try? fm.removeItem(at: url)
             var why = ""
+            // (the engine's own two tries are what is counted: not Images.export, which would ask again)
             do { _ = try SessionsExport.run(SessionsExport.Job(parts: [part], keys: .keep, password: pw, destination: url, rootName: "e2-retry", place: eplace)) }
             catch { why = "\(error)" }
             let vols = names(calls).filter { $0.hasPrefix("args-") }.sorted().compactMap { f -> String? in
@@ -234,6 +235,46 @@ MainActor.assumeIsolated {
         let silent = attempt("silent")
         check(!silent.made && silent.why.contains("hdiutil gave no reason, status 1"), "export (image): no reason from either: the message says so: \(silent.why)")
         check(!names(out).contains { $0.hasPrefix(".E2-retry") }, "export (image): no temp file is left by the failed tries: \(names(out).filter { $0.hasPrefix(".") })")
+    }
+
+    // ---- the suites' own way with images (support/Images.swift): a busy moment is waited for, a few times; nothing else is
+    do {
+        let busy = home + "/hdiutil-busy", calls = home + "/hdiutil-busy-calls", folder = home + "/busy-src", image = out + "/busy.dmg"
+        write(folder + "/top/a.txt", "a")
+        write(busy, """
+        #!/bin/sh
+        # a stand-in for hdiutil: fails as many times as the file "times" says, with the words in "words", then is hdiutil
+        n=$(cat '\(calls)/n'); n=$((n + 1)); echo "$n" > '\(calls)/n'
+        if [ "$n" -le "$(cat '\(calls)/times')" ]; then cat '\(calls)/words' >&2; exit 1; fi
+        exec /usr/bin/hdiutil "$@"
+        """)
+        chmod(busy, 0o755)
+        let (keepTool, keepWaits) = (Images.tool, Images.waits)
+        Images.tool = busy; Images.waits = [0.05, 0.05, 0.05, 0.05]
+        defer { Images.tool = keepTool; Images.waits = keepWaits }
+        func asked(_ times: Int, _ words: String, _ body: () -> Bool) -> (done: Bool, calls: Int) {
+            write(calls + "/n", "0"); write(calls + "/times", "\(times)"); write(calls + "/words", words)
+            return (body(), Int((read(calls + "/n") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1)
+        }
+        func made() -> Bool { Images.make(image, of: folder, volume: "busy-\(getpid())", password: pw)?.status == 0 }
+        let second = asked(2, "hdiutil: create failed - Resource busy", made)
+        check(second.done && second.calls == 3 && fm.fileExists(atPath: image), "images: busy twice, made at the third try: \(second)")
+        let silent = asked(1, "", made)
+        check(silent.done && silent.calls == 2, "images: a failure with no word is a busy moment too: \(silent)")
+        let never = asked(99, "hdiutil: create failed - Resource busy", made)
+        check(!never.done && never.calls == 5, "images: busy for good: five tries and no more: \(never)")
+        let wrong = asked(99, "hdiutil: attach failed - Authentication error", made)
+        check(!wrong.done && wrong.calls == 1, "images: any other failure is one at once: \(wrong)")
+        let mnt = home + "/busy-mnt"
+        try? fm.createDirectory(atPath: mnt, withIntermediateDirectories: true)
+        let put = asked(0, "") { made() && Images.hdiutil(["attach", "-stdinpass", "-readonly", "-nobrowse", "-mountpoint", mnt, image], stdin: Data(pw.utf8), secret: pw)?.status == 0 && Images.isMounted(mnt) }
+        let gone = asked(2, "hdiutil: couldn't unmount - Resource busy") { Images.detach(mnt) }
+        check(put.done && gone.done && gone.calls == 3 && !Images.isMounted(mnt), "images: one whose volume is busy is asked again until it is gone: \(put) \(gone)")
+        let twice = asked(0, "") { Images.detach(mnt) }
+        check(twice.done && twice.calls == 0, "images: one that is gone is asked nothing: \(twice)")
+        check(!Images.passes("That password isn't right.") && !Images.passes("The file isn't laid out like an export; refused.") && Images.passes("The disk image couldn't be opened (hdiutil: attach failed - Resource busy)."),
+              "images: of the app's own words, only a busy moment's are tried again")
+        try? fm.removeItem(atPath: image)
     }
 
     // ---- a hook script inside a skill: the skill is as sensitive as the script (a zip leaves it out, the image carries it as the skill)
@@ -259,8 +300,8 @@ MainActor.assumeIsolated {
               && ExportWords.setupNotes(ppv, setup: true, image: false).first == "settings.json and 1 skill with a script its hooks run need the encrypted disk image: left out of a zip",
               "export row: a zip carries 1 skill and 1 agent; the skill with a script its hooks run needs the image: \(ExportWords.setupWords(ppv, setup: true, image: false)) / \(ExportWords.setupNotes(ppv, setup: true, image: false).first ?? "")")
         let hz = URL(fileURLWithPath: out + "/E2h.zip")
-        let hzo = try? SessionsExport.run(SessionsExport.Job(parts: [ppart], keys: .leaveOut, destination: hz, rootName: "e2h-export", place: eplace))
-        if let hzo, let hop = try? SessionsImport.open(hz, password: nil, place: eplace) {
+        let hzo = try? Images.export(SessionsExport.Job(parts: [ppart], keys: .leaveOut, destination: hz, rootName: "e2h-export", place: eplace))
+        if let hzo, let hop = try? Images.open(hz, password: nil, place: eplace) {
             let got = Set(hop.parts[0].manifest.items.filter { $0.role == .setup }.map { String($0.path.dropFirst(6)) })
             check(got == ["skills/plain/SKILL.md", "agents/helper.md"] && hzo.setupSensitiveLeftOut.contains(Setup.Unit(kind: .skill, name: "guard")), "export (zip): the skill that holds a hook's script is left out with settings.json, nothing of it is in the file: \(got.sorted())")
             check(hop.parts[0].manifest.setupLeftOut?.contains("skill guard (needs the encrypted disk image)") == true, "export (zip): and it is named in the file as left out for the image: \(hop.parts[0].manifest.setupLeftOut ?? [])")
@@ -272,8 +313,8 @@ MainActor.assumeIsolated {
             SessionsImport.discard(hop.work)
         } else { check(false, "export (zip): the skill-with-a-hook-script export is made and opens") }
         let hi = URL(fileURLWithPath: out + "/E2h.dmg")
-        let hio = try? SessionsExport.run(SessionsExport.Job(parts: [ppart], keys: .leaveOut, password: pw, destination: hi, rootName: "e2h-image", place: eplace))
-        if hio != nil, let hop = try? SessionsImport.open(hi, password: pw, place: eplace) {
+        let hio = try? Images.export(SessionsExport.Job(parts: [ppart], keys: .leaveOut, password: pw, destination: hi, rootName: "e2h-image", place: eplace))
+        if hio != nil, let hop = try? Images.open(hi, password: pw, place: eplace) {
             let items = hop.parts[0].manifest.items.filter { $0.role == .setup }
             check(Set(items.map { String($0.path.dropFirst(6)) }) == ["skills/guard/SKILL.md", "skills/guard/run.sh", "skills/plain/SKILL.md", "agents/helper.md", "settings.json"] && items.first { $0.path == "setup/skills/guard/run.sh" }?.exec == true,
                   "export (image): the skill comes whole, as the skill, its script executable per the record")
@@ -303,7 +344,7 @@ MainActor.assumeIsolated {
               "scan (linked settings.json): not carried, listed as a link, and the skill its hook runs a file of is still known: \(fl.hookUnits.map { $0.map(\.name).sorted() } ?? ["unreadable"])")
         /// What an export holds: its setup paths, whether the needle's bytes are anywhere in it (every unpacked file, and the file itself), its left-out names.
         func opened(_ url: URL, _ password: String? = nil) -> (rels: Set<String>, hit: Bool, leftOut: [String], linkTarget: Bool)? {
-            guard let o = try? SessionsImport.open(url, password: password, place: eplace) else { return nil }
+            guard let o = try? Images.open(url, password: password, place: eplace) else { return nil }
             defer { SessionsImport.discard(o.work) }
             let rels = Set(o.parts[0].manifest.items.filter { $0.role == .setup }.map { String($0.path.dropFirst(6)) })
             let needle = Data(token.utf8), target = Data(dots.utf8)
@@ -315,12 +356,12 @@ MainActor.assumeIsolated {
         check(lpv.setup.hookUnits == [guardU] && !lpv.setup.hooksUnknown && ExportWords.setupWords(lpv, setup: true, image: false) == "2 skills" && lpv.setup.keyedUnits.isEmpty,
               "preview (linked settings.json): the skill that holds its hook's script is marked for the image, the other 2 go in a zip: \(ExportWords.setupWords(lpv, setup: true, image: false))")
         let lz = URL(fileURLWithPath: out + "/E2l.zip")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [lpart], keys: .leaveOut, destination: lz, rootName: "e2l-export", place: eplace))) != nil, let z = opened(lz) {
+        if (try? Images.export(SessionsExport.Job(parts: [lpart], keys: .leaveOut, destination: lz, rootName: "e2l-export", place: eplace))) != nil, let z = opened(lz) {
             check(z.rels == ["skills/plain/SKILL.md", "skills/tool/SKILL.md", "skills/tool/bin/tool.sh"] && !z.hit && z.leftOut.contains("skill guard (needs the encrypted disk image)") && !z.linkTarget,
                   "export (zip, linked settings.json): the skill that holds the hook's script is left out, its token's bytes are nowhere in the file, the link's target neither: \(z.rels.sorted()) \(z.leftOut)")
         } else { check(false, "export (zip, linked settings.json): made and opens") }
         let li = URL(fileURLWithPath: out + "/E2l.dmg")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [lpart], keys: .leaveOut, password: pw, destination: li, rootName: "e2l-image", place: eplace))) != nil, let o = opened(li, pw) {
+        if (try? Images.export(SessionsExport.Job(parts: [lpart], keys: .leaveOut, password: pw, destination: li, rootName: "e2l-image", place: eplace))) != nil, let o = opened(li, pw) {
             check(o.rels == ["skills/guard/SKILL.md", "skills/guard/run.sh", "skills/plain/SKILL.md", "skills/tool/SKILL.md", "skills/tool/bin/tool.sh"] && !o.linkTarget,
                   "export (image, linked settings.json): the image carries the skill whole; settings.json itself (a link) never, nor where it points: \(o.rels.sorted())")
         } else { check(false, "export (image, linked settings.json): made and opens") }
@@ -332,7 +373,7 @@ MainActor.assumeIsolated {
         let bpv = SessionsExport.preview(bpart)!
         check(bpv.setup.hookUnits == [guardU] && !bpv.setup.hooksUnknown, "preview (from that backup): the same skill is marked for the image")
         let bz = URL(fileURLWithPath: out + "/E2l-backup.zip")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [bpart], keys: .leaveOut, destination: bz, rootName: "e2l-backup-export", place: eplace))) != nil, let z = opened(bz) {
+        if (try? Images.export(SessionsExport.Job(parts: [bpart], keys: .leaveOut, destination: bz, rootName: "e2l-backup-export", place: eplace))) != nil, let z = opened(bz) {
             check(z.rels == ["skills/plain/SKILL.md", "skills/tool/SKILL.md", "skills/tool/bin/tool.sh"] && !z.hit, "export (zip from a backup made with a linked settings.json): the skill is left out, its token nowhere: \(z.rels.sorted())")
         } else { check(false, "export (zip from the backup): made and opens") }
         // a backup from before the names were recorded: not known, so every skill with an executable file stays out of a zip
@@ -342,7 +383,7 @@ MainActor.assumeIsolated {
         }
         let opv = SessionsExport.preview(bpart)!
         let oz = URL(fileURLWithPath: out + "/E2l-older.zip")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [bpart], keys: .leaveOut, destination: oz, rootName: "e2l-older-export", place: eplace))) != nil, let z = opened(oz) {
+        if (try? Images.export(SessionsExport.Job(parts: [bpart], keys: .leaveOut, destination: oz, rootName: "e2l-older-export", place: eplace))) != nil, let z = opened(oz) {
             check(opv.setup.hooksUnknown && opv.setup.hookUnits == [guardU, toolU] && z.rels == ["skills/plain/SKILL.md"] && !z.hit && z.leftOut.contains("skill tool (needs the encrypted disk image)"),
                   "export (zip from an older backup that didn't record them): both skills with an executable file are left out: \(z.rels.sorted()) \(z.leftOut)")
         } else { check(false, "export (zip from an older backup): made and opens") }
@@ -354,7 +395,7 @@ MainActor.assumeIsolated {
         check(upv.setup.hooksUnknown && upv.setup.hookUnits == [guardU, toolU] && ExportWords.setupWords(upv, setup: true, image: false) == "1 skill" && uNote.contains("2 skills with an executable file"),
               "preview (unreadable settings.json): both skills with an executable file are marked for the image, and the note says why: \(uNote)")
         let uz = URL(fileURLWithPath: out + "/E2l-unread.zip")
-        if (try? SessionsExport.run(SessionsExport.Job(parts: [lpart], keys: .leaveOut, destination: uz, rootName: "e2l-unread-export", place: eplace))) != nil, let z = opened(uz) {
+        if (try? Images.export(SessionsExport.Job(parts: [lpart], keys: .leaveOut, destination: uz, rootName: "e2l-unread-export", place: eplace))) != nil, let z = opened(uz) {
             check(z.rels == ["skills/plain/SKILL.md"] && !z.hit && z.leftOut.contains("skill guard (needs the encrypted disk image)") && z.leftOut.contains("skill tool (needs the encrypted disk image)"),
                   "export (zip, unreadable settings.json): only the skill without an executable file is in it: \(z.rels.sorted())")
         } else { check(false, "export (zip, unreadable settings.json): made and opens") }
@@ -375,9 +416,9 @@ MainActor.assumeIsolated {
         func zipped(_ name: String) -> (rels: Set<String>, leftOut: [String], refusal: String?) {
             let url = URL(fileURLWithPath: out + "/\(name).zip")
             try? fm.removeItem(at: url)
-            do { _ = try SessionsExport.run(SessionsExport.Job(parts: [ipart], keys: .leaveOut, destination: url, rootName: name, place: eplace)) } catch { return ([], [], "export: \(error)") }
+            do { _ = try Images.export(SessionsExport.Job(parts: [ipart], keys: .leaveOut, destination: url, rootName: name, place: eplace)) } catch { return ([], [], "export: \(error)") }
             do {
-                let o = try SessionsImport.open(url, password: nil, place: eplace)
+                let o = try Images.open(url, password: nil, place: eplace)
                 defer { SessionsImport.discard(o.work) }
                 return (Set(o.parts[0].manifest.items.filter { $0.role == .setup }.map { String($0.path.dropFirst(6)) }), o.parts[0].manifest.setupLeftOut ?? [], nil)
             } catch { return ([], [], "\(error)") }
@@ -397,9 +438,9 @@ MainActor.assumeIsolated {
             let url = URL(fileURLWithPath: out + "/\(name).zip")
             try? fm.removeItem(at: url)
             let made: SessionsExport.Outcome
-            do { made = try SessionsExport.run(SessionsExport.Job(parts: [ipart], keys: keys, destination: url, rootName: name, place: eplace)) } catch { return (nil, [], [], 0, "export: \(error)") }
+            do { made = try Images.export(SessionsExport.Job(parts: [ipart], keys: keys, destination: url, rootName: name, place: eplace)) } catch { return (nil, [], [], 0, "export: \(error)") }
             do {
-                let o = try SessionsImport.open(url, password: nil, place: eplace)
+                let o = try Images.open(url, password: nil, place: eplace)
                 defer { SessionsImport.discard(o.work) }
                 let m = o.parts[0].manifest
                 return (made, Set(m.items.filter { $0.role == .setup }.map { String($0.path.dropFirst(6)) }), m.setupLeftOut ?? [], m.leftOut, nil)
@@ -469,7 +510,7 @@ MainActor.assumeIsolated {
     SessionsImport.discard(op.work)
 
     // ---- Import: what is here stays (Different here), a skill folder that exists gets nothing, an include only with a new CLAUDE.md
-    let opZ = try! SessionsImport.open(zipURL, password: nil, place: eplace)
+    let opZ = try! Images.open(zipURL, password: nil, place: eplace)
     let (t2, d2) = target("t2")
     write("\(d2)/skills/alpha/SKILL.md", "mine, different"); write("\(d2)/agents/helper.md", "helper agent"); write("\(d2)/CLAUDE.md", "my own CLAUDE.md")
     let before2 = tree(d2)
@@ -487,7 +528,7 @@ MainActor.assumeIsolated {
     SessionsImport.discard(opZ.work)
 
     // ---- Import: never through a link
-    let opL = try! SessionsImport.open(zipURL, password: nil, place: eplace)
+    let opL = try! Images.open(zipURL, password: nil, place: eplace)
     let (t3, d3) = target("t3")
     try? fm.createDirectory(atPath: e2 + "/linked-skills", withIntermediateDirectories: true)
     symlink(e2 + "/linked-skills", d3 + "/skills")
@@ -501,7 +542,7 @@ MainActor.assumeIsolated {
     SessionsImport.discard(opL.work)
 
     // ---- Import: a link on the way to an included file, a link in the middle of an agent's path, a file where a folder is expected
-    let opP = try! SessionsImport.open(zipURL, password: nil, place: eplace)
+    let opP = try! Images.open(zipURL, password: nil, place: eplace)
     let (t7, d7) = target("t7")
     try? fm.createDirectory(atPath: e2 + "/linked-docs", withIntermediateDirectories: true); symlink(e2 + "/linked-docs", d7 + "/docs")
     try? fm.createDirectory(atPath: e2 + "/linked-team", withIntermediateDirectories: true); write(d7 + "/agents/x.md", "mine"); symlink(e2 + "/linked-team", d7 + "/agents/team")
@@ -551,7 +592,7 @@ MainActor.assumeIsolated {
     let mk = eSh("/usr/bin/python3", ["-I", "-B", home + "/../mkhostile.py", zipURL.path, hostile])
     check(mk.status == 0, "(setup variants made) \(mk.err.suffix(200))")
     func refusal(_ name: String) -> String {
-        do { let x = try SessionsImport.open(URL(fileURLWithPath: "\(hostile)/\(name).zip"), password: nil, place: eplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        do { let x = try Images.open(URL(fileURLWithPath: "\(hostile)/\(name).zip"), password: nil, place: eplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
     }
     let bad: [(String, String)] = [
         // a place or a name an export doesn't carry
@@ -585,7 +626,7 @@ MainActor.assumeIsolated {
     check(refusal("e2-exec-skill-ok") == "OPENED", "hostile: (an execute flag on a skill's own file is allowed: opens)")
     check(refusal("e2-v2") == "OPENED", "format: an export of version 2 (setup, no window settings) still imports")
     var v1why = ""
-    let v1: SessionsImport.Opened? = { do { return try SessionsImport.open(URL(fileURLWithPath: hostile + "/e2-v1.zip"), password: nil, place: eplace) } catch { v1why = "\(error)"; return nil } }()
+    let v1: SessionsImport.Opened? = { do { return try Images.open(URL(fileURLWithPath: hostile + "/e2-v1.zip"), password: nil, place: eplace) } catch { v1why = "\(error)"; return nil } }()
     check(v1 != nil && v1!.export.version == 1 && v1!.parts[0].manifest.version == 1, "format: an export of version 1 (no setup in it) still imports (\(v1why))")
     if let v1 {
         let (t6, _) = target("t6")
@@ -595,7 +636,7 @@ MainActor.assumeIsolated {
         SessionsImport.discard(v1.work)
     }
     // the same name under another Unicode form: the target holds the skill as e + a combining mark, the file as one character
-    if let uz = try? SessionsImport.open(URL(fileURLWithPath: hostile + "/e2-unicode-skill.zip"), password: nil, place: eplace) {
+    if let uz = try? Images.open(URL(fileURLWithPath: hostile + "/e2-unicode-skill.zip"), password: nil, place: eplace) {
         let (tu, du) = target("tu")
         let nfd = "cafe\u{301}"
         write("\(du)/skills/\(nfd)/SKILL.md", "my cafe skill, different")
@@ -630,17 +671,9 @@ MainActor.assumeIsolated {
         } catch { return "doctoring failed: \(error)" }
         let img = URL(fileURLWithPath: out + "/\(name).dmg")
         try? fm.removeItem(at: img)
-        // a volume name per image and per process: two hdiutil creates with one name at once (another suite, another worktree) fail with
-        // status 1 and no message; and one retry on a failure, the half-made image removed first
-        let vol = "doctored-\(name)-\(getpid())"
-        var r: Tool.Output?
-        for _ in 0..<2 {
-            r = Tool.run("/usr/bin/hdiutil", ["create", "-srcfolder", work, "-volname", vol, "-fs", "APFS", "-format", "UDZO", "-encryption", "AES-256", "-stdinpass", "-quiet", img.path], stdin: Data(pw.utf8), secret: pw)
-            if r?.status == 0 { break }
-            try? fm.removeItem(at: img)
-        }
+        let r = Images.make(img.path, of: work, volume: "doctored-\(name)-\(getpid())", password: pw)
         guard r?.status == 0 else { return "image not made (status \(r.map { String($0.status) } ?? "none")): \(r?.err ?? "") \(r?.out ?? "")" }
-        do { let x = try SessionsImport.open(img, password: pw, place: eplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        do { let x = try Images.open(img, password: pw, place: eplace); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
     }
     let noSettings = doctored("e2-noset") { m, p in
         m.items.removeAll { $0.path == "setup/settings.json" }
@@ -745,10 +778,10 @@ MainActor.assumeIsolated {
               "export row: the page says settings.json is over 8 MB and left out (not as a sign-in name): \(notes9)")
         let big = URL(fileURLWithPath: out + "/E2big.dmg")
         // (one retry: the app's own hdiutil create can collide with another run's at the same moment)
-        func makeBig() -> Bool { (try? SessionsExport.run(SessionsExport.Job(parts: [part9], keys: .leaveOut, password: pw, destination: big, rootName: "e2big-image", place: eplace))) != nil }
+        func makeBig() -> Bool { (try? Images.export(SessionsExport.Job(parts: [part9], keys: .leaveOut, password: pw, destination: big, rootName: "e2big-image", place: eplace))) != nil }
         if makeBig() || makeBig() {
             do {
-                let o = try SessionsImport.open(big, password: pw, place: eplace)
+                let o = try Images.open(big, password: pw, place: eplace)
                 let rels = Set(o.parts[0].manifest.items.filter { $0.role == .setup }.map { String($0.path.dropFirst(6)) })
                 check(rels == ["CLAUDE.md", "skills/g/SKILL.md", "skills/g/run.sh"] && o.parts[0].manifest.setupLeftOut?.contains(Setup.settingsTooBig) == true,
                       "export (image): made without settings.json and its script, and its own import opens it: \(rels.sorted())")
