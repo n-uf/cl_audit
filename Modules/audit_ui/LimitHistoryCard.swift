@@ -32,7 +32,7 @@ public struct LimitProfileChoice: Equatable, Identifiable {
     public init(id: String, name: String) { self.id = id; self.name = name }
 }
 
-public struct LimitHistoryCard: View {
+struct LimitHistoryCard: View {
     let profile: String
     let profiles: [LimitProfileChoice]
     let profileID: String?
@@ -45,13 +45,13 @@ public struct LimitHistoryCard: View {
     @Environment(\.face) private var face
 
     /// `profiles` with more than one shows a key to pick the profile (the percent belongs to its account: one at a time).
-    public init(profile: String, profiles: [LimitProfileChoice] = [], profileID: String? = nil, rows: [LimitStepRow], selected: String?,
-                loading: Bool, select: @escaping (String) -> Void, choose: @escaping (String) -> Void = { _ in }) {
+    init(profile: String, profiles: [LimitProfileChoice] = [], profileID: String? = nil, rows: [LimitStepRow], selected: String?,
+         loading: Bool, select: @escaping (String) -> Void, choose: @escaping (String) -> Void = { _ in }) {
         self.profile = profile; self.profiles = profiles; self.profileID = profileID; self.rows = rows; self.selected = selected
         self.loading = loading; self.select = select; self.choose = choose
     }
 
-    public var body: some View {
+    var body: some View {
         ChartCard(title: "Limit", note: profile.isEmpty ? "the week, from cl_audit's reads" : "\(profile) · the week, from cl_audit's reads") {
             VStack(alignment: .leading, spacing: 10) {
                 if profiles.count > 1 {

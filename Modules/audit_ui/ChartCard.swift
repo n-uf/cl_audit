@@ -3,18 +3,18 @@
 import CLUI
 import SwiftUI
 
-public struct ChartCard<Content: View>: View {
+struct ChartCard<Content: View>: View {
     let title: String
     let note: String
     var screen = true
     @ViewBuilder let content: Content
     @Environment(\.face) private var face
 
-    public init(title: String, note: String, screen: Bool = true, @ViewBuilder content: () -> Content) {
+    init(title: String, note: String, screen: Bool = true, @ViewBuilder content: () -> Content) {
         self.title = title; self.note = note; self.screen = screen; self.content = content()
     }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Printed(text: title)

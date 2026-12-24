@@ -62,19 +62,19 @@ extension MenuWell {
 /// stand-in (BlurredAddress) whenever the field isn't being typed in. The stand-in has hit testing off (cl_ui's WellField),
 /// so a click goes through to the field, which takes the focus and shows what is typed: the stand-in takes no click itself
 /// (`clickable: false`).
-public struct AddressWellField: View {
+struct AddressWellField: View {
     let placeholder: String
     @Binding var text: String
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
     @ObservedObject private var privacy: AddressPrivacy
 
-    public init(placeholder: String, text: Binding<String>, onSubmit: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {}, privacy: AddressPrivacy) {
+    init(placeholder: String, text: Binding<String>, onSubmit: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {}, privacy: AddressPrivacy) {
         self.placeholder = placeholder; self._text = text; self.onSubmit = onSubmit; self.onCancel = onCancel
         self._privacy = ObservedObject(wrappedValue: privacy)
     }
 
-    public var body: some View {
+    var body: some View {
         WellField(placeholder: placeholder, text: $text, onSubmit: onSubmit, onCancel: onCancel, standIn: { t in
             privacy.blur && AddressRule.hides(t) ? AnyView(BlurredAddress(address: t, size: 12, clickable: false)) : nil
         })

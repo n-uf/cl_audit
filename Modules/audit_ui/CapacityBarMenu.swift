@@ -89,20 +89,20 @@ struct CapacityInlineRuns: View {
 private let menuInk = CapacityInk(text: .primary, soft: .secondary, back: Color(nsColor: .systemGreen), caution: Color(nsColor: .systemOrange),
                                   unit: Color(nsColor: .systemBlue))
 
-public struct CapacityBarMenuView: View {
+struct CapacityBarMenuView: View {
     let value: CapacityBarValue
     @ObservedObject var privacy: AddressPrivacy
     let now: Date
 
     /// The sketch's menu: wide enough for "Work brings back 95% · then Main +55% Mon 14:00" on one line.
-    public static let width: CGFloat = 332
+    static let width: CGFloat = 332
     static let chartHeight: CGFloat = 104
 
-    public init(value: CapacityBarValue, privacy: AddressPrivacy, now: Date) { self.value = value; self.privacy = privacy; self.now = now }
+    init(value: CapacityBarValue, privacy: AddressPrivacy, now: Date) { self.value = value; self.privacy = privacy; self.now = now }
 
     private var lit: Bool { value.state == .lit }
 
-    public var body: some View {
+    var body: some View {
         let next = value.upcoming(now: now)
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -171,17 +171,17 @@ public struct CapacityBarMenuView: View {
 }
 
 /// A profile's own menu: its limits, then this (one block), then the rest of the menu.
-public struct CapacityProfileLineView: View {
+struct CapacityProfileLineView: View {
     let value: CapacityBarValue
     @ObservedObject var privacy: AddressPrivacy
     let now: Date
 
     /// The profile's menu row is 330 pt wide with 14 pt at each side.
-    public static let width: CGFloat = 330
+    static let width: CGFloat = 330
 
-    public init(value: CapacityBarValue, privacy: AddressPrivacy, now: Date) { self.value = value; self.privacy = privacy; self.now = now }
+    init(value: CapacityBarValue, privacy: AddressPrivacy, now: Date) { self.value = value; self.privacy = privacy; self.now = now }
 
-    public var body: some View {
+    var body: some View {
         let next = value.state == .quiet || value.state == .lit ? value.upcoming(now: now).first : nil
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -208,7 +208,7 @@ public struct CapacityProfileLineView: View {
 /// What a menu row says to VoiceOver: the bar's sentence, and who brings the reset back. A name is said as its words ("hidden address") while
 /// the setting hides addresses, now (the menu may stay open while it changes), and as itself otherwise; the bar's own sentence never names one.
 public enum CapacityBarSpoken {
-    public static func menu(_ v: CapacityBarValue, privacy: AddressPrivacy, now: Date) -> String {
+    static func menu(_ v: CapacityBarValue, privacy: AddressPrivacy, now: Date) -> String {
         v.menuSpoken(now: now) { r in
             r.nameHides || AddressText.needsHiding(r.name) ? AddressText.sentence(address: r.name, blur: privacy.blur) : r.name
         }

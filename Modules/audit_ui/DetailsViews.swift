@@ -333,12 +333,12 @@ public struct CompactView: View {
 
 /// Old numbers' look in the app, in one place (the icons draw the same stripes themselves): the hatch every bar's lit part takes, the
 /// muted grey the numbers dim to, and the amber that says how old.
-public enum OldLook {
+enum OldLook {
     /// The hatch, cl_ui's (the light plates' stripes on a light one: a light face in the cl_audit window, else, in the Dock panel and the
     /// menus, the light appearance).
     static func hatch(_ face: FaceTheme, _ scheme: ColorScheme) -> ImagePaint { StaleHatch.paint(face, scheme) }
     /// The numbers dimmed: the face's muted grey, or the system's secondary where there's no face (the Dock panel).
-    public static func dim(_ face: FaceTheme) -> Color { face.active ? face.muted : .secondary }
+    static func dim(_ face: FaceTheme) -> Color { face.active ? face.muted : .secondary }
     /// The display's amber (DisplayWindow's, the plan badge's), the darker one on a light plate.
     static func displayAmber(light: Bool) -> Color { light ? .hex(0xa85f00) : .hex(0xffb24a) }
     /// The amber old numbers are said in: BoxNote's caution in the cl_audit window, else the display's amber.
@@ -349,7 +349,7 @@ public enum OldLook {
 
 /// A bar that keeps its level colour even while the app isn't in front (system progress bars turn grey).
 /// (Time gone's tick or thin bar is drawn by the look that shows it: PanelDesigns.swift's `timed`.)
-public struct LevelBar: View {
+struct LevelBar: View {
     let p: Double?
     var height: CGFloat = 6
     var glow = true
@@ -360,11 +360,11 @@ public struct LevelBar: View {
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
 
-    public init(p: Double?, height: CGFloat = 6, glow: Bool = true, stale: Bool = false, tint: NSColor? = nil) {
+    init(p: Double?, height: CGFloat = 6, glow: Bool = true, stale: Bool = false, tint: NSColor? = nil) {
         self.p = p; self.height = height; self.glow = glow; self.stale = stale; self.tint = tint
     }
 
-    public var body: some View {
+    var body: some View {
         let level = tint ?? LimitWords.ink(p, stale: stale)
         let c = Color(nsColor: level)
         // the fill fades in from 70 % at its left end; crimson (95 and up) is drawn whole, so it shows as its own colour

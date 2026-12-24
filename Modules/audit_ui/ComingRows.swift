@@ -142,7 +142,7 @@ public struct SetupRow: View {
     #if CL_AUDIT_TESTING
     nonisolated(unsafe) public static var renderOpen = false
     #else
-    public static let renderOpen = false
+    static let renderOpen = false
     #endif
     let live: LiveValue<ComingValue?>
     let choose: ((Bool) -> Void)?

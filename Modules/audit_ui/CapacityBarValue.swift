@@ -119,7 +119,7 @@ public struct CapacityBarValue: Equatable {
 
     /// The same for the item's menu row, where an account may be named: `name` says how a name is said (a hidden address as its words).
     /// The bar's own sentence never names one.
-    public func menuSpoken(now: Date, name: @escaping (CapacityBarReset) -> String) -> String { sentence(now: now, naming: name) }
+    func menuSpoken(now: Date, name: @escaping (CapacityBarReset) -> String) -> String { sentence(now: now, naming: name) }
 
     private func sentence(now: Date, naming: ((CapacityBarReset) -> String)?) -> String {
         if state == .nothing { return "Capacity: " + (message.isEmpty ? "nothing to add up" : message) + "." }

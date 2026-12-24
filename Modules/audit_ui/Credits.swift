@@ -122,20 +122,20 @@ public struct CreditsRow: Equatable {
     public enum State: Equatable { case on, nothingSpent, spent, spending, nearCap, usedUp }
     /// slate: what was spent, on the bar, while not in use.
     public enum Tone: Equatable { case grey, slate, amber, red }
-    public static let title = "Credits"
+    static let title = "Credits"
     /// From this share of the cap the amount is red (in use or not); in use, the words too, the lit segments past it, and
     /// the part that breathes there.
     static let nearFrom: Double = 80
-    public var state: State
-    public var words: String
-    public var amount: String
-    public var capWords: String?
-    public var percent: Double?
-    public var tone: Tone
+    var state: State
+    var words: String
+    var amount: String
+    var capWords: String?
+    var percent: Double?
+    var tone: Tone
     /// The row's help, always with the month ("Spent $20.60 of $164 this month").
-    public var help: String
+    var help: String
 
-    public init(state: State, words: String, amount: String, capWords: String? = nil, percent: Double? = nil, tone: Tone, help: String = "") {
+    init(state: State, words: String, amount: String, capWords: String? = nil, percent: Double? = nil, tone: Tone, help: String = "") {
         self.state = state; self.words = words; self.amount = amount; self.capWords = capWords; self.percent = percent
         self.tone = tone; self.help = help
     }
@@ -209,20 +209,20 @@ public struct CreditsRow: Equatable {
 /// What the menu bar menu's Credits bar shows (Credits.bar): the value, the share of the cap (nil: no cap, no bar), its
 /// level and the period under it (nil: said on the value's own line). Its money formatter is the Credits row's too.
 public struct CreditsBar: Equatable {
-    public enum Level: Equatable { case green, amber, crimson }
-    public static let title = "Credits"
+    enum Level: Equatable { case green, amber, crimson }
+    static let title = "Credits"
     static let period = "this month"
-    public var value: String
-    public var percent: Double?
-    public var level: Level
-    public var period: String?
+    var value: String
+    var percent: Double?
+    var level: Level
+    var period: String?
 
-    public init(value: String, percent: Double?, level: Level, period: String?) {
+    init(value: String, percent: Double?, level: Level, period: String?) {
         self.value = value; self.percent = percent; self.level = level; self.period = period
     }
 
     /// The bar's fill, from the panels' own colours (grey for old numbers, as the other bars).
-    public func color(stale: Bool) -> NSColor {
+    func color(stale: Bool) -> NSColor {
         if stale { return LevelInk.grey }
         switch level {
         case .green: return LevelInk.green
@@ -233,7 +233,7 @@ public struct CreditsBar: Equatable {
 
     /// The value's text colour, as a limit's percent is drawn: the face's level colours (darker on the light plate); old
     /// numbers dimmed (OldLook).
-    public func textColor(_ face: FaceTheme, stale: Bool) -> Color {
+    func textColor(_ face: FaceTheme, stale: Bool) -> Color {
         if stale { return OldLook.dim(face) }
         guard face.active && face.light else { return Color(nsColor: color(stale: false)) }
         switch level {
@@ -278,7 +278,7 @@ public struct CreditsBar: Equatable {
 /// spent into while credits pay (only they ever breathe). Still for Reduce motion, while its window isn't visible (hidden,
 /// minimised or covered), and in a render (`still`). The Dock icon's panel, which never becomes key, breathes too while it
 /// shows.
-public struct Breathing: ViewModifier {
+struct Breathing: ViewModifier {
     let on: Bool
     /// Its opacity while it doesn't move: a filled part whole (1); an empty segment that would breathe, a little dimmer.
     var stillOpacity: Double = 1
@@ -295,7 +295,7 @@ public struct Breathing: ViewModifier {
 
     private var moving: Bool { on && !reduceMotion && visible && !Self.still }
 
-    public func body(content: Content) -> some View {
+    func body(content: Content) -> some View {
         content
             .background(WindowVisibility(visible: $visible))
             .opacity({ let a = !on ? 1 : moving ? (low ? 0.35 : 1) : stillOpacity; return inverted ? 1 - a : a }())
@@ -322,7 +322,7 @@ struct WindowVisibility: NSViewRepresentable {
             token = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
                 guard let self, let w = self.window else { return }
                 self.report(w.occlusionState.contains(.visible))
-            }
+        }
         }
         private func report(_ v: Bool) { DispatchQueue.main.async { [weak self] in self?.onChange(v) } }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -576,14 +576,14 @@ struct CreditsNumber: View {
 }
 
 /// The menu bar menu's line while credits are being spent (the card and the Dock panel say it in the Credits row).
-public struct CreditsLine: View {
+struct CreditsLine: View {
     let credits: Credits
     @Environment(\.face) private var face
     @Environment(\.colorScheme) private var scheme
 
-    public init(credits: Credits) { self.credits = credits }
+    init(credits: Credits) { self.credits = credits }
 
-    public var body: some View {
+    var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "creditcard.fill").font(.system(size: 10.5, weight: .semibold))
             Text(credits.line).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)

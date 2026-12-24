@@ -238,18 +238,18 @@ public struct AccountSettingsParts {
 
 /// The standby selection in Settings ▸ Accounts: what a click does to it. A standby row's click selects it, or deselects
 /// it when it is the one selected; a click on the in-use box clears it, and does nothing while nothing is selected.
-public enum StandbyPick {
-    public static let clearName = "Clear selection"
-    public static let clearHelp = "Click to clear the selection"
+enum StandbyPick {
+    static let clearName = "Clear selection"
+    static let clearHelp = "Click to clear the selection"
 
     /// The selection after a click on the standby row `row`.
-    public static func afterRowClick(_ picked: String?, row: String) -> String? { picked == row ? nil : row }
+    static func afterRowClick(_ picked: String?, row: String) -> String? { picked == row ? nil : row }
 
     /// Whether the in-use box takes a click: only while a standby is selected (the click then clears it).
-    public static func inUseTakesClick(_ picked: String?) -> Bool { picked != nil }
+    static func inUseTakesClick(_ picked: String?) -> Bool { picked != nil }
 
     /// The in-use box's click (the normal one, and both split boxes): `clear` while a standby is selected, else none.
-    public static func inUseTap(_ picked: String?, clear: @escaping () -> Void) -> (() -> Void)? { inUseTakesClick(picked) ? clear : nil }
+    static func inUseTap(_ picked: String?, clear: @escaping () -> Void) -> (() -> Void)? { inUseTakesClick(picked) ? clear : nil }
 }
 
 public struct AccountSettings: View {

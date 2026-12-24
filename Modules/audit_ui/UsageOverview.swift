@@ -59,11 +59,11 @@ enum OverviewFormat {
     static func formatter(_ template: String, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> DateFormatter {
         let key = [template, locale.identifier, calendar.timeZone.identifier, "\(calendar.identifier)"].joined(separator: "|")
         if let f = cache[key] { return f }
-        let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
-        f.setLocalizedDateFormatFromTemplate(template)
+            let f = DateFormatter()
+            f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
+            f.setLocalizedDateFormatFromTemplate(template)
         cache[key] = f
-        return f
+            return f
     }
 }
 
@@ -112,14 +112,14 @@ enum OverviewText {
     }
 }
 
-public struct UsageOverviewCard: View {
+struct UsageOverviewCard: View {
     let values: OverviewValues?                 // nil: the session files are still being read
     let who: String                             // "All profiles", a profile's name, "2 profiles"
     @Binding var period: OverviewPeriod
     @State private var hover: OverviewDay?
     @Environment(\.face) private var face
 
-    public init(values: OverviewValues?, who: String, period: Binding<OverviewPeriod>) {
+    init(values: OverviewValues?, who: String, period: Binding<OverviewPeriod>) {
         self.values = values; self.who = who; self._period = period
     }
 
@@ -129,7 +129,7 @@ public struct UsageOverviewCard: View {
         return s
     }
 
-    public var body: some View {
+    var body: some View {
         ChartCard(title: "Overview", note: note, screen: false) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {

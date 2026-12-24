@@ -6,7 +6,7 @@ import AddressPrivacy
 import CLUI
 import SwiftUI
 
-public struct AccountBox<Header: View, Content: View>: View {
+struct AccountBox<Header: View, Content: View>: View {
     var lamp: Color?                    // lit for the account in use; nil: off
     var badge: String
     var badgeTone: DisplayWindow.Tone = .normal
@@ -44,11 +44,11 @@ public struct AccountBox<Header: View, Content: View>: View {
     @Environment(\.face) private var outer
     @Environment(\.colorScheme) private var scheme
 
-    public init(lamp: Color? = nil, badge: String, badgeTone: DisplayWindow.Tone = .normal, detail: String? = nil, unlit: Bool = false,
-                dimsContent: Bool = true, selected: Bool = false, litBadge: String? = nil, litAction: (() -> Void)? = nil,
-                compact: Bool = false, inUse: Bool = false, rest: Bool = false, alert: Bool = false, split: SplitBadge? = nil,
-                tap: (() -> Void)? = nil, tapHelp: String? = nil, tapName: String? = nil,
-                @ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content) {
+    init(lamp: Color? = nil, badge: String, badgeTone: DisplayWindow.Tone = .normal, detail: String? = nil, unlit: Bool = false,
+         dimsContent: Bool = true, selected: Bool = false, litBadge: String? = nil, litAction: (() -> Void)? = nil,
+         compact: Bool = false, inUse: Bool = false, rest: Bool = false, alert: Bool = false, split: SplitBadge? = nil,
+         tap: (() -> Void)? = nil, tapHelp: String? = nil, tapName: String? = nil,
+         @ViewBuilder header: @escaping () -> Header, @ViewBuilder content: @escaping () -> Content) {
         self.lamp = lamp; self.badge = badge; self.badgeTone = badgeTone; self.detail = detail; self.unlit = unlit
         self.dimsContent = dimsContent; self.selected = selected; self.litBadge = litBadge; self.litAction = litAction
         self.compact = compact; self.inUse = inUse; self.rest = rest; self.alert = alert; self.split = split
@@ -63,7 +63,7 @@ public struct AccountBox<Header: View, Content: View>: View {
         return f
     }
 
-    public var body: some View {
+    var body: some View {
         let face = boxFace
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             HStack(alignment: compact ? .center : .top, spacing: 8) {
@@ -134,14 +134,14 @@ private struct BoxTap: ViewModifier {
 /// The badge on the split's two rows in Settings ▸ Accounts: TERMINAL then APP, always in that order. The row's own half
 /// lit bright green (the in-use green, DisplayWindow's ok), the half it is missing lit as bright in red (warn): a real
 /// problem, not an unlit segment. Terminal's account: TERMINAL green, APP red; the Claude app's: TERMINAL red, APP green.
-public enum SplitBadge: Equatable {
+enum SplitBadge: Equatable {
     case terminal, app
-    public static let terminalWord = "Terminal"
-    public static let appWord = "App"
+    static let terminalWord = "Terminal"
+    static let appWord = "App"
     /// TERMINAL's tone on this row.
-    public var terminal: DisplayWindow.Tone { self == .terminal ? .ok : .warn }
+    var terminal: DisplayWindow.Tone { self == .terminal ? .ok : .warn }
     /// APP's tone on this row.
-    public var app: DisplayWindow.Tone { self == .app ? .ok : .warn }
+    var app: DisplayWindow.Tone { self == .app ? .ok : .warn }
 }
 
 /// The account in use's well on the dark faces (AccountBox `inUse`): near-black, a step off the display glass's teal.
@@ -182,7 +182,7 @@ public struct BoxNote: View {
 #if CL_AUDIT_CHECKS
 /// The checks read a box's lines from its content as built (its builder run), never from its source text.
 public protocol BuiltBoxContent { var builtContent: Any { get } }
-extension AccountBox: BuiltBoxContent { public var builtContent: Any { content() } }
+extension AccountBox: BuiltBoxContent { var builtContent: Any { content() } }
 #endif
 
 /// The in-use box's line once its Sign in again ended: the result asked for muted, small and gone after a while; another account, no
@@ -230,7 +230,7 @@ public struct SwitchStripLine: View {
 /// it is the whole title; for a hidden address the pop-up is built by AddressPopUp instead, which puts the
 /// address (`arrows: false`, clickable: a click shows it) outside the Menu and gives the Menu only the arrows. Without a
 /// Menu around it the address is clickable.
-public struct AccountBoxTitle: View {
+struct AccountBoxTitle: View {
     let text: String
     var tint: Color? = nil
     var icon: String? = nil
@@ -241,11 +241,11 @@ public struct AccountBoxTitle: View {
     let privacy: AddressPrivacy
     @Environment(\.face) private var face
 
-    public init(text: String, tint: Color? = nil, icon: String? = nil, arrows: Bool = true, clickable: Bool = true, privacy: AddressPrivacy) {
+    init(text: String, tint: Color? = nil, icon: String? = nil, arrows: Bool = true, clickable: Bool = true, privacy: AddressPrivacy) {
         self.text = text; self.tint = tint; self.icon = icon; self.arrows = arrows; self.clickable = clickable; self.privacy = privacy
     }
 
-    public var body: some View {
+    var body: some View {
         HStack(spacing: 5) {
             if let icon { Image(systemName: icon).font(.system(size: 10)).foregroundStyle(tint ?? face.text) }
             // the REAL address goes in: AddressPrivacy decides what is drawn (one fixed blurred stand-in, as wide as itself

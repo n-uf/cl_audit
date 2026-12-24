@@ -61,15 +61,15 @@ struct OpenBadge: View {
     }
 }
 
-public struct MiniLimit: View {
+struct MiniLimit: View {
     let tag: String
     let p: Double?
     /// The share of the window gone when the bar carries the time-gone mark (Limit.markElapsed); nil: none.
     var elapsed: Double? = nil
 
-    public init(tag: String, p: Double?, elapsed: Double? = nil) { self.tag = tag; self.p = p; self.elapsed = elapsed }
+    init(tag: String, p: Double?, elapsed: Double? = nil) { self.tag = tag; self.p = p; self.elapsed = elapsed }
 
-    public var body: some View {
+    var body: some View {
         HStack(spacing: 6) {
             Text(tag).font(.caption2.weight(.bold)).foregroundStyle(.secondary).frame(width: 16, alignment: .leading)
             LevelBar(p: p, height: 5).timeGoneMark(elapsed, barHeight: 5)
@@ -82,11 +82,11 @@ public struct MiniLimit: View {
 
 /// How tall the palette may be on a short screen. The palette is as tall as its content; where the screen can't hold that, the account
 /// rows take what is left after everything else (the capacity block, the search field, the Dashboard card, the footer) and scroll.
-public enum PaletteSize {
+enum PaletteSize {
     /// The height of the rows' scrolling area: nil when the whole palette (`natural`, its height with every row) fits in `available`;
     /// else what `available` leaves after what isn't rows (`fixed`: the palette's height with the rows area empty), and never under `least`
     /// (a screen too short even for that has a palette that is cut by the screen's edge, not one without rows).
-    public static func rowsCap(natural: CGFloat, fixed: CGFloat, available: CGFloat, least: CGFloat = 96) -> CGFloat? {
+    static func rowsCap(natural: CGFloat, fixed: CGFloat, available: CGFloat, least: CGFloat = 96) -> CGFloat? {
         guard natural > available else { return nil }
         return max(available - fixed, least)
     }

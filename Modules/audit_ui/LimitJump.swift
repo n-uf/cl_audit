@@ -52,7 +52,7 @@ public struct LimitJumpInfo: Equatable {
 
 /// The card's line under the limits: the newest jump and what likely drove it, a link in the card's own colour with " ›";
 /// on hover the pointing hand and an underline. A click opens the usage history on the Limit card, at that jump (`open`).
-public struct LimitJumpLine: View {
+struct LimitJumpLine: View {
     let info: LimitJumpInfo
     let color: Color
     /// nil: there is no history to open (Usage history is off): the drivers open in a popover beside the line instead.
@@ -60,13 +60,13 @@ public struct LimitJumpLine: View {
     @State private var popover = false
     @State private var hover = false
 
-    public init(info: LimitJumpInfo, color: Color, open: (() -> Void)?) {
+    init(info: LimitJumpInfo, color: Color, open: (() -> Void)?) {
         self.info = info
         self.color = color
         self.open = open
     }
 
-    public var body: some View {
+    var body: some View {
         Button { if let open { open() } else { popover.toggle() } } label: {
             Text(info.headline + " ›").font(.system(size: 11)).foregroundStyle(color).underline(hover, color: color)
                 .lineLimit(1).truncationMode(.tail)
@@ -87,12 +87,12 @@ public struct LimitJumpLine: View {
 
 /// A jump's likely drivers: when, how far the bar moved, the projects and models by their share of the tokens, and the
 /// caveat that it is an estimate.
-public struct LimitDriversView: View {
+struct LimitDriversView: View {
     let info: LimitJumpInfo
 
-    public init(info: LimitJumpInfo) { self.info = info }
+    init(info: LimitJumpInfo) { self.info = info }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(info.title).font(.system(size: 13, weight: .semibold))

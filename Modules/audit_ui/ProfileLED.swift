@@ -18,7 +18,7 @@ public struct ProfileLED: View {
     public static func tint(_ light: NSColor?) -> Color? { light.map { Color(nsColor: $0) } }
     /// A key whose LED says a state (the card's Open window: lit while the window is open) for a profile with no colour of
     /// its own: a neutral light, so the state still shows.
-    public static let neutral = Color.hex(0xd4d4d8)
+    static let neutral = Color.hex(0xd4d4d8)
 
     /// A chart's colour per profile, where a chart needs one (labelled by name): its own colour; a profile with none a
     /// neutral grey, a shade of its own when several have none. The shade follows the profile's id among all profiles with

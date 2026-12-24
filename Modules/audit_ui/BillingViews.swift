@@ -89,13 +89,13 @@ struct WrapLayout: Layout {
 /// has them (`hasFields`, `showsPrice`), the billing switch on a plan that is billed (`showsChoice`), the capacity switch on every
 /// account that is in Capacity (`showsCapacity`); a team seat has its one line and the capacity switch; an ended plan with nothing
 /// typed and an account with no plan have one line of words, and no control.
-public struct BillingFields: View {
+struct BillingFields: View {
     let key: String
     @Environment(\.billingSource) private var source
 
-    public init(key: String) { self.key = key }
+    init(key: String) { self.key = key }
 
-    public var body: some View {
+    var body: some View {
         if let source { BillingFieldsBody(source: source, key: key) }
     }
 }
@@ -243,11 +243,11 @@ struct BillingSwitch: View {
 /// The widths of the columns of an account's fields. The same in every row, so what is in a column lines up from row to row; an item
 /// is as wide as its column, whatever it holds. What a field's hint draws past its column (to the right, under the field) is its spill:
 /// the layout keeps that room (WrapLayout.Spill), and nothing else moves for it.
-public enum BillingColumns {
+enum BillingColumns {
     static let gap: CGFloat = 8
     /// "Renews" is the longest verb (Renews, Ends, Ended) at 11.5 pt.
     static let verb: CGFloat = 44
-    public static let est: CGFloat = 20
+    static let est: CGFloat = 20
     static let dateField: CGFloat = 72
     /// verb, 6, the date field, 6, "est."
     static let date: CGFloat = verb + 6 + dateField + 6 + est
@@ -264,7 +264,7 @@ public enum BillingColumns {
     static let fieldTop: CGFloat = 2.5
     /// How far a field's hint reaches from the field's left edge: "Return saves · Esc undoes" or a problem's words, whole (measured
     /// in the pictures: Checks/render).
-    public static let hint: CGFloat = 156
+    static let hint: CGFloat = 156
     static let dateSpill: CGFloat = verb + 6 + hint - date
     static let priceSpill: CGFloat = dollar + 3 + hint - price
 }

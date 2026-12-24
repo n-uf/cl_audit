@@ -263,11 +263,11 @@ public struct SessionsCard: View {
     }
 
     /// How many backup boxes show before the list scrolls, and a box's height before it is measured.
-    public static let shownBoxes = 3
+    static let shownBoxes = 3
     static let boxEstimate: CGFloat = 52
 
     /// The scroller's height: the boxes it shows (at most `shownBoxes`, measured) and the gaps between them.
-    public static func listHeight(_ heights: [CGFloat], spacing: CGFloat) -> CGFloat {
+    static func listHeight(_ heights: [CGFloat], spacing: CGFloat) -> CGFloat {
         let shown = heights.prefix(shownBoxes)
         return shown.reduce(0, +) + spacing * CGFloat(max(shown.count - 1, 0))
     }

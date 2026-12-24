@@ -86,7 +86,7 @@ extension FaceTheme {
     var capacityInk: CapacityInk { CapacityInk(text: text, soft: muted, back: levelGreen, caution: caution, unit: capacityUnit) }
 }
 
-public struct CapacityChartView: View {
+struct CapacityChartView: View {
     let chart: CapacityChart
     let blur: Bool
     var height: CGFloat = 176
@@ -98,7 +98,7 @@ public struct CapacityChartView: View {
     static let growthLimit: CGFloat = 1.6
     @Environment(\.face) private var face
 
-    public init(chart: CapacityChart, blur: Bool, height: CGFloat = 176, ink: CapacityInk? = nil, grows: Bool = false) {
+    init(chart: CapacityChart, blur: Bool, height: CGFloat = 176, ink: CapacityInk? = nil, grows: Bool = false) {
         self.chart = chart; self.blur = blur; self.height = height; self.ink = ink; self.grows = grows
     }
 
@@ -107,9 +107,9 @@ public struct CapacityChartView: View {
     static let axisAndRenewals: CGFloat = 32
 
     /// The height to ask for so that the picture is `plot` tall (the "Renews" row takes room only when a payment is on the chart).
-    public static func height(plot: CGFloat, for chart: CapacityChart) -> CGFloat { plot + (!chart.hasPayRow ? axisAndRenewals - axisOnly : 0) }
+    static func height(plot: CGFloat, for chart: CapacityChart) -> CGFloat { plot + (!chart.hasPayRow ? axisAndRenewals - axisOnly : 0) }
 
-    public var body: some View {
+    var body: some View {
         let colours = ink ?? face.capacityInk
         let least = height - (!chart.hasPayRow ? Self.axisAndRenewals - Self.axisOnly : 0)
         Canvas { ctx, size in Self.draw(&ctx, size: size, chart: chart, blur: blur, colours: colours) }
@@ -261,13 +261,13 @@ public struct CapacityChartView: View {
 }
 
 /// The timeline without its words, for the top panel: one full compared plan, the days ahead at your pace, now and the resets.
-public struct CapacitySpark: View {
+struct CapacitySpark: View {
     let chart: CapacityChart
     @Environment(\.face) private var face
 
-    public init(chart: CapacityChart) { self.chart = chart }
+    init(chart: CapacityChart) { self.chart = chart }
 
-    public var body: some View {
+    var body: some View {
         let face = self.face, chart = self.chart
         Canvas { ctx, size in
             let sc = CapacityScale(chart, left: 0, right: size.width, top: 2, base: size.height - 2)

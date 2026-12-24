@@ -13,17 +13,17 @@ public struct SettingNote: Identifiable, Equatable {
 
 /// The note, floating at the bottom of the settings page. It closes after 6 s (not while the pointer is on
 /// it), with ×, or when the next note replaces it.
-public struct SettingNoteBanner: View {
+struct SettingNoteBanner: View {
     let note: SettingNote
     let hover: (Bool) -> Void
     let close: () -> Void
     @Environment(\.face) private var outer
 
-    public init(note: SettingNote, hover: @escaping (Bool) -> Void, close: @escaping () -> Void) { self.note = note; self.hover = hover; self.close = close }
+    init(note: SettingNote, hover: @escaping (Bool) -> Void, close: @escaping () -> Void) { self.note = note; self.hover = hover; self.close = close }
 
     /// A small raised plate over the page: the title in a display window, the explanation, a close key.
     /// It stays dark on the light Silver face too, like the app's other floating parts.
-    public var body: some View {
+    var body: some View {
         let face: FaceTheme = outer.light ? Face.std.theme : outer
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {

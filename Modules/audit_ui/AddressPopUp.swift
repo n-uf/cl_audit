@@ -15,7 +15,7 @@ import SwiftUI
 /// `hides`: the title is an address or an account id (the app's rule, AddressSettings.hides); it is hidden while the
 /// setting hides addresses too (`privacy`, observed here so a change of the setting swaps the two forms; `blur`: a test
 /// override of it). `head` is the title without its arrows (spacing 5 pt to them); `whole` is the title with them.
-public struct AddressPopUp<Head: View, Whole: View, Items: View>: View {
+struct AddressPopUp<Head: View, Whole: View, Items: View>: View {
     @ObservedObject private var privacy: AddressPrivacy
     let hides: Bool
     let blur: Bool?
@@ -25,21 +25,21 @@ public struct AddressPopUp<Head: View, Whole: View, Items: View>: View {
     let items: Items
     @Environment(\.face) private var face
 
-    public init(privacy: AddressPrivacy, hides: Bool, blur: Bool? = nil, arrowsLabel: String = "Account menu",
-                @ViewBuilder head: () -> Head, @ViewBuilder whole: () -> Whole, @ViewBuilder items: () -> Items) {
+    init(privacy: AddressPrivacy, hides: Bool, blur: Bool? = nil, arrowsLabel: String = "Account menu",
+         @ViewBuilder head: () -> Head, @ViewBuilder whole: () -> Whole, @ViewBuilder items: () -> Items) {
         self._privacy = ObservedObject(wrappedValue: privacy)
         self.hides = hides; self.blur = blur; self.arrowsLabel = arrowsLabel
         self.head = head(); self.whole = whole(); self.items = items()
     }
 
     /// Whether the title is a hidden address now: the address is outside the Menu, and only its arrows open it.
-    public var hidden: Bool { hides && (blur ?? privacy.blur) }
+    var hidden: Bool { hides && (blur ?? privacy.blur) }
 
     /// How far the arrows' hit area reaches past the chevron on each side (top, left, bottom, right): about 20 × 20 pt in all.
     /// Only the hit area: it is taken back out of the layout (see `arrows`).
     private var reach: EdgeInsets { EdgeInsets(top: 5, leading: 5, bottom: 5, trailing: 8) }
 
-    public var body: some View {
+    var body: some View {
         if hidden {
             HStack(spacing: 5) {
                 head
