@@ -185,6 +185,47 @@ do {
     d.stop()
 }
 
+// MARK: 5b. a check given up by turning it off brings nothing, though it is on again by the time it would
+fresh()
+do {
+    // off and on while GitHub is asked: what was known stays
+    let a = Fake("v26.12.2"), u = a.make(file: file)
+    u.start(firstAfter: 0)
+    check(pump { u.available?.version == "26.12.2" }, "(one is known)")
+    u.isOn = false; a.later(day); a.state.withLock { $0.takes = 30; $0.answer = .release(tag: "v26.12.3", page: nil) }
+    u.isOn = true
+    check(pump { a.requests == 2 }, "(turned on: asked)")
+    u.isOn = false; u.isOn = true
+    check(pump { a.state.withLock { $0.dropped } == 1 }, "(the one under way is given up)")
+    pump(0.3)
+    check(u.available?.version == "26.12.2", "off and on while asking: what was known stays (\(u.available?.version ?? "-"))")
+    u.stop()
+
+    // its answer already on the way to the main thread: the main thread is held (no pump) while it gets there
+    a.state.withLock { $0.takes = 0 }
+    let v = a.make(file: file, isOn: false)
+    v.start(firstAfter: 600)
+    pump(0.2)
+    var changes = 0
+    let watch = v.objectWillChange.sink { changes += 1 }
+    v.isOn = true
+    Thread.sleep(forTimeInterval: 0.3)
+    v.isOn = false
+    changes = 0
+    pump(0.3)
+    check(changes == 0, "turned off before the answer is taken: it is dropped (\(changes) changes)")
+    v.isOn = true
+    Thread.sleep(forTimeInterval: 0.3)
+    v.isOn = false; a.later(day)
+    v.isOn = true
+    Thread.sleep(forTimeInterval: 0.3)
+    changes = 0
+    check(pump { v.available?.version == "26.12.3" }, "on again a day later: the newer one is told of")
+    pump(0.2)
+    check(changes == 1 && v.available?.version == "26.12.3", "…and the one given up neither goes before it nor over it (\(changes) changes)")
+    watch.cancel(); v.stop()
+}
+
 // MARK: 6. an uninstall
 do {
     // while GitHub is asked: the gate gives the request up, waits for its end, and the folder that goes next isn't made again
