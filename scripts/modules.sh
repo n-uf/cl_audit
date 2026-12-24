@@ -33,7 +33,7 @@
 #
 #   build_module NAME SRCDIR OUT [swiftc flags...]             lints SRCDIR (module_lint), then builds NAME into OUT as a
 #                                                              static library and its .swiftmodule (OUT must hold what it
-#                                                              imports, or the folder $module_from names), in the Swift 6 mode
+#                                                              imports, or else the folder $module_from names), in the Swift 6 mode
 #   build_local_modules OUT [swiftc flags...]                  builds every Modules/<name>/ in module_order into OUT, after
 #                                                              cl_kit's and cl_ui's; removes what OUT still holds of a module
 #                                                              whose folder is gone. -O is ship_flags here (below)
@@ -97,7 +97,8 @@ ui_views_link() { printf '%s\n' -I "$1" -L "$1" -lCLUI -lCLUITokens -framework A
 # ---- content stamps
 
 # module_stamp STAMP OUT FLAGS [DEP...] < sources (one path per line): the stamp a build with these inputs gets. DEP: the
-# name of a stamp in OUT whose module this one imports (its stamp counts, so a change below rebuilds what's above).
+# name of a stamp in OUT, or else in the folder $module_from names, whose module this one imports (its stamp counts, so a change below
+# rebuilds what's above).
 # The recipe counts too: the target, and this file, the kit's modules.sh and cl_ui's as they are (an edit to any rebuilds every
 # module, so a changed recipe never leaves modules that look fresh).
 modules_swiftc_version=""
@@ -108,7 +109,7 @@ module_stamp() {
   [ -n "$modules_recipe" ] || modules_recipe="target $kit_target app $(shasum -a 256 < "$repo/scripts/modules.sh" | cut -d' ' -f1) kit $(shasum -a 256 < "$modules_kit/scripts/modules.sh" | cut -d' ' -f1) ui $(shasum -a 256 < "$ui_root/scripts/modules.sh" | cut -d' ' -f1)"
   {
     printf 'module %s\nflags %s %s\nswiftc %s\n' "$name" "$flags" "$modules_recipe" "$modules_swiftc_version"
-    local d; for d in "$@"; do printf 'imports %s %s\n' "$d" "$(cat "$out/$d.stamp" 2>/dev/null)"; done
+    local d; for d in "$@"; do printf 'imports %s %s\n' "$d" "$(cat "$out/$d.stamp" 2>/dev/null || cat "${module_from:-$out}/$d.stamp" 2>/dev/null)"; done
     local f; sort | while IFS= read -r f; do
       [ -n "$f" ] && printf 'source %s %s\n' "${f#"$repo"/}" "$(shasum -a 256 < "$f" | cut -d' ' -f1)"
     done
@@ -253,18 +254,19 @@ module_lint() {
 
 build_module() {
   local name="$1" dir="$2" out="$3" from="${module_from:-$3}"; shift 3
-  local srcs=() f deps=() d
+  local srcs=() f deps=() d find=(-I "$out")
+  [ "$from" = "$out" ] || find+=(-I "$from")      # (a module built into OUT too before the one of that name in the other folder)
   for f in "$dir"/*.swift; do [ -e "$f" ] && srcs+=("$f"); done
   [ "${#srcs[@]}" -gt 0 ] || { echo "build_module: no sources in $dir" >&2; return 1; }
   module_lint "$name" "$dir" || return 1
   for d in $module_imports; do d="$(module_dep_stamp "$d")"; [ -n "$d" ] && deps+=("$d"); done
-  local s; s="$(printf '%s\n' "${srcs[@]}" | module_stamp "$name" "$from" "${module_flags[*]-} $*" ${deps[@]+"${deps[@]}"})"
+  local s; s="$(printf '%s\n' "${srcs[@]}" | module_stamp "$name" "$out" "${module_flags[*]-} $*" ${deps[@]+"${deps[@]}"})"
   if module_fresh "$name" "$out" "$s" "lib$name.a" "$name.swiftmodule"; then
     echo "  $name: unchanged, skipped"; return 0
   fi
   mkdir -p "$out"; rm -f "$out/$name.stamp" "$out/lib$name.a"
   swiftc -swift-version 6 -parse-as-library -target "$kit_target" ${module_flags[@]+"${module_flags[@]}"} "$@" \
-    -module-name "$name" -I "$from" -emit-module -emit-module-path "$out/$name.swiftmodule" \
+    -module-name "$name" "${find[@]}" -emit-module -emit-module-path "$out/$name.swiftmodule" \
     -emit-library -static -o "$out/lib$name.a" "${srcs[@]}" || return 1
   printf '%s\n' "$s" > "$out/$name.stamp"
 }
@@ -284,31 +286,37 @@ local_modules() {
   return 0
 }
 
-build_local_modules() {
-  local out="$1"; shift
-  local names n st a flags=()
-  for a in "$@"; do if [ "$a" = -O ]; then flags+=("${ship_flags[@]}"); else flags+=("$a"); fi; done
-  names="$(local_modules)" || return 1
-  # a module whose Modules/<name>/ is gone: its stamp and library go too, so nothing compiles against what's left of it
-  # (cl_ui is no folder of Modules/ but build_ui's, and stays)
+# drop_gone_modules OUT NAME...: a module OUT still holds whose Modules/<name>/ is gone (none of NAME...): its stamp and library go too, so
+# nothing compiles against what's left of it (cl_ui is no folder of Modules/ but build_ui's, and stays)
+drop_gone_modules() {
+  local out="$1" n st; shift
   for st in "$out"/*.stamp; do
     [ -e "$st" ] || continue
     n="$(basename "$st" .stamp)"
-    case " kit direct privacy menurows cl_ui $(echo $names) " in *" $n "*) continue ;; esac
+    case " kit direct privacy menurows cl_ui $* " in *" $n "*) continue ;; esac
     echo "  $n: no longer in Modules/, removed"
     rm -rf "$out/$n.stamp" "$out/lib$n.a" "$out/$n.swiftmodule" "$out/$n.swiftdoc" "$out/$n.swiftsourceinfo" "$out/$n.abi.json"
   done
+}
+
+build_local_modules() {
+  local out="$1"; shift
+  local names n a flags=()
+  for a in "$@"; do if [ "$a" = -O ]; then flags+=("${ship_flags[@]}"); else flags+=("$a"); fi; done
+  names="$(local_modules)" || return 1
+  drop_gone_modules "$out" $names
   for n in $names; do
     echo "compiling ${n}…"      # (braces: bash 3.2 under a UTF-8 locale reads "$n…" as one variable name, and set -u fails)
     build_module "$n" "$repo/Modules/$n" "$out" ${flags[@]+"${flags[@]}"} || return 1
   done
 }
 
-# (after build_local_modules into the same OUT, whose modules they import)
+# (after build_local_modules into the same OUT: the libraries' modules they import are there, cl_audit's own beside them in OUT/widget)
 build_widget_modules() {
   local out="$1" module_from="$1"; shift
   local names n
   names="$(local_modules)" || return 1
+  drop_gone_modules "$out/widget" $names
   for n in $names; do
     echo "compiling $n for the widget…"
     build_module "$n" "$repo/Modules/$n" "$out/widget" "$@" || return 1
