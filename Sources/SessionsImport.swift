@@ -770,12 +770,13 @@ enum SessionsImport {
         let args = ["attach", "-stdinpass", "-readonly", "-nobrowse", "-noverify", "-noautofsck", "-noautoopen", "-mountpoint", mnt.path, file.path]
         // (the password is taken in its composed form, so one typed on another keyboard or Mac is the same one)
         let npw = pw.precomposedStringWithCanonicalMapping
-        guard let a = Tool.run("/usr/bin/hdiutil", args, stdin: Data(npw.utf8), secret: npw, cancel: cancel) else { throw ArchiveError("hdiutil couldn't start.") }
+        guard let a = Tool.run(SessionsExport.hdiutilPath, args, stdin: Data(npw.utf8), secret: npw, cancel: cancel) else { throw ArchiveError("hdiutil couldn't start.") }
         if a.cancelled { throw ArchiveError("Stopped.") }
         guard a.status == 0 else {
             let why = a.err.lowercased()
             if why.contains("authentication") || why.contains("passphrase") || why.contains("password") { throw ArchiveError("That password isn't right.") }
-            throw ArchiveError("The disk image couldn't be opened (\(a.err.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))).")
+            let said = a.err.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw ArchiveError("The disk image couldn't be opened (\(said.isEmpty ? "hdiutil gave no reason, status \(a.status)" : String(said.prefix(160)))).")
         }
         defer {
             detach(mnt)
