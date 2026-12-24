@@ -1,40 +1,39 @@
 cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit and SwiftUI, built with plain `swiftc`
 (`build.sh`); no Xcode project, no SwiftPM. The shared kit is vendored in `Vendor/cl_kit-<tag>/` and never edited.
 
-## UI: all new UI goes in the UI module (operator's standing rule, 2026-12-02)
+## UI: all UI is in the UI module, none in `Sources/` (operator's standing rule, 2026-12-02; empty since 2026-12-23)
 
-- New UI goes in `Modules/audit_ui/`, a Swift module named `audit_ui` (internal modules take plain names; only a library is
-  `cl_*`, as `cl_ui`). Never a new view, panel, window, button style or AppKit view in `Sources/`, and no new file there that
-  imports SwiftUI. The name is the one variable `ui_module_name` in `scripts/ui-module.sh`.
+- All UI is in `Modules/audit_ui/`, a Swift module named `audit_ui` (internal modules take plain names; only a library is
+  `cl_*`, as `cl_ui`). `Sources/` has no view, panel, window, menu, button style, layer or AppKit view class, and no file there
+  imports SwiftUI, with no exceptions. The name is the one variable `ui_module_name` in `scripts/ui-module.sh`.
 - A view in the module takes values and closures, never a singleton and never a whole app model: the app passes in what it
   shows and what to do (`Feed<Value>`, ProfileCore's, carries a live value the app sets; `LiveValue` one it works out from its own
   objects when the view asks; `LiveOwner` keeps an object of the app's as long as the view). The app's side is an `extension` of the
   view in the `Sources/` file of the same subject, with an `init` that takes the app's types: that file imports `audit_ui`, not
-  SwiftUI (one that has to name a `Binding`, a `Color` or an `AnyView` sits in a page that still has it). The module may import SwiftUI,
+  SwiftUI, so it names no `Binding`, `Color` or `AnyView`: a choice goes back by a closure, a colour as an `NSColor`, a part of a
+  page as a closure that returns the module's own type. A window's content is the module's too (`controller()` in
+  `MainWindow.swift`): the app only puts it in a plain `NSWindow` or `NSPanel`. The module may import SwiftUI,
   AppKit, Foundation, Charts, cl_ui's CLUI and CLUITokens, and the kit's ProfileCore, AddressPrivacy and MenuRows only; no Runs, ClaudeAuth,
   UserDefaults, FileManager, Process, NSWorkspace, open/save panels, `DispatchQueue.global`, `.shared`;
   `module_rules` in `scripts/modules.sh` is the lint, and it fails the build before the module compiles.
 - To add a type: put it in `Modules/audit_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
-  static members), put `import audit_ui` in each Sources/ or Checks/ file that uses it. Keep names and pixels: moving is not
-  redesigning. A type already in `Sources/` that you touch for UI reasons moves in first, in its own commit.
-- The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh`) fails the build for a view type or a SwiftUI-importing file
-  in `Sources/` that is not in `scripts/ui-legacy.txt` (a subclass of a view type, a `*Style`, a `Layout`, a CALayer count
-  too). That baseline only shrinks: never add a line (the guard itself fails the build, in a git checkout, on a line the
-  copy at the merge-base with main lacks). It always equals the tree: when a type leaves `Sources/`, the guard fails on the
-  stale entry until `scripts/ui-guard.sh --update-baseline` drops it. `Checks/run.sh uiguard` proves the guard, with no
-  compile. `scripts/ui-guard.sh --list` prints what the tree holds, without the prefixes, so it can't be pasted in as a baseline.
-- Moving or splitting a legacy type inside `Sources/` fails the build on purpose (the new place is a new baseline line): move
-  it into `Modules/audit_ui/` instead.
-- What the guard can't see: new UI added as an extension, a computed property or a `some View` function on a legacy view
-  is not counted; review catches it, not the build. It still belongs in `audit_ui`.
-- Not scanned, exempt: `Widget/WidgetViews.swift` and `DockTile/Plugin.swift`. They are separate targets (the widget
-  extension, the Dock tile plug-in that runs in the Dock's process) and can't take `audit_ui` views.
+  static members), put `import audit_ui` in each Sources/ or Checks/ file that uses it.
+- The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh`) fails the build for any view type in `Sources/` (a subclass of a
+  view type, a conformance given in an extension, a `*Style`, a `Layout`, an `NSMenu`, a CALayer count too) and any file there that
+  imports SwiftUI. There is no list of allowed ones and no key that makes one: the old list, `scripts/ui-legacy.txt`, fails the
+  build if it comes back. It judges the tree alone, whatever main holds. `Checks/run.sh uiguard` proves the guard, with no
+  compile; `scripts/ui-guard.sh --list` prints what `Sources/` holds (nothing).
+- What the guard can't see: UI put together in `Sources/` from plain AppKit objects, with no class of its own (labels added to a
+  view by hand). Review catches it, not the build. It still belongs in `audit_ui`.
+- Not scanned, exempt: `Widget/WidgetViews.swift`, `DockTile/Plugin.swift` and `DockTile/TileView.swift` (the AppKit view a tile is
+  drawn in, the plug-in's and the Dock icon apps'). They are separate targets (the widget extension, the Dock tile plug-in that runs in
+  the Dock's process) and can't take `audit_ui` views.
 - `DockTile/` (the plug-in) and `IconHost/` (the program of every profile's Dock icon app) take no SwiftUI at all, and nothing that
   reads a sign-in, runs a program or asks the network. Their sources are the short lists in `scripts/dock-programs.sh`; what they
   hold is checked on the built files (`scripts/isolation.sh`, by `scripts/app-report.sh` and `Checks/run.sh docktile`).
-- What is left of the UI in `Sources/` is eight pages (`Settings.swift`, `Launcher.swift`, `NewAccount.swift`, `ImportPage.swift`,
-  `ExportPage.swift`, `MenuBar.swift`, `SwitchPage.swift`, `RestorePage.swift`), which move next; every other file there has no
-  SwiftUI. A control cl_ui has (swatches, tiles, the preview strip, wrapping chips) is cl_ui's: never a copy here.
+- A control cl_ui has (swatches, tiles, the preview strip, wrapping chips) is cl_ui's: never a copy here.
+- The suites and renders make a page with a binding, or reach a card of it, through `Checks/support/Pages.swift`, never through code
+  in the app.
 
 ## Building and checking
 
