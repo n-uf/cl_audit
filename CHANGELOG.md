@@ -15,6 +15,8 @@ the notes before updating.
 - **cl_audit asks before a compact backup goes**: over 10 GB it offers the oldest ones that may go, and backups of removed profiles stay
   until you move them to the Trash. One an unfinished switch or restore needs is never offered.
 - **The billing history stays small**: past months are put away compressed, with every line kept.
+- **cl_audit takes less room itself**: its program is a fifth smaller (15 MB, in the app and in its background agent alike), with nothing you
+  see or wait for changed.
 - **A status line dated ahead of the Mac's clock counts as every other reading does**: up to five seconds, where it was a minute.
 - **The Dock icon apps are small programs of their own**: each was a whole copy of cl_audit; now it is a program of under 1 MB that
   draws the icon and hears the click, with no sign-in, Keychain, network or program-running code in it and no entitlement. The panels a
