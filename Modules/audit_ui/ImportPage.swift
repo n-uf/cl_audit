@@ -12,7 +12,11 @@ import SwiftUI
 
 /// The Import page before the run: what the page shows of the file and of what it would do.
 public struct ImportValue {
-    public enum Phase: Equatable { case choose, password(why: String?), opening(String), refused(String), ready }
+    public enum Phase: Equatable {
+        case choose, password(why: String?), opening(String), refused(String), ready
+        /// The password field shows.
+        var asksPassword: Bool { if case .password = self { return true }; return false }
+    }
 
     /// cl_audit's own profiles and settings in the file (a move): what making them would do here.
     public struct Move: Equatable {
@@ -30,6 +34,8 @@ public struct ImportValue {
     public var name = "", inUse = "", window = ""
     /// The file as chosen ("cl_audit Work 2026-10-30.zip · made on another Mac · …"); nil: none yet.
     public var file: String?
+    /// Goes up with every file chosen, the same one again too (`file` says the same words for two files of one name).
+    public var selection = 0
     /// The profiles in the file and the one chosen; the profiles here, by id.
     public var parts: [String] = [], part = 0
     public var profiles: [ChoiceOption] = []
@@ -138,7 +144,9 @@ private struct ImportPreview: View {
             SettingsColumns(width: width, groups: [first, code + [AnyView(staysCard), AnyView(sidebarCard), AnyView(footerCard)]])
         }
         .experimentalConsent($consent, app: consentApp)
-        .onChange(of: v.file) { _ in password = "" }         // (another file: its own password)
+        // (another file, or the same one chosen again: its own password; and none stays typed once the page no longer asks for one)
+        .onChange(of: v.selection) { _ in password = "" }
+        .onChange(of: v.phase) { if !$0.asksPassword { password = "" } }
         .onDisappear { password = "" }
     }
 

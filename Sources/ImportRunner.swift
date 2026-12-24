@@ -54,6 +54,8 @@ final class ImportRunner: ObservableObject {
     private weak var model: SettingsModel?
     @Published private(set) var phase: Phase = .choose
     @Published private(set) var file: URL?
+    /// Counts the files chosen, the same one chosen again too: what was typed for the one before is no longer about this one.
+    @Published private(set) var selection = 0
     @Published var password = ""
     @Published private(set) var into: String
     @Published private(set) var partIndex = 0
@@ -122,15 +124,16 @@ final class ImportRunner: ObservableObject {
 
     func setFile(_ url: URL) {
         discardWork()
+        selection += 1
         file = url; password = ""; note = nil
         if url.pathExtension.lowercased() == "dmg" { phase = .password(nil) } else { open() }
     }
 
     /// Reads, checks and unpacks the file; the first part is made a backup of the target and counted.
     func open() {
+        defer { password = "" }                         // emptied however this ends: handed over, or no file to open
         guard let url = file else { return }
         let pw = password.isEmpty ? nil : password
-        password = ""                                   // emptied the moment it is handed over
         lock.lock(); cancelFlag = false; generation += 1; let g = generation; lock.unlock()
         phase = .opening("reading the file")
         let target = into
