@@ -55,6 +55,10 @@ jobs:
       # plug-in and the widget (nm), the macOS each program starts on, the signature, the launcher's SHA-256, every program's size
       - name: scripts/app-report.sh
         run: scripts/app-report.sh build/cl_audit.app
+      # Package.swift, for editors: every target of it compiles (audit_ui, the two Dock programs, the widget)
+      - name: scripts/package.sh
+        if: ${{ !cancelled() }}
+        run: scripts/package.sh
       - name: Checks/run.sh (no compile of the app)
         if: ${{ !cancelled() }}
         env:

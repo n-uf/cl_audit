@@ -1,5 +1,5 @@
 cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit and SwiftUI, built with plain `swiftc`
-(`build.sh`); no Xcode project, no SwiftPM. The shared kit is vendored in `Vendor/cl_kit-<tag>/` and never edited.
+(`build.sh`); no Xcode project. `Package.swift` is for editors and quick typechecks only and ships nothing. The shared kit is vendored in `Vendor/cl_kit-<tag>/` and never edited.
 
 ## UI: all UI is in the UI module, none in `Sources/` (operator's standing rule, 2026-12-02; empty since 2026-12-23)
 
@@ -43,7 +43,9 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   for pictures). `Checks/run.sh audit_ui` checks the UI module on its own, `uiguard` the guard.
 - `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/` are built in the Swift 6 mode, with no warning of it and no new
   `nonisolated(unsafe)`; `Sources/` is still in the Swift 5 mode. So what they share with the app must compile in both, and what the app calls on
-  the main actor is `@preconcurrency @MainActor`.
+  the main actor is `@preconcurrency @MainActor`. Quick typecheck of those four: `~/.claude/bin/heavy.sh -- scripts/package.sh`
+  (`Package.swift`; a file added to the tile's or the widget's list goes there too, with a link in `SwiftPM/`:
+  `scripts/static-gates.sh package` says what is missing).
 - cl_kit, cl_ui and agent-usage can each be a local checkout for a try: `CL_KIT_LOCAL`, `CL_UI_LOCAL`, `AGENT_USAGE_LOCAL`
   (`scripts/modules.sh`, `scripts/agent-usage.sh`). Such a build is never installed or released.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.
