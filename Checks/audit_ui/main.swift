@@ -692,5 +692,66 @@ MainActor.assumeIsolated {
     check(height(asks) > height(plain) + 10 && height(asks) < height(plain) + 40, "a row that needs a look is one line taller, and no other")
 }
 
+// the Import page's password field: typed in a real field of a window nobody sees, and empty again once it isn't about this file any more
+MainActor.assumeIsolated {
+    final class Box: ObservableObject { @Published var v = ImportValue() }
+    let box = Box()
+    box.v.phase = .password(why: nil); box.v.file = "a.dmg"; box.v.selection = 1
+    var opened: [String] = [], actions = ImportActions()
+    actions.open = { opened.append($0) }
+    let page = ImportPage(live: LiveValue([box]) { box.v }, id: "p", actions: actions, happens: { nil }, running: { nil }, steps: { fatalError("no steps here") },
+                          consent: ConsentApp(face: { .std }, readLicense: {}, note: { _ in }), width: 700)
+    let host = NSHostingView(rootView: page.frame(width: 700, height: 1400).environment(\.face, FaceTheme.of(.std)))
+    host.frame = CGRect(x: 0, y: 0, width: 700, height: 1400)
+    let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
+    window.contentView = host
+    func settle() { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.15)); host.layoutSubtreeIfNeeded() }
+    func field(_ v: NSView) -> NSSecureTextField? { (v as? NSSecureTextField) ?? v.subviews.lazy.compactMap(field).first }
+    func type(_ s: String) {
+        guard let f = field(host) else { return }
+        window.makeFirstResponder(f)
+        (f.currentEditor() as? NSTextView)?.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+        settle()
+    }
+    func typed() -> String? { window.makeFirstResponder(nil); settle(); return field(host)?.stringValue }
+    settle()
+    type("for the first")
+    box.v.note = "something else on the page changes"; settle()
+    check(typed() == "for the first", "a password stays typed while the page is about the same file (\(typed() ?? "no field"))")
+    box.v.selection = 2; settle()
+    check(typed() == "", "the same file chosen again: the field is empty (\(typed()?.count ?? -1))")
+    type("for the second")
+    let second = typed()
+    box.v.phase = .opening("reading the file"); settle()
+    let away = field(host) == nil
+    box.v.phase = .password(why: nil); settle()
+    check(second == "for the second" && away && typed() == "", "the page asks for no password any more: what was typed is gone when it asks again")
+    box.v.phase = .password(why: "That password isn't right."); settle()
+    type("once more"); box.v.phase = .password(why: nil); settle()
+    check(typed() == "once more", "…while it still asks, only the reason changing takes nothing away")
+    check(opened.isEmpty, "none of it was handed over")
+}
+
+// the storage cards on Settings ▸ General: one quiet card until the app has looked, then the inspector, with what came of the last thing asked
+MainActor.assumeIsolated {
+    final class Box: ObservableObject { @Published var v: StorageInspectorState? }
+    let box = Box()
+    var asked = 0
+    let cards = StorageInspectorCards(live: LiveValue([box]) { box.v }, actions: StorageInspectorActions(), appear: { asked += 1 })
+    let host = NSHostingView(rootView: cards.frame(width: 420).environment(\.face, FaceTheme.of(.std)))
+    func height() -> CGFloat { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.6)); return host.fittingSize.height }
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 420, height: 900), styleMask: .borderless, backing: .buffered, defer: true)
+    window.contentView = host
+    let waiting = height()
+    check(asked == 1 && waiting > 40, "the app is asked to look when the cards show, once (\(asked))")
+    box.v = StorageInspectorState(budget: .init(usedBytes: 1 << 30))
+    let found = height()
+    box.v?.note = "Deleted 2 backups, which freed 1.2 GB."
+    let noted = height()
+    check(found > waiting && noted > found + 20 && noted < found + 70, "the inspector takes its place, and a note is one strip more (\(waiting), \(found), \(noted))")
+    box.v?.note = ""
+    check(height() == found, "…which leaves no gap when it goes")
+}
+
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

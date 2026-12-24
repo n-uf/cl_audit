@@ -670,6 +670,37 @@ do {
     check(g.blobs == 1 && g.bytes >= 5000 && BackupCAS.names(s.path("staging")).isEmpty && fm.fileExists(atPath: s.path("blobs/\(sha.prefix(2))/notes.txt")), "what a dead run left goes, its claims with it; a file that is no blob stays")
 }
 
+// ============ a backup read by its paths ============
+do {
+    let s = store("unpack"), live = dir("unpack-live"), id = newID(), second = newID()
+    put(live + "/backup.json", Data("{\"a\":1}".utf8)); put(live + "/deep/t.jsonl", transcript(6 * mb, &rng)); put(live + "/empty", Data())
+    let was = picture(live)
+    try! s.ingest(tree: live, profile: "ann", id: id, kind: .manual, createdAt: now)
+    put(live + "/deep/t.jsonl", bytes(live + "/deep/t.jsonl") + transcript(1000, &rng))
+    try! s.ingest(tree: live, profile: "ann", id: second, kind: .manual, createdAt: now + 1)
+    check(try! s.ids("ann").sorted() == [id, second] && s.ids("nobody").isEmpty, "a profile's backups by their names, none for one without")
+    for cold in [false, true] {
+        if cold { check(try! s.compactOlder(stop: { true }) == (0, []) && !(try! s.load("ann", id)).compacted, "asked to stop before the first: none is made cold, for the next time"); try! s.compactOlder(); check(try! s.load("ann", id).compacted, "…which does it") }
+        check(try! s.contents("ann", id, "backup.json", max: 100) == Data("{\"a\":1}".utf8) && s.contents("ann", id, "empty", max: 0) == Data() && s.contents("ann", id, "none", max: 100) == nil
+              && refused(thrown { _ = try s.contents("ann", id, "deep/t.jsonl", max: 100) }), "one file of it (\(cold ? "cold" : "hot")): its bytes, nil for none, never one larger than asked for")
+        var u: BackupCAS.Unpacked? = try! s.unpack("ann", id)
+        check(picture(u!.folder.path) == was, "unpacked (\(cold ? "cold" : "hot")): the folder exactly as it was")
+        // whatever goes meanwhile, what is unpacked stays readable, and its contents are cleared away only after it
+        if cold {
+            try! s.delete("ann", id)
+            let kept = try! s.gc()
+            check(kept.blobs == 0 && picture(u!.folder.path) == was, "deleted while it is read: nothing goes from under the reader")
+        }
+        let at = u!.folder.path
+        u = nil
+        check(!fm.fileExists(atPath: at) && BackupCAS.names(s.path("staging")).isEmpty, "let go: nothing is left of it")
+    }
+    check(try! s.gc().blobs > 0 && s.list().snapshots.map(\.id) == [second] && thrown { try s.verify(try s.load("ann", second)) } == nil, "…and then what only it needed goes")
+    let m = try! s.load("ann", second); flip(blobPath(s, m.files.first { $0.path == "backup.json" }!.chunks[0].blob))
+    check(damaged(thrown { _ = try s.unpack("ann", second) }) && damaged(thrown { _ = try s.contents("ann", second, "backup.json", max: 100) }) && BackupCAS.names(s.path("staging")).isEmpty, "a damaged one isn't unpacked, and leaves nothing half done")
+    check(BackupCAS.isStore(s.place) && !BackupCAS.isStore(URL(fileURLWithPath: live)), "a store says what it is; another folder doesn't")
+}
+
 // ============ the budget ============
 do {
     check(BackupRetention.Policy() == .init(mode: .ask, budgetBytes: 10 * 1024 * 1024 * 1024, keepLast: 5, keepDays: 30), "by default: ask, 10 GB, the last 5 and 30 days")
@@ -762,6 +793,22 @@ do {
     let again = try! BackupCAS.existing(binned[0])!
     try! again.restore("gone", theirs[0], to: URL(fileURLWithPath: home + "/orphans-a")); try! again.restore("gone", theirs[1], to: URL(fileURLWithPath: home + "/orphans-b"))
     check(picture(home + "/orphans-a") == shared && picture(home + "/orphans-b") == last, "what is in the Trash is a store that opens, and both come back from it")
+    // one whose folder in the store can't be listed: what is held there isn't known, so nothing goes, in the store or beside it
+    try! s.ingest(tree: old.folder, profile: "older", id: newID(), kind: .auto, createdAt: now)
+    chmod(s.path("snapshots/older"), 0)
+    let shut = thrown { try BackupRetention.trashOrphan("older", place: url, profiles: ["ann"], confirmed: true, trash: toBin) }
+    chmod(s.path("snapshots/older"), 0o700)
+    check(shut == .failed("couldn't list the folder older", EACCES) && binned.count == 1 && picture(old.folder) == oldPicture && s.list(profile: "older").snapshots.count == 1, "one that can't be listed whole stays whole")
+    // one whose original still waits in .retired: the copy that proves it stays too
+    let taken = legacy(place, "taken", newID(), now, &rng)
+    try! s.migrate(taken, launch: "L")
+    check(refused(thrown { try BackupRetention.trashOrphan("taken", place: url, profiles: ["ann"], confirmed: true, trash: toBin) }) && binned.count == 1 && s.retired().map(\.profile) == ["taken"] && s.list(profile: "taken").snapshots.count == 1,
+          "nor while the original of one of them is still kept")
+    try! s.recordStart("L1"); try! s.recordStart("L2")
+    try! s.trashRetired(taken.id, confirmed: true, trash: toBin)
+    try! BackupRetention.trashOrphan("taken", place: url, profiles: ["ann"], confirmed: true, trash: toBin)
+    check(binned.count == 3 && s.retired().isEmpty && s.list(profile: "taken").snapshots.isEmpty, "…once that is in the Trash, they go")
+    try! s.delete("older", s.list(profile: "older").snapshots[0].id); try! s.gc()
     try! BackupRetention.trashOrphan("older", place: url, profiles: ["ann"], confirmed: true, trash: toBin)
     check(picture(bin + "/older/" + old.id) == oldPicture && (try! BackupRetention.orphans(place: url, profiles: ["ann"])!).isEmpty && fm.fileExists(atPath: place + "/holiday pictures"), "one of the first format goes as its folder; the person's own folder stays")
 }
@@ -858,27 +905,39 @@ do {
     let w = dir("journal/w"), k = JournalRotation(folder: URL(fileURLWithPath: w), limit: 3000, settle: 60), stamp = utc.string(from: date("2026-12-05"))
     let writing = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1); pthread_rwlock_init(writing, nil)
     defer { pthread_rwlock_destroy(writing); writing.deallocate() }
-    let writers = DispatchGroup()
+    // (each writes 1500 lines, and then goes on until the journal was closed under them more than once: a disk that takes seconds to flush
+    // one rotation must not leave the others without a writer beside them)
+    let writers = DispatchGroup(), go = NSLock()
+    var enough = false, written = [0, 0, 0, 0]
+    func more() -> Bool { go.lock(); defer { go.unlock() }; return !enough }
     for t in 0..<4 {
         writers.enter()
         Thread.detachNewThread {
-            for i in 0..<1500 {
+            var i = 0
+            while i < 1500 || more() {
                 pthread_rwlock_rdlock(writing); say(w, Data("{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\(i)}\n".utf8)); pthread_rwlock_unlock(writing)
+                i += 1
+                // (past the first 1500 only as many as the wait needs)
+                if i >= 1500 { usleep(500) }
             }
+            go.lock(); written[t] = i; go.unlock()
             writers.leave()
         }
     }
     var turns = 0, clock = date("2026-12-05"), closed = 0
     while writers.wait(timeout: .now()) == .timedOut {
         if try! k.rotate(now: clock) == .settling { closed += 1 }
+        if closed > 1 { go.lock(); enough = true; go.unlock() }
         turns += 1
         pthread_rwlock_wrlock(writing); pthread_rwlock_unlock(writing)
         clock += 61
     }
     while try! k.rotate(now: clock) == .settling { clock += 61 }
     let said = String(decoding: try! k.history(), as: UTF8.self).split(separator: "\n").map(String.init)
-    let inOrder = (0..<4).allSatisfy { t in said.filter { $0.contains("\"w\":\(t),") } == (0..<1500).map { "{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\($0)}" } }
-    check(said.count == 6000 && inOrder && closed > 1 && !fm.fileExists(atPath: w + "/archive/closing.jsonl"), "four writers beside \(turns) rotations, \(closed) of which closed the journal: all 6000 lines, each writer's in order")
+    let inOrder = (0..<4).allSatisfy { t in said.filter { $0.contains("\"w\":\(t),") } == (0..<written[t]).map { "{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\($0)}" } }
+    let lines = written.reduce(0, +)
+    check(lines >= 6000 && said.count == lines && inOrder && closed > 1 && !fm.fileExists(atPath: w + "/archive/closing.jsonl"),
+          "four writers beside \(turns) rotations, \(closed) of which closed the journal: all \(lines) lines, each writer's in order")
 
     // an archive that is damaged
     let packed = a + "/archive/2026-10.jsonl.lzfse", kept = bytes(packed)
@@ -903,6 +962,8 @@ MainActor.assumeIsolated {
     check(calm.limitBytes == 10 * gb && calm.mode == .ask && !calm.asks && asks.asks && !auto.asks && !stuck.asks && !S.Budget(usedBytes: 14 * gb).asks, "the page asks only over the budget, in ask, with something that may go and nothing unreadable")
     check(StorageText.budget(asks).detail.contains("7 older backups may go") && StorageText.budget(stuck).detail.hasPrefix("1 backup can't be read") && StorageText.budget(auto).detail.contains("daily look")
           && StorageText.budget(calm).detail.contains("asks before it deletes"), "each says what will happen")
+    let folders = StorageText.budget(S.Budget(usedBytes: 3 * gb, compact: false))
+    check(folders.title == StorageText.budget(calm).title && folders.detail.contains("as Backups above says") && !folders.detail.contains("always stay"), "backups that are folders go by the Backups card's rules, and nothing else is promised")
     check(StorageText.share(5, of: 0) == 0 && StorageText.share(20, of: 10) == 1 && StorageText.count(1, "backup") == "1 backup" && StorageText.count(0, "backup") == "0 backups", "shares are held inside the bar; one is singular")
     let orphan = S.Orphan(id: "o1", name: "Old work", backups: 4, newest: "2 Dec 2026", physicalBytes: 2 * gb, logicalBytes: 9 * gb)
     var pinned = orphan; pinned.pinned = true
@@ -930,7 +991,8 @@ MainActor.assumeIsolated {
     let kinds = [S.Category(id: "b", name: "Backups", physicalBytes: 10 * gb + gb / 2, logicalBytes: 31 * gb), .init(id: "r", name: "Set aside after compacting", physicalBytes: 3 * gb, logicalBytes: 12 * gb),
                  .init(id: "o", name: "Backups of removed profiles", physicalBytes: 2 * gb, logicalBytes: 9 * gb), .init(id: "j", name: "Billing journal", physicalBytes: 40_000, logicalBytes: 2_100_000)]
     let long = S.Orphan(id: "o2", name: "A profile with quite a long name that goes on and on", backups: 1, physicalBytes: 40_000_000, logicalBytes: 90_000_000, pinned: true)
-    let full = S(budget: asks, categories: kinds, orphans: [orphan, long], compaction: .offered(backups: 23, bytes: 8 * gb), measured: "measured 14:02")
+    let full = S(budget: asks, categories: kinds, orphans: [orphan, long], compaction: .offered(backups: 23, bytes: 8 * gb), measured: "measured 14:02",
+                 note: "May go: Work · 2 Nov 2026 · 1.2\u{00A0}GB listed; Home · 9 Nov 2026 · 640\u{00A0}MB listed; and 5 more.")
     let steps: [(String, S.Compaction)] = [("none", .none), ("running", .running(done: 9, total: 23)), ("proving", .proving(backups: 23, starts: 1, needed: 2)), ("ready", .ready(backups: 23, bytes: 8 * gb)), ("stopped", .stopped("One backup can't be read. The originals are where they were."))]
     for (n, face) in [("std", FaceTheme.of(.std)), ("black", .of(.black)), ("silver", .of(.silver))] {
         for (w, width) in [("wide", CGFloat(720)), ("narrow", 400)] {

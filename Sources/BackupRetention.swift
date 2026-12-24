@@ -98,19 +98,24 @@ enum BackupRetention {
             throw CASError.refused("the profile is in the list, or the list can't be read")
         }
         let store = try BackupCAS.existing(place), kept = store?.list(profile: profile)
+        // (a folder of them that can't be listed: which backups lie in it isn't known, so nor is whether one of them is held)
+        if let e = kept?.failure { throw e }
         let ids = Set((kept?.snapshots.map(\.id) ?? []) + (kept?.unreadable.map(\.id) ?? [])
                       + (orphan.hasFolder ? try BackupCAS.entries(place.path + "/" + orphan.profile) : []))
         guard ids.isDisjoint(with: held) else { throw CASError.refused("a switch or a restore that stopped half way names one of these backups") }
-        if let store, orphan.snapshots > 0 {
-            let all = store.list(profile: profile)
-            guard !all.snapshots.contains(where: \.pinned) else { throw CASError.refused("a pinned backup stays until it is unpinned") }
+        if let store, let kept, orphan.snapshots > 0 {
+            guard !kept.snapshots.contains(where: \.pinned) else { throw CASError.refused("a pinned backup stays until it is unpinned") }
+            // (an original in .retired is proved by the copy that would go: it could never go after it)
+            guard !store.retired().contains(where: { BackupCAS.key($0.profile) == BackupCAS.key(profile) }) else {
+                throw CASError.refused("the originals of these backups are still kept: they go to the Trash first")
+            }
             let l = try store.lease()
             defer { l.end() }
             let aside = URL(fileURLWithPath: l.path + "/cl_audit backups of \(orphan.profile)")
             let copy = try store.bundle(profile, in: aside).list()
-            guard copy.unreadable.isEmpty, Set(copy.snapshots.map(\.id)) == Set(all.snapshots.map(\.id)) else { throw CASError.damaged("the backups put aside") }
+            guard copy.unreadable.isEmpty, Set(copy.snapshots.map(\.id)) == Set(kept.snapshots.map(\.id)) else { throw CASError.damaged("the backups put aside") }
             try trash(aside)
-            for m in all.snapshots { try store.delete(m.profile, m.id) }
+            for m in kept.snapshots { try store.delete(m.profile, m.id) }
             try store.gc()
         }
         if orphan.hasFolder {
@@ -226,11 +231,11 @@ enum BackupRetention {
     }
 
     /// One look over the backups: older ones made cold, what nothing names cleared away, then what may go counted, and with `.auto`
-    /// deleted while the budget is exceeded.
-    static func sweep(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], policy: Policy, now: Date = Date()) throws -> Report {
+    /// deleted while the budget is exceeded. `stop`: asked between two backups made cold.
+    static func sweep(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], policy: Policy, now: Date = Date(), stop: () -> Bool = { false }) throws -> Report {
         // (with a manifest that can't be read nothing is cleared away, so nothing is made cold either: both would only take more room)
         let whole = store.list().whole
-        let cold = whole ? try store.compactOlder(active: profiles) : (compacted: 0, failed: [])
+        let cold = whole ? try store.compactOlder(active: profiles, stop: stop) : (compacted: 0, failed: [])
         if whole { try store.gc() }
         let l = try look(store, profiles: profiles, held: held, policy: policy, now: now)
         var r = Report(plan: l.plan, compacted: cold.compacted, notCompacted: cold.failed)
@@ -249,11 +254,12 @@ enum BackupRetention {
     }
 
     /// `sweep`, at most once a day: nil when the last one is less than a day ago. A date ahead of the clock counts as none.
-    static func daily(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], now: Date = Date()) throws -> Report? {
+    static func daily(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], now: Date = Date(), stop: () -> Bool = { false }) throws -> Report? {
         let folder = try Folder(store.root.path)
         if let said = try? folder.read("sweep.json", max: 4096), let last = (try? JSONDecoder().decode([String: Double].self, from: said))?["last"],
            (0..<86400).contains(now.timeIntervalSince1970 - last) { return nil }
-        let r = try sweep(store, profiles: profiles, held: held, policy: policy(store), now: now)
+        let r = try sweep(store, profiles: profiles, held: held, policy: policy(store), now: now, stop: stop)
+        if stop() { return r }                              // (cut short: the next look goes on with it, today)
         try folder.replace("sweep.json", try JSONEncoder().encode(["last": now.timeIntervalSince1970]))
         return r
     }

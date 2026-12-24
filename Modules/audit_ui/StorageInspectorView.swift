@@ -45,10 +45,13 @@ public struct StorageInspectorState: Equatable {
         public var keepLast: Int, keepDays: Int
         /// Backups that can't be read: nothing is cleared away while there are any.
         public var unreadable: Int
+        /// Compact storage is in use: the rules here are its own. Backups that are folders go by the Backups card's.
+        public var compact: Bool
         public init(mode: Mode = .ask, usedBytes: Int64, limitBytes: Int64 = 10 << 30, candidates: Int = 0, reclaimableBytes: Int64 = 0,
-                    keepLast: Int = 5, keepDays: Int = 30, unreadable: Int = 0) {
+                    keepLast: Int = 5, keepDays: Int = 30, unreadable: Int = 0, compact: Bool = true) {
             self.mode = mode; self.usedBytes = usedBytes; self.limitBytes = limitBytes; self.candidates = candidates
             self.reclaimableBytes = reclaimableBytes; self.keepLast = keepLast; self.keepDays = keepDays; self.unreadable = unreadable
+            self.compact = compact
         }
         var over: Bool { usedBytes > limitBytes }
         /// The person is asked: something may go, and it is theirs to say.
@@ -75,9 +78,12 @@ public struct StorageInspectorState: Equatable {
     public var compaction: Compaction
     /// "measured 14:02", or empty.
     public var measured: String
+    /// What came of the last thing asked for, or why it couldn't be done; empty: nothing to say.
+    public var note: String
 
-    public init(budget: Budget, categories: [Category] = [], orphans: [Orphan] = [], compaction: Compaction = .none, measured: String = "") {
+    public init(budget: Budget, categories: [Category] = [], orphans: [Orphan] = [], compaction: Compaction = .none, measured: String = "", note: String = "") {
         self.budget = budget; self.categories = categories; self.orphans = orphans; self.compaction = compaction; self.measured = measured
+        self.note = note
     }
 }
 
@@ -118,6 +124,7 @@ enum StorageText {
     static func budget(_ b: StorageInspectorState.Budget) -> (title: String, detail: String) {
         let title = b.over ? "Backups take \(size(b.usedBytes)), over the budget of \(size(b.limitBytes))" : "Backups take \(size(b.usedBytes)) of \(size(b.limitBytes))"
         let kept = "The last \(b.keepLast), those under \(b.keepDays) days old, pinned ones and your own always stay."
+        if !b.compact { return (title, "These are kept as Backups above says. Once they are compact, none is deleted before you say so.") }
         if b.unreadable > 0 { return (title, "\(count(b.unreadable, "backup")) can't be read, so nothing is deleted.") }
         if b.asks { return (title, "\(count(b.candidates, "older backup")) may go, which frees \(size(b.reclaimableBytes)). \(kept)") }
         if b.over && b.mode == .ask { return (title, "Nothing old enough to delete. \(kept)") }
@@ -143,6 +150,36 @@ enum StorageText {
     }
 }
 
+/// The inspector on a page of its app: the app's value as it changes, and one quiet card until there is one. It is looked for when the cards
+/// show (`appear`), as measuring reads the disk.
+public struct StorageInspectorCards: View {
+    @ObservedObject var live: LiveValue<StorageInspectorState?>
+    let actions: StorageInspectorActions
+    let appear: () -> Void
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    public init(live: LiveValue<StorageInspectorState?>, actions: StorageInspectorActions, appear: @escaping () -> Void) {
+        self.live = live; self.actions = actions; self.appear = appear
+    }
+
+    public var body: some View {
+        let state = live.value
+        VStack(alignment: .leading, spacing: 0) {
+            if let state { StorageInspectorView(state: state, actions: actions).transition(.opacity) }
+            else {
+                SCard(title: "Backup space") {
+                    StorageWords(title: "Measuring…", detail: "What cl_audit keeps on this Mac, by the disk space it really takes.").padding(.vertical, 4)
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(face.animation(.slow, reduceMotion: still), value: state == nil)
+        .onAppear(perform: appear)
+    }
+}
+
 public struct StorageInspectorView: View {
     let state: StorageInspectorState
     let actions: StorageInspectorActions
@@ -152,8 +189,16 @@ public struct StorageInspectorView: View {
     public init(state: StorageInspectorState, actions: StorageInspectorActions) { self.state = state; self.actions = actions }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: SettingsColumns.spacing) {
             StorageBudgetCard(budget: state.budget, actions: actions)
+            // (under the first card, so no key above it moves)
+            if !state.note.isEmpty {
+                SCard(title: "") {
+                    Text(state.note).font(.system(size: 11.5)).foregroundStyle(face.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .transition(.opacity)
+            }
             if !state.categories.isEmpty {
                 StorageBreakdownCard(categories: state.categories, measured: state.measured).transition(.opacity)
             }
