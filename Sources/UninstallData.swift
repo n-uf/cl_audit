@@ -2,8 +2,8 @@
 // of its own. What couldn't be moved is said and can be tried again; nothing is deleted in its place.
 //
 // Only what is provably cl_audit's goes: its data folder (settings, saved usage, the readings it shares, its billing register, its
-// backups), its Dock icon apps, and in a backups folder the person chose the backups whose own manifest says they are cl_audit's. The
-// chosen folder itself, anything else in it and anything behind a link stay.
+// backups), its Dock icon apps, and in a backups folder the person chose the backups whose own manifest says they are cl_audit's, with
+// the compact storage there and the originals set aside for it. The chosen folder itself, anything else in it and anything behind a link stay.
 
 import Foundation
 
@@ -86,7 +86,25 @@ extension Uninstall {
             guard !verified.isEmpty else { return [] }
             let others = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).subtracting(verified).subtracting([".DS_Store"])
             return others.isEmpty ? [dir] : verified.sorted().map { dir.appendingPathComponent($0) }
+        } + placedStore(place)
+    }
+
+    /// What compact storage keeps in a chosen backups folder: `v2`, when it says it is cl_audit's, and `.retired`, the originals set aside
+    /// after they were taken over. Each whole when it holds nothing else, or else its own things one by one.
+    private static func placedStore(_ place: URL) -> [URL] {
+        let fm = FileManager.default
+        func own(_ dir: URL, _ mine: (String) -> Bool) -> [URL] {
+            guard plainFolder(dir), let all = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
+            let names = all.filter { $0 != ".DS_Store" }
+            return names.allSatisfy(mine) ? [dir] : names.filter(mine).sorted().map { dir.appendingPathComponent($0) }
         }
+        let isOurs = BackupCAS.isStore(place)
+        let store = place.appendingPathComponent(BackupCAS.folderName), aside = place.appendingPathComponent(BackupCAS.retiredName)
+        let parts: Set<String> = ["store.json", "lock", "snapshots", "blobs", "staging", "policy.json", "sweep.json"]
+        // (an original is known by its record beside it: BackupCAS.retired. An empty folder is only taken with the store it belongs to)
+        let kept = Set(BackupCAS.retired(place).flatMap { [$0.name, $0.name + ".json"] })
+        return (isOurs ? own(store) { parts.contains($0) || $0.hasPrefix(".safefs-") } : [])
+            + (kept.isEmpty && !isOurs ? [] : own(aside) { kept.contains($0) || $0.hasPrefix(".safefs-") })
     }
 
     /// Only what failed, once more; then cl_audit itself, when nothing is left in the way.
