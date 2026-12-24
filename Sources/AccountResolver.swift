@@ -22,6 +22,7 @@
 //   account with the active one (by the ids where both are known, else the addresses), so a read from just before a
 //   sign-in changed and the resolver always agree.
 
+import audit_ui
 import ClaudeAuth
 import Foundation
 import ProfileCore

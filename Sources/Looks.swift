@@ -1,4 +1,4 @@
-// How a profile's menu bar icon looks (MenuBarLook, drawn by MenuBar.swift), kept in its entry (AccountEntry), apart from the code
+// How a profile's menu bar icon looks (MenuBarLook, drawn by MenuBarItems.swift), kept in its entry (AccountEntry), apart from the code
 // that draws it. How its usage panel draws the two limits (PanelDesign) is audit_ui's (LimitValues.swift), beside the views that draw it.
 // The Dock icon's own look (IconStyle, TileColor) is Painter.swift's, which the Dock tile plug-in compiles too.
 

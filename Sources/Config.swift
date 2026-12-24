@@ -128,7 +128,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     var seat: Seat? = nil                     // the Claude account seat this profile is linked to (nil: not yet)
     var claudeWindow: Bool = true             // the profile has a Claude window (off: none; its folder and sign-in are kept)
     var showFable: Bool = true                // Fable's own weekly limit shown (and alerted) for this profile
-    var menuBar: Bool = false                 // its own icon in the menu bar, drawn by the agent (MenuBar.swift)
+    var menuBar: Bool = false                 // its own icon in the menu bar, drawn by the agent (MenuBarItems.swift)
     var menuBarLook = MenuBarLook()           // how that icon looks
     /// The profile's other accounts (Accounts.swift): it works on one at a time, the one `seat` and `configDir` are
     /// signed in to; these wait. Older files have none: the profile's one account is the one in use.
@@ -272,7 +272,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     var ownColor: TileColor? { PluginProfile.ownColor(accent: accent, color: color) }     // (the plug-in's rule too)
     /// A colour that must be one even for a profile with none of its own (orange then): only the menu bar icon's "Profile
     /// colour" style, which has to draw some colour, and the colour picker's selected swatch. Everything that names or
-    /// stands for a profile uses ownColor instead (ProfileLED, its keyTint and seriesColors).
+    /// stands for a profile uses ownColor instead (ProfileLED, its tint and series).
     var accentColor: TileColor { ownColor ?? .orange }
     var accentNSColor: NSColor { accentColor.color(fiveHour: nil, stale: false) }
 
