@@ -1,4 +1,5 @@
 import AppKit
+import os
 import ProfileCore
 
 // A profile's Dock icon drawn by the Dock itself (an NSDockTilePlugIn, macOS's Dock tile plug-in), from what the cl_audit
@@ -11,15 +12,26 @@ import ProfileCore
 // block, or the other apps' tiles go down with it. And one class name would stand for every copy there, so each copy
 // registers its own subclass when it is loaded (docktile_load.c calls `cl_audit_docktile_loaded`), under the name its
 // Info.plist gives (DockTile.className: per profile and build), and keeps its profile and build in its own statics.
+//
+// The Dock calls it on the main thread, and so do its own notices and its timer: it is the main actor's. macOS doesn't say so of the
+// protocol (hence `@preconcurrency`), and Swift would end the process at a call from another thread; the plug-in is built without that
+// check (scripts/dock-programs.sh), as nothing here may trap.
 
 @objc(ClAuditDockTileBase)
-class DockTilePlugIn: NSObject, NSDockTilePlugIn {
-    /// This copy's plug-in bundle (each loaded copy has its own), from the path dyld loaded it from.
-    nonisolated(unsafe) static var bundle: URL?
-    /// The profile and the build this copy was loaded as (its Info.plist then): the code running is that build's, for that
-    /// profile, wherever the copy is moved or whatever replaces it later.
-    nonisolated(unsafe) static var profileID: String?
-    nonisolated(unsafe) static var loadedBuild: String?
+@preconcurrency @MainActor
+class DockTilePlugIn: NSObject, @preconcurrency NSDockTilePlugIn {
+    /// What this copy was loaded as, noted once when it is loaded (docktileLoaded) and only read after.
+    struct Copy: Sendable {
+        /// This copy's plug-in bundle (each loaded copy has its own), from the path dyld loaded it from.
+        var bundle: URL?
+        /// The profile and the build this copy was loaded as (its Info.plist then): the code running is that build's, for that
+        /// profile, wherever the copy is moved or whatever replaces it later.
+        var profileID: String?, build: String?
+    }
+    nonisolated static let copy = OSAllocatedUnfairLock(initialState: Copy())
+    nonisolated static var bundle: URL? { copy.withLock { $0.bundle } }
+    nonisolated static var profileID: String? { copy.withLock { $0.profileID } }
+    nonisolated static var loadedBuild: String? { copy.withLock { $0.build } }
 
     private var tile: NSDockTile?
     private var view: TileView?
@@ -53,19 +65,23 @@ class DockTilePlugIn: NSObject, NSDockTilePlugIn {
         draw("load")
         // again when the agent saves this profile's record or the profiles or apps change, and every 30 s (the age turns
         // grey, the countdown runs), as the Dock icon app does
-        let center = DistributedNotificationCenter.default()
         // (a burst of notices is one redraw, half a second after its first: a storm never reaches the Dock's process)
-        observers.append(center.addObserver(forName: AppPlaces.statusChanged, object: nil, queue: .main) { [weak self] note in
-            guard let self, note.object == nil || note.object as? String == self.id else { return }
-            self.soon("record")
+        let mine = id
+        hear(AppPlaces.statusChanged, "record") { about in about == nil || about as? String == mine }
+        hear(AppPlaces.configChanged, "profiles") { _ in true }
+        hear(AppPlaces.appsChanged, "apps") { _ in true }
+        hear(DockTile.windowNote, "window") { about in about as? String == mine }
+        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.redraw("timer") } }
+        RunLoop.main.add(t, forMode: .default)
+        timer = t
+    }
+
+    /// A redraw, soon, for each notice `name` whose object is this tile's to hear about.
+    private func hear(_ name: Notification.Name, _ why: String, _ counts: @escaping @Sendable (_ about: Any?) -> Bool) {
+        observers.append(DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+            guard counts(note.object) else { return }
+            MainActor.assumeIsolated { self?.soon(why) }
         })
-        observers.append(center.addObserver(forName: AppPlaces.configChanged, object: nil, queue: .main) { [weak self] _ in self?.soon("profiles") })
-        observers.append(center.addObserver(forName: AppPlaces.appsChanged, object: nil, queue: .main) { [weak self] _ in self?.soon("apps") })
-        observers.append(center.addObserver(forName: DockTile.windowNote, object: nil, queue: .main) { [weak self] note in
-            guard let self, note.object as? String == self.id else { return }
-            self.soon("window")
-        })
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.redraw("timer") }
     }
 
     /// The right-click menu while the Dock icon app isn't running (DockTileMenu.dockRows): the profile, the Claude window and
@@ -190,11 +206,10 @@ func docktileLoaded(_ image: UnsafePointer<CChar>) {
     // <bundle>/Contents/MacOS/<executable>
     let bundle = URL(fileURLWithPath: String(cString: image)).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    DockTilePlugIn.bundle = bundle
     let info = SafeRead.whole(bundle.appendingPathComponent("Contents/Info.plist").path, max: SafeRead.recordMax)
         .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
-    DockTilePlugIn.profileID = (info?["UsageAccountID"] as? String).flatMap(DockTile.plainID)
-    DockTilePlugIn.loadedBuild = info?["UsageBuild"] as? String
+    let loaded = DockTilePlugIn.Copy(bundle: bundle, profileID: (info?["UsageAccountID"] as? String).flatMap(DockTile.plainID), build: info?["UsageBuild"] as? String)
+    DockTilePlugIn.copy.withLock { $0 = loaded }
     guard let name = info?["NSPrincipalClass"] as? String, name != DockTile.baseClass, NSClassFromString(name) == nil,
           let cls = objc_allocateClassPair(DockTilePlugIn.self, name, 0) else { return }
     objc_registerClassPair(cls)

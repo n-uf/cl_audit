@@ -52,18 +52,18 @@ public struct OverviewValues: Equatable {
 }
 
 /// Date formatters, made once for each template, locale and time zone (a formatter is slow to make, and these are asked for on
-/// every redraw), so a change of the Mac's language or region is followed at the next one. Main thread only (views draw there).
+/// every redraw), so a change of the Mac's language or region is followed at the next one.
 enum OverviewFormat {
-    private static var cache: [String: DateFormatter] = [:]
+    private static let formatters = MadeOnce<DateFormatter>()
 
     static func formatter(_ template: String, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) -> DateFormatter {
         let key = [template, locale.identifier, calendar.timeZone.identifier, "\(calendar.identifier)"].joined(separator: "|")
-        if let f = cache[key] { return f }
+        return formatters.kept(key) {
             let f = DateFormatter()
             f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
             f.setLocalizedDateFormatFromTemplate(template)
-        cache[key] = f
             return f
+        }
     }
 }
 
@@ -216,12 +216,13 @@ struct ActivityMap: View {
     @Binding var hover: OverviewDay?
     @Environment(\.face) private var face
 
-    static let weeks = 26
-    static let labelWidth: CGFloat = 32, monthHeight: CGFloat = 14, gap: CGFloat = 4, maxCellHeight: CGFloat = 18
+    // (nonisolated: MapFrame lays the map out by them, and SwiftUI may do that off the main thread)
+    nonisolated static let weeks = 26
+    nonisolated static let labelWidth: CGFloat = 32, monthHeight: CGFloat = 14, gap: CGFloat = 4, maxCellHeight: CGFloat = 18
 
     /// The cell sizes for a width, and the height the map takes: the 26 weeks fill the width (as the sketch's do), the rows stay
     /// as tall as a square cell up to `maxCellHeight`, so a wide window gets wider cells, not a taller map.
-    static func metrics(width: CGFloat) -> (cell: CGFloat, cellHeight: CGFloat, gap: CGFloat, height: CGFloat) {
+    nonisolated static func metrics(width: CGFloat) -> (cell: CGFloat, cellHeight: CGFloat, gap: CGFloat, height: CGFloat) {
         let cell = max(4, (width - labelWidth - CGFloat(weeks - 1) * gap) / CGFloat(weeks))
         let cellHeight = min(cell, maxCellHeight)
         return (cell, cellHeight, gap, monthHeight + 7 * cellHeight + 6 * gap)

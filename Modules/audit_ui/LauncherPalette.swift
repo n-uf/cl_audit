@@ -93,7 +93,7 @@ enum PaletteSize {
 }
 
 /// The palette's size, measured in the one hosting view that is then the panel's content (nothing is laid out twice, nor in copies).
-public enum PaletteFit {
+@preconcurrency @MainActor public enum PaletteFit {
     /// Sets `host`'s view for `available` height and returns the size it takes: as tall as its content, or, on a screen too short for every
     /// row, the rows' scrolling height (`cap`) and everything else (the capacity block, the search field, the Dashboard card, the footer).
     /// `view`: the palette with its rows' scrolling height.
@@ -136,7 +136,7 @@ public struct PaletteView: View {
             if v.showsBlock { block().face(v.face) }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Open Claude for…", text: Binding(get: { v.query }, set: actions.setQuery)).textFieldStyle(.plain)
+                TextField("Open Claude for…", text: Binding(get: { v.query }, set: { actions.setQuery($0) })).textFieldStyle(.plain)
                     .onChange(of: v.query) { _ in actions.filtered() }
                 if v.profiles > 1 { KbdBadge(text: "⌘1–\(min(v.profiles, 9))") }
             }

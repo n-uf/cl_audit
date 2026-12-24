@@ -101,7 +101,8 @@ echo "compiling…"
 # One compile for the app (its Dock tile plug-in's sources included, so the app and the checks have its code too); the plug-in
 # itself is compiled on its own below, from its few sources, ProfileCore and CLUITokens.
 mkdir -p "$out/obj"
-# (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file, not for the app)
+# (the whole module at once, -wmo, so what nothing uses is found; the line tables are for the symbol file, not for the app. Still the Swift 5
+# mode, which its modules, the widget and the two Dock programs have left)
 (cd "$out/obj" && swiftc -O -wmo -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
   "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here"/DockTile/*.swift -I "$mods")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
@@ -211,7 +212,7 @@ sign "$helper" ${ent[@]+"${ent[@]}"}
 wx="$app/Contents/PlugIns/$name Widget.appex"
 mkdir -p "$wx/Contents/MacOS"
 echo "compiling the widget…"
-swiftc -O -wmo -swift-version 5 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
+swiftc -O -wmo -swift-version 6 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Widget/CapacityWidgetFeed.swift" \
   "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
   ${local_link[@]+"${local_link[@]}"} -L "$mods" -lProfileCore "${privacy[@]}" \

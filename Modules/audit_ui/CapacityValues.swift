@@ -6,7 +6,7 @@
 import Foundation
 
 /// A point of the timeline: a moment, and what is left then, in percent of the compared plan's week.
-public struct CapacityPoint: Equatable, Codable {
+public struct CapacityPoint: Equatable, Codable, Sendable {
     public var at: Date
     public var value: Double
     public init(at: Date, value: Double) { self.at = at; self.value = value }
@@ -25,8 +25,8 @@ public struct CapacityRun: Equatable {
 }
 
 /// What a reset or an end does on the timeline.
-public struct CapacityTick: Equatable, Codable {
-    public enum Kind: String, Equatable, Codable {
+public struct CapacityTick: Equatable, Codable, Sendable {
+    public enum Kind: String, Equatable, Codable, Sendable {
         /// A weekly reset that brings capacity back ("Work +95%").
         case back
         /// A reset of an account that is full: nothing comes back ("Lab full").
@@ -46,7 +46,7 @@ public struct CapacityTick: Equatable, Codable {
 }
 
 /// A label under the timeline's axis: a day's start ("Sat") or a payment ("$20 Test").
-public struct CapacityMark: Equatable, Codable {
+public struct CapacityMark: Equatable, Codable, Sendable {
     public var at: Date
     public var text: String
     /// For a payment: the name that follows the text, and whether it is an address.
@@ -62,7 +62,7 @@ public struct CapacityMark: Equatable, Codable {
 }
 
 /// The timeline: the last two days as they were, "now", and the days ahead at your pace, with every known reset.
-public struct CapacityChart: Equatable, Codable {
+public struct CapacityChart: Equatable, Codable, Sendable {
     public var from: Date
     public var to: Date
     public var now: Date

@@ -12,9 +12,14 @@ struct ProfileDrag: Equatable {
 }
 
 /// Where the dragged profile lands, as the last layout worked it out (read at the drop).
-public final class ProfileDragLanding {
-    public var index: Int?
-    public init() {}
+/// (Behind a lock: SwiftUI may lay out off the main thread, and the drop reads it on it.)
+final class ProfileDragLanding: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at: Int?
+    var index: Int? {
+        get { lock.lock(); defer { lock.unlock() }; return at }
+        set { lock.lock(); defer { lock.unlock() }; at = newValue }
+    }
 }
 
 /// Marks the socket among a layout's subviews.
@@ -27,7 +32,7 @@ struct CapacityLead: LayoutValueKey { static let defaultValue = false }
 /// window's coordinates as the profile moves under the pointer, and on release moved to where the layout says it lands.
 /// `state` is cleared by itself when the drag ends or is cut short (a menu opening, the window losing focus), so
 /// nothing is left lifted, and only a drag that ends moves anything.
-public enum ProfileDragGesture {
+@MainActor enum ProfileDragGesture {
     static func make(_ id: String, state: GestureState<ProfileDrag?>, enabled: Bool, landing: ProfileDragLanding,
                      drop: @escaping (String, Int) -> Void) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .global)
@@ -39,7 +44,7 @@ public enum ProfileDragGesture {
     }
 
     /// How long the others take to move aside, and the dropped one to settle.
-    public static let reset = Transaction(animation: .easeOut(duration: 0.18))
+    static var reset: Transaction { Transaction(animation: .easeOut(duration: 0.18)) }
 }
 
 extension View {

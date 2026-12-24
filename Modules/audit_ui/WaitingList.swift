@@ -166,8 +166,8 @@ public struct WaitingCardList: View {
     @State private var carry: CGFloat = 0           // a trackpad's movement not yet a row (WaitingListScroll)
     @Environment(\.face) private var face
 
-    public static let rowHeight: CGFloat = 20
-    public static let window = 3
+    nonisolated static let rowHeight: CGFloat = 20
+    nonisolated public static let window = 3
 
     public init(lines: [WaitingRow], now: Date, age: @escaping WaitingRow.Age, filterShown: Bool, kept: LiveValue<Kept>, keep: @escaping (Kept) -> Void,
                 forcedOpen: Bool? = nil, forcedFilter: WaitingFilter? = nil, top: Int = 0) {
@@ -306,11 +306,11 @@ struct WaitingMenuRow: View {
 }
 
 /// The rows in a profile's menu (the menu bar's): the header, at most 3 rows, then "N more ›" with the rest.
-public enum WaitingMenu {
+@preconcurrency @MainActor public enum WaitingMenu {
     static let width: CGFloat = 300
 
     /// A count as a badge's words: "9+" beyond nine.
-    public static func badge(_ n: Int) -> String { n > 9 ? "9+" : "\(n)" }
+    nonisolated public static func badge(_ n: Int) -> String { n > 9 ? "9+" : "\(n)" }
 
     public static func add(_ rows: [WaitingRow], to menu: NSMenu, now: Date, age: WaitingRow.Age) {
         guard !rows.isEmpty else { return }

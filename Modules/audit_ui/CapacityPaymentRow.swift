@@ -7,7 +7,7 @@
 import Foundation
 
 /// The payment due soonest beyond the chart's window: the day, and the payments that fall on it (one per account; several when they share the day).
-public struct CapacityNextPay: Equatable, Codable {
+public struct CapacityNextPay: Equatable, Codable, Sendable {
     public var at: Date
     /// "23 Dec", as the card says a day.
     public var day: String

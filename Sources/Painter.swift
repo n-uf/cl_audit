@@ -209,7 +209,12 @@ enum Painter {
         ctx.saveGState()
         ctx.translateBy(x: rect.minX + (rect.width - 64 * s) / 2, y: rect.minY + (rect.height - 64 * s) / 2)
         ctx.scaleBy(x: s, y: s)
-        unit = s
+        $unit.withValue(s) { drawFace(m) }
+        ctx.restoreGState()
+    }
+
+    /// The icon itself, in that space.
+    private static func drawFace(_ m: TileModel) {
         if m.ended { endedFace(m) } else if let c = m.countdown { countdownFace(m, c) } else {
         switch m.style {
         case .bars: bars(m)
@@ -244,7 +249,6 @@ enum Painter {
             NSBezierPath(ovalIn: NSRect(x: 46, y: 4, width: 14, height: 14)).fill()
             text("!", sans(11, .heavy), .white, x: 53, baseline: 15.5, align: .center)
         }
-        ctx.restoreGState()
     }
 
     /// The tile, with a soft top-to-bottom gradient of its colour.
@@ -287,8 +291,9 @@ enum Painter {
         return r
     }
 
-    /// Drawing scale (pixels per unit) of the icon being drawn, for glows that must scale with it.
-    static var unit: CGFloat = 1
+    /// Drawing scale (pixels per unit) of the icon being drawn, for glows that must scale with it: that drawing's own, whichever thread
+    /// another one is drawn on meanwhile.
+    @TaskLocal static var unit: CGFloat = 1
 
     /// Runs `draw` with a soft glow in `color`, like the panels' bars and rings.
     static func glow(_ color: NSColor, radius: CGFloat = 2.5, _ draw: () -> Void) {

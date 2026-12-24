@@ -437,7 +437,7 @@ struct AccountSettingsPage: View {
             SRow(label: "Usage in the Dock", info: "On: a Dock icon shows \(name)'s usage; click it for details. Off: no Dock icon: it quits, is unpinned and its app is removed; the usage still shows on the dashboard, in the launcher and in alerts, and turning it back on brings the icon back to its place, with the same look and click settings. Changing it restarts the Dock once.", first: true) {
                 // pulses until the Dock really has the icon or hasn't (dockProgress); another profile's change under
                 // way: clicks wait, but the key isn't dimmed
-                SSwitch(isOn: Binding(get: { d.on }, set: actions.setInDock),
+                SSwitch(isOn: Binding(get: { d.on }, set: { actions.setInDock($0) }),
                         on: "shows the usage", off: "no Dock icon",
                         progress: actions.dockProgress)
                     .allowsHitTesting(!d.waits)
@@ -518,7 +518,7 @@ struct AccountSettingsPage: View {
     var windowCard: some View {
         SCard(title: "Claude window", info: "\(v.shownName)'s Claude window: the usual Claude app, or its own (own sign-in, chats and settings). Whether a Dock click opens it, and whether it opens and quits with the Dock icon, is the Dock icon card's Open Claude.") {
             SRow(label: "Claude window", info: v.window.info, first: true) {
-                SSwitch(isOn: Binding(get: { v.window.on }, set: actions.setWindow),
+                SSwitch(isOn: Binding(get: { v.window.on }, set: { actions.setWindow($0) }),
                         on: v.window.usual ? "the usual Claude app" : "its own window", off: "none",
                         onShort: v.window.usual ? "the usual app" : nil)
                     .allowsHitTesting(!v.window.waits)      // waits for a Dock change, without dimming

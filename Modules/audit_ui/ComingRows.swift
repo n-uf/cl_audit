@@ -140,7 +140,7 @@ struct ComingRow: View {
 public struct SetupRow: View {
     /// A render's seam: the lists open from the start (only a test build has it as a variable).
     #if CL_AUDIT_TESTING
-    nonisolated(unsafe) public static var renderOpen = false
+    @MainActor static var renderOpen = false
     #else
     static let renderOpen = false
     #endif

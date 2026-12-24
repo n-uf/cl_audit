@@ -33,7 +33,7 @@
 #
 #   build_module NAME SRCDIR OUT [swiftc flags...]             lints SRCDIR (module_lint), then builds NAME into OUT as a
 #                                                              static library and its .swiftmodule (OUT must hold what it
-#                                                              imports)
+#                                                              imports), in the Swift 6 mode
 #   build_local_modules OUT [swiftc flags...]                  builds every Modules/<name>/ in module_order into OUT, after
 #                                                              cl_kit's and cl_ui's; removes what OUT still holds of a module
 #                                                              whose folder is gone
@@ -251,7 +251,7 @@ build_module() {
     echo "  $name: unchanged, skipped"; return 0
   fi
   mkdir -p "$out"; rm -f "$out/$name.stamp" "$out/lib$name.a"
-  swiftc -swift-version 5 -parse-as-library -target "$kit_target" ${module_flags[@]+"${module_flags[@]}"} "$@" \
+  swiftc -swift-version 6 -parse-as-library -target "$kit_target" ${module_flags[@]+"${module_flags[@]}"} "$@" \
     -module-name "$name" -I "$out" -emit-module -emit-module-path "$out/$name.swiftmodule" \
     -emit-library -static -o "$out/lib$name.a" "${srcs[@]}" || return 1
   printf '%s\n' "$s" > "$out/$name.stamp"

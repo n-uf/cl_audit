@@ -228,7 +228,7 @@ public struct StatsSection: View {
     }
 
     private func period(_ v: StatsValue, _ set: @escaping (StatsRange) -> Void) -> some View {
-        KeyPicker(options: StatsRange.allCases, selection: Binding(get: { v.range }, set: set)) { $0.title }.fixedSize()
+        KeyPicker(options: StatsRange.allCases, selection: Binding(get: { v.range }, set: { set($0) })) { $0.title }.fixedSize()
     }
 
     /// The period as a CSV file.
