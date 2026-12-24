@@ -26,6 +26,17 @@ enum IconAsk: String, CaseIterable {
     func leadsTo(opensClaude: Bool) -> [String] {
         [ManagerOpen.appID, ManagerOpen.agentID] + (self == .click && opensClaude ? [Handover.claudeID] : [])
     }
+
+    /// The same for the click that started the app itself (AgentRules.dockStarted): with Open Claude on it opens the window, as any click
+    /// does. Nobody for a quiet start (--no-follow: the agent's own, or an update's) or with Open Claude off, as nothing opens then.
+    static func startLeadsTo(_ args: [String], opensClaude: Bool) -> [String] {
+        opensClaude && !args.contains("--no-follow") ? IconAsk.click.leadsTo(opensClaude: true) : []
+    }
+
+    /// …and for a row of the icon's menu that the agent answers: only "Open Claude window" brings an app forward.
+    static func menuLeadsTo(_ act: DockTileMenu.Act) -> [String] {
+        act == .openWindow ? IconAsk.click.leadsTo(opensClaude: true) : []
+    }
 }
 
 extension DockTile {

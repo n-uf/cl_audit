@@ -71,12 +71,13 @@ enum Handover {
     static let claudeID = "com.anthropic.claudefordesktop"
 
     /// Whom to hand over to: each running copy of an app by itself (Claude runs once per profile, and by the identifier macOS picks one of
-    /// them), an app that isn't running by its identifier.
-    enum Receiver<App> { case running(App), notRunning(String) }
+    /// them), and by its identifier one that is still to start: an app that isn't running, and Claude always, as a profile's window may be
+    /// started beside the other profiles' that run already.
+    enum Receiver<App> { case running(App), starting(String) }
     static func receivers<App>(_ ids: [String], running: (String) -> [App]) -> [Receiver<App>] {
         ids.flatMap { id -> [Receiver<App>] in
             let apps = running(id)
-            return apps.isEmpty ? [.notRunning(id)] : apps.map { .running($0) }
+            return apps.map { .running($0) } + (apps.isEmpty || id == claudeID ? [.starting(id)] : [])
         }
     }
 
@@ -86,7 +87,7 @@ enum Handover {
         for r in receivers(ids, running: { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }) {
             switch r {
             case .running(let app): NSApp.yieldActivation(to: app)
-            case .notRunning(let id): NSApp.yieldActivation(toApplicationWithBundleIdentifier: id)
+            case .starting(let id): NSApp.yieldActivation(toApplicationWithBundleIdentifier: id)
             }
         }
     }

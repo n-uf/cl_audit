@@ -25,6 +25,8 @@ final class IconHost: NSObject, NSApplicationDelegate {
     /// The Dock was seen drawing its tile while this app ran (a fresh heartbeat at a tick, its start included): the Dock may stop
     /// drawing it while the app runs, so this counts as drawn too.
     private var drawnSeen = false
+    /// It has been the app in front since it started.
+    private var cameForward = false
 
     init(_ id: String) {
         self.id = id
@@ -128,6 +130,14 @@ final class IconHost: NSObject, NSApplicationDelegate {
         quitQuietly()
     }
 
+    /// The click that started this app opens the Claude window too (AgentRules.dockStarted), without another word from here: it hands over
+    /// as soon as it is the app in front, once.
+    func applicationDidBecomeActive(_ note: Notification) {
+        guard !cameForward else { return }
+        cameForward = true
+        Handover.yield(to: IconAsk.startLeadsTo(CommandLine.arguments, opensClaude: profile.windowFollowsDock))
+    }
+
     func applicationDidResignActive(_ note: Notification) { lastBusy = Date() }
 
     // MARK: clicks
@@ -182,7 +192,10 @@ final class IconHost: NSObject, NSApplicationDelegate {
         // (these two need no agent)
         case .settings: ManagerOpen.settings(account: id)
         case .dashboard: ManagerOpen.dashboard()
-        default: post(DockTile.menuNote, DockTileMenu.object(act, target))
+        default:
+            // (before the agent hears of it, as for a click)
+            Handover.yield(to: IconAsk.menuLeadsTo(act))
+            post(DockTile.menuNote, DockTileMenu.object(act, target))
         }
     }
 

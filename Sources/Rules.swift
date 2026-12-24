@@ -97,7 +97,7 @@ final class AgentRules {
             case .openWindow:
                 guard e.claudeWindow else { return }
                 self.actions[id] = AgentAction(kind: .windowOpens, at: now)
-                Launcher.openClaude(Account(e))
+                Self.openWindow(e, inPlaceOf: Installer.iconApp(e))       // (the icon's own menu; the tile's: no app runs)
             case .quitWindow:
                 guard e.claudeWindow, self.windowOpen(e) else { return }
                 self.actions[id] = AgentAction(kind: .windowQuits, at: now)
@@ -236,7 +236,14 @@ final class AgentRules {
         guard e.runs.windowFollowsDock, !byAgent, !quiet, !loggingIn, !windowOpen(e) else { return }
         agentLog.log("agent: \(e.id, privacy: .public): Dock icon started, opening its window")
         actions[e.id] = AgentAction(kind: .windowOpens, at: Date())
-        Launcher.openClaude(Account(e))
+        Self.openWindow(e, inPlaceOf: app)
+    }
+
+    /// A profile's Claude window, for a click on its Dock icon that started the icon's app or for its menu's "Open Claude window". The app
+    /// in front is then the icon's (`icon`), not the agent, and it has handed over (IconAsk.startLeadsTo, menuLeadsTo): what opens comes in
+    /// its place. nil: no icon app runs (the Dock tile's own menu).
+    static func openWindow(_ e: AccountEntry, inPlaceOf icon: NSRunningApplication?) {
+        Launcher.openClaude(Account(e), inPlaceOf: icon)
     }
 
     /// A Dock icon quit normally (not a reinstall, not Usage in the Dock off, not "Quit and keep Claude window"). A
