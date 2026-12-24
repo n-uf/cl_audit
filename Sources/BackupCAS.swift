@@ -655,9 +655,9 @@ final class BackupCAS {
 
     /// Makes every backup cold but the newest of each profile, whose clones cost next to nothing. `active`: the profiles there are; the
     /// newest of one that is gone has no originals to share with, and goes cold too. One that can't be compacted stays as it is.
-    /// How many were, and those that couldn't be.
+    /// How many were, and those that couldn't be. `stop`: asked before each one; the rest are for the next time.
     @discardableResult
-    func compactOlder(active: Set<String>? = nil) throws -> (compacted: Int, failed: [String]) {
+    func compactOlder(active: Set<String>? = nil, stop: () -> Bool = { false }) throws -> (compacted: Int, failed: [String]) {
         let known = active.map { Set($0.map(Self.key)) }
         var newest = Set<String>(), work: [(String, String)] = [], failed: [String] = [], old = Set<String>()
         for m in list().snapshots {
@@ -665,11 +665,12 @@ final class BackupCAS {
             if newest.insert(k).inserted, known?.contains(k) ?? true { continue }
             if !m.compacted { work.append((m.profile, m.id)) }
         }
-        for (profile, id) in work {
-            do { old.formUnion(try compact(profile, id)) } catch { failed.append(id) }
+        var done = 0
+        for (profile, id) in work where !stop() {
+            do { old.formUnion(try compact(profile, id)); done += 1 } catch { failed.append(id) }
         }
         if !old.isEmpty { try gc(only: old) }
-        return (work.count - failed.count, failed)
+        return (done, failed)
     }
 
     // MARK: mark and sweep
@@ -810,6 +811,58 @@ final class BackupCAS {
         let mode = mode_t(f.mode & Self.permissions)
         guard futimens(fd, [at, at]) == 0, fchmod(fd, mode) == 0, fstat(fd, &st) == 0 else { throw CASError.failed("couldn't set the mode of \(f.path)", errno) }
         guard st.st_mode == S_IFREG | mode else { throw CASError.damaged("the mode of \(f.path) isn't on the disk as it was set") }
+    }
+
+    // MARK: reading from a backup
+
+    /// A backup's folder, as it was, for whoever reads files by their paths (a restore, an export). It lies in the work under way, so its
+    /// contents stay whatever is swept meanwhile, and it goes with the last one who holds this (or, after a crash, with the next `gc`).
+    /// Of a hot backup it is clones, which take no room; a cold one is unpacked for real.
+    final class Unpacked {
+        let folder: URL
+        private let lease: Lease
+        fileprivate init(_ folder: URL, _ lease: Lease) { self.folder = folder; self.lease = lease }
+    }
+
+    /// (every file read back and compared by its hash, as any restore: a backup that isn't whole is an error, never a shorter folder)
+    func unpack(_ profile: String, _ id: String) throws -> Unpacked {
+        let l = try lease()
+        let m = try locked(.shared) { () -> Manifest in
+            let m = try load(profile, id)
+            try l.claim(m.blobs)
+            return m
+        }
+        let folder = URL(fileURLWithPath: l.path + "/" + id)
+        try restore(m, to: folder)
+        return Unpacked(folder, l)
+    }
+
+    /// One file of a backup, its contents checked; nil: the backup has none at that path.
+    func contents(_ profile: String, _ id: String, _ rel: String, max: Int) throws -> Data? {
+        try holding(profile, id) { m, _ in
+            guard let f = m.files.first(where: { $0.path == rel }) else { return nil }
+            guard f.size <= Int64(max) else { throw CASError.refused("\(rel) is larger than it can be") }
+            var out = Data()
+            for c in f.chunks { try stream(c) { out.append(contentsOf: $0) } }
+            guard Self.hex(SHA256.hash(data: out)) == f.sha256 else { throw CASError.damaged(rel) }
+            return out
+        }
+    }
+
+    /// Where a backup's manifest lies, for a look at the disk (is it there, did it change).
+    func manifestPath(_ profile: String, _ id: String) throws -> String { try snapshotFolder(profile, id) + "/" + Self.manifestFile }
+
+    /// The ids there is a folder of in a profile's backups, none for a profile with none. A folder that can't be listed is an error.
+    func ids(_ profile: String) throws -> [String] {
+        guard Self.validProfile(profile) else { return [] }
+        return try Self.entries(path("snapshots/\(profile)"), noneFor: [ENOENT, ENOTDIR]).filter(Self.validID)
+    }
+
+    /// Whether the folder `v2` of a backups place says it is cl_audit's, of this version or a newer one. Nothing is made or changed.
+    static func isStore(_ place: URL) -> Bool {
+        guard let said = try? Folder(place.path + "/" + folderName).read("store.json", max: 4096),
+              let v = (try? JSONDecoder().decode([String: Int].self, from: said))?["version"] else { return false }
+        return v >= version
     }
 
     // MARK: files and folders
@@ -1076,14 +1129,18 @@ extension BackupCAS {
     }
 
     /// The taken-over backups whose folder is still in `.retired`.
-    func retired() -> [Retired] {
-        guard let folder = try? Folder(retiredPath) else { return [] }
+    func retired() -> [Retired] { Self.retired(place) }
+
+    /// …of a backups place, whether or not its store can be opened.
+    static func retired(_ place: URL) -> [Retired] {
+        let path = place.path + "/" + retiredName
+        guard let folder = try? Folder(path) else { return [] }
         let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
-        return Self.names(retiredPath).filter { $0.hasSuffix(".json") }.compactMap { file in
+        return names(path).filter { $0.hasSuffix(".json") }.compactMap { file in
             guard let r = (try? folder.read(file, max: 1 << 20)).flatMap({ try? d.decode(Retired.self, from: $0) }), r.name + ".json" == file,
-                  Self.validPath(r.name), !r.name.contains("/") else { return nil }
+                  validPath(r.name), !r.name.contains("/") else { return nil }
             var st = stat()
-            return lstat(retiredPath + "/" + r.name, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR ? r : nil
+            return lstat(path + "/" + r.name, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR ? r : nil
         }
     }
 
