@@ -34,6 +34,45 @@ MainActor.assumeIsolated {
     sub.cancel()
 }
 
+// a value the app works out (LiveValue): read when asked, and its change is its sources'; an app object a view keeps (LiveOwner) likewise
+MainActor.assumeIsolated {
+    final class Counter: ObservableObject { @Published var n = 0 }
+    let one = Counter(), two = Counter()
+    var reads = 0, changes = 0
+    var live: LiveValue<Int>? = LiveValue([one, two]) { reads += 1; return one.n + two.n }
+    let sub = live!.objectWillChange.sink { _ in changes += 1 }
+    check(reads == 0, "a live value isn't worked out before it is asked for")
+    one.n = 2; two.n = 3
+    check(changes == 2 && live!.value == 5 && reads == 1, "…changes with each of its sources, and reads the value of now (\(changes) changes, \(reads) reads)")
+    sub.cancel()
+    weak var gone = live
+    live = nil
+    check(gone == nil, "…and its sources keep nothing of it once it is gone")
+    let owner = LiveOwner(one)
+    var owned = 0
+    let osub = owner.objectWillChange.sink { _ in owned += 1 }
+    one.n = 7
+    check(owned == 1 && (owner.object as? Counter)?.n == 7, "a kept app object: its change is the view's, and it is the app's own object")
+    osub.cancel()
+}
+
+// where a limit is heading (LimitForecast): drawn only for the very reset it was worked out for, while that and the time it fills are ahead
+do {
+    let t = Date(timeIntervalSince1970: 1_800_000_000), reset = t.addingTimeInterval(7200)
+    let f = LimitForecast(projected: 120, reaches: t.addingTimeInterval(3600), resets: reset, over: true)
+    check(f.holds(percent: 40, resets: reset, at: t) && f.holds(percent: 40, resets: reset.addingTimeInterval(599), at: t), "a forecast holds for its own reset, within ten minutes")
+    check(!f.holds(percent: 40, resets: reset.addingTimeInterval(601), at: t) && !f.holds(percent: nil, resets: reset, at: t) && !f.holds(percent: 40, resets: nil, at: t),
+          "…not for another window's, nor with no number or no reset time")
+    check(!f.holds(percent: 40, resets: reset, at: t.addingTimeInterval(3601)) && !f.holds(percent: 40, resets: reset, at: reset), "…nor past the time it fills, or past the reset")
+}
+
+// a chart's colour per profile: its own, or a grey that stays its own whichever profiles are shown
+do {
+    let all: [(id: String, light: NSColor?)] = [("b", nil), ("own", .systemPink), ("a", nil)]
+    let s = ProfileLED.series(all, among: all), only = ProfileLED.series([all[0]], among: all)
+    check(s["own"] == .systemPink && s["a"] != nil && s["a"] != s["b"] && only["b"] == s["b"] && only.count == 1, "a profile with no colour has a grey of its own, the same with the others hidden")
+}
+
 // the pace tick: where it sits and when it is red
 check(PaceTick.position(61) == 0.61 && PaceTick.position(130) == 1 && PaceTick.position(-5) == 0, "the pace tick sits at the projected percent, held inside the bar")
 check(PaceTick.position(99.9) < 1 && PaceTick.position(100) == 1, "the pace tick reaches the end of the bar at 100%")
