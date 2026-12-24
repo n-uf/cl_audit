@@ -739,6 +739,14 @@ do {
     let sicker = s.list().snapshots.filter { $0.id == ids[5] || $0.id == ids[4] || $0.id == ids[1] }
     for m in sicker { flip(blobPath(s, m.blobs.first!)) }
     check(try! BackupRetention.plan(s, profiles: ["ann"], policy: all, now: late).candidates.isEmpty, "fewer than two good ones: none may go")
+    // what the page goes on saying after another look
+    let list = BackupRetention.mayGo + "ann · 2 Nov 2026"
+    check(BackupRetention.carried(list, was: two.candidates, now: two.candidates) == list, "the list of what may go stays while the same backups may")
+    check(BackupRetention.carried(list, was: two.candidates, now: Array(two.candidates.dropFirst())) == nil && BackupRetention.carried(list, was: two.candidates, now: []) == nil
+          && BackupRetention.carried(list, was: [two.candidates[0]], now: two.candidates) == nil && BackupRetention.carried(list, was: two.candidates, now: two.candidates.reversed()) == nil,
+          "…and goes when one went, all went, one more may or they are others")
+    check(BackupRetention.carried("Deleted 1 backup.", was: two.candidates, now: []) == "Deleted 1 backup." && BackupRetention.carried("", was: two.candidates, now: []) == "" && BackupRetention.carried(nil, was: [], now: two.candidates) == nil,
+          "…while what was said of something done stays whatever may go now")
     // Keep the last says 12: 12 stay, not five
     check([1, 3, 5, 12, 50].map { BackupRetention.Policy(keepLast: $0).last } == [3, 3, 5, 12, 50], "how many are kept is what was said, from 3 up")
     let many = store("budget-many"), manyLive = dir("budget-many-live")

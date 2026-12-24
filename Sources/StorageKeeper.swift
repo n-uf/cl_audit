@@ -207,12 +207,10 @@ enum StorageWork {
         return why.prefix(1).uppercased() + why.dropFirst() + (why.hasSuffix(".") ? "" : ".")
     }
 
-    /// How the list of what may go begins, the one note that is true only as long as that list is.
-    static let mayGo = "May go: "
     /// "May go: Work · 2 Nov 2026 · 1.2 GB; …", the first eight. `name`: a profile's, by its id.
     static func words(_ c: [BackupRetention.Candidate], name: (String) -> String) -> String {
         let shown = c.prefix(8).map { "\(name($0.profile)) · \(day($0.createdAt)) · \(SessionsBackup.sizeWords($0.logicalBytes)) listed" }
-        return mayGo + shown.joined(separator: "; ") + (c.count > 8 ? "; and \(c.count - 8) more." : ".")
+        return BackupRetention.mayGo + shown.joined(separator: "; ") + (c.count > 8 ? "; and \(c.count - 8) more." : ".")
     }
 }
 
@@ -267,7 +265,7 @@ private final class StopFlag: @unchecked Sendable {
         guard moved else {
             // (the sizes stay true; what may go doesn't, nor a list of it that is being shown)
             state?.budget.candidates = 0; state?.budget.reclaimableBytes = 0
-            if state?.note.hasPrefix(StorageWork.mayGo) == true { state?.note = "" }
+            if state?.note.hasPrefix(BackupRetention.mayGo) == true { state?.note = "" }
             return refresh(force: true)
         }
         state = nil; measured = nil; said = nil
@@ -334,9 +332,11 @@ private final class StopFlag: @unchecked Sendable {
             measured = place
             switch found {
             case .success(let l):
+                // (a list of what may go that is still being shown stays only while the same backups may)
+                let kept = BackupRetention.carried(state?.note, was: candidates, now: l.candidates)
                 candidates = l.candidates
                 var s = l.state
-                if let note = said ?? state?.note, s.note.isEmpty { s.note = note }
+                if let note = said ?? kept, s.note.isEmpty { s.note = note }
                 state = s
             case .failure(let e):
                 candidates = []
