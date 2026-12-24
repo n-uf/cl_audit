@@ -66,8 +66,8 @@
 #   removal   Uninstall's moves to the Trash (a stand-in folder) with an outcome each and another try, a chosen backups folder, the
 #             5 s wait before anything is asked and Put Back in it, what either answer does. `Uninstall.run` itself never runs
 #   storage   what the data folder takes on the disk (Sources/StorageMeasure.swift, `--measure-storage`), on made-up folders of real APFS
-#             clones: shared blocks against those a write made one clone's own, each category, hard links once, nothing written, nobody
-#             named. It compiles that one file and the suite only, so it takes seconds
+#             clones: shared blocks against those a write made one clone's own, each category (compact storage and the originals set aside
+#             too), hard links once, nothing written, nobody named. It compiles that one file and the suite only, so it takes seconds
 #   storagecas  backups kept by their contents (Sources/BackupCAS.swift: random folders there and back, a writer beside a backup, one bit
 #             wrong anywhere, the first format taken over and its originals' two starts, sweeps in any order), which may go
 #             (Sources/BackupRetention.swift), the billing journal put away by month (Sources/JournalRotation.swift) and the page's
