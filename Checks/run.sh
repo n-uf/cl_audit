@@ -382,7 +382,7 @@ run_signin() {
   hits="$(grep -n -E 'TerminalProfiles\.system|com\.apple\.Terminal' "$APP"/Sources/*.swift | grep -v -E ':[0-9]+: *//' | grep -v 'SignInWindow.swift' || true)"
   if [[ -n "$hits" ]]; then echo "FAIL terminal lint: the app names Terminal's real preferences outside SignInWindow.swift: $hits"; lint=1; fi
   [[ $lint -ne 0 ]] || echo "terminal lint: Terminal's real preferences are named in the app only by SignInWindow.swift, and in no suite"
-  compile "$dir/cl_audit-checks-signin" "$HERE/signin/main.swift" || return 1
+  compile "$dir/cl_audit-checks-signin" "$HERE/signin/main.swift" "$HERE/support/Pages.swift" || return 1
   local status=0
   run_binary "$dir" "$dir/cl_audit-checks-signin" || status=$?
   [[ $lint -eq 0 ]] || status=1
@@ -648,7 +648,7 @@ run_render() {
   dir="$WORK/render/pages"; mkdir -p "$dir"
   rm -rf "$dir/raw" "$dir/out"; mkdir -p "$dir/raw" "$dir/out"
   # (-D CL_AUDIT_TESTING: the render opens the setup row's list from the start, a seam only a test build has)
-  if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" -D CL_AUDIT_TESTING; then
+  if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" "$HERE/support/Pages.swift" -D CL_AUDIT_TESTING; then
     # (-AppleLocale/-AppleLanguages: the pictures read the same whatever the Mac's region is, "21 Dec" and not "21. Dec" on an en_DE Mac;
     #  the capacity card and the billing pages format with the process's locale, and only a launch argument sets it, not a default set at run time)
     run_binary "$dir" "$dir/cl_audit-checks-render-pages" "$dir/raw" -AppleLocale en_GB -AppleLanguages "(en-GB)" || status=$?

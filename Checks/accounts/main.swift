@@ -1621,7 +1621,7 @@ do {
     check(noneFilled.map(\.id) == ["on", "ok"] && noneFilled[0].seat?.organization == o4 && noneFilled[1].seat?.organization == o3,
           "an entry recorded with \"\" is not known either (as StandbyTidy reads it): P gets o4; a known one (M under o3) is left as it is")
     let m13 = SettingsModel(); m13.accounts = added
-    let page13 = SwitchPage(entry: added[0], standby: sb[0], model: m13, runner: m13.runner(of: "b2main"))
+    let page13 = SwitchFacts(entry: added[0], standby: sb[0], model: m13, runner: m13.runner(of: "b2main"))
     check(!page13.pickList.contains { $0.seat?.account == S } && !SwitchMenu.lines(added[0]).contains { $0.key.contains(S) },
           "S is never a switch target on Main (the Switch page, Switch account ›)")
 
