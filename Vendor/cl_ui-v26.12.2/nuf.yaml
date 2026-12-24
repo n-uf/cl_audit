@@ -1,0 +1,17 @@
+# Checks for the public, free-only nuf runner: Linux, no secrets, no Swift toolchain.
+#
+# The static rules only: what each source may import and must not contain (no kit or app module, no app's name, no preferences,
+# files, processes or logging), and no SwiftUI in CLUITokens; then the lint is proved on planted faults (scripts/lint.sh).
+# Not covered here: everything that needs a Mac. The build, the tests, the extension check and the gallery run in
+# .github/workflows/gallery.yml and locally (scripts/check-package.sh, scripts/gallery.sh).
+version: 1
+ceilings:
+  total: 3m
+env:
+  CI: "1"
+  PATH: "/usr/bin:/bin"
+  LANG: "C.UTF-8"
+checks:
+  full:
+    - { name: lint, run: [bash, scripts/lint.sh], timeout: 2m, proving: true }
+  quick: [lint]
