@@ -246,6 +246,22 @@ check(clean(good, "draw"), "a good record: the plug-in ran every entry point and
 check(goodLog.contains("loaded build b1 in ") && goodLog.contains("drew (load) #1: numbers") && goodLog.contains("drew (record)")
       && goodLog.contains("drew (profiles)") && goodLog.contains("drew (apps)") && goodLog.contains("drew (timer)") && goodLog.contains("released"),
       "the log: loaded, drawn on load, on the agent's notice, the profiles' and the apps' notice, the timer; released")
+// …from a record only its owner can read (0600), as every one is written now, and one an earlier version left 0644 once it is tightened
+do {
+    let path = Store.statusFolder.appendingPathComponent("\(id).json").path
+    func mode() -> Int { var st = stat(); return lstat(path, &st) == 0 ? Int(st.st_mode & 0o7777) : -1 }
+    check(mode() == 0o600, "the record it drew from is its owner's only (\(String(mode(), radix: 8)))")
+    chmod(path, 0o644)
+    Store.tightenStatus()
+    let tight = child("draw")
+    check(mode() == 0o600 && clean(tight, "draw") && log().contains("drew (load) #1: numbers"), "an earlier version's record made 0600: the tile draws its numbers all the same")
+    let reader = Process(), pipe = Pipe()
+    reader.executableURL = URL(fileURLWithPath: "/bin/cat"); reader.arguments = [path]; reader.standardOutput = pipe
+    try! reader.run()
+    let said = pipe.fileHandleForReading.readDataToEndOfFile()
+    reader.waitUntilExit()
+    check(reader.terminationStatus == 0 && said == fm.contents(atPath: path) && !said.isEmpty, "…and so does a script of this user's read it")
+}
 check(goodLog.contains("drew (window)") && !goodLog.contains("· window"), "the agent's window notice redraws it; no word on the window: no open dot")
 check(beat().contains("build b1") && beat().contains("draw 6"), "the heartbeat: written on each draw, with the build (\(beat()))")
 check(!goodLog.contains("@") && !beat().contains("@"), "no address in the plug-in's log or heartbeat")
