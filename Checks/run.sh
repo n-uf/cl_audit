@@ -408,10 +408,13 @@ run_backup() {
   local status=0
   if [[ $volume -eq 1 ]]; then
     mounted="$dir"          # (at_exit unmounts the image, also after an interrupt)
-    WORK_BACKUP="$dir" bash "$HERE/backup/vol.sh" up || return 1
+    # (none was mounted: vol.sh let go of what it had, and the suites after this one clear away behind themselves again)
+    WORK_BACKUP="$dir" bash "$HERE/backup/vol.sh" up || { mounted=""; return 1; }
     BK_VOL="$dir/vol" run_binary "$dir" "$dir/cl_audit-checks-backup" || status=$?
-    WORK_BACKUP="$dir" bash "$HERE/backup/vol.sh" down || true
+    WORK_BACKUP="$dir" bash "$HERE/backup/vol.sh" down || status=1
     mounted=""
+    # (run_binary left every image alone while the volume was mounted: vol.sh let go of those in the suite's folder, these are the others)
+    images_let_go "${suite_temp:-/nonexistent}" || status=1
   else
     run_binary "$dir" "$dir/cl_audit-checks-backup" || status=$?
   fi
