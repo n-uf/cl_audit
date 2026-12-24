@@ -28,16 +28,18 @@ public struct WidgetCard<Content: View, Plate: View>: View {
     /// What was picked.
     public enum Pick: Equatable { case design(String), timeGone(String), plate(String) }
 
+    /// The app's profiles as the widget reads them, kept as long as the card.
+    @StateObject private var owner: LiveOwner
     @ObservedObject var live: LiveValue<WidgetLookValue>
     let pick: (Pick) -> Void
     /// The medium widget with your profiles, and its plate, as they are now.
-    let content: () -> Content
+    let content: (LiveOwner) -> Content
     let plate: () -> Plate
     @Environment(\.face) private var face
 
-    public init(live: LiveValue<WidgetLookValue>, pick: @escaping (Pick) -> Void, @ViewBuilder content: @escaping () -> Content,
-                @ViewBuilder plate: @escaping () -> Plate) {
-        self.live = live; self.pick = pick; self.content = content; self.plate = plate
+    public init(owner: @autoclosure @escaping () -> LiveOwner, live: LiveValue<WidgetLookValue>, pick: @escaping (Pick) -> Void,
+                @ViewBuilder content: @escaping (LiveOwner) -> Content, @ViewBuilder plate: @escaping () -> Plate) {
+        self._owner = StateObject(wrappedValue: owner()); self.live = live; self.pick = pick; self.content = content; self.plate = plate
     }
 
     private func binding(_ id: String, _ picked: @escaping (String) -> Pick) -> Binding<String> {
@@ -70,7 +72,7 @@ public struct WidgetCard<Content: View, Plate: View>: View {
 
     /// The medium widget with your profiles, on its plate, as macOS shows it.
     private func preview(_ look: WidgetLookValue) -> some View {
-        content()
+        content(owner)
             .padding(14)
             .frame(width: 364, height: 170)
             .background {

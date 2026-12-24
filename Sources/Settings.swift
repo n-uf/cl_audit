@@ -1338,8 +1338,11 @@ struct AccountSettings: View {
                        transform: { String($0.uppercased().filter { !$0.isWhitespace }.prefix(6)) },
                        commit: { v in save("icon label changed") { $0.label = v } }, cancel: { model.unsaved = nil })
             }
-            SRow(label: "Colour", info: "This profile's colour inside cl_audit: the dot by its name on the dashboard and in the launcher, its Show key, its share of the history charts and the dot on its usage panel. The Dock icon's own colour is under Icon.") {
-                SwatchRow(colors: TileColor.accents, selected: entry.accentColor) { if let c = $0 { entry.accent = c } }
+            // the ten swatches stay one row, as on New profile: in a narrower column the row stacks
+            InSettingsColumn { columnWidth in
+                SRow(label: "Colour", info: "This profile's colour inside cl_audit: the dot by its name on the dashboard and in the launcher, its Show key, its share of the history charts and the dot on its usage panel. The Dock icon's own colour is under Icon.", stacked: columnWidth < NewAccountView.swatchesInline) {
+                    SwatchRow(colors: TileColor.accents, selected: entry.accentColor) { if let c = $0 { entry.accent = c } }
+                }
             }
             SRow(label: "Fable's limit", info: "Fable's own weekly limit (Max and Ultra plans, premium Team and Enterprise seats): shown on this profile's dashboard card, usage panels, Dock and menu bar menus and the widget, with its alerts. Off: left out everywhere; it still counts in Anthropic's limits.") {
                 SSwitch(isOn: $entry.showFable, on: "shown and alerted", off: "left out")

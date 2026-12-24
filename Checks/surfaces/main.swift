@@ -991,7 +991,10 @@ do {
         .split(whereSeparator: { $0 == " " || $0 == "\n" }).first.map(String.init) ?? "missing"
     let kitCore = src.deletingLastPathComponent().appendingPathComponent("Vendor/cl_kit-\(kitTag)/Core")
     check(fm.fileExists(atPath: kitCore.path), "the vendored cl_kit's Core/ found: \(kitCore.path)")
-    for dir in [src, widgetSrc, kitCore] {
+    // the screens module, where the views' words are (CLAUDE.md: all UI goes there)
+    let screens = src.deletingLastPathComponent().appendingPathComponent("Modules/audit_ui")
+    check(fm.fileExists(atPath: screens.path), "the screens module found: \(screens.path)")
+    for dir in [src, widgetSrc, kitCore, screens] {
         for f in ((try? fm.subpathsOfDirectory(atPath: dir.path)) ?? []).sorted() where f.hasSuffix(".swift") {
             guard let text = try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8) else { oldWords.append("(unreadable \(f))"); continue }
             for (i, l) in text.components(separatedBy: "\n").enumerated() where !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
@@ -1004,7 +1007,7 @@ do {
             }
         }
     }
-    check(scanned > 1000 && oldWords.isEmpty, "no visible log in / login / logged in / log out is left in Sources, Widget or Core (\(scanned) literals read): \(oldWords)")
+    check(scanned > 1000 && oldWords.isEmpty, "no visible log in / login / logged in / log out is left in Sources, Widget, Core or audit_ui (\(scanned) literals read): \(oldWords)")
 }
 
 // ============ 6b. a switch that stops: the step that failed, the ones before done, the tile's words ============
@@ -2283,7 +2286,7 @@ MainActor.assumeIsolated {
     let full = show(rec(week: 100, weekIn: 3 * 3600))
     let fullDock = dockOf(e, full), fullBar = menuBarMenu(full)
     check(full.display.full?.kind == .week && MenuBarItems.item(MenuBarItems.Profile(show: full), now: now).countdown != nil
-          && fullDock.face.countdown != nil && fullDock.panel.full != nil
+          && fullDock.face.countdown != nil && fullDock.panel.value.full
           && !titles(fullDock.menu).contains { $0.hasPrefix("Week full") } && !titles(fullDock.menu).contains(u2.email!)
           && titles(fullBar).contains(u2.email!),
           "a fresh full week: the countdown on both icons, the full panel, and the standby account (the way back) in the menu bar menu; the Dock menu shows neither")
