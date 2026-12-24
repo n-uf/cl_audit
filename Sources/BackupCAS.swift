@@ -859,10 +859,12 @@ final class BackupCAS {
     }
 
     /// Whether the folder `v2` of a backups place says it is cl_audit's, of this version or a newer one. Nothing is made or changed.
-    static func isStore(_ place: URL) -> Bool {
-        guard let said = try? Folder(place.path + "/" + folderName).read("store.json", max: 4096),
-              let v = (try? JSONDecoder().decode([String: Int].self, from: said))?["version"] else { return false }
-        return v >= version
+    static func isStore(_ place: URL) -> Bool { storeVersion(place).map { $0 >= version } ?? false }
+
+    /// The version the folder `v2` of a backups place says it is of; nil: there is none, or it doesn't say.
+    static func storeVersion(_ place: URL) -> Int? {
+        guard let said = try? Folder(place.path + "/" + folderName).read("store.json", max: 4096) else { return nil }
+        return (try? JSONDecoder().decode([String: Int].self, from: said))?["version"]
     }
 
     // MARK: files and folders

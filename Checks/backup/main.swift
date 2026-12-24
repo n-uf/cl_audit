@@ -3162,7 +3162,15 @@ MainActor.assumeIsolated {
     try! StorageWork.daily(place: place, profiles: ["bk"], now: t0)
     check(SessionsBackup.list(profile: "bk", place: place).count == 12 && (try! store.load("bk", ids[2])).compacted, "the daily look makes the older ones cold and deletes nothing")
     r.backup = ids[2]; saveSwitchReceipt(r)                 // (named since the question was put)
+    // (one of them was looked at a moment ago: unpacked, it would keep its contents through the clearing away)
+    let seen = over.candidates.last { $0.id != ids[2] }!, goes = Set(over.candidates.map(\.id)).subtracting([ids[2]]), all12 = store.list().snapshots, sizes = try! store.blobSizes()
+    func blobs(_ of: [BackupCAS.Manifest]) -> Set<String> { of.reduce(into: []) { $0.formUnion($1.blobs) } }
+    let theirOwn = blobs(all12.filter { goes.contains($0.id) }).subtracting(blobs(all12.filter { !goes.contains($0.id) })), room = theirOwn.reduce(Int64(0)) { $0 + sizes[$1]! }
+    check((try! SessionsBackup.unpacked(profile: "bk", id: seen.id, place: place)) != nil && holdsView(store) == 1, "one that may go is unpacked, as a preview leaves it")
     let went = try! StorageWork.deleteCandidates(over.candidates, place: place, profiles: ["bk"], now: t0)!
+    let left = (views: holdsView(store), blobs: (try! store.gc()).blobs)
+    check(went.deleted.map(\.id).contains(seen.id) && room > 0 && went.freedBytes == room && left == (0, 0),
+          "…what only it needed is freed with the rest, and counted (\(went.freedBytes) bytes of \(room), left \(left))")
     check(!went.deleted.map(\.id).contains(ids[2]) && went.deleted.count == over.candidates.count - 1 && SessionsBackup.stored(profile: "bk", id: ids[2], place: place) == true, "yes: those that may still go, not one a switch names by now")
 
     // a removed profile's
@@ -3174,8 +3182,11 @@ MainActor.assumeIsolated {
     binned = []
     check((try? StorageWork.trashOrphan("gone", place: place, profiles: ["bk"], trash: bin)) == nil && binned.isEmpty && SessionsBackup.stored(profile: "gone", id: theirs, place: place) == true, "not while an unfinished switch names one of them")
     r.linked = t0; saveSwitchReceipt(r)
+    let own = try! store.load("gone", theirs).blobs.subtracting(blobs(store.list(profile: "bk").snapshots))
+    _ = try! SessionsBackup.unpacked(profile: "gone", id: theirs, place: place)
     try! StorageWork.trashOrphan("gone", place: place, profiles: ["bk"], trash: bin)
     check(binned.count == 1 && SessionsBackup.stored(profile: "gone", id: theirs, place: place) == false, "…then they go to the Trash")
+    check(!own.isEmpty && own.isDisjoint(with: try! store.blobSizes().keys) && holdsView(store) == 0, "…and what only they needed is freed, though one was unpacked a moment ago")
 
     // receipts nobody can read hold what they may be about
     resetRestores()
@@ -3232,9 +3243,147 @@ MainActor.assumeIsolated {
     write(place.path + "/v2/store.json", #"{"version":3}"#)
     let n = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state
     check(n.note.contains("newer cl_audit") && n.orphans.isEmpty && SessionsBackup.list(profile: "bk", place: place).isEmpty, "a newer version's store: said, and left alone (\(n.note))")
+    // whether a backup is in it can't be told, so no receipt goes for want of one
+    let inNewer = "20260101-000000-0d0d"
+    check(BackupCAS.isStore(place) && SessionsBackup.stored(profile: "bk", id: inNewer, place: place) == nil && SessionsBackup.there(profile: "bk", id: inNewer, place: place) == nil, "a backup of a newer store isn't said to be gone")
+    var rr = SessionsRestore.Receipt(id: SessionsRestore.receiptID(t0, "bk"), profile: "bk", dataDir: wd, codeDir: code, backup: inNewer, backupPlace: place.path, target: nil, started: t0)
+    rr.finished = t0; try! SessionsRestore.store.save(rr)
+    SessionsRestore.prune(profile: "bk", now: t0)
+    check(SessionsRestore.load(rr.id) != nil, "…and the receipt of a restore from it stays")
+    write(place.path + "/v2/store.json", #"{"version":2}"#)
+    check(SessionsBackup.stored(profile: "bk", id: inNewer, place: place) == false, "(in a store of this version it would be)")
+    SessionsRestore.prune(profile: "bk", now: t0)
+    check(SessionsRestore.load(rr.id) == nil, "(…and its receipt goes)")
+    write(place.path + "/v2/store.json", #"{"version":3}"#)
     let plain = try! SessionsBackup.make(src, kind: .manual, place: place, now: t0)
     check(fm.fileExists(atPath: place.path + "/bk/\(plain.id)/backup.json") && read(place.path + "/v2/store.json") == #"{"version":3}"#, "…a new backup is a folder beside it")
     try? fm.removeItem(at: place); resetRestores()
+}
+
+/// Lets the main queue go on until `what` is so; false: it wasn't, in half a minute.
+@MainActor func comes(_ what: () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(30)
+    while !what(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    return what()
+}
+
+MainActor.assumeIsolated {
+    // ---- the page (StorageKeeper) when General ▸ Backups says something else
+    resetRestores(); fixture()
+    try! Store.save([entry])
+    let (wasPlace, wasLast, wasDays) = (BackupPrefs.shared.place, BackupPrefs.shared.last, BackupPrefs.shared.days)
+    BackupPrefs.shared.last = 3; BackupPrefs.shared.days = 30
+    /// A backups folder with something for each key: one original proved, one still a folder, backups over the budget that may go, and a removed
+    /// profile's.
+    func world(_ name: String) -> URL {
+        let place = URL(fileURLWithPath: home + "/" + name)
+        try? fm.removeItem(at: place); try! fm.createDirectory(at: place, withIntermediateDirectories: true)
+        func back(_ i: Int, _ profile: String = "bk") {
+            write("\(code)/projects/-p/grow.jsonl", String(repeating: "\(name) \(i) line\n", count: 2000))
+            _ = try! SessionsBackup.make(SessionsBackup.Source(profile: profile, dataDir: wd, codeDir: code), kind: .beforeSwitch("r"), place: place, now: t0.addingTimeInterval(Double(i - 100) * 86400))
+        }
+        back(0); back(1)
+        check(try! StorageWork.takeOver(StorageWork.movable(place, held: []).now[0], place: place, launch: "s1"), "(\(name): one is taken over)")
+        StorageWork.begin(place: place, launch: "s2"); StorageWork.begin(place: place, launch: "s3")
+        for i in 2..<16 { back(i) }
+        back(20, "gone")
+        try! BackupRetention.setPolicy(.init(budgetBytes: 1), SessionsBackup.store(place)!)
+        return URL(fileURLWithPath: home + "/" + name)
+    }
+    let one = world("keeper-one"), two = world("keeper-two")
+    var binned: [String] = []
+    func bin(_ u: URL) throws { binned.append(u.path); try fm.removeItem(at: u) }
+    /// Both folders, file for file (but what a look has under way for a moment).
+    func both() -> String { (tree(one.path) + "\n" + tree(two.path)).split(separator: "\n").filter { !$0.hasPrefix("v2/staging/") }.joined(separator: "\n") }
+    func ready(_ s: StorageInspectorState?, _ place: URL) -> Bool {
+        guard let s, s.place == place.path, case .ready(1, _) = s.compaction else { return false }
+        return s.budget.candidates > 0 && s.orphans.map(\.id) == ["gone"]
+    }
+    do {
+        BackupPrefs.shared.place = one.path
+        let keeper = StorageKeeper(trash: bin), feed = keeper.feed
+        keeper.refresh()
+        check(comes { ready(keeper.state, one) }, "the page of the first folder: an original, backups and a removed profile's may go (\(keeper.state?.budget.candidates ?? -1))")
+        // each key pressed in the very turn the folder changes, with the first one's numbers still on the page
+        let keys: [(String, (StorageInspectorActions) -> Void)] = [
+            ("Move to Trash… for the originals", { $0.trashOriginals() }), ("Move to Trash… for a removed profile", { $0.trashOrphan("gone") }),
+            ("Delete…", { $0.deleteCandidates() }), ("Make compact", { $0.compact() })]
+        for (name, press) in keys {
+            BackupPrefs.shared.place = one.path
+            _ = comes { ready(keeper.state, one) }
+            let was = both(), page = keeper.actions
+            var seen: [StorageInspectorState?] = []
+            let watch = feed.onChange { seen.append($0) }
+            BackupPrefs.shared.place = two.path
+            check(ready(keeper.state, one), "(\(name): the page still shows the first folder)")
+            press(page)
+            check(comes { ready(keeper.state, two) } && seen.first == .some(nil) && !seen.contains { $0?.place == one.path }, "\(name): the first folder's numbers go at once, and the second's come")
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            check(binned.isEmpty && both() == was, "\(name): asked about the first folder, it does nothing to the second, nor to the first")
+            feed.stop(watch)
+        }
+        // asked about the folder it is about, it does it there
+        keeper.actions.trashOriginals()
+        BackupPrefs.shared.place = one.path                     // (changed once the answer was given: it is still the second's)
+        check(comes { ready(keeper.state, one) && !binned.isEmpty } && binned.count == 1 && binned[0].hasPrefix(two.path + "/") && BackupCAS.retired(one).count == 1 && BackupCAS.retired(two).isEmpty,
+              "an answer given before the folder changed is about the folder it was given for")
+        check(comes { keeper.state?.note.hasPrefix("In ") == true && keeper.state?.note.contains("keeper-two") == true }, "…and the page of the other one says where (\(keeper.state?.note ?? "-"))")
+
+        // how many are kept: counted again at once, and up to what the stepper goes to
+        let before = keeper.state!.budget
+        check(before.keepLast == 5 && before.keepDays == 30, "Keep the last 3: the store's own five stay")
+        BackupPrefs.shared.last = 12
+        check(comes { keeper.state?.budget.keepLast == 12 } && keeper.state!.budget.candidates < before.candidates && keeper.state!.place == one.path, "Keep the last 12: looked at again at once, and fewer may go (\(before.candidates), \(keeper.state!.budget.candidates))")
+        BackupPrefs.shared.last = 50
+        check(comes { keeper.state?.budget.keepLast == 50 && keeper.state?.budget.candidates == 0 }, "…50: none")
+        BackupPrefs.shared.last = 3; BackupPrefs.shared.days = 3650
+        check(comes { keeper.state?.budget.keepDays == 3650 && keeper.state?.budget.candidates == 0 }, "And any under goes the same way")
+        BackupPrefs.shared.days = 30
+        check(comes { keeper.state?.budget.keepDays == 30 && (keeper.state?.budget.candidates ?? 0) > 0 }, "…and back")
+        check(keeper.feed === feed, "the page's feed is the same one throughout")
+    }
+    do {
+        // ---- the app started: a folder newly chosen is begun with at once
+        BackupPrefs.shared.place = one.path
+        let keeper = StorageKeeper(trash: bin)
+        keeper.start(); keeper.refresh()
+        check(comes { keeper.state?.place == one.path && fm.fileExists(atPath: one.path + "/v2/sweep.json") }, "(the app has started, and its daily look is done)")
+        let empty = URL(fileURLWithPath: home + "/keeper-empty")
+        try? fm.removeItem(at: empty); try! fm.createDirectory(at: empty, withIntermediateDirectories: true)
+        var seen: [StorageInspectorState?] = []
+        let watch = keeper.feed.onChange { seen.append($0) }
+        BackupPrefs.shared.place = empty.path
+        check(comes { keeper.state?.place == empty.path && keeper.state?.budget.compact == true } && seen.first(where: { $0?.place != one.path }) == .some(nil), "another folder: the first one's page goes, and the new one is looked at with nobody asking")
+        check(BackupCAS.storeVersion(empty) == 2 && keeper.state!.budget.compact && keeper.state!.budget.candidates == 0 && keeper.state!.orphans.isEmpty && keeper.state!.compaction == .none, "an empty one has compact storage already")
+        let m = try! SessionsBackup.make(src, kind: .manual, place: BackupPrefs.placeURL, now: t0)
+        check(SessionsBackup.stored(profile: "bk", id: m.id, place: empty) == true && !fm.fileExists(atPath: empty.path + "/bk/\(m.id)"), "…so its first backup goes into it")
+        // one with backups that are folders waits for the person, as at a start
+        let old = URL(fileURLWithPath: home + "/keeper-old")
+        try? fm.removeItem(at: old); try! fm.createDirectory(at: old, withIntermediateDirectories: true)
+        _ = try! SessionsBackup.make(src, kind: .manual, place: old, now: t0)
+        BackupPrefs.shared.place = old.path
+        check(comes { keeper.state?.place == old.path } && !BackupCAS.isStore(old) && !keeper.state!.budget.compact, "one with backups in folders is only looked at")
+        keeper.feed.stop(watch)
+        for u in [empty, old] { try? fm.removeItem(at: u) }
+        // the daily look under `auto` goes by the page's policy too: Keep the last 12, though the file says five
+        BackupPrefs.shared.last = 12
+        let store = SessionsBackup.store(two)!
+        try! BackupRetention.setPolicy(.init(mode: .auto, budgetBytes: 1, keepLast: 5, keepDays: 0), store)
+        BackupPrefs.shared.days = 0
+        try! StorageWork.daily(place: two, profiles: ["bk"], now: t0)
+        check(store.list(profile: "bk").snapshots.count == 12, "auto, over the budget, Keep the last 12: 12 are left (\(store.list(profile: "bk").snapshots.count))")
+    }
+    // one timer for what is unpacked, however often another backup is looked at
+    let store = SessionsBackup.store(two)!, some = store.list(profile: "bk").snapshots.prefix(4).map(\.id), timers = SessionsBackup.timersSet
+    for _ in 0..<3 { for id in some { _ = try! SessionsBackup.unpacked(profile: "bk", id: id, place: two) } }
+    check(some.count == 4 && SessionsBackup.timersSet - timers <= 1 && SessionsBackup.timersSet > 0 && holdsView(store) == 1, "backups looked at in turn: one timer waits, and one is unpacked (\(SessionsBackup.timersSet - timers))")
+    SessionsBackup.letGo(place: one)
+    check(holdsView(store) == 1, "another folder's clearing away leaves it")
+    SessionsBackup.letGo(place: two)
+    check(holdsView(store) == 0, "…its own doesn't")
+    BackupPrefs.shared.place = wasPlace; BackupPrefs.shared.last = wasLast; BackupPrefs.shared.days = wasDays
+    for u in [one, two] { try? fm.removeItem(at: u) }
+    try? fm.removeItem(at: Store.configURL); resetRestores()
 }
 
 print("\(checks - failures) of \(checks) checks passed")

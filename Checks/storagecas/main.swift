@@ -614,7 +614,7 @@ do {
                 for d in r.deleted + r.plan.candidates {
                     let k = there.first { $0.id == d.id }!
                     let newer = there.filter { $0.profile == k.profile && ($0.at, $0.id) > (k.at, k.id) }.count
-                    clean = hold(active.contains(k.profile) && !k.pinned && k.kind != .manual && !held.contains(k.id) && newer >= max(2, min(max(policy.keepLast, 3), 5))
+                    clean = hold(active.contains(k.profile) && !k.pinned && k.kind != .manual && !held.contains(k.id) && newer >= max(policy.keepLast, 3)
                                  && clock.timeIntervalSince(k.at) >= Double(policy.keepDays) * day - 1, "\(d.id) of \(d.profile) may not go") && clean
                 }
                 swept += r.deleted.count
@@ -739,6 +739,19 @@ do {
     let sicker = s.list().snapshots.filter { $0.id == ids[5] || $0.id == ids[4] || $0.id == ids[1] }
     for m in sicker { flip(blobPath(s, m.blobs.first!)) }
     check(try! BackupRetention.plan(s, profiles: ["ann"], policy: all, now: late).candidates.isEmpty, "fewer than two good ones: none may go")
+    // Keep the last says 12: 12 stay, not five
+    check([1, 3, 5, 12, 50].map { BackupRetention.Policy(keepLast: $0).last } == [3, 3, 5, 12, 50], "how many are kept is what was said, from 3 up")
+    let many = store("budget-many"), manyLive = dir("budget-many-live")
+    var all14: [String] = []
+    for i in 0..<14 {
+        put(manyLive + "/t.bin", noise(20_000 + i)); all14.append(newID())
+        try! many.ingest(tree: manyLive, profile: "ann", id: all14[i], kind: .auto, createdAt: now.addingTimeInterval(Double(i - 60) * day))
+    }
+    let twelve = BackupRetention.Policy(mode: .auto, budgetBytes: 0, keepLast: 12, keepDays: 0)
+    check(try! BackupRetention.plan(many, profiles: ["ann"], policy: twelve, now: now).candidates.map(\.id) == Array(all14.prefix(2)), "keep the last 12 of 14: two may go")
+    // (the policy given goes before the one kept with the store, which says five)
+    let swept = try! BackupRetention.daily(many, profiles: ["ann"], policy: twelve, now: now)
+    check(swept?.deleted.map(\.id) == Array(all14.prefix(2)) && Set(many.list().snapshots.map(\.id)) == Set(all14.suffix(12)), "auto, no budget: 12 are left")
     // once a day, by the policy kept with the store
     let d = store("daily")
     try! BackupRetention.setPolicy(auto, d)

@@ -4,6 +4,7 @@
 // The app hands in one value and says what the keys do; nothing here looks at a file. Nothing is deleted at one click: a key that takes
 // something away asks first, in its own place, and the answer that keeps everything is the one under the pointer.
 import CLUI
+import ProfileCore
 import SwiftUI
 
 /// Everything the page shows.
@@ -80,10 +81,14 @@ public struct StorageInspectorState: Equatable {
     public var measured: String
     /// What came of the last thing asked for, or why it couldn't be done; empty: nothing to say.
     public var note: String
+    /// Whose numbers these are: the backups folder that was measured. Another folder's page is a page of its own, so a question asked about
+    /// one is never answered about the other.
+    public var place: String
 
-    public init(budget: Budget, categories: [Category] = [], orphans: [Orphan] = [], compaction: Compaction = .none, measured: String = "", note: String = "") {
+    public init(budget: Budget, categories: [Category] = [], orphans: [Orphan] = [], compaction: Compaction = .none, measured: String = "", note: String = "",
+                place: String = "") {
         self.budget = budget; self.categories = categories; self.orphans = orphans; self.compaction = compaction; self.measured = measured
-        self.note = note
+        self.note = note; self.place = place
     }
 }
 
@@ -153,20 +158,21 @@ enum StorageText {
 /// The inspector on a page of its app: the app's value as it changes, and one quiet card until there is one. It is looked for when the cards
 /// show (`appear`), as measuring reads the disk.
 public struct StorageInspectorCards: View {
-    @ObservedObject var live: LiveValue<StorageInspectorState?>
+    @ObservedObject var feed: Feed<StorageInspectorState?>
     let actions: StorageInspectorActions
     let appear: () -> Void
     @Environment(\.face) private var face
     @Environment(\.accessibilityReduceMotion) private var still
 
-    public init(live: LiveValue<StorageInspectorState?>, actions: StorageInspectorActions, appear: @escaping () -> Void) {
-        self.live = live; self.actions = actions; self.appear = appear
+    /// `feed`: the app's one, kept by it: a page made again every few seconds goes on watching the same.
+    public init(feed: Feed<StorageInspectorState?>, actions: StorageInspectorActions, appear: @escaping () -> Void) {
+        self.feed = feed; self.actions = actions; self.appear = appear
     }
 
     public var body: some View {
-        let state = live.value
+        let state = feed.value
         VStack(alignment: .leading, spacing: 0) {
-            if let state { StorageInspectorView(state: state, actions: actions).transition(.opacity) }
+            if let state { StorageInspectorView(state: state, actions: actions).id(state.place).transition(.opacity) }
             else {
                 SCard(title: "Backup space") {
                     StorageWords(title: "Measuring…", detail: "What cl_audit keeps on this Mac, by the disk space it really takes.").padding(.vertical, 4)

@@ -734,22 +734,21 @@ MainActor.assumeIsolated {
 
 // the storage cards on Settings ▸ General: one quiet card until the app has looked, then the inspector, with what came of the last thing asked
 MainActor.assumeIsolated {
-    final class Box: ObservableObject { @Published var v: StorageInspectorState? }
-    let box = Box()
+    let feed = Feed<StorageInspectorState?>(nil)
     var asked = 0
-    let cards = StorageInspectorCards(live: LiveValue([box]) { box.v }, actions: StorageInspectorActions(), appear: { asked += 1 })
+    let cards = StorageInspectorCards(feed: feed, actions: StorageInspectorActions(), appear: { asked += 1 })
     let host = NSHostingView(rootView: cards.frame(width: 420).environment(\.face, FaceTheme.of(.std)))
     func height() -> CGFloat { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.6)); return host.fittingSize.height }
     let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 420, height: 900), styleMask: .borderless, backing: .buffered, defer: true)
     window.contentView = host
     let waiting = height()
     check(asked == 1 && waiting > 40, "the app is asked to look when the cards show, once (\(asked))")
-    box.v = StorageInspectorState(budget: .init(usedBytes: 1 << 30))
+    feed.value = StorageInspectorState(budget: .init(usedBytes: 1 << 30))
     let found = height()
-    box.v?.note = "Deleted 2 backups, which freed 1.2 GB."
+    feed.value?.note = "Deleted 2 backups, which freed 1.2 GB."
     let noted = height()
     check(found > waiting && noted > found + 20 && noted < found + 70, "the inspector takes its place, and a note is one strip more (\(waiting), \(found), \(noted))")
-    box.v?.note = ""
+    feed.value?.note = ""
     check(height() == found, "…which leaves no gap when it goes")
 }
 
