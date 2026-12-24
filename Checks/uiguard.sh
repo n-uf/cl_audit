@@ -245,6 +245,21 @@ set -- $stamps
 if [ "$#" = 6 ] && [ "$1" = "$2" ] && [ "$1" != "$3" ] && [ "$1" != "$4" ] && [ "$5" != "$6" ] && [ "$1" != "$5" ]; then
   pass "the module stamp is steady, and changes with the flags, a source and a module below"; else fail "module stamp check: $stamps"; fi
 
+# 10b. the widget's own copies (build_widget_modules, OUT/widget): a module below is the widget's copy where there is one, else the app's; and
+#      what is left of a module whose folder is gone goes there too, the others and the libraries' stay
+widget="$( repo="$repo"; . "$repo/scripts/modules.sh" >/dev/null 2>&1 || exit 1
+  out="$work.stamps"; rm -rf "$out"; mkdir -p "$out/widget"
+  printf 'let a = 1\n' > "$out/A.swift"
+  st() { printf '%s\n' "$out/A.swift" | module_from="$out" module_stamp probe "$out/widget" -O dep; }
+  printf 'app one\n' > "$out/dep.stamp"; a="$(st)"; printf 'app two\n' > "$out/dep.stamp"; b="$(st)"
+  printf 'widget one\n' > "$out/widget/dep.stamp"; c="$(st)"; printf 'app three\n' > "$out/dep.stamp"; d="$(st)"; printf 'widget two\n' > "$out/widget/dep.stamp"; e="$(st)"
+  [ "$a" != "$b" ] && [ "$b" != "$c" ] && [ "$c" = "$d" ] && [ "$d" != "$e" ] && echo stamps
+  for n in audit_ui planted_gone kit; do touch "$out/widget/$n.stamp" "$out/widget/lib$n.a" "$out/widget/$n.swiftmodule"; done
+  rm -f "$out/widget/dep.stamp"; said="$(drop_gone_modules "$out/widget" audit_ui)"
+  [ "$said" = "  planted_gone: no longer in Modules/, removed" ] && [ "$(ls "$out/widget" | sort | tr '\n' ' ')" = "audit_ui.stamp audit_ui.swiftmodule kit.stamp kit.swiftmodule libaudit_ui.a libkit.a " ] && echo gone
+  rm -rf "$out" )"
+if [ "$widget" = $'stamps\ngone' ]; then pass "the widget's modules: stamped by the copy they import, and one whose folder is gone goes"; else fail "the widget's modules: only [$widget] holds"; fi
+
 # 11. the module's import lint (module_lint in scripts/modules.sh): the real module passes; each planted rule fails
 lint() { ( repo="$repo"; . "$repo/scripts/modules.sh" >/dev/null 2>&1 || exit 1; module_lint "$ui_module_name" "$1" ); }
 if lint "$repo/$ui_module_dir" > /dev/null 2>&1; then pass "the UI module passes its lint"; else fail "the real UI module fails its lint: $(lint "$repo/$ui_module_dir" 2>&1)"; fi
