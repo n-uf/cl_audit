@@ -61,9 +61,14 @@ extension SettingNoteOverlay {
 extension SettingsStatus {
     /// (read again with the model's every tick, every few seconds)
     init(model: SettingsModel) {
-        self.init(live: LiveValue([model]) {
+        self.init(live: LiveValue([model, AppUpdates.shared]) {
             var v = Self.value(model)
             v.help = model.unsaved ?? model.problem ?? "Settings are saved as you change them; a name or label when you press Return"
+            // (at rest, a newer release takes the build's place: About has both, and the key to its page)
+            if v.copies, let newer = AppUpdates.shared.available {
+                v.dim = "· \(newer.version) is out"
+                v.help = "cl_audit \(newer.version) is out: General ▸ About has its page"
+            }
             return v
         })
     }
