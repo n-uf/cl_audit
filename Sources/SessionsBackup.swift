@@ -3,7 +3,8 @@
 // in records/receipt.json), by Back up now (Settings ▸ a profile ▸ Sessions) and by the default-profile move. They are
 // listed there, kept as General ▸ Backups says, and restorable.
 //
-// A backup is a folder <backups place>/<profile id>/<backup id>/ with a backup.json that says what is in it:
+// A backup is a folder <backups place>/<profile id>/<backup id>/, or, where compact storage is in use, that same folder kept by its
+// contents in <backups place>/v2/ (BackupCAS; SessionsBackupStore.swift is where the two meet), with a backup.json that says what is in it:
 //   window/<account>/<org>/…     the Claude window's Code-tab list: every claude-code-sessions/<account>/<org> folder
 //                                (the entries and scheduled-tasks.json), for every account that has one
 //   sidebar/epitaxyPrefs.json    the window's sidebar records: only the `sidebarAllowlist` keys of the epitaxyPrefs part of
@@ -469,13 +470,15 @@ enum SessionsBackup {
         do {
             try fm.createDirectory(at: profileDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch { throw BackupError("the backups folder \(tilde(place.path)) can't be written") }
+        // where compact storage is in use the backup goes there (SessionsBackupStore.swift): built here all the same, and taken in whole
+        let store = forExport ? nil : Self.store(place)
         let tries = given == nil ? 8 : 1
         var id = "", final = profileDir, partial = profileDir
         for attempt in 1...tries {
             id = given ?? newID(now)
             final = profileDir.appendingPathComponent(id)
             partial = profileDir.appendingPathComponent(".\(id).partial")
-            if fm.fileExists(atPath: final.path) {
+            if fm.fileExists(atPath: final.path) || (store != nil && stored(profile: s.profile, id: id, place: place) == true) {
                 if given != nil { throw BackupError("a backup with that name is there already") }
             } else if mkdir(partial.path, 0o700) == 0 {
                 break
@@ -641,6 +644,13 @@ enum SessionsBackup {
         out.version = neededVersion(named)
         out.seconds = (Date().timeIntervalSince(started) * 10).rounded() / 10
         try put(try encode(out), "backup.json", in: partial, dirFor)
+        // (a store that won't take it is no reason to have no backup: it stays a folder, as without one)
+        if let store, keep(partial, as: out, in: store) {
+            done = true
+            try? fm.removeItem(at: partial)
+            rmdir(profileDir.path)              // (only an empty one: it was made to build in)
+            return out
+        }
         guard CreateOnly.rename(partial.path, to: final.path) else { throw BackupError("couldn't put the backup in place") }
         done = true
         return out
@@ -1007,10 +1017,17 @@ enum SessionsBackup {
     /// not cl_audit's) is not listed.
     static func list(profile: String, place: URL = BackupPrefs.placeURL) -> [Manifest] {
         guard validProfile(profile) else { return [] }
-        let dir = folder(profile: profile, place: place)
-        return names(dir.path).filter { !$0.hasPrefix(".") && validID($0) }
-            .compactMap { load(profile: profile, id: $0, place: place) }
-            .sorted { $0.created != $1.created ? $0.created > $1.created : $0.id > $1.id }
+        // (compact storage first; one that is in both is being taken over, or that stopped half way: it is one backup)
+        let compact = listStored(profile: profile, place: place), there = Set(compact.map(\.id))
+        return (compact + listFolders(profile: profile, place: place).filter { !there.contains($0.id) }).sorted(by: newestFirst)
+    }
+
+    private static func newestFirst(_ a: Manifest, _ b: Manifest) -> Bool { a.created != b.created ? a.created > b.created : a.id > b.id }
+
+    /// Those that are folders of their own, <place>/<profile>/<id>/.
+    static func listFolders(profile: String, place: URL) -> [Manifest] {
+        names(folder(profile: profile, place: place).path).filter { !$0.hasPrefix(".") && validID($0) }
+            .compactMap { loadFolder(profile: profile, id: $0, place: place) }.sorted(by: newestFirst)
     }
 
     /// Backups that a switch's or a restore's receipt names in another place than `place` (General ▸ Backups was changed
@@ -1032,10 +1049,17 @@ enum SessionsBackup {
 
     static func load(profile: String, id: String, place: URL = BackupPrefs.placeURL) -> Manifest? {
         guard validProfile(profile), validID(id) else { return nil }
+        return loadStored(profile: profile, id: id, place: place) ?? loadFolder(profile: profile, id: id, place: place)
+    }
+
+    private static func loadFolder(profile: String, id: String, place: URL) -> Manifest? {
+        (try? Data(contentsOf: folder(profile: profile, place: place).appendingPathComponent("\(id)/backup.json"))).flatMap { decoded($0, profile, id) }
+    }
+
+    /// A backup.json's bytes, when they are this backup's.
+    static func decoded(_ d: Data, _ profile: String, _ id: String) -> Manifest? {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        let file = folder(profile: profile, place: place).appendingPathComponent("\(id)/backup.json")
-        guard let m = (try? Data(contentsOf: file)).flatMap({ try? dec.decode(Manifest.self, from: $0) }),
-              m.id == id, m.profile == profile else { return nil }
+        guard let m = try? dec.decode(Manifest.self, from: d), m.id == id, m.profile == profile else { return nil }
         return m
     }
 
@@ -1067,7 +1091,9 @@ enum SessionsBackup {
     static func delete(profile: String, id: String, place: URL = BackupPrefs.placeURL) throws {
         guard let m = load(profile: profile, id: id, place: place) else { throw BackupError("That backup isn't there any more.") }
         if let why = isKept(m, keeps(profile: profile, place: place)) { throw BackupError(why) }
-        do { try FileManager.default.removeItem(at: folder(profile: profile, place: place).appendingPathComponent(id)) }
+        do { try removeStored(profile: profile, id: id, place: place) } catch { throw BackupError("The backup couldn't be deleted: \(PlainWords.why(error)).") }
+        let dir = folder(profile: profile, place: place).appendingPathComponent(id)
+        do { if mode(dir.path) != nil { try FileManager.default.removeItem(at: dir) } }
         catch { throw BackupError("The backup couldn't be deleted (\(PlainWords.why(error))).") }
         SessionsRestore.prune(profile: profile)             // the receipts of restores from it go too
     }
@@ -1075,15 +1101,17 @@ enum SessionsBackup {
     /// Takes away a backup this run just made and no receipt names yet (the switch stopped before anything moved).
     static func discard(profile: String, id: String, place: URL) {
         guard validProfile(profile), validID(id) else { return }
+        try? removeStored(profile: profile, id: id, place: place)
         try? FileManager.default.removeItem(at: folder(profile: profile, place: place).appendingPathComponent(id))
     }
 
     /// Keeps the last `keepLast` backups and any made under `keepDays` days ago; the rest go. Never one an unfinished
-    /// switch names, nor one whose switch's receipt can't be read. Returns the ids deleted.
+    /// switch names, nor one whose switch's receipt can't be read. Returns the ids deleted. Only backups that are folders of their own:
+    /// one in compact storage goes by BackupRetention alone, which asks the person first (StorageKeeper.swift).
     @discardableResult
     static func prune(profile: String, place: URL = BackupPrefs.placeURL, keepLast: Int = BackupPrefs.keepLast,
                       keepDays: Int = BackupPrefs.keepDays, now: Date = Date()) -> [String] {
-        let all = list(profile: profile, place: place)
+        let all = validProfile(profile) ? listFolders(profile: profile, place: place) : []
         let kept = keeps(profile: profile, place: place)
         var gone: [String] = []
         for (i, m) in all.enumerated() {

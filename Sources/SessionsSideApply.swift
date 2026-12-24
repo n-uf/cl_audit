@@ -767,7 +767,8 @@ extension SideFiles {
     static func retire(restore id: String, backup b: SessionsRestore.Backup) {
         guard SessionsRestore.validReceiptID(id), SessionsBackup.validProfile(b.profile), SessionsBackup.validID(b.id) else { return }
         let fm = FileManager.default
-        let stash = b.dir.appendingPathComponent(dirName)
+        // (its own folder: a backup that still has a stash is never taken into compact storage, StorageWork.movable)
+        let stash = b.own.appendingPathComponent(dirName)
         var st = stat()
         if lstat(stash.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR { try? fm.removeItem(at: stash) }
         for r in store.list() where r.restore == id {

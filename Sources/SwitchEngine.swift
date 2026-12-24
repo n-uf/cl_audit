@@ -630,6 +630,12 @@ enum SwitchMarker {
         return m
     }
 
+    /// Every mark whose cl_audit still runs, on any window.
+    static func all() -> [Mark] {
+        ((try? FileManager.default.contentsOfDirectory(at: SwitchEngine.root, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("active-") && $0.pathExtension == "json" }.compactMap(read).filter(live)
+    }
+
     /// Takes away every mark whose cl_audit is gone (at cl_audit's start).
     static func sweep() {
         let files = (try? FileManager.default.contentsOfDirectory(at: SwitchEngine.root, includingPropertiesForKeys: nil)) ?? []
