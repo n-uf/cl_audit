@@ -27,10 +27,14 @@ check() {
   links_are SwiftPM/DockTile "${tile_sources[@]}"
   [ "$(swift_list tile)" = "$(printf '%s\n' "${tile_sources[@]}")" ] || fail "Package.swift's tile isn't tile_sources (scripts/dock-programs.sh)"
   [ "$(swift_list host)" = "$(printf '%s\n' "${host_sources[@]}")" ] || fail "Package.swift's host isn't host_sources (scripts/dock-programs.sh)"
-  # the widget: the files of the app's on its compile line in build.sh ("$here/Sources/X.swift", between its command and its link flags)
-  while IFS= read -r f; do widget+=("$f"); done < <(sed -n '/^swiftc .*-parse-as-library/,/widget_link/p' build.sh | grep -oE 'Sources/[A-Za-z]+\.swift')
+  # the widget: the files on its compile line in build.sh, between its command and its link flags: the app's ("$here/Sources/X.swift"), which
+  # SwiftPM has as links, and its own ("$here/Widget/X.swift"), which Package.swift names
+  on_widget_line() { sed -n '/^swiftc .*-parse-as-library/,/widget_link/p' build.sh | grep -oE "$1/[A-Za-z0-9_]+\.swift"; }
+  while IFS= read -r f; do widget+=("$f"); done < <(on_widget_line Sources)
   [ "${#widget[@]}" -gt 0 ] || fail "build.sh's compile of the widget can't be read"
   links_are SwiftPM/cl_audit_widget ${widget[@]+"${widget[@]}"}
+  want="$(on_widget_line Widget | LC_ALL=C sort)"; have="$(swift_list widgetFiles | grep -E '^Widget/' | LC_ALL=C sort)"
+  [ -n "$want" ] && [ "$want" = "$have" ] || fail "Package.swift's widgetFiles aren't the files of Widget/ build.sh compiles (want <, have >):"$'\n'"$(diff <(echo "$want") <(echo "$have") || true)"
   read -r have _ < Vendor/CL_KIT; [ -f "Vendor/cl_kit-$have/Package.swift" ] || fail "Vendor/cl_kit-$have has no Package.swift"
   read -r have _ < Vendor/CL_UI; [ -f "Vendor/cl_ui-$have/Package.swift" ] || fail "Vendor/cl_ui-$have has no Package.swift"
   # (the word in a comment is fine)
