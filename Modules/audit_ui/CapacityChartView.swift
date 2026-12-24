@@ -103,8 +103,8 @@ struct CapacityChartView: View {
     }
 
     /// What the axis takes under the plot: its day names; and, when a payment is on the chart, the "Renews" row below them.
-    static let axisOnly: CGFloat = 20
-    static let axisAndRenewals: CGFloat = 32
+    nonisolated static let axisOnly: CGFloat = 20
+    nonisolated static let axisAndRenewals: CGFloat = 32
 
     /// The height to ask for so that the picture is `plot` tall (the "Renews" row takes room only when a payment is on the chart).
     static func height(plot: CGFloat, for chart: CapacityChart) -> CGFloat { plot + (!chart.hasPayRow ? axisAndRenewals - axisOnly : 0) }
@@ -118,16 +118,17 @@ struct CapacityChartView: View {
             .accessibilityLabel(chart.summary)
     }
 
-    static func draw(_ ctx: inout GraphicsContext, size: CGSize, chart: CapacityChart, blur: Bool, colours: CapacityInk) {
+    nonisolated static func draw(_ ctx: inout GraphicsContext, size: CGSize, chart: CapacityChart, blur: Bool, colours: CapacityInk) {
         let w = size.width, h = size.height
         // (no payment on it: the "Renews" row under the axis takes no room)
         let sc = CapacityScale(chart, left: 0, right: w, top: 30, base: h - (!chart.hasPayRow ? Self.axisOnly : Self.axisAndRenewals))
         let ink = colours.text, soft = colours.soft
+        let measureCtx = ctx
         func text(_ s: String, _ at: CGPoint, color: Color, weight: Font.Weight = .regular, anchor: UnitPoint = .center) {
             ctx.draw(Text(verbatim: s).font(.system(size: 10, weight: weight)).foregroundColor(color), at: at, anchor: anchor)
         }
         func width(_ s: String, weight: Font.Weight = .regular) -> CGFloat {
-            ctx.resolve(Text(verbatim: s).font(.system(size: 10, weight: weight))).measure(in: CGSize(width: 1000, height: 40)).width
+            measureCtx.resolve(Text(verbatim: s).font(.system(size: 10, weight: weight))).measure(in: CGSize(width: 1000, height: 40)).width
         }
         let nowX = sc.x(chart.now)
 
