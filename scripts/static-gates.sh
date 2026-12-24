@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The checks that only read the repository: no compiler, nothing of macOS, so any machine with bash, git, awk and python3 runs
 # them (nuf.yaml's Linux runner, CI, a Mac). None of them uses the network.
-#   scripts/static-gates.sh [ui|leaks|launcher|ci]...     (none named: all)
+#   scripts/static-gates.sh [ui|leaks|launcher|package|ci]...     (none named: all)
 #
 #   ui        scripts/ui-guard.sh: no view type and no SwiftUI file in Sources/, and no list of allowed ones. It judges the tree
 #             alone, never main's, so a clone of one commit is enough
@@ -9,6 +9,7 @@
 #             are the app's own Swift code's (Sources/SecretScan.swift): Checks/run.sh scan looks for them, on a Mac. The personal
 #             and business words are in nobody's reach but their owner's: that part says it is skipped where there is no list
 #   launcher  the agent's launcher is the pinned source (Launcher/PIN)
+#   package   scripts/package.sh --check: Package.swift names the files the recipes compile (building it needs a Mac)
 #   ci        every suite of `Checks/run.sh all` is in the CI workflow, but the one that needs a person's screen (surfaces),
 #             and its static job runs this script
 # Exit 1 when any of them is red.
@@ -23,6 +24,8 @@ gate_leaks() {
 }
 
 gate_launcher() { scripts/launcher-pin.sh --source; }
+
+gate_package() { scripts/package.sh --check; }
 
 gate_ci() {
   python3 -I -B - <<'EOF'
@@ -43,10 +46,10 @@ sys.exit(1 if bad else 0)
 EOF
 }
 
-[ $# -gt 0 ] || set -- ui leaks launcher ci
+[ $# -gt 0 ] || set -- ui leaks launcher package ci
 red=0
 for g in "$@"; do
-  case "$g" in ui|leaks|launcher|ci) ;; *) echo "unknown gate: $g (ui, leaks, launcher, ci)" >&2; exit 64 ;; esac
+  case "$g" in ui|leaks|launcher|package|ci) ;; *) echo "unknown gate: $g (ui, leaks, launcher, package, ci)" >&2; exit 64 ;; esac
   echo "=== $g"
   "gate_$g"; st=$?
   echo "=== $g exit $st"

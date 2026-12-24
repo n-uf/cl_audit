@@ -5,6 +5,7 @@
 #   - ui: Sources/ holds no view and no SwiftUI file (all UI is in Modules/audit_ui/);
 #   - leaks: no real address, id or personal path in the checks, the contract and its docs;
 #   - launcher: the agent's launcher is the pinned source;
+#   - package: Package.swift names the files the recipes compile;
 #   - ci: the CI workflow runs every suite that needs no screen.
 # The build, the key scan (it is the app's own Swift code) and the suites need macOS: .github/workflows/ci.yml runs them.
 version: 1
@@ -19,5 +20,6 @@ checks:
     - { name: ui, run: [bash, scripts/static-gates.sh, ui], timeout: 2m, proving: true }
     - { name: leaks, run: [bash, scripts/static-gates.sh, leaks], timeout: 1m, proving: true }
     - { name: launcher, run: [bash, scripts/static-gates.sh, launcher], timeout: 1m, proving: true }
+    - { name: package, run: [bash, scripts/static-gates.sh, package], timeout: 1m, proving: true }
     - { name: ci, run: [bash, scripts/static-gates.sh, ci], timeout: 1m, proving: true }
-  full: [ui, leaks, launcher, ci]
+  full: [ui, leaks, launcher, package, ci]
