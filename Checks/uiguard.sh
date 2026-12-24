@@ -86,7 +86,7 @@ out="$(guard 2>&1)"; rc=$?
 if [ "$rc" != 0 ] && grep -q "no longer in Sources/: run scripts/ui-guard.sh --update-baseline" <<< "$out" && grep -q "$old_type" <<< "$out"; then
   pass "a baseline entry that is gone from Sources/ fails, naming --update-baseline"; else fail "a stale entry passed or lacks the message: rc=$rc out=$out"; fi
 guard --update-baseline > "$work/update.txt" 2>&1; rc=$?
-if [ "$rc" = 0 ] && ! grep -q "$old_file" "$work/scripts/ui-legacy.txt" && grep -q "$old_type" "$work/update.txt"; then
+if [ "$rc" = 0 ] && ! grep -qF "$old_file" "$work/scripts/ui-legacy.txt" && grep -q "$old_type" "$work/update.txt"; then
   pass "--update-baseline drops the removed file's entries"; else fail "--update-baseline did not drop $old_type: rc=$rc $(cat "$work/update.txt")"; fi
 if guard > /dev/null 2>&1; then pass "the shrunk baseline passes"; else fail "the shrunk baseline fails"; fi
 printf 'import SwiftUI\nstruct %s: View { var body: some View { Text("x") } }\n' "$old_type" > "$work/$old_file"

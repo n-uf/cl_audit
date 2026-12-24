@@ -31,7 +31,7 @@ guard home.hasSuffix("/Checks/.work/docktile/home"), expand("~") == home else { 
 // every notice this suite and its children post or hear, and every other between cl_audit's processes: none under a shipped name
 let notices = [Store.changed, Store.statusChanged, Installer.appsChangedNote, Installer.refreshAllNote, Installer.openSettingsNote, Installer.iconQuitNote,
                Installer.quietQuitNote, Installer.openDashboardNote, Installer.authReturnNote, Installer.openSwitchNote, ClQuick.openNote,
-               DockTile.windowNote, DockTile.menuNote, DockTile.iconNote, Agent.actionsChangedNote, DetailsController.panelOpened, CapacityBarItem.changeNote,
+               DockTile.windowNote, DockTile.menuNote, DockTile.iconNote, DockTile.iconStartedNote, Agent.actionsChangedNote, DetailsController.panelOpened, CapacityBarItem.changeNote,
                Notification.Name(AddressSettings.changeNote), SharedReadings.changed].map(\.rawValue)
 guard notices.allSatisfy({ $0.hasPrefix("test.") }) else {
     print("refusing: its notices would reach the cl_audit running on this Mac (\(notices.filter { !$0.hasPrefix("test.") }.joined(separator: ", "))). Checks/run.sh docktile sets CL_AUDIT_NOTICE_PREFIX")
@@ -792,6 +792,56 @@ do {
     SwitchMarker.release(window, profile: "hand", standby: "s9")
     check(opens(nil) == ["Claude window for own"], "the Dock tile's own menu, with no icon app: from the agent (\(did))")
     check(Installer.iconApp(hand) == nil, "a profile whose icon app doesn't run has none to come in place of")
+
+    // the click that starts the icon's app, through the agent's own rules: nothing at the app's launch, when it may not have handed
+    // over yet; the window only once the app says so (IconAsk.started, what IconHost calls: the hand over first, then the notice)
+    final class LaunchedIcon: NSRunningApplication {
+        var bundle = "", pid: pid_t = 0, asked = 0
+        override var bundleIdentifier: String? { asked += 1; return bundle }
+        override var processIdentifier: pid_t { pid }
+    }
+    let rulesDomain = "cl_audit-checks-rules-\(getpid())", rulesDefaults = UserDefaults(suiteName: rulesDomain)!
+    // (this login session seen already: the rules start no Dock icon as at a login)
+    rulesDefaults.set(AgentRules.consoleLoginTime()?.timeIntervalSince1970 ?? 0, forKey: "loginSession")
+    var rules: AgentRules? = AgentRules(defaults: rulesDefaults, iconApp: { $0.id == "hand" ? icon : nil })
+    FolderGuard.launchSeam = { what, _ in did.append("start the \(what)"); return false }   // (nothing is started)
+    Processes.claudeAppsSeam = { [] }                                                       // (its window closed)
+    let launched = LaunchedIcon()
+    launched.bundle = Installer.bundleID(hand); launched.pid = icon?.processIdentifier ?? 0
+    did = []
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
+                                               userInfo: [NSWorkspace.applicationUserInfoKey: launched])
+    _ = spin(0.5) { false }
+    check(launched.asked > 0 && did.isEmpty, "the icon app's launch alone, seen by the rules, opens nothing: it hasn't handed over yet (\(did))")
+    func starts(_ args: [String] = ["AuditIconHost"], opensClaude: Bool = true, window: Bool = true) -> [String] {
+        did = []
+        IconAsk.started("hand", args: args, opensClaude: opensClaude,
+                        handOver: { did.append($0 == clicked ? "hand over" : "hand over to \($0)") },
+                        tell: { did.append($0 == DockTile.iconStartedNote ? "tell" : "tell \($0.rawValue)"); post($0, $1) })
+        if window && !did.isEmpty { _ = spin { did.count > 2 } } else { _ = spin(0.5) { false } }
+        return did
+    }
+    let opened = starts()
+    check(opened == ["hand over", "tell", "start the window"], "the started icon app hands over, then tells the agent, which opens Claude (\(opened))")
+    check(SwitchMarker.claim(window, profile: "hand", standby: "s9"), "a switch holds the window for the click that starts the icon's app")
+    let held = starts()
+    check(held == ["hand over", "tell", "switch \(AccountEntry.switchKey("hand", "s9")) for icon"],
+          "…while a switch keeps it closed: cl_audit, in the icon's place (\(held))")
+    SwitchMarker.release(window, profile: "hand", standby: "s9")
+    let quiet = starts(["AuditIconHost", "--no-follow"]), off = starts(opensClaude: false)
+    check(quiet.isEmpty && off.isEmpty, "a quiet start, or Open Claude off: no hand over, nothing told, nothing opened (\(quiet), \(off))")
+    Processes.claudeAppsSeam = { [me] }
+    let already = starts(window: false)
+    check(already == ["hand over", "tell"], "its window open already: the rules open nothing (\(already))")
+    Processes.claudeAppsSeam = { [] }
+    var deaf = hand; deaf.dockOpensClaude = false
+    rules?.update([e, deaf])
+    let unfollowed = starts(window: false)
+    check(unfollowed == ["hand over", "tell"], "Open Claude turned off meanwhile: the rules open nothing (\(unfollowed))")
+    rules = nil
+    rulesDefaults.removePersistentDomain(forName: rulesDomain)
+    FolderGuard.launchSeam = { _, _ in false }
+    Processes.claudeAppsSeam = { [me] }
 
     // the panel follows the profiles, and reads nothing while it isn't open
     check(panels.shown?.entry.id == "hand" && panels.shown?.show != nil, "the profile asked for last")

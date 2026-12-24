@@ -53,8 +53,12 @@ final class AgentRules {
     private(set) var actions: [String: AgentAction] = [:] { didSet { if actions != oldValue { onChange?() } } }
     var onChange: (() -> Void)?
 
-    init(defaults: UserDefaults) {
+    /// A profile's running Dock icon app, for what comes forward in its place (a check hands in a stand-in).
+    private let iconApp: (AccountEntry) -> NSRunningApplication?
+
+    init(defaults: UserDefaults, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = Installer.iconApp) {
         self.defaults = defaults
+        self.iconApp = iconApp
         loginAt = Self.consoleLoginTime()
         let stored = defaults.double(forKey: "loginSession")
         // a new login session (not a restart of the agent within one); the very first run counts only right after
@@ -81,6 +85,12 @@ final class AgentRules {
         })
         observers.append(dn.addObserver(forName: Installer.appsChangedNote, object: nil, queue: .main) { [weak self] _ in
             self?.applyDockSwitches()
+        })
+        // a Dock icon app you started is in front and has handed over: only now can its window come forward in its place
+        observers.append(dn.addObserver(forName: DockTile.iconStartedNote, object: nil, queue: .main) { [weak self] note in
+            guard let self, let id = note.object as? String, let e = self.accounts.first(where: { $0.id == id }),
+                  let app = self.iconApp(e) else { return }
+            self.dockStarted(e, app)
         })
         // the Dock tile's own menu (its app not running): what it asks, the agent does (DockTileMenu)
         // (only for a profile with a Dock icon; the same ask twice in 2 s once; the window opened or quit only as it can be)
@@ -189,7 +199,10 @@ final class AgentRules {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.windowsChanged() }
         } else if let bid = app.bundleIdentifier, bid.hasPrefix(Installer.managerID + "."),
                   let e = accounts.first(where: { Installer.bundleID($0) == bid }) {
-            if launched { dockStarted(e, app) } else {
+            // started: its window waits for the app's own word (DockTile.iconStartedNote), as it may not have handed over yet
+            if launched {
+                if actions[e.id]?.kind == .dockStarts { actions[e.id] = nil }
+            } else {
                 if actions[e.id]?.kind == .dockQuits { actions[e.id] = nil }
                 // quit: the Dock draws its tile again from now on
                 tiles.ready(e.id)
@@ -227,9 +240,9 @@ final class AgentRules {
         }
     }
 
-    /// A Dock icon started: started by you (a click in the Dock, the dashboard), its window opens too when it follows.
+    /// A Dock icon app is in front and has handed over (DockTile.iconStartedNote): started by you (a click in the Dock, the
+    /// dashboard), its window opens too when it follows.
     private func dockStarted(_ e: AccountEntry, _ app: NSRunningApplication) {
-        if actions[e.id]?.kind == .dockStarts { actions[e.id] = nil }
         let byAgent = startedByAgent[e.id].map { Date().timeIntervalSince($0) < 20 } ?? false
         let quiet = Processes.arguments(of: app.processIdentifier).contains("--no-follow")
         // Dock icon ▸ Open Claude on: starting the Dock icon opens the window (off: it never does)

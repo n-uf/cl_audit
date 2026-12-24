@@ -130,12 +130,12 @@ final class IconHost: NSObject, NSApplicationDelegate {
         quitQuietly()
     }
 
-    /// The click that started this app opens the Claude window too (AgentRules.dockStarted), without another word from here: it hands over
-    /// as soon as it is the app in front, once.
+    /// The click that started this app opens the Claude window too (AgentRules.dockStarted): as soon as it is the app in front, once, it
+    /// hands over and then tells the agent, which opens the window.
     func applicationDidBecomeActive(_ note: Notification) {
         guard !cameForward else { return }
         cameForward = true
-        Handover.yield(to: IconAsk.startLeadsTo(CommandLine.arguments, opensClaude: profile.windowFollowsDock))
+        IconAsk.started(id, args: CommandLine.arguments, opensClaude: profile.windowFollowsDock, handOver: Handover.yield(to:), tell: post)
     }
 
     func applicationDidResignActive(_ note: Notification) { lastBusy = Date() }

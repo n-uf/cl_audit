@@ -39,8 +39,9 @@ extension WidgetLook.Design {
 
 extension WidgetCard where Content == WidgetContent, Plate == WidgetPlate {
     init() {
-        let prefs = WidgetPrefs.shared, profiles = WidgetProfiles()
-        self.init(live: LiveValue([prefs, profiles]) {
+        let prefs = WidgetPrefs.shared
+        // (made once per card, not on every redraw of the dashboard)
+        self.init(owner: LiveOwner(WidgetProfiles()), live: LiveValue([prefs]) {
             let l = prefs.look
             return WidgetLookValue(designs: WidgetLook.Design.allCases.map { ChoiceOption(id: $0.rawValue, title: $0.title) }, design: l.design.rawValue,
                                    timeGone: l.design.drawsTimeGone ? l.timeGone.rawValue : nil,
@@ -56,7 +57,7 @@ extension WidgetCard where Content == WidgetContent, Plate == WidgetPlate {
             case .plate(let id): l.plate = WidgetLook.Plate(rawValue: id) ?? l.plate
             }
             prefs.set(l)
-        }, content: { WidgetContent(profiles: profiles.list, look: prefs.look, size: .medium) },
+        }, content: { WidgetContent(profiles: ($0.object as! WidgetProfiles).list, look: prefs.look, size: .medium) },
         plate: { WidgetPlate(plate: prefs.look.plate) })
     }
 }

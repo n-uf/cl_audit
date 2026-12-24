@@ -33,6 +33,15 @@ enum IconAsk: String, CaseIterable {
         opensClaude && !args.contains("--no-follow") ? IconAsk.click.leadsTo(opensClaude: true) : []
     }
 
+    /// What the app says of that click, once it is the app in front: it hands over first (`handOver`), and only then tells the agent
+    /// (`tell`, DockTile.iconStartedNote), which opens the window in its place. Nobody to hand over to: nothing is said.
+    static func started(_ id: String, args: [String], opensClaude: Bool, handOver: ([String]) -> Void, tell: (Notification.Name, String) -> Void) {
+        let receivers = startLeadsTo(args, opensClaude: opensClaude)
+        guard !receivers.isEmpty else { return }
+        handOver(receivers)
+        tell(DockTile.iconStartedNote, id)
+    }
+
     /// …and for a row of the icon's menu that the agent answers: only "Open Claude window" brings an app forward.
     static func menuLeadsTo(_ act: DockTileMenu.Act) -> [String] {
         act == .openWindow ? IconAsk.click.leadsTo(opensClaude: true) : []
@@ -42,6 +51,9 @@ enum IconAsk: String, CaseIterable {
 extension DockTile {
     /// A Dock icon app tells the agent what its icon was asked.
     static let iconNote = NoticeNames.app("dock-icon")
+    /// Posted by a Dock icon app you started (object: its profile id) once it is in front and has handed over (IconAsk.started): the
+    /// agent opens the window then, never at the app's launch, when it may not have handed over yet.
+    static let iconStartedNote = NoticeNames.app("icon-started")
     /// Posted by a Dock icon app quitting normally (object: its profile id), so a window that follows it can quit too.
     static let iconQuitNote = NoticeNames.app("icon-quit")
     /// Sent to a Dock icon app (object: its profile id) before cl_audit or the agent quits it (a reinstall, Usage in
