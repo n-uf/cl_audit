@@ -51,13 +51,13 @@ extension FoldersRow {
 
 // MARK: - Import: the code checklist
 
-extension CodeCard {
-    init(list: CodeChecklist.File) {
-        self.init(value: CodeValue(projects: list.projects.map { p in
+extension CodeValue {
+    init(_ list: CodeChecklist.File) {
+        self.init(projects: list.projects.map { p in
             let here = SessionsRepoint.folderHere(expand(p.path))
             return .init(name: CodeChecklist.name(p.path), lines: CodeChecklist.lines(p, here: here), commands: CodeChecklist.commands(p, here: here), here: here)
         }, notes: (list.git.map { ["Read without git: \($0), so only the folders are listed."] } ?? []) + (list.notes ?? []).prefix(8),
-        read: SessionsBackup.dateWords(list.created)))
+        read: SessionsBackup.dateWords(list.created))
     }
 }
 

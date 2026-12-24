@@ -212,7 +212,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// When the other AI tools signed in on this Mac are read next (OtherProducts.swift).
     private var nextOtherProducts = Date.distantPast
     private var signInWatch: SignInFiles?
-    private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBar.swift)
+    private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBarItems.swift)
     private var dockPanels: DockIconPanels?             // the Dock icons' panels, asked for by their apps (DockIconPanel.swift)
     private var capacityWidget: CapacityWidgetWriter?   // the Capacity widget's file (CapacityWidgetWriter.swift)
     private lazy var claudeUpdates = ClaudeUpdateWatch(defaults: defaults)   // reopens windows an update closed
@@ -262,7 +262,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             guard let self, !self.away else { return }
             self.readers.values.forEach { $0.lookAtPeers() }
         })
-        // each profile's own menu bar icon, as its settings say (MenuBar.swift); the single item older versions had
+        // each profile's own menu bar icon, as its settings say (MenuBarItems.swift); the single item older versions had
         // carries over once
         MenuBarLegacy.carryOver()
         menuBar = MenuBarItems(profiles: { [weak self] in

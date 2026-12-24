@@ -1,5 +1,5 @@
 // CapacityBarItem: the agent's Capacity item in the menu bar and the capacity line in each profile's own menu (docs/design/capacity-widget-sketch.html,
-// "The menu bar"; MenuBar.swift's MenuBarItems puts it up, in the order of the icons, and asks it to draw). No view here (the module's, through
+// "The menu bar"; MenuBarItems puts it up, in the order of the icons, and asks it to draw). No view here (the module's, through
 // CapacityBarHost); what it holds is when and what to draw, from three things it takes without reading a file:
 //   - the model in force at its own moment (CapacityGathering: the one the Capacity widget's writer works out, at now and at the moments
 //     ahead, so a countdown, a reset that passed and a reading that turned old need no new reading and no new sum);

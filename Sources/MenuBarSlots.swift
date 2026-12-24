@@ -1,4 +1,4 @@
-// MenuBarSlots: what MenuBarItems (MenuBar.swift) asks of the menu bar, as a seam: one status item (a slot), and the place that makes and removes
+// MenuBarSlots: what MenuBarItems (MenuBarItems.swift) asks of the menu bar, as a seam: one status item (a slot), and the place that makes and removes
 // them. The agent's is the real one (NSStatusBar); a check passes its own, so the logic that puts the icons up, in rounds and in order, runs
 // without putting anything in the person's menu bar (Checks/capacity). No SwiftUI here.
 

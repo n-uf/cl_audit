@@ -116,8 +116,8 @@ enum AddressSettings {
     }
 }
 
-// The app's pages follow the app's setting: audit_ui's address views (AddressViews.swift), given it. (The titles and fields that take a
-// colour or a binding are given it in Settings.swift.)
+// The app's pages follow the app's setting: audit_ui's address views (AddressViews.swift), given it. (A page of the module's is given it
+// whole, as its `privacy`, and hands it on.)
 extension AccountValue {
     init(text: String, size: CGFloat = 12.5, reserve: Bool = true, clickable: Bool = true, blur: Bool? = nil) {
         self.init(text: text, size: size, reserve: reserve, clickable: clickable, blur: blur, privacy: AddressPrivacy.shared)

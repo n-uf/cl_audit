@@ -1,16 +1,12 @@
-// The settings cards' pieces, the app's side: the profiles' colours as cl_ui's swatches, and the states every icon preview shows.
-// The pieces themselves are cl_ui's (cards, rows, SwatchRow, TileGrid, PreviewStrip …) and audit_ui's (SettingsLayout.swift).
+// The settings cards' pieces, the app's side: the profiles' colours to pick from, and the states every icon preview shows.
+// The pieces themselves are cl_ui's (cards, rows, SwatchRow, TileGrid, PreviewStrip …) and audit_ui's (SettingsLayout.swift, ColourOption.swift).
 
 import AppKit
-import CLUI
+import audit_ui
 
-extension SwatchRow where ID == TileColor {
-    /// The profile colours to pick from, by usage as the levels round the circle. `none`: the crossed circle first (no frame).
-    init(colors: [TileColor], selected: TileColor?, none: Bool = false, size: CGFloat = 14, pick: @escaping (TileColor?) -> Void) {
-        self.init(swatches: colors.map { c in
-            Swatch(id: c, title: c.title, colors: c.swatch.map { TokenColor($0).color })
-        }, selected: selected, none: none ? "No frame" : nil, size: size, pick: pick)
-    }
+extension ColourOption {
+    /// A profile colour, by usage as the levels round the circle.
+    init(_ c: TileColor) { self.init(id: c.rawValue, title: c.title, colors: c.swatch) }
 }
 
 extension TileColor {

@@ -12,6 +12,7 @@
 
 import AddressPrivacy
 import AppKit
+import audit_ui
 import MenuRows
 
 final class SwitchAccountMenu: NSObject {
