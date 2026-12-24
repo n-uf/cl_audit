@@ -18,6 +18,7 @@ import AppLifecycle
 import audit_ui
 import Combine
 import Foundation
+import ProfileCore
 import SafeFS
 
 enum StorageWork {
@@ -30,6 +31,9 @@ enum StorageWork {
         p.keepLast = max(p.last, BackupPrefs.keepLast); p.keepDays = max(p.days, BackupPrefs.keepDays)
         return p
     }
+
+    /// Whether the backups go to `place` now. (By the path: a folder's URL ends in a slash once the folder is there.)
+    static func isChosen(_ place: URL) -> Bool { place.path == BackupPrefs.placeURL.path }
 
     /// `body` with nothing else moving or copying sessions, given the backups that must stay as they are.
     static func alone<T>(_ place: URL, _ body: (_ held: Set<String>) throws -> T) throws -> T {
@@ -77,6 +81,7 @@ enum StorageWork {
                   pinned: store?.list(profile: o.profile).snapshots.contains(where: \.pinned) ?? false)
         }
         out.state.compaction = note.isEmpty ? compaction(place, store, held: held) : .stopped(note)
+        out.state.place = place.path
         out.state.categories = categories(place: place, profiles: profiles, folder: folder, apps: apps, old: old, store: store)
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "HH:mm"
         out.state.measured = "measured " + f.string(from: now)
@@ -136,14 +141,18 @@ enum StorageWork {
     /// Deletes those of `chosen` that may still go.
     static func deleteCandidates(_ chosen: [BackupRetention.Candidate], place: URL, profiles: Set<String>?, now: Date = Date()) throws -> BackupRetention.Report? {
         let done = try alone(place) { held in
-            try BackupCAS.existing(place).map { try BackupRetention.apply(chosen, $0, profiles: profiles, held: held, policy: policy($0), confirmed: true, now: now) }
+            SessionsBackup.letGo(place: place)      // (one looked at a moment ago is unpacked still, and would keep what is to be freed)
+            return try BackupCAS.existing(place).map { try BackupRetention.apply(chosen, $0, profiles: profiles, held: held, policy: policy($0), confirmed: true, now: now) }
         }
         SessionsRestore.prune(now: now)             // the receipts of restores from them go too, as when one is deleted by hand
         return done
     }
 
     static func trashOrphan(_ profile: String, place: URL, profiles: Set<String>?, trash: (URL) throws -> Void = BackupCAS.toTrash) throws {
-        try alone(place) { held in try BackupRetention.trashOrphan(profile, place: place, profiles: profiles, held: held, confirmed: true, trash: trash) }
+        try alone(place) { held in
+            SessionsBackup.letGo(place: place)
+            try BackupRetention.trashOrphan(profile, place: place, profiles: profiles, held: held, confirmed: true, trash: trash)
+        }
         SessionsRestore.prune()
     }
 
@@ -179,12 +188,13 @@ enum StorageWork {
         return !fm.fileExists(atPath: place.path + "/" + BackupCAS.folderName) && LegacyBackup.all(place).isEmpty
     }
 
-    /// The look once a day. It takes backups away only under a policy that says so (`auto`, which nothing in the app sets), and then as
-    /// every other step that does.
+    /// The look once a day, by the policy the page shows. It takes backups away only under one that says so (`auto`, which nothing in the
+    /// app sets), and then as every other step that does.
     static func daily(place: URL, profiles: Set<String>?, now: Date = Date(), stop: () -> Bool = { false }) throws {
         guard let store = try BackupCAS.existing(place) else { return }
-        if BackupRetention.policy(store).mode == .auto { _ = try alone(place) { try BackupRetention.daily(store, profiles: profiles, held: $0, now: now, stop: stop) } }
-        else { _ = try BackupRetention.daily(store, profiles: profiles, held: SessionsBackup.held(place: place), now: now, stop: stop) }
+        let p = policy(store)
+        func sweep(_ held: Set<String>) throws { _ = try BackupRetention.daily(store, profiles: profiles, held: held, policy: p, now: now, stop: stop) }
+        if p.mode == .auto { try alone(place, sweep) } else { try sweep(SessionsBackup.held(place: place)) }
     }
 
     // MARK: words
@@ -212,18 +222,59 @@ private final class StopFlag: @unchecked Sendable {
     var isUp: Bool { lock.lock(); defer { lock.unlock() }; return up }
 }
 
-@MainActor final class StorageKeeper: ObservableObject {
+@MainActor final class StorageKeeper {
     static let shared = StorageKeeper()
 
-    @Published private(set) var state: StorageInspectorState?
+    /// What the page shows; nil until the backups folder has been looked at. One feed for as long as this lives, so that a page made again
+    /// goes on watching the same.
+    let feed = Feed<StorageInspectorState?>(nil)
+    private(set) var state: StorageInspectorState? { get { feed.value } set { feed.value = newValue } }
+    /// The backups folder `state` and `candidates` are from. What the person says yes to is done there or not at all.
+    private var measured: URL?
     private var candidates: [BackupRetention.Candidate] = []
+    /// The backups folder as last heard of, and how often it or what is kept in it changed: a look begun before that says nothing any more.
+    private var place = BackupPrefs.placeURL, round = 0
+    private var watching: AnyCancellable?
     /// Something the person asked for is under way: the keys do nothing more until it is done.
     private var busy = false
     private var looking = false, again = false
+    /// What the next look is to say.
+    private var said: String?
     private var looked = Date.distantPast
     private var timer: Timer?
     /// This start of the app.
     private let launch = UUID().uuidString.lowercased()
+    private let trash: (URL) throws -> Void
+
+    /// `trash`: a check's own.
+    init(trash: @escaping (URL) throws -> Void = BackupCAS.toTrash) {
+        self.trash = trash
+        let p = BackupPrefs.shared
+        // (heard a turn later: a published value is told before it is kept, and everything here reads what is kept)
+        watching = Publishers.CombineLatest3(p.$place, p.$last, p.$days).removeDuplicates { $0 == $1 }.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.changed() } }
+    }
+
+    /// General ▸ Backups says something else: another folder, or how many are kept. What was counted under the old choice goes at once and it
+    /// is looked at again. A folder that is new here is begun with as at a start, so that its first backup is compact already.
+    private func changed() {
+        let now = BackupPrefs.placeURL, moved = now.path != place.path
+        place = now; round += 1; candidates = []
+        guard moved else {
+            // (the sizes stay true; what may go doesn't)
+            state?.budget.candidates = 0; state?.budget.reclaimableBytes = 0
+            return refresh(force: true)
+        }
+        state = nil; measured = nil; said = nil
+        guard timer != nil else { return refresh(force: true) }       // (the start is still to come, and begins there)
+        let launch = launch
+        Task {
+            // (one that has compact storage is shown at once: beginning there may read all its copies)
+            if case .success(true) = await work({ _ in BackupCAS.isStore(now) }), StorageWork.isChosen(now) { refresh(force: true) }
+            _ = await work { _ in if StorageWork.isChosen(now) { StorageWork.begin(place: now, launch: launch) } }
+            if StorageWork.isChosen(now) { refresh(force: true) }
+        }
+    }
 
     // MARK: the app's start, and every few hours
 
@@ -265,39 +316,57 @@ private final class StopFlag: @unchecked Sendable {
 
     /// Looks again, off the main thread. Not forced, at most once a minute: the cards ask whenever they show.
     func refresh(force: Bool = false, note: String? = nil) {
+        if let note { said = note }
         if looking { again = again || force; if let note { state?.note = note }; return }
         guard force || Date().timeIntervalSince(looked) > 60 else { return }
         guard !busy else { return }
         looking = true
+        let at = round, place = BackupPrefs.placeURL
         Task {
-            let found = await work { _ in try StorageWork.look(place: BackupPrefs.placeURL, profiles: StorageWork.profiles(), apps: Installer.installed().map(\.url)) }
+            let found = await work { _ in try StorageWork.look(place: place, profiles: StorageWork.profiles(), apps: Installer.installed().map(\.url)) }
             looking = false; looked = Date()
             if busy { return }                              // (what is under way looks again when it is done)
+            guard at == round, StorageWork.isChosen(place) else { again = false; return refresh(force: true) }
+            measured = place
             switch found {
             case .success(let l):
                 candidates = l.candidates
                 var s = l.state
-                if let note = note ?? state?.note, s.note.isEmpty { s.note = note }
-                if s != state { state = s }
+                if let note = said ?? state?.note, s.note.isEmpty { s.note = note }
+                state = s
             case .failure(let e):
-                if state == nil { state = StorageInspectorState(budget: .init(usedBytes: 0)) }
+                candidates = []
+                if state == nil { state = StorageInspectorState(budget: .init(usedBytes: 0), place: place.path) }
                 state?.note = "Couldn't look at the storage: " + StorageWork.sentence(e)
             }
+            said = nil
             if again { again = false; refresh(force: true) }
         }
     }
 
-    /// One thing the person asked for: `body` off the main thread, what came of it as the page's note, then a new look.
-    private func act<T>(_ meanwhile: String, _ body: @escaping () throws -> T, _ said: @escaping (T) -> String) {
-        guard !busy, state != nil else { return }
+    /// The folder the page's numbers are from, for something the person asks for there. nil: something is under way, there are no numbers
+    /// yet, or the backups go to another folder by now: then nothing is done, and that one is looked at.
+    private func asked() -> URL? {
+        guard !busy, state != nil, let measured else { return nil }
+        guard StorageWork.isChosen(measured) else { changed(); return nil }
+        return measured
+    }
+
+    /// What came of something done in `there`, for a page that may show another folder by now.
+    private func words(_ s: String, _ there: URL) -> String { StorageWork.isChosen(there) || s.isEmpty ? s : "In \(tilde(there.path)): \(s)" }
+
+    /// One thing the person asked for: `body` off the main thread, given the folder it was asked about, what came of it as the page's note,
+    /// then a new look.
+    private func act<T>(_ meanwhile: String, _ body: @escaping (_ place: URL) throws -> T, _ said: @escaping (T) -> String) {
+        guard let there = asked() else { return }
         busy = true
         state?.note = meanwhile
         Task {
-            let r = await work { _ in try body() }
+            let r = await work { _ in try body(there) }
             busy = false
             switch r {
-            case .success(let v): refresh(force: true, note: said(v))
-            case .failure(let e): refresh(force: true, note: StorageWork.sentence(e))
+            case .success(let v): refresh(force: true, note: words(said(v), there))
+            case .failure(let e): refresh(force: true, note: words(StorageWork.sentence(e), there))
             }
         }
     }
@@ -312,36 +381,38 @@ private final class StopFlag: @unchecked Sendable {
                 state?.note = StorageWork.words(candidates, name: Self.name)
             },
             deleteCandidates: { [weak self] in
-                guard let self else { return }
+                guard let self, !candidates.isEmpty else { return }
                 let chosen = candidates
-                act("Deleting \(Self.count(chosen.count))…", { try StorageWork.deleteCandidates(chosen, place: BackupPrefs.placeURL, profiles: StorageWork.profiles()) }) {
+                act("Deleting \(Self.count(chosen.count))…", { try StorageWork.deleteCandidates(chosen, place: $0, profiles: StorageWork.profiles()) }) {
                     $0.map { "Deleted \(Self.count($0.deleted.count)), which freed \(SessionsBackup.sizeWords($0.freedBytes))." } ?? "Nothing was deleted."
                 }
             },
-            inspectOrphan: { id in
-                let place = BackupPrefs.placeURL, own = SessionsBackup.folder(profile: id, place: place)
+            inspectOrphan: { [weak self] id in
+                guard let place = self?.asked() else { return }
+                let own = SessionsBackup.folder(profile: id, place: place)
                 let compact = place.appendingPathComponent("\(BackupCAS.folderName)/snapshots/\(id)")
                 NSWorkspace.shared.activateFileViewerSelecting([own, compact].filter { FileManager.default.fileExists(atPath: $0.path) })
             },
-            trashOrphan: { [weak self] id in
-                self?.act("Moving the backups of \(id) to the Trash…", { try StorageWork.trashOrphan(id, place: BackupPrefs.placeURL, profiles: StorageWork.profiles()) }) {
+            trashOrphan: { [weak self, trash] id in
+                self?.act("Moving the backups of \(id) to the Trash…", { try StorageWork.trashOrphan(id, place: $0, profiles: StorageWork.profiles(), trash: trash) }) {
                     "The backups of \(id) are in the Trash."
                 }
             },
             compact: { [weak self] in self?.compact() },
-            trashOriginals: { [weak self] in
-                self?.act("Moving the originals to the Trash…", { try StorageWork.trashOriginals(place: BackupPrefs.placeURL) }) {
+            trashOriginals: { [weak self, trash] in
+                self?.act("Moving the originals to the Trash…", { try StorageWork.trashOriginals(place: $0, trash: trash) }) {
                     "\($0) \($0 == 1 ? "original is" : "originals are") in the Trash."
                 }
             })
     }
 
     /// The move to compact storage: one backup at a time, each a step of its own (a switch or a restore gets its turn between two), then the
-    /// older ones made cold. What stops it is said, with every original where it was.
+    /// older ones made cold. What stops it is said, with every original where it was. Another backups folder chosen meanwhile stops it too: it
+    /// is asked for again there, or when the person comes back to this one.
     private func compact() {
-        guard !busy, state != nil else { return }
+        guard let place = asked() else { return }
         busy = true
-        let place = BackupPrefs.placeURL, launch = launch
+        let launch = launch
         state?.note = ""
         Task {
             var stopped: String?, done = 0
@@ -349,6 +420,7 @@ private final class StopFlag: @unchecked Sendable {
             let todo = (try? found.get()) ?? []
             state?.compaction = .running(done: 0, total: todo.count)
             for old in todo {
+                guard StorageWork.isChosen(place) else { stopped = "The backups go to another folder now."; break }
                 var tries = 0
                 while true {
                     let r = await work { _ in try StorageWork.takeOver(old, place: place, launch: launch) }
@@ -364,16 +436,15 @@ private final class StopFlag: @unchecked Sendable {
                 state?.compaction = .running(done: done, total: todo.count)
             }
             // (an ask is all it is: only .auto deletes, and that not here)
-            _ = await work { stop in try BackupCAS.existing(place)?.compactOlder(active: StorageWork.profiles(), stop: stop) }
+            _ = await work { stop in try BackupCAS.existing(place)?.compactOlder(active: StorageWork.profiles(), stop: { stop() || !StorageWork.isChosen(place) }) }
             busy = false
-            refresh(force: true, note: stopped.map { "The move to compact storage stopped, and nothing was lost: \($0)" } ?? "")
+            refresh(force: true, note: words(stopped.map { "The move to compact storage stopped, and nothing was lost: \($0)" } ?? "", place))
         }
     }
 }
 
 extension StorageInspectorCards {
     init(keeper: StorageKeeper) {
-        self.init(live: LiveValue([keeper, BackupPrefs.shared]) { MainActor.assumeIsolated { keeper.state } }, actions: MainActor.assumeIsolated { keeper.actions },
-                  appear: { MainActor.assumeIsolated { keeper.refresh() } })
+        self.init(feed: keeper.feed, actions: MainActor.assumeIsolated { keeper.actions }, appear: { MainActor.assumeIsolated { keeper.refresh() } })
     }
 }

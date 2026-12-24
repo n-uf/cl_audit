@@ -16,9 +16,10 @@ extension SessionsBackup {
     /// The store of a backups place, nil when it has none (or a newer cl_audit's: its backups aren't listed, and nothing is written there).
     static func store(_ place: URL) -> BackupCAS? { try? BackupCAS.existing(place) }
 
-    /// Whether a backup is in the store of a place; nil: there is no store there, or it can't be told (a disk that isn't plugged in, say).
+    /// Whether a backup is in the store of a place; nil: there is no store there, or it can't be told (a disk that isn't plugged in, say, or
+    /// a newer cl_audit's store, which may keep its backups elsewhere: that is no word that this one is gone).
     static func stored(profile: String, id: String, place: URL) -> Bool? {
-        guard validProfile(profile), validID(id), BackupCAS.isStore(place) else { return nil }
+        guard validProfile(profile), validID(id), BackupCAS.storeVersion(place) == BackupCAS.version else { return nil }
         var st = stat()
         if lstat(place.appendingPathComponent("\(BackupCAS.folderName)/snapshots/\(profile)/\(id)/manifest.json").path, &st) == 0 { return true }
         return errno == ENOENT ? false : nil
@@ -125,8 +126,8 @@ extension SessionsBackup {
             open = open.filter { $0.value.it != nil }
             open[key] = Weak(it)
         }
-        if last == nil { letGoLater() }
         last = (key, it, Date())
+        if !letsGo { letsGo = true; letGoLater() }
         return it
     }
 
@@ -134,12 +135,38 @@ extension SessionsBackup {
     @discardableResult
     static func letGo(idle: TimeInterval) -> Bool {
         unpackLock.lock(); defer { unpackLock.unlock() }
+        return dropIdle(idle)
+    }
+
+    /// (with the lock held)
+    private static func dropIdle(_ idle: TimeInterval) -> Bool {
         if let l = last, Date().timeIntervalSince(l.asked) >= idle { last = nil }
         return last == nil
     }
 
+    /// Lets go of the last one unpacked from a place, whichever it is, unless a reader holds it: before anything is cleared away there, as
+    /// what is unpacked keeps its contents. It is unpacked again when it is asked for again.
+    static func letGo(place: URL) {
+        unpackLock.lock(); defer { unpackLock.unlock() }
+        if last?.key.hasPrefix(FolderKey.canonical(place.path) + "\0") == true { last = nil }
+    }
+
+    /// The one timer that looks whether the last one can go is under way (kept with the lock held): another backup asked for starts no second.
+    nonisolated(unsafe) private static var letsGo = false
+    #if CL_AUDIT_TESTING
+    /// How often one was set, for a check.
+    nonisolated(unsafe) private(set) static var timersSet = 0
+    #endif
+
+    /// (with the lock held)
     private static func letGoLater() {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + unpackedStays / 2) { if !letGo(idle: unpackedStays) { letGoLater() } }
+        #if CL_AUDIT_TESTING
+        timersSet += 1
+        #endif
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + unpackedStays / 2) {
+            unpackLock.lock(); defer { unpackLock.unlock() }
+            if dropIdle(unpackedStays) { letsGo = false } else { letGoLater() }
+        }
     }
 
     private static func forgetUnpacked(profile: String, id: String, place: URL) {

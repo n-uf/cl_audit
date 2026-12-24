@@ -243,6 +243,9 @@ final class RestoreRunner: ObservableObject {
         let config = addConfig, tasks = addTasks
         let w = window
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // (one in compact storage stays unpacked from the plan to the last look at its files, whatever else is asked for or swept)
+            let open = try? b.unpacked()
+            defer { withExtendedLifetime(open) {} }
             let p = SessionsRestore.plan(target, b, addMemory: memory, addSetup: setup, addConfig: config, addTasks: tasks)
             var not: NotYet?
             if let why = Flows.blocker(profile: profile, except: resume, for: .restoring) {

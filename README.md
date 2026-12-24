@@ -1385,8 +1385,9 @@ overwrite anything (see
   Listing, restoring and exporting are the same for both kinds. A backup an unfinished switch, restore or move names is never moved,
   deleted or trashed, and an older cl_audit doesn't see compact backups.
 - **Nothing compact is deleted by itself:** General ▸ Backup space shows what the backups take on the disk against 10 GB. Over that it
-  offers the oldest that may go (never the last 5, one under 30 days old, one you made yourself, or the two newest whole ones of a profile)
-  and deletes them only after you confirm. Backups of a removed profile are listed on their own and stay until you move them to the Trash.
+  offers the oldest that may go (never the last 5, one under 30 days old, one you made yourself, or the two newest whole ones of a profile;
+  where General ▸ Backups keeps more, that counts here too) and deletes them only after you confirm. Backups of a removed profile are
+  listed on their own and stay until you move them to the Trash.
 
 ### Restoring a backup
 

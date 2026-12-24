@@ -5,7 +5,7 @@
 //   - a backup of a profile that isn't in the list (an orphan), and any backup while the list can't be read;
 //   - a pinned one, and one the person made (manual, imported);
 //   - one an unfinished switch or restore names (`held`), and one whose first-format original still waits in .retired;
-//   - the last `keepLast` (3 to 5) of a profile and those under `keepDays` days old;
+//   - the last `keepLast` (at least 3) of a profile and those under `keepDays` days old;
 //   - the two newest good ones of a profile: good is read from the disk and compared, not taken from a list.
 // What is left may go. With `.ask` (the default) it is only counted, exactly, and the person decides; with `.auto` the oldest of it goes,
 // and only while the backups take more than the budget.
@@ -25,8 +25,8 @@ enum BackupRetention {
         var keepDays = 30
 
         static let goodOnes = 2
-        /// Whatever a file says, never fewer than 3 nor more than 5, and no day count below 0.
-        var last: Int { min(max(keepLast, 3), 5) }
+        /// Whatever a file says, never fewer than 3, and no day count below 0. No most: what the person asked to keep is kept.
+        var last: Int { max(keepLast, 3) }
         var days: Int { max(keepDays, 0) }
     }
 
@@ -253,12 +253,13 @@ enum BackupRetention {
         return r
     }
 
-    /// `sweep`, at most once a day: nil when the last one is less than a day ago. A date ahead of the clock counts as none.
-    static func daily(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], now: Date = Date(), stop: () -> Bool = { false }) throws -> Report? {
+    /// `sweep`, at most once a day: nil when the last one is less than a day ago. A date ahead of the clock counts as none. `policy`: the
+    /// one to go by; nil: the one kept with the backups.
+    static func daily(_ store: BackupCAS, profiles: Set<String>?, held: Set<String> = [], policy: Policy? = nil, now: Date = Date(), stop: () -> Bool = { false }) throws -> Report? {
         let folder = try Folder(store.root.path)
         if let said = try? folder.read("sweep.json", max: 4096), let last = (try? JSONDecoder().decode([String: Double].self, from: said))?["last"],
            (0..<86400).contains(now.timeIntervalSince1970 - last) { return nil }
-        let r = try sweep(store, profiles: profiles, held: held, policy: policy(store), now: now, stop: stop)
+        let r = try sweep(store, profiles: profiles, held: held, policy: policy ?? Self.policy(store), now: now, stop: stop)
         if stop() { return r }                              // (cut short: the next look goes on with it, today)
         try folder.replace("sweep.json", try JSONEncoder().encode(["last": now.timeIntervalSince1970]))
         return r
