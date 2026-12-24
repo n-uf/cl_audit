@@ -75,6 +75,7 @@ extension DashboardSettings {
                 setFace: { facePrefs.face = $0 }, setCardStyle: { prefs.cardStyle = $0 }, setTimeGone: { prefs.timeGone = $0 == .bar ? .bar : .mark },
                 whatsNew: { NSWorkspace.shared.open(URL(string: "https://github.com/n-uf/cl_audit/blob/main/CHANGELOG.md")!) },
                 setUpdates: { AppUpdates.shared.isOn = $0 }, openRelease: { AppUpdates.shared.openPage() },
+                diagnostics: { DiagnosticsUI.shared.show = true },
                 uninstall: { UninstallUI.shared.show = true }),
             cards: GeneralCards(
                 defaultProfile: {

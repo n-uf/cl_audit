@@ -30,8 +30,8 @@ public struct SettingsPageValue: Equatable {
     public var problem: String?, message = ""
     /// A section of the page to scroll to once it is drawn (a link's).
     public var scrollTo: String?
-    /// The sheets: the profile waiting for Remove to be confirmed, Uninstall, the help to install Claude Code.
-    public var removing: String?, uninstalls = false, installHelp = false
+    /// The sheets: the profile waiting for Remove to be confirmed, Uninstall, the help to install Claude Code, Diagnostics.
+    public var removing: String?, uninstalls = false, installHelp = false, diagnostics = false
     public init() {}
 }
 
@@ -39,7 +39,7 @@ public struct SettingsPageActions {
     public var openGeneral: () -> Void = {}, openNew: () -> Void = {}, addProfile: () -> Void = {}
     /// The section was scrolled to, or the page left before it was.
     public var scrolled: () -> Void = {}
-    public var closeRemoval: () -> Void = {}, setUninstall: (Bool) -> Void = { _ in }, setInstallHelp: (Bool) -> Void = { _ in }
+    public var closeRemoval: () -> Void = {}, setUninstall: (Bool) -> Void = { _ in }, setInstallHelp: (Bool) -> Void = { _ in }, setDiagnostics: (Bool) -> Void = { _ in }
     public init() {}
 }
 
@@ -51,11 +51,12 @@ public struct SettingsPageParts {
     let removal: () -> RemoveAccountSheet?
     let uninstall: () -> UninstallSheet
     let install: () -> ClaudeInstallSheet
+    let diagnostics: () -> DoctorView
     public init(firstRun: @escaping (_ width: CGFloat) -> FirstRunPage, tiles: @escaping () -> ProfileTiles, detail: @escaping (_ width: CGFloat) -> SettingsDetail?,
                 newProfile: @escaping () -> NewAccountView, removal: @escaping () -> RemoveAccountSheet?, uninstall: @escaping () -> UninstallSheet,
-                install: @escaping () -> ClaudeInstallSheet) {
+                install: @escaping () -> ClaudeInstallSheet, diagnostics: @escaping () -> DoctorView) {
         self.firstRun = firstRun; self.tiles = tiles; self.detail = detail; self.newProfile = newProfile; self.removal = removal
-        self.uninstall = uninstall; self.install = install
+        self.uninstall = uninstall; self.install = install; self.diagnostics = diagnostics
     }
 }
 
@@ -82,6 +83,7 @@ public struct SettingsPage: View {
         .sheet(item: Binding(get: { v.removing.flatMap { id in parts.removal().map { Removal(id: id, sheet: $0) } } }, set: { if $0 == nil { actions.closeRemoval() } })) { $0.sheet }
         .sheet(isPresented: Binding(get: { v.uninstalls }, set: { actions.setUninstall($0) })) { parts.uninstall() }
         .sheet(isPresented: Binding(get: { v.installHelp }, set: { actions.setInstallHelp($0) })) { parts.install() }
+        .sheet(isPresented: Binding(get: { v.diagnostics }, set: { actions.setDiagnostics($0) })) { parts.diagnostics() }
     }
 
     private func page(_ v: SettingsPageValue) -> some View {

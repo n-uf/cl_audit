@@ -31,8 +31,11 @@ enum BackupRetention {
     }
 
     /// The policy is kept with the backups, so the app and its agent read the same one. One that can't be read is the default: ask.
-    static func policy(_ store: BackupCAS) -> Policy {
-        (try? Folder(store.root.path).read("policy.json", max: 4096)).flatMap { try? JSONDecoder().decode(Policy.self, from: $0) } ?? Policy()
+    static func policy(_ store: BackupCAS) -> Policy { policy(place: store.place) }
+
+    /// …of a backups place, whether or not it has a store: nothing is made.
+    static func policy(place: URL) -> Policy {
+        (try? Folder(place.path + "/" + BackupCAS.folderName).read("policy.json", max: 4096)).flatMap { try? JSONDecoder().decode(Policy.self, from: $0) } ?? Policy()
     }
 
     static func setPolicy(_ p: Policy, _ store: BackupCAS) throws {
