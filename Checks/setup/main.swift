@@ -274,7 +274,24 @@ MainActor.assumeIsolated {
         check(twice.done && twice.calls == 0, "images: one that is gone is asked nothing: \(twice)")
         check(!Images.passes("That password isn't right.") && !Images.passes("The file isn't laid out like an export; refused.") && Images.passes("The disk image couldn't be opened (hdiutil: attach failed - Resource busy)."),
               "images: of the app's own words, only a busy moment's are tried again")
+        check(Images.said(Tool.Output(status: 35, out: "", err: " \n", cancelled: false)) == "hdiutil gave no reason, status 35" && Images.passes("hdiutil gave no reason, status 35")
+              && Images.said(Tool.Output(status: 1, out: "", err: "hdiutil: attach failed - Authentication error\n", cancelled: false)) == "hdiutil: attach failed - Authentication error",
+              "images: no word is said the way the app says it, and is a busy moment")
         try? fm.removeItem(atPath: image)
+
+        // the app's own import, whose hdiutil fails without a word: it says so, and is asked again like any busy moment
+        let (keepApp, file) = (SessionsExport.hdiutilPath, URL(fileURLWithPath: out + "/busy-import.dmg"))
+        SessionsExport.hdiutilPath = busy; Images.tool = keepTool        // (the detach at its end isn't what is counted)
+        defer { SessionsExport.hdiutilPath = keepApp }
+        let exported = asked(0, "") { (try? SessionsExport.run(SessionsExport.Job(parts: [part], keys: .keep, password: pw, destination: file, rootName: "busy-import", place: eplace))) != nil }
+        var why = ""
+        let once = asked(1, "") { do { SessionsImport.discard(try SessionsImport.open(file, password: pw, place: eplace).work); return true } catch { why = "\(error)"; return false } }
+        check(exported.done && !once.done && once.calls == 1 && why.contains("hdiutil gave no reason, status 1"), "import (image): opened with no reason given: the message says so: \(why)")
+        let again = asked(2, "") { (try? Images.open(file, password: pw, place: eplace)).map { SessionsImport.discard($0.work) } != nil }
+        check(again.done && again.calls == 3, "images: an import whose hdiutil fails twice without a word opens at the third try: \(again)")
+        let refused = asked(99, "hdiutil: attach failed - Authentication error") { (try? Images.open(file, password: pw, place: eplace)) != nil }
+        check(!refused.done && refused.calls == 1, "images: …a wrong password is asked once: \(refused)")
+        try? fm.removeItem(at: file)
     }
 
     // ---- a hook script inside a skill: the skill is as sensitive as the script (a zip leaves it out, the image carries it as the skill)
@@ -777,9 +794,8 @@ MainActor.assumeIsolated {
         check(notes9.contains("settings.json is over 8 MB: left out, with the scripts its hooks run (an import refuses one that big)") && !notes9.contains { $0.contains("sign-in name") },
               "export row: the page says settings.json is over 8 MB and left out (not as a sign-in name): \(notes9)")
         let big = URL(fileURLWithPath: out + "/E2big.dmg")
-        // (one retry: the app's own hdiutil create can collide with another run's at the same moment)
-        func makeBig() -> Bool { (try? Images.export(SessionsExport.Job(parts: [part9], keys: .leaveOut, password: pw, destination: big, rootName: "e2big-image", place: eplace))) != nil }
-        if makeBig() || makeBig() {
+        // (a busy hdiutil, as when two runs' images collide, is Images.export's to ask again)
+        if (try? Images.export(SessionsExport.Job(parts: [part9], keys: .leaveOut, password: pw, destination: big, rootName: "e2big-image", place: eplace))) != nil {
             do {
                 let o = try Images.open(big, password: pw, place: eplace)
                 let rels = Set(o.parts[0].manifest.items.filter { $0.role == .setup }.map { String($0.path.dropFirst(6)) })

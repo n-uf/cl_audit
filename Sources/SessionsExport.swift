@@ -458,8 +458,8 @@ enum SessionsExport {
     // Two checks' seams. Only a test build (compiled with -D CL_AUDIT_TESTING) has them as variables; in the shipped app they
     // are constants (no hook, the system's hdiutil: the export password only ever goes to it).
     // `beforeSetupCopy`: called with each setup file's copy (in the backup the export is made from) just before it is copied
-    // in, so a check can make one go missing there. `hdiutilPath`: the hdiutil an encrypted export runs (a stand-in that
-    // fails the first try).
+    // in, so a check can make one go missing there. `hdiutilPath`: the hdiutil an encrypted export runs, and the one
+    // an import mounts it with (a stand-in that fails the first try).
     #if CL_AUDIT_TESTING
     nonisolated(unsafe) static var beforeSetupCopy: ((String) -> Void)? = nil
     nonisolated(unsafe) static var hdiutilPath = "/usr/bin/hdiutil"

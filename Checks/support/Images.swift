@@ -21,12 +21,18 @@ enum Images {
         return ["resource busy", "temporarily unavailable", "device not configured", "no mountable file systems", "gave no reason", "hdiutil couldn't start"].contains { s.contains($0) }
     }
 
-    /// hdiutil, tried again while it fails with one of those, or with no word. `before`: what a try that failed left, taken away.
+    /// What a failed hdiutil said; with no word at all, that it gave none, as the app puts it (SessionsExport, SessionsImport).
+    static func said(_ r: Tool.Output?) -> String {
+        guard let r else { return "hdiutil couldn't start" }
+        let words = (r.err + r.out).trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? "hdiutil gave no reason, status \(r.status)" : words
+    }
+
+    /// hdiutil, tried again while it fails with one of those. `before`: what a try that failed left, taken away.
     static func hdiutil(_ args: [String], stdin: Data? = nil, secret: String? = nil, before: () -> Void = {}) -> Tool.Output? {
         var r = Tool.run(tool, args, stdin: stdin, secret: secret)
         for wait in waits {
-            let said = r.map { $0.err + $0.out } ?? "hdiutil couldn't start"
-            guard r?.status != 0, said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || passes(said) else { break }
+            guard r?.status != 0, passes(said(r)) else { break }
             before()
             Thread.sleep(forTimeInterval: wait)
             r = Tool.run(tool, args, stdin: stdin, secret: secret)
