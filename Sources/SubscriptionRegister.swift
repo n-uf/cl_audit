@@ -16,7 +16,8 @@
 // - An edit writes a new revision here first (`pending`), then the old form (the projection), then notes that it is there; a crash in
 //   between is finished at the next look. An edit made meanwhile by an older version of the app is taken in once; when both changed the
 //   same thing, the one made here stands, the other value is kept beside it, and it is for review.
-// - Each change is a line in journal.jsonl. An older app reads its own preferences as before and never sees any of this.
+// - Each change is a line in journal.jsonl; past months are put away compressed (archive/), and `history` reads all of it. An older app
+//   reads its own preferences as before and never sees any of this.
 
 import AgentUsageDirect
 import AgentUsageExchange
@@ -574,9 +575,27 @@ final class SubscriptionRegisterStore {
                                                      facts: facts.map { Said(fact: $0, purchase: purchase) })) else { return }
         let fd = Darwin.open(journal.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return }
-        defer { Darwin.close(fd) }
         _ = CreateOnly.writeAll(fd, line + Data([0x0A]))
+        var st = stat()
+        let large = fstat(fd, &st) == 0 && Int64(st.st_size) > rotation.limit
+        Darwin.close(fd)
+        // (a journal that grew past its size before the next look puts it away: here, so it stays bounded whoever writes it)
+        if large { rotate(now: at) }
     }
+
+    // MARK: the journal, put away by month (JournalRotation.swift)
+
+    var rotation: JournalRotation { JournalRotation(folder: folder) }
+
+    /// Every line ever written to the journal, in order: the archives of the months gone by, what was closed last, and the journal. An
+    /// archive that can't be read is an error, never a gap.
+    func history() throws -> Data { try rotation.history() }
+
+    /// Puts away what is due: lines of earlier months, or a journal past its size. What it couldn't do stays where it is for the next time
+    /// (nil); `.settling`: ask again in a minute, when nobody can still be writing to the closed journal.
+    /// Beside a register that is a newer version's nothing is touched.
+    @discardableResult
+    func rotate(now: Date = Date()) -> JournalRotation.Outcome? { load() == .leaveAlone ? nil : try? rotation.rotate(now: now) }
 
     private func ready() -> Bool {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

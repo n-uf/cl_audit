@@ -317,6 +317,39 @@ MainActor.assumeIsolated {
     CapacityBilling(defaults: defaults, calendar: tokyo, clock: { now }, gather: { inputs }, register: v).refresh(force: true)
     check((try! Data(contentsOf: v.file)) == berlinFile && (try! Data(contentsOf: v.journal)) == berlinJournal, "the register opened in Tokyo: not a byte changes")
 
+    // the journal, put away by month: a register used from October to January, with every line there at the end, in order
+    let j = fresh("journal")
+    func said(_ d: Data) -> [[String: Any]] { d.split(separator: 0x0A).compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } }
+    var written = Data()
+    /// The journal's lines since the last look, as they were written.
+    func take() { written += (try? Data(contentsOf: j.journal)) ?? Data() }
+    billing(j, D(2026, 10, 5)).refresh(force: true); billing(j, D(2026, 10, 20)).apply(odd, .price(11)); billing(j, D(2026, 11, 3)).apply(odd, .price(12))
+    take()
+    check(try! j.history() == written && !fm.fileExists(atPath: j.folder.path + "/archive"), "no month put away yet: the history is the journal, and nothing is made for it")
+    check(j.rotate(now: D(2026, 12, 1)) == .settling && j.rotate(now: D(2026, 12, 1, 12, 5)) == .done && !fm.fileExists(atPath: j.journal.path), "in December, October and November are put away, and the closed journal goes once nobody can write to it")
+    let packed = j.folder.appendingPathComponent("archive")
+    check((try! j.rotation.months()) == ["2026-10", "2026-11"] && ["2026-10", "2026-11"].allSatisfy { mode(packed.appendingPathComponent("\($0).jsonl.lzfse")) == 0o600 } && mode(packed) == 0o700, "…each month an archive of its own, the owner's only")
+    check(try! j.history() == written, "every line is read back from the archives, byte for byte")
+    let before = book(j)!
+    billing(j, D(2026, 12, 2)).apply(odd, .price(13))
+    let late = try! Data(contentsOf: j.journal); written += late
+    check(!late.isEmpty && mode(j.journal) == 0o600 && (try! j.history()) == written && book(j)!.revision > before.revision, "an edit after that begins a new journal, and the history goes on through both")
+    let prices = said(try! j.history()).flatMap { ($0["facts"] as? [[String: Any]]) ?? [] }.filter { $0["field"] as? String == "price" && $0["origin"] as? String == "operator" }.compactMap { ($0["value"] as? [String: Any])?["amount"] as? String }
+    check(prices == ["11", "12", "13"], "…October's price to December's, in order (\(prices))")
+    check(j.rotate(now: D(2026, 12, 3)) == .notDue && (try! Data(contentsOf: j.journal)) == late, "nothing due: not a byte changes")
+    // it stays bounded whoever writes it
+    let id = Register.purchaseID(odd), many = Register.Fact(field: .price, value: .text(String(repeating: "7", count: 60_000)), origin: .operator, recordedAt: instant(now), revision: 1, zone: nil)
+    for i in 0..<90 { j.note("edit", revision: 1000 + i, purchase: id, facts: [many], at: D(2026, 12, 4)) }
+    let left = ((try? fm.attributesOfItem(atPath: j.journal.path))?[.size] as? Int) ?? 0, all = said(try! j.history())
+    check(left < 4 << 20 && all.filter { ($0["revision"] as? Int ?? 0) >= 1000 }.compactMap { $0["revision"] as? Int } == Array(1000..<1090) && (try! j.history()).starts(with: written),
+          "5 MB more in one month: the journal is closed as it passes 4 MB (\(left >> 10) KB left), no line lost")
+    // an archive that can't be read is an error, never a shorter history; a newer version's register is left alone
+    try! Data("junk".utf8).write(to: packed.appendingPathComponent("2026-10.jsonl.lzfse"))
+    check((try? j.history()) == nil, "a damaged month: no history, rather than one with a gap")
+    let k = fresh("newer"); k.note("edit", revision: 1, purchase: id, facts: [], at: D(2026, 10, 5))
+    try! Data(#"{"registerVersion":9}"#.utf8).write(to: k.file)
+    check(k.rotate(now: D(2026, 12, 1)) == nil && fm.fileExists(atPath: k.journal.path) && !fm.fileExists(atPath: k.folder.path + "/archive"), "beside a newer version's register nothing is put away")
+
     // nothing said about any account: no files at all
     let none = fresh("e", nil)
     billing(none).refresh(force: true)
