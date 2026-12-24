@@ -7,7 +7,10 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   `cl_*`, as `cl_ui`). Never a new view, panel, window, button style or AppKit view in `Sources/`, and no new file there that
   imports SwiftUI. The name is the one variable `ui_module_name` in `scripts/ui-module.sh`.
 - A view in the module takes values and closures, never a singleton and never a whole app model: the app passes in what it
-  shows and what to do (`Feed<Value>`, ProfileCore's, carries a live value). The module may import SwiftUI,
+  shows and what to do (`Feed<Value>`, ProfileCore's, carries a live value the app sets; `LiveValue` one it works out from its own
+  objects when the view asks; `LiveOwner` keeps an object of the app's as long as the view). The app's side is an `extension` of the
+  view in the `Sources/` file of the same subject, with an `init` that takes the app's types: that file imports `audit_ui`, not
+  SwiftUI (one that has to name a `Binding`, a `Color` or an `AnyView` sits in a page that still has it). The module may import SwiftUI,
   AppKit, Foundation, Charts, cl_ui's CLUI and CLUITokens, and the kit's ProfileCore, AddressPrivacy and MenuRows only; no Runs, ClaudeAuth,
   UserDefaults, FileManager, Process, NSWorkspace, open/save panels, `DispatchQueue.global`, `.shared`;
   `module_rules` in `scripts/modules.sh` is the lint, and it fails the build before the module compiles.
@@ -29,8 +32,9 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 - `DockTile/` (the plug-in) and `IconHost/` (the program of every profile's Dock icon app) take no SwiftUI at all, and nothing that
   reads a sign-in, runs a program or asks the network. Their sources are the short lists in `scripts/dock-programs.sh`; what they
   hold is checked on the built files (`scripts/isolation.sh`, by `scripts/app-report.sh` and `Checks/run.sh docktile`).
-- The shared look files (`Faces.swift`, `Style.swift`, `Settings.swift`, `SettingsLayout.swift`) are being cut down for the
-  shared UI library (cl_ui): check with the hub before editing them.
+- What is left of the UI in `Sources/` is eight pages (`Settings.swift`, `Launcher.swift`, `NewAccount.swift`, `ImportPage.swift`,
+  `ExportPage.swift`, `MenuBar.swift`, `SwitchPage.swift`, `RestorePage.swift`), which move next; every other file there has no
+  SwiftUI. A control cl_ui has (swatches, tiles, the preview strip, wrapping chips) is cl_ui's: never a copy here.
 
 ## Building and checking
 
