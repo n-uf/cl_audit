@@ -131,6 +131,13 @@ enum BackupRetention {
 
     struct Candidate: Equatable { var profile: String; var id: String; var createdAt: Date; var logicalBytes: Int64 }
 
+    /// How the list of what may go begins on the page, the one note that is true only as long as that list is.
+    static let mayGo = "May go: "
+    /// What of the page's note a new look leaves: all of it, but for the list of what may go once other backups may.
+    static func carried(_ note: String?, was: [Candidate], now: [Candidate]) -> String? {
+        note.flatMap { $0.hasPrefix(mayGo) && was != now ? nil : $0 }
+    }
+
     struct Plan: Equatable {
         var mode = Policy.Mode.ask
         var budgetBytes: Int64 = 0

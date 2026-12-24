@@ -3354,7 +3354,24 @@ MainActor.assumeIsolated {
         BackupPrefs.shared.days = 3650
         check(comes { keeper.state?.budget.keepDays == 3650 && keeper.state?.budget.candidates == 0 } && keeper.state!.note.isEmpty, "And any under: the list goes too (\(keeper.state!.note.prefix(60)))")
         BackupPrefs.shared.days = 30
-        check(comes { keeper.state?.budget.keepDays == 30 }, "(back)")
+        check(comes { keeper.state?.budget.keepDays == 30 && (keeper.state?.budget.candidates ?? 0) > 1 }, "(back)")
+        // a look nobody's choice asked for (the page shown again, the few-hourly one): the list stays while it is true, and no longer
+        var looks = 0
+        @MainActor func looked() -> Bool {
+            // (a file more in the data folder, so that every look finds something new to show)
+            looks += 1; write(Store.folder.path + "/looked-\(looks).bin", String(repeating: "x", count: 200_000 * looks))
+            var came = false; let w = feed.onChange { _ in came = true }; defer { feed.stop(w) }
+            keeper.refresh(force: true); return comes { came }
+        }
+        defer { for n in 1...max(looks, 1) { try? fm.removeItem(atPath: Store.folder.path + "/looked-\(n).bin") } }
+        keeper.actions.showCandidates()
+        let listed = keeper.state!.note, may = keeper.state!.budget.candidates
+        check(listed.hasPrefix("May go: ") && looked() && keeper.state!.note == listed && keeper.state!.budget.candidates == may, "looked at again with nothing changed: the list stays")
+        let store = SessionsBackup.store(one)!, oldest = try! BackupRetention.plan(store, profiles: ["bk"], policy: StorageWork.policy(store)).candidates[0]
+        try! store.pin(oldest.profile, oldest.id, true)
+        check(looked() && keeper.state!.budget.candidates == may - 1 && keeper.state!.note.isEmpty, "…one of them pinned meanwhile: the list that named it goes (\(keeper.state!.note.prefix(60)))")
+        try! store.pin(oldest.profile, oldest.id, false)
+        check(looked() && keeper.state!.budget.candidates == may && keeper.state!.note.isEmpty, "(back)")
         check(keeper.feed === feed, "the page's feed is the same one throughout")
     }
     // (each of these blocks is another opening of the app, with a keeper of its own: the one before is gone before a folder is chosen)
