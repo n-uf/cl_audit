@@ -35,17 +35,32 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 - The suites and renders make a page with a binding, or reach a card of it, through `Checks/support/Pages.swift`, never through code
   in the app.
 
+## Network and credential safety
+
+- All requests that carry a sign-in token go through `DirectTransport` (`Sources/DirectTransport.swift`): an ephemeral `URLSessionConfiguration` per request (`urlCache = nil`, `urlCredentialStorage = nil`, `httpCookieStorage = nil`, `httpShouldSetCookies = false`), a bounded response body (`DirectTransport.maxBytes`), and strict HTTPS same-host/port redirect validation (`shouldFollowRedirect`).
+- `URLSession.shared` and `URLSessionConfiguration.default` are statically banned across `Sources/`, `Modules/`, `DockTile/`, `IconHost/`, and `Widget/` (`scripts/static-gates.sh net`). Legacy `Cache.db*` files (`Cache.db`, `Cache.db-journal`, `Cache.db-wal`, `Cache.db-shm`) are purged on startup.
+
+## Fail-closed dual persistence and projection
+
+- `accounts.json` and `status/<id>.json` (`0600`) are **strictly Claude-only**, preserving external tooling compatibility, move receipts, and older installs.
+- Non-Claude profiles live in the sibling sidecar store `tools.json` and `tool-status/<id>.json` (`0600`), managed via `ToolProfiles`, `ProviderCapabilities`, and `ProfileCatalog` (unknown providers and fields round-trip losslessly). Compact 2-slot (`5-hour`, `Week`) limit projection follows the `PrimaryLimits` convention alongside `FreshnessPolicy` (legacy `ProfileCore` calculators and `ClaudeAsk` are deprecated; add no new rules there).
+- File writes and locks are fail-closed: `O_NOFOLLOW`, `0600` files, `0700` directories, `F_FULLFSYNC`, atomic temp-and-rename, and `flock` locks that throw on timeout or symlink (never proceed unlocked).
+- Always normalize paths with **pure UTF-8 lexical normalization** before `O_NOFOLLOW` — **never** call `URL.standardizedFileURL` or `standardized`, which on macOS delegates to `NSString.standardizingPath` and resolves symlinks when `..` is present and the target exists.
+- Never hash `Data` (`Data.hashValue` has an 80-byte truncation bug on macOS `<= 26`): use `CryptoKit.SHA256` or exact byte/hex helpers.
+- **Extension projection (planned — pending merge on `main`):** `public-summaries/surfaces/` (`index.json` plus opaque per-profile files) is the target read-only, PII-free projection boundary for `Widget`. Future shared tiers `cl_shell` (opt-in UI bridge) and `cl_devkit` (shared gates/toolchain) are likewise planned and not yet active on `main`.
+
 ## Building and checking
 
-- Build only through the heavy queue: `~/.claude/bin/heavy.sh -- ./build.sh --no-install` (`--clean` removes the built
+- Build only through the heavy queue: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- ./build.sh --no-install` (`--clean` removes the built
   modules; a module whose sources, flags and imports are unchanged is skipped). Never plain `./build.sh`.
-- Suites: `~/.claude/bin/heavy.sh -- Checks/run.sh <suite>`, one at a time; never a full render run (`RENDER_ONLY=<prefix>`
+- Suites: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- Checks/run.sh <suite>`, one at a time; never a full render run (`RENDER_ONLY=<prefix>`
   for pictures). `Checks/run.sh audit_ui` checks the UI module on its own, `uiguard` the guard.
-- `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/` are built in the Swift 6 mode, with no warning of it and no new
-  `nonisolated(unsafe)`; `Sources/` is still in the Swift 5 mode. So what they share with the app must compile in both, and what the app calls on
-  the main actor is `@preconcurrency @MainActor`. Quick typecheck of those four: `~/.claude/bin/heavy.sh -- scripts/package.sh`
+- Static gates: `./scripts/static-gates.sh` (`ui`, `leaks`, `launcher`, `package`, `net`, `ci`) reads the repository only (seconds, no compiler, same on Linux and macOS; `nuf.yaml` declares it for free Linux runners). Remote `$0` macOS offload via `nuf-run --macos` will apply once macOS check sets land in `nuf.yaml` on `main`.
+- `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/` are built in the Swift 6 mode, with no warning of it and zero new
+  `nonisolated(unsafe)` (ratchet existing uses toward `0`; guard shared state with `OSAllocatedUnfairLock`, `actor`, or `@MainActor`). `Sources/` is still in the Swift 5 mode: extract off-main `actor`s before annotating `ObservableObject`s `@MainActor` (avoids deadlocks), keep shared boundaries compiling in both modes, and mark main-actor entry points `@preconcurrency @MainActor`. Quick typecheck of the four Swift 6 targets: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- scripts/package.sh`
   (`Package.swift`; a file added to the tile's or the widget's list goes there too, with a link in `SwiftPM/`:
   `scripts/static-gates.sh package` says what is missing).
+- **Always qualify `Darwin.` on POSIX syscalls (`Darwin.poll`, `Darwin.read`, `Darwin.mkdir`, etc.) in `Sources/*.swift`:** test suites (`Checks/*/main.swift`) compile into the same module and declare top-level `let` bindings (`let poll`, `let read`) that shadow bare C calls.
 - cl_kit, cl_ui and agent-usage can each be a local checkout for a try: `CL_KIT_LOCAL`, `CL_UI_LOCAL`, `AGENT_USAGE_LOCAL`
   (`scripts/modules.sh`, `scripts/agent-usage.sh`). Such a build is never installed or released.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.
