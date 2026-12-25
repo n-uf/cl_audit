@@ -862,6 +862,86 @@ MainActor.assumeIsolated {
         }
         w.contentView = nil
     }
+
+    // ---- a profile turned off: the Profile card's Enabled switch, the tiles and the note, in every face and width
+    final class Turned: ObservableObject { @Published var on = true }
+    let turned = Turned()
+    let tileIcon = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { NSColor.systemTeal.setFill(); $0.fill(); return true }
+    /// The tile bar's two tiles (the second beside the one that is turned off) and the Profile card, as Settings has them.
+    struct Profiled: View {
+        @ObservedObject var turned: Turned
+        let width: CGFloat, icon: NSImage
+        private var value: AccountSettingsValue {
+            var v = AccountSettingsValue()
+            v.name = "Work"; v.label = "WORK"; v.shownName = "Work"; v.choices.enabled = turned.on
+            v.accents = ["a", "b", "c"].map { ColourOption(id: $0, title: $0, colors: [.systemPink]) }; v.accent = "a"
+            return v
+        }
+        private func tile(_ id: String) -> AccountTile {
+            AccountTile(live: LiveValue([turned]) { .init(icon: icon, name: id, sub: id == "Work" ? "~/.c" : "~/.claude", light: .systemPink, selected: id == "Work", disabled: id == "Work" && !turned.on) },
+                        choose: {}, remove: {}, display: { SwitchTileDisplay(live: LiveValue { nil }, open: {}) })
+        }
+        var body: some View {
+            var actions = AccountSettingsActions()
+            actions.choose = { now, _ in turned.on = now.enabled }
+            let parts = AccountSettingsParts(waiting: { fatalError() }, sessions: { fatalError() }, menuBar: { fatalError() }, claudeMissing: { fatalError() }, strip: { fatalError() },
+                                             ended: { fatalError() }, billing: { fatalError() }, folders: { [] }, runsWords: { "" })
+            return VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) { tile("Work"); tile("Side") }.fixedSize()
+                AccountSettingsPage(v: value, actions: actions, parts: parts, privacy: AddressPrivacy.shared, width: width, picked: nil).accountCard
+                    .environment(\.settingsColumnWidth, width)
+                SCard(title: "Alerts") { SRow(label: "Refresh every", first: true) { SSwitch(isOn: .constant(true), on: "on", off: "off") } }.resting(!turned.on)
+                DisabledNote(words: .init(title: "All profiles disabled", detail: "Nothing is read. Turn a profile on in Settings: everything set for it is kept."), open: {})
+            }
+            .frame(width: width, alignment: .topLeading)
+            .background(ChassisBackground())
+        }
+    }
+    let presses = NSSelectorFromString("accessibilityPerformPress")
+    for face in [Face.std, .black, .silver] {
+        for contrast in [false, true] {
+            for width in stride(from: CGFloat(320), through: 460, by: 20) {
+                let name = "\(face.rawValue)\(contrast ? ", high contrast" : ""), \(Int(width)) pt"
+                var cut: [CutLabel] = []
+                turned.on = true
+                let (w, host) = window(Profiled(turned: turned, width: width, icon: tileIcon).face(face, highContrast: contrast).collectingCutLabels(edges: true) { cut = $0 },
+                                       CGSize(width: width, height: 620))
+                settle(host)
+                let on = elements(host), height = host.fittingSize.height, whole = cut
+                let sw = on.first { $0.name == "Enabled" }
+                check(whole.isEmpty, "\(name), enabled: no label is cut (\(whole))")
+                check(sw != nil && (read(sw!.object, "accessibilityValue") as? String).map { ["on", "1"].contains($0) } ?? ((read(sw!.object, "accessibilityValue") as? NSNumber)?.intValue == 1),
+                      "\(name): the switch is read as Enabled, on (\(sw.map { "\(read($0.object, "accessibilityValue") ?? "nil")" } ?? "none"))")
+                _ = sw?.object.perform(presses)
+                settle(host); settle(host)
+                let off = elements(host)
+                check(!turned.on && cut.isEmpty, "\(name), disabled: no label is cut (\(cut))")
+                let said = off.first { $0.name == "Enabled" }.flatMap { read($0.object, "accessibilityValue") }.map { "\($0)" }
+                check(said == "off" || said == "0", "\(name): …and off once pressed (\(said ?? "none"))")
+                // every control where it was: its left and top edges and its width to half a point, its height too but for the switch itself,
+                // which cl_ui draws a point deeper while it is off. The tile's own name says Disabled now
+                let moved = zip(on, off).filter { a, b in
+                    abs(a.frame.minX - b.frame.minX) > 0.5 || abs(a.frame.maxY - b.frame.maxY) > 0.5 || abs(a.frame.width - b.frame.width) > 0.5
+                        || (a.name != "Enabled" && abs(a.frame.height - b.frame.height) > 0.5)
+                }
+                check(on.count == off.count && moved.isEmpty && abs(host.fittingSize.height - height) <= 0.5, "\(name): turned off, no control moves or changes its size (\(moved.map { "\($0.0.name) \($0.0.frame) \($0.1.frame)" }))")
+                let tiles = off.filter { $0.name.uppercased().hasPrefix("WORK") || $0.name.uppercased().hasPrefix("SIDE") }.map(\.name)
+                check(tiles.contains { $0.contains("Disabled") } && !on.contains { $0.name.contains("Disabled") } && !tiles.contains { $0.uppercased().hasPrefix("SIDE") && $0.contains("Disabled") },
+                      "\(name): its tile says Disabled, and only its (\(tiles))")
+                if width == 320 || width == 460 {
+                    host.appearance = NSAppearance(named: FaceTheme.of(face).light ? .aqua : .darkAqua)
+                    settle(host)
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        let out = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent().appendingPathComponent("out")
+                        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("disabled-\(face.rawValue)\(contrast ? "-hc" : "")-\(Int(width)).png"))
+                    }
+                }
+                w.contentView = nil
+            }
+        }
+    }
+    check(FaceTheme.of(.std).animation(.standard, reduceMotion: true) == nil && FaceTheme.of(.std).animation(.standard, reduceMotion: false) != nil, "the dimming is animated, and at once with Reduce motion")
 }
 
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
