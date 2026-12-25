@@ -6,7 +6,7 @@ Status: version 1 of the contract, written against cl_audit main (`fe0dcc47`). T
 ## What this is for
 
 cl_audit's background agent already reads each profile's Claude usage (the 5-hour limit, the week, a model's own week,
-credits) and keeps it up to date in a small file per profile. The Dock tile and the widget read those files. Other local
+credits) and keeps it up to date in a small file per profile. The Dock tile reads those files. Other local
 tools (a spend board, a provider-usage tool, an editor) can read the same files instead of asking Anthropic again, and can
 check their own Claude reader against the test cases.
 
@@ -246,8 +246,8 @@ These keys always hold the real address, in clear text, in a file any process ru
 
 `numbersOwner` is the only address-bearing key a reader may use, and only to show to the person themself (never to log or to
 send away); use `numbersAccount` and `numbersOrganization` to identify a seat. If a third party must not see addresses, it
-must not read these files, or must drop those keys on read. Changing cl_audit to write hashed or masked addresses, or to
-write a second, address-free file, is a separate decision; it is not done here.
+must not read these files, or must drop those keys on read. Changing cl_audit to write hashed or masked addresses here is a
+separate decision; it is not done. (The address-free files in `public-summaries/` are the widget's own, not a contract.)
 
 **Free text and private details.** `problem`, `renewNote`, `resolved.line`, `plan` capitalisation and wording, `source`,
 the exact `state` text after `failed(`, `waiting[]` (the session, the folder's last name, the reason and time of each Claude Code
@@ -262,9 +262,11 @@ may honour it, but it is not promised.)
 **Other files in the folder.**
 - `accounts.json`: the profile list with names, folder paths, addresses and settings. Private. Only `accounts[].id` and
   `accounts[].pollMinutes` are promised (section 5, for the age rules); everything else in it, names included, is not.
-- `capacity.json`: the drawn frames of the Capacity widget. A derived view with its own `version` key and mode 0600; it
-  hides addresses when "Show emails" is off. Not part of this contract.
-- `widget.json`, `status/<id>.prev`, and any other file: not part of the contract.
+- `public-summaries/`: all the sandboxed widget may read, mode 0600 in folders of mode 0700. `surfaces/` has each enabled
+  profile's name and what may be shown of its numbers, with no address, folder or account id; `capacity.json` the drawn frames of the
+  Capacity widget (its own `version` key; it hides addresses when "Show emails" is off); `widget.json` the widgets' look. Not part of
+  this contract.
+- `status/<id>.prev`, and any other file: not part of the contract.
 
 **File mode.** The file's mode (0644 today) and the folder's location under Application Support are today's behaviour. A
 tool should find the folder from this page, not from the app's bundle.

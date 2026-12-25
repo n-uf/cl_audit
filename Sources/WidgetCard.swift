@@ -1,5 +1,5 @@
-// Settings ▸ General ▸ Widget, the app's side: the widget's look (saved to usage-n-uf/widget.json, which the widget reads; macOS
-// redraws the widgets on the desktop straight away) and the profiles its preview shows. The card is audit_ui's (WidgetCard.swift);
+// Settings ▸ General ▸ Widget, the app's side: the widget's look (saved to usage-n-uf/public-summaries/widget.json, which the widget
+// reads; macOS redraws the widgets on the desktop straight away) and the profiles its preview shows. The card is audit_ui's (WidgetCard.swift);
 // the widget in it is the real one, Widget/WidgetViews.swift.
 
 import audit_ui
@@ -10,7 +10,12 @@ import os
 
 final class WidgetPrefs: ObservableObject {
     static let shared = WidgetPrefs()
-    @Published private(set) var look = WidgetLook.load()
+    @Published private(set) var look: WidgetLook
+
+    private init() {
+        PublicSummaries.migrateLook()          // (a look saved by an earlier version, before the first one saved here would hide it)
+        look = WidgetLook.load()
+    }
 
     func set(_ l: WidgetLook) {
         look = l

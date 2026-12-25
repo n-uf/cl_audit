@@ -1,10 +1,11 @@
 // What the cl_audit widget draws, shared by the widget (Widget.swift, a sandboxed extension) and cl_audit itself (the
-// Widget card in Settings ▸ General shows the real widget as its preview). No WidgetKit here; from Sources/ only the status
-// record and its codec (Sources/StatusRecord.swift, which the widget's build compiles in too) and TileCountdown, so both
-// programs build it. Its rules are cl_kit's ProfileCore. Names start with W (or Widget) so they don't meet cl_audit's own.
+// Widget card in Settings ▸ General shows the real widget as its preview). No WidgetKit here; from Sources/ only the summaries it
+// reads (PublicSummaries.swift), the age thresholds and words of StatusRecord.swift, and TileCountdown, which the widget's build
+// compiles in too, so both programs build it. Its rules are cl_kit's ProfileCore. Names start with W (or Widget) so they don't
+// meet cl_audit's own.
 //
-// The look is kept in usage-n-uf/widget.json, which cl_audit writes and the widget reads (its sandbox may read that
-// folder only): the plate (System, Std, Black, Silver) and how the limits are drawn (Glow, Rings, Numbers, Segments,
+// The look is kept in usage-n-uf/public-summaries/widget.json, which cl_audit writes and the widget reads (its sandbox may read
+// public-summaries only): the plate (System, Std, Black, Silver) and how the limits are drawn (Glow, Rings, Numbers, Segments,
 // Pace). One layout fits every size: one or two profiles get large limits with their reset times, centred in the
 // widget; more profiles get a row each. Fable's limit shows where the profile's settings say so.
 
@@ -60,64 +61,50 @@ struct WidgetProfile: Identifiable {
 }
 
 enum AgentFiles {
-    /// The real home folder: inside the widget's sandbox NSHomeDirectory() is its own container.
+    /// The one folder the widget may read, public-summaries in cl_audit's own, under the real home folder: inside the widget's sandbox
+    /// NSHomeDirectory() is its own container.
     static var folder: URL {
         let home = getpwuid(getuid()).flatMap { String(validatingUTF8: $0.pointee.pw_dir) } ?? NSHomeDirectory()
-        return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/usage-n-uf")
-    }
-
-    private struct Accounts: Decodable { let accounts: [Entry] }
-    private struct Entry: Decodable {
-        let id: String; let name: String; let accent: String?; let showFable: Bool?; let pollMinutes: Int?; let enabled: Bool?
-        /// Off: the profile is disabled in cl_audit (AccountEntry.enabled), and the widget leaves it out.
-        var on: Bool { enabled ?? true }
-    }
-
-    private static func accounts(in dir: URL) -> Accounts? {
-        (try? Data(contentsOf: dir.appendingPathComponent("accounts.json"))).flatMap { try? JSONDecoder().decode(Accounts.self, from: $0) }
+        return PublicSummaries.folder(in: URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/usage-n-uf"))
     }
 
     /// There are profiles, and every one is disabled: the widget says that, never "No profiles yet".
-    static func allDisabled(in dir: URL = folder) -> Bool { accounts(in: dir).map { !$0.accounts.isEmpty && !$0.accounts.contains(where: \.on) } ?? false }
+    static func allDisabled(in dir: URL = folder) -> Bool { PublicSummaries.index(in: dir)?.allDisabled ?? false }
 
     /// The widget's thresholds: the app's formula (StatusAges) over the read interval, 1 to 60 as AccountEntry reads it. The
     /// widget names no account, so in the split it shows none of Terminal's numbers (splitShowsNumbersOwner stays off).
     static func ages(pollMinutes: Int?) -> Headline.Ages { StatusAges.of(pollMinutes: min(max(pollMinutes ?? 5, 1), 60)) }
 
-    /// `dir`: cl_audit's folder (a check passes its own throwaway one).
+    /// The enabled profiles in their order. `dir`: the public-summaries folder (a check passes its own throwaway one).
     static func load(from dir: URL = folder, now: Date = Date()) -> [WidgetProfile] {
-        guard let list = accounts(in: dir) else {
-            wlog.error("widget: can't read the profiles file")
+        guard let index = PublicSummaries.index(in: dir) else {
+            wlog.error("widget: no summaries to read")
             return []
         }
-        let profiles = list.accounts.filter(\.on).map { e -> WidgetProfile in
-            var p = WidgetProfile(id: e.id, name: e.name, accent: e.accent ?? "orange")
-            // the record through the app's own codec and ProfileCore's Headline, as the menu bar and the Dock icon read it
-            // (Store.status(for:)): no numbers past a reset or for a sign-in that is expired or gone, none in the split or for
-            // another reading than the label's, and none full when old (the app's thresholds, StatusAges: the read
-            // interval, 5 minutes at least, plus a minute) or when their account couldn't be confirmed. Numbers read for
-            // another account than the profile's (the one it was on before a switch) never show: the record's own answer
-            // says so (the resolver's stale reading), never the profile's seat address read here.
-            if let d = try? Data(contentsOf: dir.appendingPathComponent("status/\(e.id).json")),
-               let raw = StatusCodec.decode(d)?.current(now: now) {
-                let ages = Self.ages(pollMinutes: e.pollMinutes)
-                let s = raw.shown(raw.headline(now: now, ages: ages), now: now)
-                p.updated = s.updatedAt
-                p.old = s.updatedAt.map { now.timeIntervalSince($0) > max(ages.greyAfter ?? ages.freshFor, ages.freshFor) } ?? false
-                p.noFive = s.noFiveHour ?? false
-                p.ended = s.noPlan
-                p.plan = s.plan
-                p.five = s.fiveHour; p.fiveResets = s.fiveHourResets
-                p.week = s.weekly; p.weekResets = s.weeklyResets
-                if e.showFable ?? true {
-                    let f = s.scoped?.first { $0.name == "Fable" }
-                    p.fable = f?.percent; p.fableResets = f?.resets
-                }
-            }
-            return p
-        }
+        let profiles = index.order.prefix(PublicSummaries.maxProfiles).compactMap { PublicSummaries.surface($0, in: dir, now: now) }.map { profile($0, now: now) }
         wlog.log("widget: read \(profiles.count) profiles")
         return profiles
+    }
+
+    /// A summary as it stands at `now`. Whose the numbers are, and whether they may show at all, was judged by cl_audit as it wrote the
+    /// summary (PublicSummaries.surface(_:record:)). Here is what time changes, by ProfileCore's Headline as everywhere: no number past
+    /// its reset, and none full when old (the app's thresholds, StatusAges: the read interval, 5 minutes at least, plus a minute).
+    static func profile(_ s: PublicSummaries.Surface, now: Date) -> WidgetProfile {
+        var p = WidgetProfile(id: s.id, name: s.name, accent: s.accent)
+        let ages = Self.ages(pollMinutes: s.pollMinutes)
+        let answer = Headline.of(Headline.Owner(), signedIn: true, readAt: s.updatedAt, now: now, ages: ages)
+        func limit(_ percent: Double?, _ resets: Date?) -> (Double?, Date?) {
+            answer.limit(percent, resets: resets, readAt: s.updatedAt, now: now).map { ($0.percent, $0.resets) } ?? (nil, nil)
+        }
+        p.updated = s.updatedAt
+        p.old = s.updatedAt.map { now.timeIntervalSince($0) > max(ages.greyAfter ?? ages.freshFor, ages.freshFor) } ?? false
+        p.noFive = s.noFiveHour ?? false
+        p.ended = s.ended ?? false
+        p.plan = s.plan
+        (p.five, p.fiveResets) = limit(s.fiveHour, s.fiveHourResets)
+        (p.week, p.weekResets) = limit(s.weekly, s.weeklyResets)
+        if s.showFable { (p.fable, p.fableResets) = limit(s.fable, s.fableResets) }
+        return p
     }
 
     static let demo = [
@@ -173,16 +160,11 @@ struct WidgetLook: Codable, Equatable {
         timeGone = timeGoneChosen ? (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark : .mark
     }
 
-    static var file: URL { AgentFiles.folder.appendingPathComponent("widget.json") }
-
-    static func load() -> WidgetLook {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(WidgetLook.self, from: $0) } ?? WidgetLook()
-    }
-
-    /// cl_audit only (the widget may not write).
-    func save() throws {
-        let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
-        try enc.encode(self).write(to: Self.file, options: .atomic)
+    /// The look saved in `dir` (the public-summaries folder); the default one when there is none, or it can't be read. (Saving it is
+    /// cl_audit's alone: Sources/PublicSummariesWriter.swift.)
+    static func load(from dir: URL = AgentFiles.folder) -> WidgetLook {
+        PublicSummaries.read([PublicSummaries.lookName], in: dir, max: PublicSummaries.maxLook)
+            .flatMap { try? JSONDecoder().decode(WidgetLook.self, from: $0) } ?? WidgetLook()
     }
 }
 

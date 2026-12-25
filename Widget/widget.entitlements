@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- macOS runs widgets sandboxed; this one may only read the cl_audit agent's folder -->
+  <!-- macOS runs widgets sandboxed; this one may only read the summaries cl_audit writes for it (Sources/PublicSummaries.swift) -->
   <key>com.apple.security.app-sandbox</key><true/>
   <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
   <array>
-    <string>/Library/Application Support/usage-n-uf/</string>
+    <string>/Library/Application Support/usage-n-uf/public-summaries/</string>
   </array>
 </dict>
 </plist>

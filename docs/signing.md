@@ -74,10 +74,11 @@ The hardened runtime blocks a few things unless an entitlement allows them. What
 | JIT, unsigned memory, DYLD variables, debugging | Not used | None |
 
 The widget keeps its own `Widget/widget.entitlements`: the App Sandbox (WidgetKit requires it) and one read-only
-exception for `~/Library/Application Support/usage-n-uf/`. A `temporary-exception` entitlement is allowed for Developer
-ID apps outside the Mac App Store and needs no provisioning profile; notarization accepts it.
+exception for `~/Library/Application Support/usage-n-uf/public-summaries/`, the summaries cl_audit writes for it. A
+`temporary-exception` entitlement is allowed for Developer ID apps outside the Mac App Store and needs no provisioning
+profile; notarization accepts it.
 
-**App groups:** none are used. The widget reads the agent's folder through its exception, and the apps share
+**App groups:** none are used. The widget reads that one folder through its exception, and the apps share
 preferences by their own bundle identifiers, so no team ID prefix is needed. If one is ever added: on macOS 15 and later
 a Developer ID app's group must be named `TEAMID.something` (the `group.` form needs a provisioning profile), or macOS
 asks the user each time.

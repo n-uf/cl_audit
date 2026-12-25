@@ -3,6 +3,7 @@
 //
 //   ~/Library/Application Support/usage-n-uf/accounts.json   the accounts (edited by the settings window)
 //   ~/Library/Application Support/usage-n-uf/status/<id>.json what each icon last saw (no secrets)
+//   ~/Library/Application Support/usage-n-uf/public-summaries/ what the widget may read of them (PublicSummaries.swift)
 //
 // The settings app ("cl_audit") has no account of its own. Each icon app is a copy of it whose
 // Info.plist carries UsageAccountID, so it knows which entry of accounts.json it shows.
@@ -784,6 +785,7 @@ enum Store {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(ConfigFile(accounts: after, unread: file.unread)).write(to: configURL, options: .atomic)
+        PublicSummaries.sync()                                 // (the widget's side of it, there before anyone is told)
         announce()
         return after
     }
@@ -958,6 +960,7 @@ enum Store {
             SafeFiles.replace(statusFolder.appendingPathComponent("\(id).prev").path, with: bytes)
         }
         SafeFiles.replace(statusFolder.appendingPathComponent("\(id).json").path, with: data)
+        PublicSummaries.sync()
         announceStatus(id)
         return data
     }
@@ -986,6 +989,7 @@ enum Store {
         try? FileManager.default.removeItem(at: statusFolder.appendingPathComponent("\(id).prev"))
         try? FileManager.default.removeItem(at: statusFolder.appendingPathComponent("\(id).json"))
         release(id)
+        PublicSummaries.sync()
     }
 
     /// A short id for a new account, unique among `taken`.

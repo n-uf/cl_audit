@@ -1,6 +1,7 @@
-// CapacityWidgetWriter: the agent keeps the Capacity widget's file (usage-n-uf/capacity.json, Modules/audit_ui/CapacityWidgetValue.swift)
-// up to date. The widget is a sandboxed program that reads that one file for capacity and nothing else, so the agent, which reads usage for
-// every profile and runs with every window closed, works the model out and writes what is drawn (CapacityWidgetBuilder).
+// CapacityWidgetWriter: the agent keeps the Capacity widget's file (usage-n-uf/public-summaries/capacity.json,
+// Modules/audit_ui/CapacityWidgetValue.swift) up to date. The widget is a sandboxed program that reads that one file for capacity and nothing
+// else, so the agent, which reads usage for every profile and runs with every window closed, works the model out and writes what is drawn
+// (CapacityWidgetBuilder).
 //
 // When: a reading is saved, the profiles change, the capacity or billing choices change (the app keeps them in its own preferences, which
 // the agent looks at every beat), Show emails changes (at once: the file never holds an address the setting hides), the machine wakes, and at
@@ -33,16 +34,15 @@ import ProfileCore
 import Runs
 
 final class CapacityWidgetWriter {
-    static let fileName = "capacity.json"
+    static let fileName = PublicSummaries.capacityName
     /// The widget's kind (Widget/Widget.swift).
     static let kind = CapacityWidgetFile.widgetKind
-    static func url(in folder: URL = AppPlaces.folder) -> URL { folder.appendingPathComponent(fileName) }
+    /// The file, in cl_audit's own folder's public-summaries, the one place the widget may read.
+    static func url(in folder: URL = AppPlaces.folder) -> URL { PublicSummaries.folder(in: folder).appendingPathComponent(fileName) }
     /// The file is made again at least this often, whatever changed.
     static let refreshEvery: TimeInterval = 3600
     /// What of a profile's readings the model uses: its pace looks back a week, its line two days, and a week's end the last one.
     static let historyDays = 8.0
-    /// Only the owner reads and writes the file (the widget runs as the same user).
-    static let fileMode = 0o600
 
     private let folder: URL
     private let defaults: UserDefaults
@@ -248,9 +248,9 @@ final class CapacityWidgetWriter {
         if !force && !refresh, let last = lastFrames, last == file.frames { lastSignature = sig; return }
         guard let data = file.encoded() else { fail("the file couldn't be encoded"); return }
         do {
-            try Self.write(data, to: Self.url(in: folder), folder: folder)
+            try Self.write(data, folder: folder)
         } catch {
-            fail("the file couldn't be written: \(error.localizedDescription)")
+            fail("the file couldn't be written: \(PlainWords.why(error))")
             return                                   // (the signature stays: the next look tries again)
         }
         writes += 1
@@ -264,27 +264,30 @@ final class CapacityWidgetWriter {
         if blur() { Self.removeFile(in: folder) }
     }
 
-    /// The bytes to `url` atomically, readable by the owner only: a temporary file made with that mode, then renamed over the old one.
-    static func write(_ data: Data, to url: URL, folder: URL) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let tmp = folder.appendingPathComponent(".\(fileName).\(getpid()).tmp")
-        try? fm.removeItem(at: tmp)
-        guard fm.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: fileMode]) else { throw CocoaError(.fileWriteUnknown) }
-        guard rename(tmp.path, url.path) == 0 else {
-            try? fm.removeItem(at: tmp)
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+    /// The bytes in the file's place whole, readable by the owner only (PublicSummaries.write). An earlier version's file goes then.
+    static func write(_ data: Data, folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try PublicSummaries.write(data, as: fileName, base: folder)
+        removeEarlier(in: folder)
     }
 
-    /// The file removed (nothing to do when it isn't there).
-    static func removeFile(in folder: URL) { try? FileManager.default.removeItem(at: url(in: folder)) }
+    /// The file removed, and an earlier version's (nothing to do when neither is there).
+    static func removeFile(in folder: URL) {
+        PublicSummaries.remove(fileName, base: folder)
+        removeEarlier(in: folder)
+    }
+
+    /// Where the file was before public-summaries, beside the profiles file: nothing reads it there any more, and it may hold addresses.
+    private static func earlier(in folder: URL) -> String { folder.appendingPathComponent(fileName).path }
+    /// Only a plain file of that name counts as an earlier version's.
+    private static func hasEarlier(in folder: URL) -> Bool { var st = stat(); return lstat(earlier(in: folder), &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG }
+    private static func removeEarlier(in folder: URL) { if hasEarlier(in: folder) { unlink(earlier(in: folder)) } }
 
     /// The app's side of Show emails turning off while no agent runs (nothing else would take the addresses out of the file): the file is
     /// removed and macOS asked to draw the widget again (it says "Open cl_audit" until the agent is back). With the agent running, it does
     /// this itself, at once (`privacyChanged`).
     static func hideWithoutAgent(hidden: Bool, agentRuns: Bool, folder: URL = AppPlaces.folder, reload: () -> Void) {
-        guard hidden, !agentRuns, FileManager.default.fileExists(atPath: url(in: folder).path) else { return }
+        guard hidden, !agentRuns, FileManager.default.fileExists(atPath: url(in: folder).path) || hasEarlier(in: folder) else { return }
         removeFile(in: folder)
         reload()
     }

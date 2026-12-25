@@ -1,9 +1,10 @@
 // The cl_audit widget: every profile's 5-hour and weekly limits on the desktop or in Notification Center.
 //
 // A separate, sandboxed program (an app extension inside cl_audit.app, built by build.sh, not part of Sources/). It only
-// reads what cl_audit writes: usage-n-uf/accounts.json for the profile names, status/<id>.json for the numbers,
-// capacity.json for the Capacity widget (the second widget, below) and widget.json for the look of both, through one
-// read-only sandbox exception for that folder. No Keychain, no network, no writing. What the first draws is
+// reads what cl_audit writes for it in usage-n-uf/public-summaries/ (Sources/PublicSummaries.swift): surfaces/ for the profiles'
+// names and numbers, capacity.json for the Capacity widget (the second widget, below) and widget.json for the look of both,
+// through one read-only sandbox exception for that folder. The profiles file, the records, the backups and the transcripts are
+// closed to it. No Keychain, no network, no writing. What the first draws is
 // WidgetViews.swift, which cl_audit's Settings use as the widget's preview too; what the second draws is the UI module's
 // (Modules/audit_ui/CapacityWidgetViews.swift), linked in.
 

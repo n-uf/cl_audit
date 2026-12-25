@@ -53,7 +53,8 @@ if args.count >= 2, args[1] == "--sync" {
     print(log.isEmpty ? "icons are up to date" : log.joined(separator: "\n"))
     print(Agent.ensureRunning())
     // macOS redraws placed widgets only when their app asks (or on its own schedule, which can take hours): after an
-    // update the widgets get the new widget program's drawing now
+    // update the widgets get the new widget program's drawing now, from summaries that are there
+    PublicSummaries.start()
     WidgetCenter.shared.reloadAllTimelines()
     RunLoop.current.run(until: Date().addingTimeInterval(1))     // let the request reach macOS before this run ends
     print("widgets: asked macOS to redraw them")

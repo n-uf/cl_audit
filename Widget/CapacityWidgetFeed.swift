@@ -1,7 +1,7 @@
 // What the Capacity widget reads and puts on its plate, shared by the widget (Widget.swift, a sandboxed extension), cl_audit's checks and
-// its render pictures. The widget reads one file for capacity, usage-n-uf/capacity.json, which the agent writes (Sources/CapacityWidgetWriter.swift):
-// frames of what is drawn (Modules/audit_ui/CapacityWidgetValue.swift). It reads no profile, no record, no preference and no Claude file for it,
-// and draws it with the module's own views (Modules/audit_ui/CapacityWidgetViews.swift: the timeline of the Dashboard's card and its words).
+// its render pictures. The widget reads one file for capacity, usage-n-uf/public-summaries/capacity.json, which the agent writes
+// (Sources/CapacityWidgetWriter.swift): frames of what is drawn (Modules/audit_ui/CapacityWidgetValue.swift). It reads no profile, no
+// record, no preference and no Claude file for it, and draws it with the module's own views (Modules/audit_ui/CapacityWidgetViews.swift: the timeline of the Dashboard's card and its words).
 // The look is the one setting both widgets share (widget.json: the plate), WidgetLook's.
 //
 // A file that isn't there, isn't ours, is too large or is of a version this build doesn't know is no frame at all: the widget says "Open cl_audit".
@@ -14,14 +14,10 @@ enum CapacityWidgetFeed {
     static let kind = CapacityWidgetFile.widgetKind
     static let clickURL = URL(string: "cl-audit://dashboard")
 
-    static var file: URL { AgentFiles.folder.appendingPathComponent("capacity.json") }
-
-    /// The file in `dir` (a check passes its own throwaway folder), or nil.
+    /// The file in `dir` (the public-summaries folder; a check passes its own throwaway one), or nil.
     static func load(from dir: URL = AgentFiles.folder) -> CapacityWidgetFile? {
-        let url = dir.appendingPathComponent("capacity.json")
         // (a regular file under the cap, read whole: a link or something huge is none of ours)
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path), attrs[.type] as? FileAttributeType == .typeRegular,
-              (attrs[.size] as? Int ?? .max) <= CapacityWidgetFile.maxBytes, let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = PublicSummaries.read([PublicSummaries.capacityName], in: dir, max: CapacityWidgetFile.maxBytes) else { return nil }
         if case .file(let f) = CapacityWidgetFile.decode(data) { return f }
         return nil
     }
