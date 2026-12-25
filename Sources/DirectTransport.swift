@@ -24,10 +24,10 @@ enum DirectTransport {
         return c
     }()
 
-    /// Only https on the very host that was asked: the token never follows a redirect elsewhere.
+    /// Only https on the very host and port that were asked: the token never follows a redirect elsewhere.
     static func shouldFollowRedirect(from original: URL?, to next: URL?) -> Bool {
         guard next?.scheme?.lowercased() == "https", let origHost = original?.host?.lowercased(), !origHost.isEmpty else { return false }
-        return next?.host?.lowercased() == origHost
+        return next?.host?.lowercased() == origHost && (original?.port ?? 443) == (next?.port ?? 443)
     }
 
     /// One request's answer. The body is kept only while it is within the cap: a reply that says it is bigger is cancelled at its
@@ -101,8 +101,8 @@ enum DirectTransport {
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0, directory: nil)
     }
 
-    /// The database earlier versions' requests were kept in, with its two side files.
-    static let legacyCacheFiles = ["Cache.db", "Cache.db-wal", "Cache.db-shm"]
+    /// The database earlier versions' requests were kept in, with its side files.
+    static let legacyCacheFiles = ["Cache.db", "Cache.db-journal", "Cache.db-wal", "Cache.db-shm"]
 
     /// Removes that database from cl_audit's and its agent's own cache folders: those files only, and nothing through a link (neither a
     /// folder that is a link nor a file that is one).
@@ -120,8 +120,11 @@ enum DirectTransport {
                 let path = folder + "/" + file
                 guard isKind(S_IFREG, path) else { continue }
                 // (ENOENT: the other of the two, starting at the same time, was first)
-                if Darwin.unlink(path) != 0, errno != ENOENT {
-                    agentLog.error("the old URL cache's \(file, privacy: .public) couldn't be removed (errno \(errno))")
+                if Darwin.unlink(path) != 0 {
+                    let err = errno
+                    if err != ENOENT {
+                        agentLog.error("the old URL cache's \(file, privacy: .public) couldn't be removed (errno \(err))")
+                    }
                 }
             }
         }

@@ -812,8 +812,8 @@ final class UsageReader {
     nonisolated(unsafe) static var profileSeam: ProfileSeam = { _, done in done(nil, false) }      // (a check build never asks the network)
 #else
     nonisolated(unsafe) static var profileSeam: ProfileSeam = { credential, done in
-        DirectTransport.send(request("profile", credential)) { data, resp, _ in
-            done(data, (resp as? HTTPURLResponse)?.statusCode == 200)
+        DirectTransport.send(request("profile", credential)) { data, resp, err in
+            done(data, err == nil && (resp as? HTTPURLResponse)?.statusCode == 200)
         }
     }
 #endif
@@ -1545,8 +1545,8 @@ final class UsageReader {
     nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
 #else
     nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { credential, done in
-        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, _ in
-            done((resp as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
+        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, err in
+            done(err == nil && (resp as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
         }
     }
 #endif

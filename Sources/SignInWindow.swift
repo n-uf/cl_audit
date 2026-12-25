@@ -255,8 +255,8 @@ enum SignInWindow {
         guard case let .signedIn(credential) = KeychainSignIn.read(folder, tool: KeychainSignIn.runSecurity) else { return nil }
         final class Box: @unchecked Sendable { var account: SignedInAccount? }
         let box = Box(), done = DispatchSemaphore(value: 0), mutex = NSLock()
-        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, _ in
-            if (resp as? HTTPURLResponse)?.statusCode == 200, let data {
+        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, err in
+            if err == nil && (resp as? HTTPURLResponse)?.statusCode == 200, let data {
                 mutex.lock(); box.account = SignedInAccount.server(data); mutex.unlock()
             }
             done.signal()

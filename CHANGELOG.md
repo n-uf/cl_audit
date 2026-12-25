@@ -8,6 +8,8 @@ the notes before updating.
 
 ## Unreleased
 
+- **Requests with your sign-in keep nothing on the disk**: OAuth requests to Anthropic use an ephemeral session with no disk cache or
+  cookies, and any earlier `Cache.db*` files in cl_audit's cache folders are removed on startup.
 - **A profile can be turned off without removing it**: Settings ▸ a profile ▸ Profile ▸ **Enabled**. Off, cl_audit doesn't read it, shows it
   nowhere but in Settings and sends no alerts for it; its Dock and menu bar icons go. Its folder, sign-in, history, backups and
   settings are kept, and turning it on brings it back as it was. Claude and your other programs don't notice.
