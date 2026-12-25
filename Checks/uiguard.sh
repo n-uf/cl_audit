@@ -72,6 +72,14 @@ fresh; chmod 000 "$work/$app_file"
 out="$(guard 2>&1)"; rc=$?
 chmod 644 "$work/$app_file"
 if [ "$rc" != 0 ] && grep -q "can't read" <<< "$out"; then pass "an unreadable Swift file in Sources/ fails"; else fail "unreadable Sources/ file: rc=$rc out=$out"; fi
+fresh; printf 'import AppKit\nfinal class LinkedView: NSView {}\n' > "$work/LinkedTarget.swift"
+ln -s "$work/LinkedTarget.swift" "$work/Sources/Linked.swift"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "symlinks are not allowed" <<< "$out"; then pass "a symlinked Swift file in Sources/ fails"; else fail "symlink in Sources/: rc=$rc out=$out"; fi
+fresh; printf 'import SwiftUI\nstruct LinkedModView: View { var body: some View { Text("x") } }\n' > "$work/LinkedModTarget.swift"
+ln -s "$work/LinkedModTarget.swift" "$work/$ui_module_dir/Linked.swift"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "symlinks are not allowed" <<< "$out"; then pass "a symlinked Swift file in the UI module fails"; else fail "symlink in UI module: rc=$rc out=$out"; fi
 
 # 2. SwiftUI views: in a new file, in an app file that imports no SwiftUI, in a folder below Sources/
 fresh
@@ -297,6 +305,19 @@ planted "raw strings: a view declared after a raw string ending in \\\" is seen"
 out="$(guard 2>&1)"; ok=1
 for t in PlantedInRaw PlantedInRaw2 PlantedInRawMulti PlantedInRawEscape PlantedInRawInterp; do grep -q "view type $t in" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
 if [ "$ok" = 1 ]; then pass "raw strings: view names inside raw strings are ignored"; else fail "raw strings: $out"; fi
+for decl in 'let q = #"""#' 'let s = #"""a""#' 'let r = ##"""##'; do
+  fresh
+  printf 'import AppKit\n%s\nfinal class Hidden: NSView {}\n' "$decl" > "$work/Sources/PlantedRawTriple.swift"
+  planted "raw strings: single-line \`$decl\` does not hide a following view" Sources/PlantedRawTriple.swift Hidden
+done
+fresh
+cat > "$work/Sources/PlantedRawMultiValid.swift" <<'EOF'
+import AppKit
+let rawMultiValid = #"""
+final class Fake: NSView {}
+"""#
+EOF
+quiet "raw strings: valid multi-line #\"\"\"...\"\"\"# still ignores a view inside"
 
 # 10. the module stamp (scripts/modules.sh, module_stamp): steady for the same inputs, different for another flag, another source,
 #     or a changed stamp of a module it imports

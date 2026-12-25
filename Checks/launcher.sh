@@ -40,6 +40,18 @@ printf '#!/bin/sh\n[ "$1" = --verify ] || echo "Authority=$SIGNER"\n' > "$bad/bi
 PATH="$bad/bin:$PATH" SIGNER="Apple Development: Somebody" refused "$launcher" "signed neither" "one signed with another certificate"
 PATH="$bad/bin:$PATH" SIGNER="Developer ID Application: Somebody" "$repo/scripts/launcher-pin.sh" "$bad/unsigned" > "$bad/out" 2>&1 && grep -q "not compared" "$bad/out"
 check $? "one signed with a Developer ID: known by its team, its bytes not compared"
+out="$(PATH="$bad/bin:$PATH" SIGNER="Developer ID Application: Somebody" "$repo/scripts/launcher-pin.sh" --release "$bad/unsigned" 2>&1)"; st=$?
+[ "$st" = 0 ] && grep -q "not compared" <<< "$out"
+check $? "--release accepts a Developer ID signature without byte comparison (exit $st)"
+# (a stand-in vtool that reports a different SDK/linker than Launcher/PIN)
+mkdir -p "$bad/mismatch-bin"
+printf '#!/bin/sh\nprintf "sdk 0.0\\nversion 0.0\\n"\n' > "$bad/mismatch-bin/vtool"; chmod +x "$bad/mismatch-bin/vtool"
+out="$(PATH="$bad/mismatch-bin:$PATH" "$repo/scripts/launcher-pin.sh" --release "$launcher" 2>&1)"; st=$?
+[ "$st" = 1 ] && grep -q '^FAIL launcher: release requires the pinned launcher' <<< "$out"
+check $? "--release refuses an ad hoc launcher from another SDK/linker (exit $st)"
+out="$(PATH="$bad/mismatch-bin:$PATH" "$repo/scripts/launcher-pin.sh" "$launcher" 2>&1)"; st=$?
+[ "$st" = 0 ] && grep -q 'launcher: NOTE:' <<< "$out"
+check $? "without --release an ad hoc launcher from another SDK/linker stays exit 0 with NOTE (exit $st)"
 
 # the made-up app's agent, at the one path the launcher may start
 agent="$app/Contents/Library/LoginItems/cl_audit Agent.app/Contents/MacOS/UsageDock"

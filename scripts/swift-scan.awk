@@ -45,7 +45,7 @@ function clean(s,   out, i, n, k, c, c2, c3) {
       for (k = 0; substr(s, i + k, 1) == "#"; k++) {}
       if (substr(s, i + k, 1) == "\"") {
         hn = k; hs = substr(s, i, k)
-        if (substr(s, i + k, 3) == "\"\"\"") { instr = 2; out = out "\"\"\""; i += k + 2 } else { instr = 1; out = out "\""; i += k }
+        if (substr(s, i + k, 3) == "\"\"\"" && substr(s, i + k + 3) ~ /^[ \t\r]*$/) { instr = 2; out = out "\"\"\""; i += k + 2 } else { instr = 1; out = out "\""; i += k }
         continue
       }
     }
