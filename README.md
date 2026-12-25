@@ -1622,7 +1622,7 @@ Restore page and starts as a preview ("Preview · nothing written yet"):
   its transcript and the files in its folder, so one key anywhere in it holds the whole session. **Leave them out** (the
   default) or **Keep them: needs a password**, which forces an encrypted disk image.
 - **Password:** **None: a zip** (made with macOS's own `ditto`, so Finder opens it) or **An encrypted disk image** (AES-256, made
-  with `hdiutil`, read-only compressed). The password is typed twice into secure fields (at least 8 characters), handed to
+  with `hdiutil`, read-only compressed). The password is typed twice into secure fields (at least 12 characters), handed to
   `hdiutil` on its standard input, never as an argument, and emptied from the page the moment the export starts; it is never
   stored, shown again or logged, and lost means the image can't be opened.
 - **Preview:** per project folder (the folder the transcripts ran in, read from the transcripts), "210 · 3.9 GB · 2 in use,

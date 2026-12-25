@@ -224,7 +224,7 @@ final class ExportRunner: ObservableObject {
     var usesImage: Bool { container == .image || imageNeeded }
     var passwordProblem: String? {
         guard usesImage else { return nil }
-        if password.count < 8 { return password.isEmpty ? "A password is needed." : "At least 8 characters." }
+        if password.count < SessionsExport.minPasswordLength { return password.isEmpty ? "A password is needed." : "At least \(SessionsExport.minPasswordLength) characters." }
         if password != again { return "The two don't match." }
         return nil
     }

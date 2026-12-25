@@ -2633,7 +2633,11 @@ do {
     xr.keys = .keep
     check(xr.imageNeeded && xr.usesImage && xr.fileName().hasSuffix(".dmg") && !xr.canExport && xr.passwordProblem == "A password is needed.", "stage E: Keep them forces the encrypted image and asks for a password: \(xr.passwordProblem ?? "")")
     xr.password = "short"; xr.again = "short"
-    check(xr.passwordProblem == "At least 8 characters." && !xr.canExport, "stage E: a short password is not accepted")
+    check(xr.passwordProblem == "At least 12 characters." && !xr.canExport, "stage E: a short password is not accepted")
+    xr.password = "eleven-char"; xr.again = "eleven-char"
+    check(xr.passwordProblem == "At least 12 characters." && !xr.canExport, "stage E: an 11-character password is not accepted")
+    xr.password = "twelve-chars"; xr.again = "twelve-chars"
+    check(xr.passwordProblem == nil && xr.canExport, "stage E: a 12-character password twice: ready")
     xr.password = "test-password-not-secret"; xr.again = "something-else"
     check(xr.passwordProblem == "The two don't match." && !xr.canExport, "stage E: two different entries are not accepted")
     xr.again = "test-password-not-secret"

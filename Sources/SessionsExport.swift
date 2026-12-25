@@ -455,6 +455,9 @@ enum EntryConnections {
 enum SessionsExport {
     enum Keys { case leaveOut, keep }
 
+    /// Shortest password an encrypted export accepts. (Import stays open so older 8–11 character images still open.)
+    static let minPasswordLength = 12
+
     // Two checks' seams. Only a test build (compiled with -D CL_AUDIT_TESTING) has them as variables; in the shipped app they
     // are constants (no hook, the system's hdiutil: the export password only ever goes to it).
     // `beforeSetupCopy`: called with each setup file's copy (in the backup the export is made from) just before it is copied
@@ -968,7 +971,7 @@ enum SessionsExport {
         if job.move, job.password == nil { throw ArchiveError("A move to another Mac keeps the real account ids, so it is always an encrypted disk image, never a zip.") }
         let ext = job.password == nil ? "zip" : "dmg"
         guard job.destination.pathExtension.lowercased() == ext else { throw ArchiveError("The file should be named .\(ext).") }
-        if let pw = job.password, pw.count < 8 { throw ArchiveError("The password needs at least 8 characters.") }
+        if let pw = job.password, pw.count < Self.minPasswordLength { throw ArchiveError("The password needs at least \(Self.minPasswordLength) characters.") }
         guard SessionsRestore.plainName(job.rootName), !job.rootName.hasPrefix(".") else { throw ArchiveError("The export's name isn't a plain one.") }
         let destDir = job.destination.deletingLastPathComponent()
         var isDir: ObjCBool = false
