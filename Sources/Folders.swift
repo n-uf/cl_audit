@@ -142,14 +142,15 @@ enum FolderRules {
                              status: (AccountEntry) -> StatusRecord? = { Store.lastStatus(of: $0) },
                              now: Date = Date()) -> [AccountEntry] {
         var out = accounts
-        for i in out.indices {
+        // (a disabled profile stays as it was left, its standby list too; on again, it follows its folder at the next look)
+        for i in out.indices where out[i].enabled {
             guard var s = signedIn(out[i].configDir) else { continue }
             let old = out[i].seat
             if let old, s.sameAccount(old) { continue }
             // (another profile works on it too: taken all the same, a shared seat)
             // on another profile's standby list: it comes here, said on both
             let email = s.email ?? ""
-            for j in out.indices where j != i && out[j].standby.contains(where: { Self.isThat(s, $0) }) {
+            for j in out.indices where j != i && out[j].enabled && out[j].standby.contains(where: { Self.isThat(s, $0) }) {
                 out[j].standby.removeAll { Self.isThat(s, $0) }
                 out[j].accountNote = AccountNote(kind: .left, email: email, profile: out[i].name, at: now)
                 out[i].accountNote = AccountNote(kind: .came, email: email, profile: out[j].name, at: now)

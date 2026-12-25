@@ -118,7 +118,8 @@ enum AccountList {
         // the organisation each account's own record names
         var recordOrg: [String: String] = [:]
         for p in found.logins.seats where recordOrg[p.account] == nil { recordOrg[p.account] = p.organization }
-        for i in out.indices {
+        // (a disabled profile's own list stays as it was left; its accounts are still taken, so no other profile gets them here)
+        for i in out.indices where out[i].enabled {
             let e = out[i]
             let window = found.window[e.id] ?? [:]
             for p in found.folder[e.id] ?? [] where recordOrg[p.account] == nil { recordOrg[p.account] = p.organization }
@@ -145,7 +146,7 @@ enum AccountList {
         // was): filled in once it is, by the same rule (its record's, else its newest-used session folder's in this
         // profile's window). Only a missing one, nil or "" (not known, as StandbyTidy reads it); a known one is never changed.
         // ("" on a standby entry means "not known" here, no longer "none, leave it": a move writes a missing organisation as "".)
-        for i in out.indices {
+        for i in out.indices where out[i].enabled {
             let window = found.window[out[i].id] ?? [:]
             for j in out[i].standby.indices {
                 guard let s = out[i].standby[j].seat, (s.organization ?? "").isEmpty else { continue }

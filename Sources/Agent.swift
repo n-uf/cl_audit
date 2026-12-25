@@ -1,7 +1,7 @@
 // The cl_audit agent: a small helper inside cl_audit.app (Contents/Library/LoginItems/cl_audit Agent.app), the same
 // program in a third role, and cl_audit's one login item. It has no window and no Dock icon.
 //
-// It reads the usage for every profile (one UsageReader each, Reader.swift, on the profile's own interval), checks the
+// It reads the usage for every enabled profile (one UsageReader each, Reader.swift, on the profile's own interval), checks the
 // account, renews the sign-in and sends every alert, as "cl_audit". It saves what it sees to status/<id>.json, which
 // the Dock icons and the cl_audit window only read, and writes an "alive" mark, usage-n-uf/agent.json, every 30 s,
 // so the window can tell "nothing is reading" from "Anthropic didn't answer". Nothing that quits a Dock icon or a
@@ -265,18 +265,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // each profile's own menu bar icon, as its settings say (MenuBarItems.swift); the single item older versions had
         // carries over once
         MenuBarLegacy.carryOver()
-        menuBar = MenuBarItems(profiles: { [weak self] in
-            guard let self else { return [] }
-            return self.order.compactMap { id in
-                self.readers[id].map { r in
-                    // the profile as the record says it (the reader decided it as it saved), through the one value
-                    // (ProfileShow): the reader's own copy can hold numbers no screen may show (past a reset, an expired
-                    // sign-in's old ones)
-                    let show = ProfileShow.load(r.entry)
-                    return MenuBarItems.Profile(show: show)
-                }
-            }
-        }, refresh: { [weak self] id in self?.refresh(id) })
+        menuBar = MenuBarItems(profiles: { [weak self] in self?.menuBarProfiles() ?? [] }, refresh: { [weak self] id in self?.refresh(id) })
         dockPanels = DockIconPanels(away: { [weak self] in self?.away ?? true })
         // what cl_audit's own quick chat left behind: once, the empty folders go to the Trash (OldQuickChats)
         let entries = Store.load(), defaults = self.defaults
@@ -350,7 +339,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             self.readers.values.forEach { $0.watchSignIn(); $0.save() }
             self.noteAccounts()
         })
-        signInWatch?.watch(Store.load())
+        signInWatch?.watch(Store.active())
         // once the readers run: what older versions left behind (per-profile login items), then the clean-up
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self else { return }
@@ -367,21 +356,38 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Cleanup.runSoon("every 6 hours") }
     }
 
-    /// The profiles file changed: a reader for each profile, in the file's order; a removed profile's reader,
-    /// saved status and alert marks go.
+    /// The profiles the menu bar draws: the ones with a reader. Each as the record says it (the reader decided it as it saved), through
+    /// the one value (ProfileShow): the reader's own copy can hold numbers no screen may show (past a reset, an expired sign-in's old ones).
+    func menuBarProfiles() -> [MenuBarItems.Profile] {
+        order.compactMap { readers[$0].map { MenuBarItems.Profile(show: ProfileShow.load($0.entry)) } }
+    }
+
+    /// The disabled profiles: known, with everything kept for them, and not read.
+    private var resting: Set<String> = []
+
+    /// The profiles file changed: a reader for each enabled profile, in the file's order; a disabled profile's reader stops, with
+    /// its saved status and marks kept; a removed profile's reader, saved status and alert marks go. Everything the agent reads,
+    /// refreshes, draws or alerts about goes by its readers and their order, so a disabled profile is in none of it.
     func reload() {
         guard let list = Store.loadChecked() else { return }
-        signInWatch?.watch(list)
-        let ids = Set(list.map(\.id))
-        for id in readers.keys where !ids.contains(id) {
+        let active = ActiveProfiles.enabled(list)
+        signInWatch?.watch(active)
+        let plan = ActiveProfiles.readers(list, reading: Set(readers.keys), resting: resting)
+        for id in plan.stop {
+            readers[id]?.rest()
+            readers[id] = nil
+            agentLog.log("agent: \(id, privacy: .public) disabled")
+        }
+        for id in plan.forget {
             readers[id]?.stop()
             readers[id] = nil
             UsageReader.forget(id, in: defaults)
             Store.removeStatus(id)
             agentLog.log("agent: \(id, privacy: .public) removed")
         }
+        resting = plan.resting
         var fresh = 0
-        for e in list {
+        for e in active {
             if let r = readers[e.id] { r.update(e) }
             else {
                 // new readers start a couple of seconds apart, each read on time (not at the next tick)
@@ -391,9 +397,9 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
                 fresh += 1
             }
         }
-        order = list.map(\.id)
-        askForAlerts(list)
-        rules?.update(list)
+        order = plan.read
+        askForAlerts(active)
+        rules?.update(list)                  // (all of them: a disabled profile's Dock icon is the rules' to take away)
         menuBar?.update()
         beat()
     }
@@ -404,7 +410,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     func noteAccounts() {
         guard let list = Store.loadChecked() else { return }
         // a switch whose profile reached its account is linked, whoever saw the sign-in (SwitchEngine.linkReached)
-        SwitchEngine.linkReached(list, signedIn: { Account.signedInSeat(configDir: $0) })
+        SwitchEngine.linkReached(ActiveProfiles.enabled(list), signedIn: { Account.signedInSeat(configDir: $0) })
         guard FolderRules.noteAccounts(list) != list else { return }
         do { _ = try Store.edit { FolderRules.noteAccounts($0) } }
         catch { agentLog.error("agent: the account a folder is signed in to couldn't be noted: \(PlainWords.why(error), privacy: .public)") }
@@ -414,10 +420,11 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// standby list when no profile has them: read off the main thread, written under the profiles file's lock.
     private var discovering = false
     func discoverAccounts() {
-        guard !discovering, !away, let list = Store.loadChecked(), !list.isEmpty else { return }
+        guard !discovering, !away, let list = Store.loadChecked(), case let active = ActiveProfiles.enabled(list), !active.isEmpty else { return }
         discovering = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let found = AccountList.find(list)
+            // (looked for in the enabled profiles' folders; set beside every profile's accounts, so a disabled one's are nobody else's news)
+            let found = AccountList.find(active)
             if AccountList.adding(found, to: list) != list {
                 do { _ = try Store.edit { AccountList.adding(found, to: $0) } }
                 catch { agentLog.error("agent: the accounts found couldn't be noted: \(PlainWords.why(error), privacy: .public)") }
