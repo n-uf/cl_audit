@@ -95,6 +95,7 @@ extension SettingsStatus {
 
     /// What the selected profile is doing now: its usage (read by the agent) and, with one, its Dock icon.
     private static func profile(_ e: AccountEntry) -> Value {
+        if !e.enabled { return Value(text: "Disabled", dim: "· not read, all kept") }
         // the agent first, in the dashboard's words
         switch Agent.health() {
         case .stopped:
@@ -118,7 +119,8 @@ extension AccountTile {
     init(entry: AccountEntry, selected: Bool, model: SettingsModel) {
         // (its second line names an account: drawn again when Show emails changes; its icon is read again with the model's every tick)
         self.init(live: LiveValue([model, AddressPrivacy.shared]) {
-            Value(icon: preview(entry, status: Store.status(for: entry)), name: entry.name, sub: Self.subtitle(entry), light: ProfileLED.lamp(entry.ownColor).color, selected: selected)
+            Value(icon: preview(entry, status: Store.status(for: entry)), name: entry.name, sub: Self.subtitle(entry), light: ProfileLED.lamp(entry.ownColor).color, selected: selected,
+                  disabled: !entry.enabled)
         }, choose: { model.selection = entry.id }, remove: { model.askRemove(entry.id) }, display: { SwitchTileDisplay(entry: entry, model: model) })
     }
 
