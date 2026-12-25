@@ -1991,7 +1991,9 @@ MainActor.assumeIsolated {
     func refuses(_ j: SessionsExport.Job) -> String? { do { _ = try Images.export(j); return nil } catch { return "\(error)" } }
     check(refuses(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: URL(fileURLWithPath: eDir + "/wrong.dmg"), rootName: "x", place: placeE)) != nil, "export: a .dmg name without a password is refused")
     let shortWhy = refuses(SessionsExport.Job(parts: [part], keys: .keep, password: "shortpw", destination: URL(fileURLWithPath: eDir + "/short.dmg"), rootName: "x", place: placeE)) ?? ""
-    check(shortWhy.contains("8 characters") && !shortWhy.contains("shortpw"), "export: a short password is refused, and the message doesn't repeat it")
+    check(shortWhy.contains("12 characters") && !shortWhy.contains("shortpw"), "export: a short password is refused, and the message doesn't repeat it")
+    let short11Why = refuses(SessionsExport.Job(parts: [part], keys: .keep, password: "eleven-char", destination: URL(fileURLWithPath: eDir + "/short11.dmg"), rootName: "x", place: placeE)) ?? ""
+    check(short11Why.contains("12 characters") && !short11Why.contains("eleven-char"), "export: an 11-character password is refused, and the message doesn't repeat it")
     check(refuses(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: URL(fileURLWithPath: code + "/projects/x.zip"), rootName: "x", place: placeE)) != nil, "export: a file inside the sessions it copies is refused")
     check(refuses(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: URL(fileURLWithPath: eDir + "/no/such/folder/x.zip"), rootName: "x", place: placeE)) != nil, "export: a folder that isn't there is refused")
     let holds = refuses(SessionsExport.Job(parts: [part], keys: .leaveOut, destination: URL(fileURLWithPath: home + "/holds-the-sources.zip"), rootName: "x", place: placeE))
