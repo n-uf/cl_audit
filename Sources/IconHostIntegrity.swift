@@ -172,7 +172,7 @@ enum IconHostIntegrity {
 
         var buffer = [UInt8](repeating: 0, count: 64 * 1024), total = 0
         while true {
-            let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let n = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
             if n == 0 { return }
             if n < 0 {
                 let code = errno
@@ -389,7 +389,7 @@ final class BundleSwapLock {
         guard let place = BundlePlace(url) else { throw BundleSwapError.invalidPath }
         // (NaN waits no time at all)
         let deadline = ProcessInfo.processInfo.systemUptime + (timeout > 0 ? min(timeout, longestTimeout) : 0)
-        if mkdir(place.parent, 0o700) != 0 {
+        if Darwin.mkdir(place.parent, 0o700) != 0 {
             let code = errno
             guard code == EEXIST || code == EISDIR else { throw BundleSwapError.lockFailed(code) }
         }
