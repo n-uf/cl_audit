@@ -9,7 +9,7 @@
 #       swiftui       SwiftUI, linked or used
 #       charts        Charts, linked or used
 #       keychain      Security.framework, its functions, or the path of /usr/bin/security
-#       runs          cl_kit's Runs (what starts programs)
+#       runs          cl_kit's Runs, posix_spawn, or NSTask (what starts programs)
 #       auth          cl_kit's ClaudeAuth (what reads a sign-in)
 #       network       URLSession
 #       foreign       a library that isn't the system's
@@ -36,8 +36,8 @@ isolated() {
       swiftui) said="SwiftUI"; found="$(grep -E '/SwiftUI(Core)?\.framework/' <<< "$libs" || true; grep -E '7SwiftUI' <<< "$syms" || true)" ;;
       charts) said="Charts"; found="$(grep -F '/Charts.framework/' <<< "$libs" || true; grep -E '\$s6Charts' <<< "$syms" || true)" ;;
       keychain) said="Keychain or Security"
-        found="$(grep -F '/Security.framework/' <<< "$libs" || true; grep -E '^_(Sec[A-Z]|kSec[A-Z])' <<< "$syms" || true; grep -F '/usr/bin/security' <<< "$text" || true)" ;;
-      runs) said="Runs"; found="$(grep -E '\$s4Runs' <<< "$syms" || true)" ;;
+        found="$(grep -F '/Security.framework/' <<< "$libs" || true; grep -E '^_(Sec[A-Z]|kSec[A-Z])|SecItem|SecKeychain' <<< "$syms" || true; grep -F '/usr/bin/security' <<< "$text" || true)" ;;
+      runs) said="Runs"; found="$(grep -E '\$s4Runs|posix_spawn|NSTask' <<< "$syms" || true)" ;;
       auth) said="ClaudeAuth"; found="$(grep -E '\$s10ClaudeAuth' <<< "$syms" || true)" ;;
       network) said="URLSession"; found="$(grep -F 'URLSession' <<< "$syms" || true)" ;;
       foreign) said="library not the system's"; found="$(grep -vE '^(/usr/lib/|/System/Library/)' <<< "$libs" || true)" ;;

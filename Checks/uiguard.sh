@@ -47,6 +47,32 @@ if [ ! -e "$repo/scripts/ui-legacy.txt" ]; then pass "no list of allowed views (
 n="$(awk -v mode=scan -f "$repo/scripts/swift-scan.awk" "$repo/$ui_module_dir"/*.swift | grep -c '^type ')"
 if [ "$n" -gt 100 ]; then pass "the scanner sees the UI module's views ($n)"; else fail "the scanner sees only $n view types in $ui_module_dir"; fi
 
+# 1b. fail closed: missing, unreadable, or 0-Swift-file directories never pass
+fresh; rm -rf "${work:?}/Sources"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no Sources/" <<< "$out"; then pass "a missing Sources/ fails"; else fail "missing Sources/: rc=$rc out=$out"; fi
+fresh; rm -rf "${work:?}/$ui_module_dir"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no view type found" <<< "$out"; then pass "a missing UI module fails"; else fail "missing UI module: rc=$rc out=$out"; fi
+fresh; find "$work/Sources" -type f -name '*.swift' -delete
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no .swift file in" <<< "$out"; then pass "a Sources/ with 0 Swift files fails"; else fail "empty Sources/: rc=$rc out=$out"; fi
+fresh; find "$work/$ui_module_dir" -type f -name '*.swift' -delete
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no .swift file in" <<< "$out"; then pass "a UI module with 0 Swift files fails"; else fail "empty UI module: rc=$rc out=$out"; fi
+fresh; mkdir "$work/Sources/Locked" && chmod 000 "$work/Sources/Locked"
+out="$(guard 2>&1)"; rc=$?
+chmod 755 "$work/Sources/Locked"
+if [ "$rc" != 0 ] && grep -q "find failed" <<< "$out"; then pass "an unreadable folder below Sources/ fails"; else fail "unreadable Sources/ subdir: rc=$rc out=$out"; fi
+fresh; mkdir "$work/$ui_module_dir/Locked" && chmod 000 "$work/$ui_module_dir/Locked"
+out="$(guard 2>&1)"; rc=$?
+chmod 755 "$work/$ui_module_dir/Locked"
+if [ "$rc" != 0 ] && grep -q "find failed" <<< "$out"; then pass "an unreadable folder below the UI module fails"; else fail "unreadable UI module subdir: rc=$rc out=$out"; fi
+fresh; chmod 000 "$work/$app_file"
+out="$(guard 2>&1)"; rc=$?
+chmod 644 "$work/$app_file"
+if [ "$rc" != 0 ] && grep -q "can't read" <<< "$out"; then pass "an unreadable Swift file in Sources/ fails"; else fail "unreadable Sources/ file: rc=$rc out=$out"; fi
+
 # 2. SwiftUI views: in a new file, in an app file that imports no SwiftUI, in a folder below Sources/
 fresh
 cat > "$work/Sources/PlantedView.swift" <<'EOF'
@@ -91,6 +117,20 @@ fresh
 printf 'import AppKit\nopen class PlantedModuleBase: NSView {}\n' > "$work/$ui_module_dir/PlantedModuleBase.swift"
 printf 'import %s\nfinal class PlantedOfModule: PlantedModuleBase {}\n' "$ui_module_name" > "$work/Sources/PlantedOfModule.swift"
 planted "a subclass of one of the module's own AppKit classes fails" Sources/PlantedOfModule.swift PlantedOfModule
+
+# 3b. framework view bases (WebKit, PDFKit, etc.)
+fresh
+cat > "$work/Sources/PlantedFrameworkViews.swift" <<'EOF'
+import WebKit
+import PDFKit
+final class PlantedWeb: WKWebView {}
+typealias PlantedWebAlias = WKWebView
+final class PlantedWebByAlias: PlantedWebAlias {}
+final class PlantedPDF: PDFView {}
+final class PlantedPDFThumb: PDFThumbnailView {}
+EOF
+planted "planted framework view subclasses fail (WKWebView, alias of WKWebView, PDFView, PDFThumbnailView)" \
+  Sources/PlantedFrameworkViews.swift PlantedWeb PlantedWebByAlias PlantedPDF PlantedPDFThumb
 
 # 4. a conformance given in an extension
 fresh
@@ -229,6 +269,34 @@ struct PlantedQualified: SwiftUI.View { var body: some View { Text("x") } }
 EOF
 planted "an attribute before a parent (@MainActor View), a composition (View & Equatable), GeometryEffect, Transition, Scene, Commands, ToolbarContent, PreviewProvider, a SwiftUI style and SwiftUI.View all fail" \
   Sources/PlantedParents.swift PlantedActorView PlantedEquatableView PlantedSendable PlantedEffect PlantedTransition PlantedScene PlantedCommands PlantedToolbar PlantedPreview PlantedToggle PlantedQualified
+
+# 9b. raw strings: #"..."# closes only on a quote and its hashes, and a backslash is an escape only with the hashes
+fresh
+cat > "$work/Sources/PlantedRawQuiet.swift" <<'EOF'
+import Foundation
+let rawOnly = #"struct PlantedRawOnly: View {}"#
+let rawMulti = #"""
+struct PlantedRawMultiOnly: WKWebView {}
+"""#
+EOF
+quiet "a view or framework view named inside a raw string alone passes"
+fresh
+cat > "$work/Sources/PlantedRaw.swift" <<'EOF'
+import SwiftUI
+let rawOne = #"a \"# ; struct PlantedAfterRaw: View { var body: some View { Text("x") } }
+let rawTwo = #"say "hi" struct PlantedInRaw: View"#
+let rawThree = ##"a "# b \##(rawTwo) struct PlantedInRaw2: View"##
+let rawFour = #"""
+struct PlantedInRawMulti: View {}
+"""#
+let rawFive = #"a \#" struct PlantedInRawEscape: View"#
+let rawSix = #"\#(rawOne) struct PlantedInRawInterp: View"#
+struct PlantedAfterRawStrings: View { var body: some View { Text("y") } }
+EOF
+planted "raw strings: a view declared after a raw string ending in \\\" is seen" Sources/PlantedRaw.swift PlantedAfterRaw PlantedAfterRawStrings
+out="$(guard 2>&1)"; ok=1
+for t in PlantedInRaw PlantedInRaw2 PlantedInRawMulti PlantedInRawEscape PlantedInRawInterp; do grep -q "view type $t in" <<< "$out" && { ok=0; echo "  wrongly flagged $t"; }; done
+if [ "$ok" = 1 ]; then pass "raw strings: view names inside raw strings are ignored"; else fail "raw strings: $out"; fi
 
 # 10. the module stamp (scripts/modules.sh, module_stamp): steady for the same inputs, different for another flag, another source,
 #     or a changed stamp of a module it imports

@@ -3,7 +3,7 @@
 #   scripts/app-report.sh [cl_audit.app]      (default: build/cl_audit.app)
 # Exit 1 when
 #   - the Dock tile plug-in, the widget or the Dock icon host holds something it must not (scripts/isolation.sh says how that is read):
-#     the plug-in no agent-usage, SwiftUI, Charts, Keychain, Runs, ClaudeAuth or URLSession, the widget no agent-usage, the host no entitlement,
+#     the plug-in no agent-usage, SwiftUI, Charts, Keychain, Runs, ClaudeAuth or URLSession, the widget no agent-usage, Keychain, Runs or URLSession, the host no entitlement,
 #     agent-usage, Keychain, Runs, ClaudeAuth, URLSession, Charts or SwiftUI, and none of them a library that isn't the system's,
 #   - a program starts on another macOS than it should (13.0; the widget 14.0: a placed widget's API is macOS 14's),
 #   - the app's program and its agent's aren't the same one, or the app's signature doesn't hold,
@@ -41,7 +41,9 @@ one "UsageDock (the agent)" "$agent" 13.0
 if one "DockTile (the Dock tile plug-in)" "$tile" 13.0; then
   isolated DockTile "$tile" "" usage swiftui charts keychain runs auth network foreign || bad=1
 fi
-if one "cl_audit-widget" "$widget" 14.0; then isolated cl_audit-widget "$widget" "" usage foreign || bad=1; fi
+if one "cl_audit-widget" "$widget" 14.0; then
+  isolated cl_audit-widget "$widget" "" usage keychain runs network foreign || bad=1
+fi
 if one "AuditIconHost (the Dock icon apps' program)" "$host" 13.0; then
   [ -n "$host_symbols" ] || echo "AuditIconHost: no symbol file beside the app: only what it imports is read"
   isolated AuditIconHost "$host" "$host_symbols" entitlements usage keychain runs auth network charts swiftui foreign || bad=1
