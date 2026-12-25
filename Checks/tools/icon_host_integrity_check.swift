@@ -42,6 +42,7 @@ enum IconHostIntegrityCheckMain {
             try freshInstall()
             try replacement()
             try refusals()
+            try await replacedBeforeTheLock()
             try refusedDestinations()
             try overlaps()
             try await neverMissing()
@@ -259,6 +260,41 @@ enum IconHostIntegrityCheckMain {
                                    "text": "a\u{1F600}\u{e9}", "empty": "", "none": [Any](), "date": Date(timeIntervalSinceReferenceDate: -86400), "data": Data()]
         check(try digest(plist(ends)) == digest(plist(ends, .binary)), "the ends of every type's range: XML and binary have one digest")
         check(try digest("<dict/>") == digest(plist([String: Any](), .binary)), "an empty dictionary: XML and binary have one digest")
+
+        // numbers with more than one form: XML writes one zero and one NaN, a binary list has any
+        func said(_ value: String) throws -> String { try digest("<dict><key>k</key>\(value)</dict>") }
+        let real: UInt8 = 0x23, date: UInt8 = 0x33
+        let zero = try said("<real>0.0</real>"), nan = try said("<real>nan</real>"), start = try said("<date>2001-01-01T00:00:00Z</date>")
+        check(binaryPlist(real, -0.0) != binaryPlist(real, 0.0), "-0.0 and 0.0 are other bytes in a binary list")
+        check(try said("<real>-0.0</real>") == zero, "-0.0 and 0.0 have one digest in XML")
+        for minus in [false, true] {
+            let value = minus ? -0.0 : 0.0
+            check(try digest(binaryPlist(real, value)) == zero, "\(value): XML and hand-made binary have one digest")
+            check(try digest(plist(["k": value], .binary)) == zero, "\(value): XML and Foundation's binary have one digest")
+            check(try digest(plist(["k": value])) == zero, "\(value): so has Foundation's XML")
+            check(try digest(binaryPlist(date, value)) == start, "a date of \(value): XML and hand-made binary have one digest")
+            check(try digest(plist(["k": Date(timeIntervalSinceReferenceDate: value)], .binary)) == start, "a date of \(value): so has Foundation's binary")
+        }
+        check(try digest(plist(["k": Double.nan])) == nan && digest(plist(["k": Double.nan], .binary)) == nan, "NaN: XML and binary have one digest")
+        let dateNaN = try digest(binaryPlist(date, .nan))
+        for (what, value) in [("NaN", Double.nan), ("NaN with a sign", -Double.nan), ("NaN with a payload", Double(nan: 5, signaling: false)),
+                              ("a signaling NaN", Double(nan: 5, signaling: true))] {
+            check(try digest(binaryPlist(real, value)) == nan, "\(what): XML and binary have one digest")
+            check(try digest(binaryPlist(date, value)) == dateNaN, "a date of \(what): every NaN has one digest")
+        }
+        check(Set([zero, nan, start, dateNaN]).count == 4, "told apart: zero, NaN, the date zero and a date that is NaN")
+        check(try digest(binaryPlist(real, -5e-324)) != zero && said("<integer>0</integer>") != zero, "told apart: 0.0, the number just below it and the integer 0")
+        check(try digest(binaryPlist(date, -1)) != start && digest(binaryPlist(date, 0.001)) != start, "told apart: the date zero and those next to it")
+    }
+
+    /// A binary property list written by hand, {"k": value}, `value` with these very bits. `marker`: 0x23 a real, 0x33 a date.
+    static func binaryPlist(_ marker: UInt8, _ value: Double) -> Data {
+        func word(_ bits: UInt64) -> [UInt8] { (0..<8).reversed().map { UInt8(truncatingIfNeeded: bits >> (UInt64($0) * 8)) } }
+        var file = Array("bplist00".utf8) + [0xd1, 1, 2, 0x51, UInt8(ascii: "k"), marker] + word(value.bitPattern)
+        let table = UInt64(file.count)
+        file += [8, 11, 13, 0, 0, 0, 0, 0, 0, 1, 1]
+        for number in [3, 0, table] { file += word(number) }
+        return Data(file)
     }
 
     static func brokenPlists() throws {
@@ -406,6 +442,18 @@ enum IconHostIntegrityCheckMain {
         try fm.createSymbolicLink(at: linkedFolder, withDestinationURL: place)
         check(swapError { _ = try BundleSwapLock.acquire(at: linkedFolder.appendingPathComponent("bundles.lock"), timeout: 0) } == .lockSymlinkRefused,
               "a folder that is a link holds no lock")
+        for way in ["linked//bundles.lock", "linked///bundles.lock", "linked/./bundles.lock", "linked/.//./bundles.lock"] {
+            check(swapError { _ = try BundleSwapLock.acquire(at: URL(fileURLWithPath: dir.path + "/" + way), timeout: 0) } == .lockSymlinkRefused,
+                  "nor does it as \(way)")
+        }
+        check(try fm.contentsOfDirectory(atPath: place.path).isEmpty, "and no lock file is made where it leads to")
+        let plain = try BundleSwapLock.acquire(at: place.appendingPathComponent("bundles.lock"), timeout: 0)
+        check(swapError { _ = try BundleSwapLock.acquire(at: URL(fileURLWithPath: place.path + "//bundles.lock"), timeout: 0) } == .lockTimeout,
+              "a real folder with two slashes after it holds the same lock")
+        plain.release()
+        for way in ["/tmp", "//tmp", "/./tmp"] {
+            check(readError { _ = try fingerprint(URL(fileURLWithPath: way)) } == .symlinkRefused("the bundle"), "\(way) is looked for in the root folder")
+        }
 
         let fresh = dir.appendingPathComponent("new/bundles.lock")
         check((try? BundleSwapLock.acquire(at: fresh, timeout: 0)) != nil && mode(fresh.deletingLastPathComponent()) == 0o700, "the lock's folder is made, 0700")
@@ -581,6 +629,35 @@ enum IconHostIntegrityCheckMain {
         check(swapError { _ = try badLock.replace() } == .lockSymlinkRefused && snapshot(badLock.live) == still, "a lock that is a link: no swap")
     }
 
+    /// The staged bundle is exchanged for another one, the same byte for byte, while the swap waits for the lock.
+    static func replacedBeforeTheLock() async throws {
+        let p = try place(), before = snapshot(p.live), away = p.dir.appendingPathComponent("away")
+        let lock = try BundleSwapLock.acquire(at: p.lock, timeout: 0)
+        // (whoever waits for the lock makes its file 0600 first, and has looked at the staged bundle before that)
+        chmod(p.lock.path, 0o644)
+        let name = program
+        let swap = Task.detached { () -> (error: BundleSwapError?, asked: Bool) in
+            var asked = false
+            do {
+                try AtomicBundleSwap.replace(destination: p.live, withStaged: p.staged, lockURL: p.lock, executableName: name, expected: p.next, timeout: 30,
+                                             verify: { _ in asked = true; return true })
+                return (nil, asked)
+            } catch { return (error as? BundleSwapError, asked) }
+        }
+        for _ in 0..<1000 where mode(p.lock) != 0o600 { try await Task.sleep(nanoseconds: 5_000_000) }
+        check(mode(p.lock) == 0o600, "the swap waits for the lock")
+        try fm.moveItem(at: p.staged, to: away)
+        try bundle(p.staged, program: Data("program two".utf8))
+        check(try fingerprint(p.staged) == p.next, "another bundle that says the same is in the staged one's place")
+        let stranger = snapshot(p.staged)
+        lock.release()
+        let end = await swap.value
+        check(end.error == .stagedReplaced, "the staged bundle was exchanged before the lock was had: refused")
+        check(!end.asked, "and verify is never given the other one")
+        check(snapshot(p.live) == before && snapshot(p.staged) == stranger && (try? fingerprint(away)) == p.next, "nothing is touched")
+        check(unlocked(p), "the lock is let go")
+    }
+
     static func refusedDestinations() throws {
         let p = try place(), real = p.dir.appendingPathComponent("Real.app")
         try fm.moveItem(at: p.live, to: real)
@@ -617,6 +694,11 @@ enum IconHostIntegrityCheckMain {
         let link = dir.appendingPathComponent("way")
         try fm.createSymbolicLink(at: link, withDestinationURL: dir)
         try refused("itself by another way", destination: app, staged: link.appendingPathComponent("A.app"), whole: app, lock: lock)
+        for way in ["missing/D.app", "missing/sub/D.app", "missing//sub/./deeper/D.app", "Contents/missing/sub/D.app"] {
+            for (from, name) in [(app, "the staged one"), (link.appendingPathComponent("A.app"), "it by another way")] {
+                try refused("\(way) inside \(name)", destination: URL(fileURLWithPath: from.path + "/" + way), staged: app, whole: app, lock: lock)
+            }
+        }
         try refused("inside it by another way", destination: app, staged: link.appendingPathComponent("A.app/Contents/B.app"), whole: app, lock: lock)
         check(swapError {
             try AtomicBundleSwap.replace(destination: URL(fileURLWithPath: "/"), withStaged: app, lockURL: lock, executableName: program, expected: try fingerprint(app))
