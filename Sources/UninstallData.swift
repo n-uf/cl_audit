@@ -36,15 +36,31 @@ extension Uninstall {
         var kept: [String] = []
         /// cl_audit.app, left in its place because something couldn't be moved: it is what tries again.
         var app: URL?
+        /// Why nothing at all was done (a flow under way: Uninstall.holdFlows), or nil.
+        var refused: String?
         var failed: [Item] { items.filter(\.failed) }
-        var complete: Bool { failed.isEmpty }
+        var complete: Bool { refused == nil && failed.isEmpty }
 
         /// What to say when it isn't: each thing left, and how to go on.
         var problem: String? {
+            if let refused { return refused }
             guard !complete else { return nil }
             return "Couldn't be moved to the Trash: " + failed.map(\.words).joined(separator: "; ")
                 + ". Try again, or move them to the Trash yourself." + (app == nil ? "" : " cl_audit itself stays until they are gone.")
         }
+    }
+
+    /// The lock every flow that moves or copies sessions takes (Flows), once an uninstall has it: kept until this process ends, which it
+    /// does after an uninstall, another try included. What such a flow is writing, and what it needs to be undone, lies in the data
+    /// folder: it never goes to the Trash under one, and none starts while it goes.
+    nonisolated(unsafe) static var flows: FlowLock.Held?
+
+    /// Takes that lock, or says why an uninstall can't start now: a backup, export, restore, import, move or switch is under way (here or
+    /// in another process), or it can't be told. Nothing is touched then.
+    static func holdFlows() -> String? {
+        guard flows == nil else { return nil }
+        do { flows = try Flows.takeLock(); return nil }
+        catch { return PlainWords.why(error) + " Nothing was uninstalled." }
     }
 
     /// Moves one thing to the Trash. A check gives its own: none touches the person's.

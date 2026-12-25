@@ -3,7 +3,8 @@
 // what either answer does.
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/removal/home (Checks/run.sh sets and guards it). The Trash is a folder of
-// this home (Uninstall.toTrash's stand-in): nothing of the person's is touched, no agent is stopped and `Uninstall.run` never runs.
+// this home (Uninstall.toTrash's stand-in): nothing of the person's is touched, no agent is stopped, and `Uninstall.run` runs only while the
+// flows' lock refuses it (7c).
 import AppKit
 import AppLifecycle
 import Foundation
@@ -290,6 +291,39 @@ do {
           "in cl_audit's own backups folder they go with its data, in one piece")
 }
 
+// MARK: 7c. never while sessions are being moved or copied
+do {
+    let (_, _) = world()
+    let receipt = Store.folder.path + "/restores/r1/receipt.json"
+    put(receipt, "{}")
+    func whole() -> Bool { there(receipt) && there(Store.folder.path + "/accounts.json") && there(Store.folder.path + "/backups/work/keep.txt") && !there(bin) }
+    func open() -> Bool { Uninstall.waited { await AppGate.writers.phase } == .open }
+    let words = "Another backup, export, restore, import, move or switch is under way. Nothing was uninstalled."
+    let running = try! Flows.takeLock()
+    let why = Uninstall.holdFlows()
+    check(why == words && Uninstall.flows == nil, "a flow under way: an uninstall can't start, and says why (\(why ?? "it could"))")
+    // (`run` only once the lock is known to refuse it: it would go on to the real steps)
+    if why != nil {
+        var said: [String] = []
+        let r = Uninstall.run(deleteConfig: ["work"], deleteWindow: ["work"], trash: URL(fileURLWithPath: home + "/Apps2/cl_audit Work.app"), claude: nil, log: { said.append($0) })
+        check(r.refused == words && !r.complete && r.items.isEmpty && r.kept.isEmpty && r.problem == words && said == [words], "…run does nothing at all and reports it (\(said))")
+        check(whole() && there(home + "/Apps2/cl_audit Work.app") && open(), "…the data with its restore receipts, the apps and this app's own writers are as they were")
+        let again = Uninstall.retry(r)
+        check(again.refused == words && again.items.isEmpty && whole(), "…nor does another try of that report move anything")
+    }
+    running.release()
+    // claude-transplant's lock, held as it holds it
+    let theirs = Darwin.open(Flows.lock.other!, O_RDWR | O_CREAT, 0o600)
+    check(flock(theirs, LOCK_EX | LOCK_NB) == 0 && Uninstall.holdFlows()?.contains("claude-transplant is moving sessions") == true && Uninstall.flows == nil && whole(), "claude-transplant moving sessions: the same")
+    flock(theirs, LOCK_UN); close(theirs)
+    // free: taken, and no flow starts from then on, not even once the data folder has gone
+    check(Uninstall.holdFlows() == nil && Uninstall.flows != nil && Uninstall.holdFlows() == nil, "none under way: the lock is the uninstall's, asked again too")
+    check(Flows.busy() != nil, "…and no flow starts meanwhile")
+    check(Uninstall.moveData(apps: [], folder: Store.folder, places: []).map(\.outcome) == [.trashed] && Flows.busy() != nil && !there(Store.folder.path),
+          "…nor once the data is in the Trash, where it would make the folder again")
+    Uninstall.flows?.release(); Uninstall.flows = nil
+}
+
 // MARK: 8. the wiring, by its text
 do {
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
@@ -300,6 +334,13 @@ do {
         check(max(close.lowerBound, tools.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
     }
     else { check(false, "Uninstall's steps found") }
+    // the flows' lock comes first on every way in: before run's steps, before the command line quits cl_audit, before the agent stops itself
+    func comes(_ first: String, before then: String, after start: String) -> Bool {
+        guard let s = u.range(of: start), let a = u.range(of: first, range: s.upperBound..<u.endIndex), let b = u.range(of: then, range: s.upperBound..<u.endIndex) else { return false }
+        return a.lowerBound < b.lowerBound
+    }
+    check(comes("holdFlows()", before: "DataRemoval([", after: "static func run(") && comes("holdFlows()", before: ".terminate()", after: "static func commandLine(")
+          && comes("holdFlows()", before: "before()", after: "a.runModal()"), "no way to uninstall starts anything before it holds the flows' lock")
     for f in ["Agent.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
         check(!text(f).contains("urlForApplication(withBundleIdentifier: Installer.managerID)"), "\(f) never asks LaunchServices where cl_audit is")
     }
