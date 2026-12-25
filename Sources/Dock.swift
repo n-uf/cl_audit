@@ -51,9 +51,14 @@ enum DockManager {
     static let dock = "com.apple.dock" as CFString
     static let key = "persistent-apps" as CFString
 
-    static func pins() -> [[String: Any]] {
+    /// The Dock's pinned apps; [] when it has none, nil when its list can't be read (missing, or not a list of tiles), which says nothing
+    /// about what is in the Dock.
+    static func pins() -> [[String: Any]]? { readPins() }
+
+    /// Reads the list. A check's seam.
+    nonisolated(unsafe) static var readPins: () -> [[String: Any]]? = {
         CFPreferencesAppSynchronize(dock)
-        return CFPreferencesCopyAppValue(key, dock) as? [[String: Any]] ?? []
+        return CFPreferencesCopyAppValue(key, dock) as? [[String: Any]]
     }
 
     static func path(_ tile: [String: Any]) -> String? {
@@ -215,7 +220,7 @@ enum DockManager {
 
     /// One line for the card: whether the Dock already matches, and what differs.
     static func status(accounts: [AccountEntry], prefs: DockPrefs) -> (tidy: Bool, text: String) {
-        let current = pins()
+        guard let current = pins() else { return (false, "The Dock's list can't be read") }
         let claudePins = current.filter { path($0) == key(claudeURL) }.count
         if same(current, plan(current, accounts: accounts, prefs: prefs)) {
             return (true, "Claude pinned \(claudePins == 0 ? "nowhere" : claudePins == 1 ? "once" : "\(claudePins) times")"
@@ -236,7 +241,7 @@ enum DockManager {
     /// Writes the planned list and restarts the Dock, only if it differs. Saves the original list first.
     @discardableResult
     static func tidy(accounts: [AccountEntry], prefs: DockPrefs = .shared) -> Bool {
-        let current = pins()
+        guard let current = pins() else { return false }
         let wanted = plan(current, accounts: accounts, prefs: prefs)
         guard !same(current, wanted) else { return false }
         prefs.saveBackup(current)
@@ -253,10 +258,10 @@ enum DockManager {
         tidy(accounts: accounts)
     }
 
-    /// Where an app is pinned now: its left neighbour's path ("" = first in the Dock), or nil when it isn't pinned.
+    /// Where an app is pinned now: its left neighbour's path ("" = first in the Dock), or nil when it isn't pinned (or that can't be read).
     /// The agent keeps this per profile, so a Dock icon removed with Usage in the Dock off comes back to its place.
     static func place(of app: URL) -> String? {
-        let list = pins(), k = key(app)
+        let list = pins() ?? [], k = key(app)
         guard let i = list.firstIndex(where: { path($0) == k }) else { return nil }
         return i > 0 ? (path(list[i - 1]) ?? "") : ""
     }
@@ -385,20 +390,6 @@ enum DockManager {
         return (d.object(forKey: "dockChangeAt") as? Date).map { Date().timeIntervalSince($0) < 30 } ?? false
     }
 
-    /// The Dock is the truth: when a profile's switch and the Dock disagree and cl_audit isn't changing it, the
-    /// switch follows the Dock (you dragged the icon out, or kept it in the Dock by hand). Returns the new
-    /// setting, or nil when nothing changes. Never for a disabled profile: its icon is out because the profile is off, and its
-    /// switch stays as it was set, for when it is on again.
-    static func adoptDock(_ e: AccountEntry) -> Bool? {
-        let app = Installer.appURL(e)
-        guard e.enabled, FileManager.default.fileExists(atPath: app.path), !changing(app) else { return nil }
-        let pinned = isPinned(app)
-        guard pinned == e.iconHidden else { return nil }
-        dockLog.log("\(e.id, privacy: .public): Dock \(pinned ? "has" : "lacks", privacy: .public) it, switch follows (\(pinned ? "on" : "off", privacy: .public))")
-        markChange(app)
-        return !pinned
-    }
-
     /// Whether this Dock icon app's profile wants it in the Dock right now (nil: not a profile's app).
     /// Read fresh each time, so a pin or unpin still under way stops when the switch has been flipped back.
     static func wantsShown(_ app: URL) -> Bool? {
@@ -441,7 +432,9 @@ enum DockManager {
         return out
     }
 
-    static func isPinned(_ app: URL) -> Bool { pins().contains { path($0) == key(app) } }
+    /// Whether the app is pinned; nil when the Dock's list can't be read. `isPinned`: known to be.
+    static func pinState(_ app: URL) -> Bool? { pins().map { $0.contains { path($0) == key(app) } } }
+    static func isPinned(_ app: URL) -> Bool { pinState(app) ?? false }
 
     static func restore(prefs: DockPrefs = .shared) {
         guard let list = prefs.backup else { return }
@@ -449,6 +442,44 @@ enum DockManager {
                           done: { ok in if ok { prefs.clearBackup() } })
     }
 
+}
+
+/// The switches follow the Dock: when a profile's Usage in the Dock and the Dock disagree and cl_audit isn't changing it, you dragged the
+/// icon out, or kept it in the Dock by hand. The agent looks every 30 s (AgentRules.tick). Turning a switch off takes the icon's app away,
+/// so it needs a list that can be read, one icon gone from it, and the same one gone at the next look too. A list that can't be read, an
+/// empty one, or several icons gone at once is a Dock that was reset or is being written, not icons dragged out: no switch follows it.
+struct DockFollow {
+    /// Why icons out of the Dock turned no switch off at the last look.
+    enum Held: Equatable {
+        case unreadable, empty, several(Int)
+        var words: String {
+            switch self {
+            case .unreadable: return "its list can't be read"
+            case .empty: return "it has no pinned apps at all"
+            case .several(let n): return "\(n) Dock icons are out of it at once"
+            }
+        }
+    }
+    private(set) var held: Held?
+    /// The one icon that was out of the Dock at the last look.
+    private var leaving: String?
+
+    /// One look: the switches to change, each with Usage in the Dock off (`hidden`) or on. `profiles`: those whose Dock icon app is
+    /// installed (never a disabled one's: its icon is out because the profile is off, and its switch stays as it was set). `settled`: the
+    /// ones whose place in the Dock cl_audit isn't changing itself; the others only count towards several gone at once.
+    mutating func look(_ profiles: [AccountEntry], settled: Set<String>, pins: [[String: Any]]?) -> [(id: String, hidden: Bool)] {
+        guard let pins else { held = .unreadable; leaving = nil; return [] }
+        let there = Set(pins.compactMap(DockManager.path))
+        func pinned(_ e: AccountEntry) -> Bool { there.contains(DockManager.key(Installer.appURL(e))) }
+        let on = profiles.filter(\.enabled)
+        var out = on.filter { $0.iconHidden && settled.contains($0.id) && pinned($0) }.map { (id: $0.id, hidden: false) }
+        let gone = on.filter { !$0.iconHidden && !pinned($0) }
+        held = gone.isEmpty ? nil : pins.isEmpty ? .empty : gone.count > 1 ? .several(gone.count) : nil
+        guard held == nil, let one = gone.first, settled.contains(one.id) else { leaving = nil; return out }
+        if leaving == one.id { out.append((id: one.id, hidden: true)) }
+        leaving = one.id
+        return out
+    }
 }
 
 /// Settings ▸ Dashboard ▸ Dock: audit_ui's card (DockCard.swift) on the app's choices and the Dock as it is.
@@ -473,13 +504,13 @@ extension DockCard {
         let accounts = Store.load()
         let st = DockManager.status(accounts: accounts, prefs: prefs)
         // (the pictures of the Dock only while the card shows them)
-        let now = prefs.manage ? DockManager.pins() : []
-        let after = prefs.manage && !st.tidy ? DockManager.plan(now, accounts: accounts, prefs: prefs) : []
+        let list = prefs.manage ? DockManager.pins() : nil, now = list ?? []
+        let after = list != nil && !st.tidy ? DockManager.plan(now, accounts: accounts, prefs: prefs) : []
         let none = DockValue.Strip(pinned: [], running: [])
         return DockValue(
             manage: prefs.manage, tidy: st.tidy, differs: st.text,
-            now: !prefs.manage ? none : strip(now, marks: st.tidy ? DockManager.managedMarks(now, accounts: accounts) : DockManager.removedMarks(now, after)),
-            after: !prefs.manage || st.tidy ? nil : strip(after, marks: DockManager.changedMarks(now, after)),
+            now: list == nil ? none : strip(now, marks: st.tidy ? DockManager.managedMarks(now, accounts: accounts) : DockManager.removedMarks(now, after)),
+            after: list == nil || st.tidy ? nil : strip(after, marks: DockManager.changedMarks(now, after)),
             claudePins: [
                 .init(id: DockPrefs.ClaudePins.one.rawValue, title: "One Claude pin, just before the profile icons", note: "It opens the standard Claude window"),
                 .init(id: DockPrefs.ClaudePins.none.rawValue, title: "No Claude pin", note: "Open each Claude window from its cl_audit icon"),

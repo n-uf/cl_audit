@@ -120,10 +120,13 @@ enum Uninstall {
             (DockManager.path(t).map { ours.contains($0) } ?? false)
                 || (DockManager.filePath(t).map { DockManager.isIconAppPath(URL(fileURLWithPath: $0)) } ?? false)
         }
-        let lists = DockWriter.backend.read()
-        if lists.pinned.contains(where: isOurs) || lists.recent.contains(where: isOurs) {
-            log("Taking cl_audit's icons out of the Dock")
-            DockWriter.updateNow("uninstall: cl_audit's pins") { l in l.pinned.removeAll(where: isOurs); l.recent.removeAll(where: isOurs) }
+        var pinsGone = false
+        if let lists = DockWriter.backend.read() {
+            pinsGone = !(lists.pinned.contains(where: isOurs) || lists.recent.contains(where: isOurs))
+            if !pinsGone {
+                log("Taking cl_audit's icons out of the Dock")
+                pinsGone = DockWriter.updateNow("uninstall: cl_audit's pins") { l in l.pinned.removeAll(where: isOurs); l.recent.removeAll(where: isOurs) }
+            }
         }
         // 4. what macOS keeps for the Dock icon apps (the apps themselves go to the Trash with the data, step 6)
         for (url, id) in apps {
@@ -139,7 +142,7 @@ enum Uninstall {
             for e in waiting { WaitingOnYou.cleanUp(e.id, folder: WaitingOnYou.folder(e)) }
         }
         // 5. the folders asked for: signed out first, their Claude windows quit normally
-        var kept: [String] = []
+        var kept: [String] = pinsGone ? [] : ["cl_audit's icons in the Dock, which couldn't be changed (drag them out)"]
         for e in accounts {
             let o = options(e, accounts: accounts, deleting: deleteConfig)
             let config = deleteConfig.contains(e.id) && o.config != nil && o.block == nil

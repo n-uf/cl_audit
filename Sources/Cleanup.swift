@@ -8,7 +8,7 @@
 // Never: Claude Code folders, Claude window data folders, Keychain items, or anything without cl_audit's id. Dock
 // icon apps of profiles with Usage in the Dock off are removed by the opening rules (Rules.swift), which also keep
 // their Dock place, as are a disabled profile's: to this clean-up it is a profile like any other. Fail safe: with the
-// profiles file missing or unreadable nothing is removed, and an app installed or renamed in the last minute is left alone.
+// profiles file missing, or it or one profile in it unreadable, nothing is removed, and an app installed or renamed in the last minute is left alone.
 
 import AppKit
 import ProfileCore
@@ -37,8 +37,8 @@ enum Cleanup {
     /// would remove (--cleanup --dry-run).
     @discardableResult
     static func run(_ reason: String, dry: Bool = false) -> [String] {
-        guard Store.exists, let accounts = Store.loadChecked() else {
-            agentLog.log("clean-up (\(reason, privacy: .public)): skipped, the profiles file is missing or can't be read")
+        guard Store.exists, let accounts = Store.loadWhole() else {
+            agentLog.log("clean-up (\(reason, privacy: .public)): skipped, the profiles file is missing or can't be read whole")
             return []
         }
         let fm = FileManager.default
@@ -86,8 +86,8 @@ enum Cleanup {
         let stale = { (t: [String: Any]) -> Bool in
             DockManager.filePath(t).map { DockManager.isIconAppPath(URL(fileURLWithPath: $0)) && !fm.fileExists(atPath: $0) } ?? false
         }
-        let now = DockWriter.backend.read()
-        let n = now.pinned.filter(stale).count + now.recent.filter(stale).count
+        let now = DockWriter.backend.read()          // (nil: it can't be read, and nothing in it is touched)
+        let n = now.map { $0.pinned.filter(stale).count + $0.recent.filter(stale).count } ?? 0
         if n > 0 && !dry {
             DockWriter.updateNow("clean-up: \(n) Dock entr\(n == 1 ? "y" : "ies") of apps that are gone") { l in
                 l.pinned.removeAll(where: stale)

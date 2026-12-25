@@ -3644,5 +3644,194 @@ do {
           "a move carries Open Claude, and reads an older move's Click and Opens from (never writes them)")
 }
 
+// ============ 30. no lock, no change: accounts.lock and dock.lock fail closed ============
+/// Another holder of a lock file (a flock through a descriptor of its own, as another process has it), let go of by `free`.
+func holding(_ path: String) -> (free: () -> Void, had: Bool) {
+    let fd = open(path, O_RDWR | O_CREAT, 0o600)
+    let had = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0
+    return ({ flock(fd, LOCK_UN); close(fd) }, had)
+}
+do {
+    check(Store.lockWait == 10 && DockWriter.lockWait == 60, "a change waits 10 s for the profiles file's lock and 60 s for the Dock's")
+    let config = Store.configURL.path, lock = Store.folder.appendingPathComponent("accounts.lock").path
+    let one = profile("lk", "~/.claude-lk", nil)
+    try? fm.removeItem(atPath: config)
+    try! Store.save([one])
+    let bytes = fm.contents(atPath: config)
+    var renamed = one; renamed.name = "Renamed"
+    func refused() -> (why: FileLock.Refused?, asked: Bool) {
+        var asked = false
+        do { try Store.edit { _ in asked = true; return [renamed] }; return (nil, asked) } catch { return (error as? FileLock.Refused, asked) }
+    }
+    let waits = (Store.lockWait, DockWriter.lockWait)
+    Store.lockWait = 0.3; DockWriter.lockWait = 0.3
+    let other = holding(lock), from = Date()
+    var r = refused()
+    let took = Date().timeIntervalSince(from)
+    check(other.had && r.why == .held && !r.asked && took >= 0.3 && took < 3, "accounts.lock held all the while: the change is refused after the wait, never made without it (\(took))")
+    check(!Store.update("lk") { $0.iconHidden = true } && fm.contents(atPath: config) == bytes, "…update says so, and the file is byte for byte as it was")
+    check(PlainWords.why(FileLock.Refused.held).contains("nothing was written"), "…in words for the window")
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { other.free() }
+    Store.lockWait = 5
+    check(Store.update("lk") { $0.name = "Later" } && Store.load().first?.name == "Later", "let go of within the wait: the change is made")
+    Store.lockWait = 0.3
+    let later = fm.contents(atPath: config)
+    // a link, a folder or a pipe in the lock file's place
+    let target = Store.folder.appendingPathComponent("elsewhere").path
+    put(target, "theirs")
+    for (what, make) in [("a link", { try! fm.createSymbolicLink(atPath: lock, withDestinationPath: target) }),
+                         ("a link to nothing", { try! fm.createSymbolicLink(atPath: lock, withDestinationPath: target + "-none") }),
+                         ("a folder", { try! fm.createDirectory(atPath: lock, withIntermediateDirectories: false) }),
+                         ("a pipe", { mkfifo(lock, 0o600) })] as [(String, () -> Void)] {
+        try? fm.removeItem(atPath: lock); make()
+        r = refused()
+        check(r.why == .unopenable && !r.asked && fm.contents(atPath: config) == later, "accounts.lock is \(what): refused at once, nothing written")
+    }
+    check(fm.contents(atPath: target) == Data("theirs".utf8) && !fm.fileExists(atPath: target + "-none"), "…and nothing behind a link is touched or made")
+    try? fm.removeItem(atPath: lock); try? fm.removeItem(atPath: target)
+    check(refused().why == nil && Store.load().first?.name == "Renamed", "a plain lock file again: the change is made")
+
+    // the Dock's writer, on a stand-in
+    let real = (DockWriter.backend, DockWriter.lockURL)
+    let dockLock = Store.folder.appendingPathComponent("lk/dock.lock")
+    var lists: DockWriter.Lists? = DockWriter.Lists(pinned: [DockManager.tile(URL(fileURLWithPath: "/Applications/Other.app"))], recent: [])
+    var reads = 0, writes = 0
+    DockWriter.lockURL = dockLock
+    DockWriter.backend = DockWriter.Backend(read: { reads += 1; return lists }, write: { lists = $0; writes += 1 }, restart: {})
+    func pin() -> Bool { DockWriter.updateNow("check") { $0.pinned = DockManager.pinned($0.pinned, URL(fileURLWithPath: "/Applications/Mine.app"), after: "") } }
+    try? fm.createDirectory(at: dockLock.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let writer = holding(dockLock.path)
+    check(writer.had && !pin() && reads == 0 && writes == 0, "dock.lock held all the while: false, the Dock neither read nor written")
+    writer.free()
+    try? fm.removeItem(at: dockLock); try! fm.createSymbolicLink(atPath: dockLock.path, withDestinationPath: target)
+    check(!pin() && reads == 0 && writes == 0 && !fm.fileExists(atPath: target), "dock.lock is a link: the same")
+    try? fm.removeItem(at: dockLock)
+    let kept = lists
+    lists = nil
+    check(!pin() && writes == 0, "the Dock's lists can't be read: nothing is written over them")
+    lists = kept
+    check(pin() && writes == 1 && lists?.pinned.count == 2, "free and readable: pinned, with what was there")
+    (DockWriter.backend, DockWriter.lockURL) = real
+    (Store.lockWait, DockWriter.lockWait) = waits
+    try? fm.removeItem(atPath: config)
+}
+
+// ============ 31. one entry that can't be read hides and loses no other ============
+do {
+    func entry(_ extra: String) -> AccountEntry? { try? JSONDecoder().decode(AccountEntry.self, from: Data(#"{"id":"p","name":"P"\#(extra)}"#.utf8)) }
+    let plain = entry("")
+    for key in ["style", "color", "frame", "accent", "panelDesign", "dockRuns"] {
+        for odd in [#""from-the-future""#, "7", "null", "{}", "[]", "true"] {
+            check(plain != nil && entry(#","\#(key)":\#(odd)"#) == plain, "\(key) \(odd): its default, and the profile as it is")
+        }
+    }
+    let known = entry(#","style":"rings","color":"teal","frame":"blue","accent":"pink","dockRuns":"whenStarted""#)
+    check(known?.style == .rings && known?.color == .teal && known?.frame == .blue && known?.accent == .pink && known?.dockRuns == .whenStarted, "known values are read as ever")
+    check(entry(#","dockRuns":"odd","openAtLogin":false"#)?.dockRuns == .whenStarted, "an unknown Dock app runs beside the old setting: the old setting's answer")
+
+    // a newer cl_audit's entry between two of ours
+    let config = Store.configURL, future = #"{"id":"next","name":"Next","notify":{"level":[1,2.5,null,true]},"big":9007199254740993,"fresh":"ü"}"#
+    func write(_ entries: [String]) { put(config.path, #"{"accounts":["# + entries.joined(separator: ",") + "]}") }
+    func raw() -> [JSONValue] {
+        guard case .array(let a)? = fm.contents(atPath: config.path).flatMap(JSONValue.parse)?["accounts"] else { return [] }
+        return a
+    }
+    let a = #"{"id":"a","name":"A","configDir":"~/.claude-a"}"#, b = #"{"id":"b","name":"B","configDir":"~/.claude-b","style":"holo"}"#
+    write([a, future, b])
+    check(Store.load().map(\.id) == ["a", "b"] && Store.loadRaw()?.count == 2, "the profiles that can be read are there, one with an unknown style too")
+    check(Store.unreadIDs() == ["next"] && Store.loadWhole() == nil && !Store.isGone("next") && !Store.isGone("a"), "…the other is known not to be read, and isn't taken for a removed one")
+    check(StorageWork.profiles() == nil, "…nor are its backups for a removed profile's")
+    check(Store.update("a") { $0.name = "A2" } && raw().count == 3 && raw()[1] == JSONValue.parse(Data(future.utf8)) && Store.load().first?.name == "A2",
+          "another profile saved: the entry is written back in its place, all of it as it was")
+    try! Store.edit { $0.filter { $0.id != "a" } }
+    check(raw().compactMap { $0["id"]?.string }.sorted() == ["b", "next"] && raw().contains(JSONValue.parse(Data(future.utf8))!), "a profile removed: still there")
+    let bytes = fm.contents(atPath: config.path)
+    do { try Store.edit { $0 + [profile("next", "~/.claude-next", nil)] }; check(false, "a second profile with its id") }
+    catch { check(error as? Store.Refused == .idTaken("next") && fm.contents(atPath: config.path) == bytes, "no new profile takes its id: refused, the file as it was") }
+    check(Store.newID(from: "next", taken: ["b"] + Store.unreadIDs()) == "next-2", "…and a new one's id goes round it")
+    let real = DockWriter.backend
+    DockWriter.backend = DockWriter.Backend(read: { nil }, write: { _ in }, restart: {})
+    let record = Store.statusFolder.appendingPathComponent("next.json").path
+    put(record, "{}")
+    check(Cleanup.run("check").isEmpty && fm.fileExists(atPath: record), "the clean-up leaves everything while an entry can't be read")
+    DockWriter.backend = real
+    write([a, b])
+    check(Store.isGone("next") && !Store.isGone("a") && StorageWork.profiles() == ["a", "b"], "the entry really gone from the file: a removed profile")
+    try? fm.removeItem(atPath: record)
+    // what can't be read at all is never written over
+    for (what, text) in [("not JSON", "{\"accounts\":[" + a), ("no list", #"{"accounts":7}"#), ("no accounts", "{}"), ("a bare list", "[\(a)]"), ("no entry that reads", #"{"accounts":[\#(future),{"name":"no id"}]}"#)] {
+        put(config.path, text)
+        check(Store.loadRaw() == nil && (try? Store.save([profile("a", "~/.claude-a", nil)])) == nil && !Store.update("a") { $0.name = "x" }
+              && fm.contents(atPath: config.path) == Data(text.utf8) && !Store.isGone("a"), "\(what): unreadable, and left byte for byte")
+    }
+    try? fm.removeItem(at: config)
+}
+
+// ============ 32. Usage in the Dock follows the Dock only when an icon was dragged out ============
+do {
+    let all = ["Ann", "Ben", "Cleo"].map { AccountEntry(id: $0.lowercased(), name: $0, label: $0.uppercased(), configDir: "~/.claude-\($0.lowercased())") }
+    let ids = Set(all.map(\.id)), other = DockManager.tile(URL(fileURLWithPath: "/Applications/Other.app"))
+    func dock(_ names: String...) -> [[String: Any]] { [other] + all.filter { names.contains($0.id) }.map { DockManager.tile(Installer.appURL($0)) } }
+    /// What a run of looks changes, look by look: "-ann" off, "+ann" on.
+    func looks(_ pins: [[[String: Any]]?], _ list: [AccountEntry] = all, settled: Set<String> = ids) -> [String] {
+        var f = DockFollow()
+        return pins.map { p in f.look(list, settled: settled, pins: p).map { ($0.hidden ? "-" : "+") + $0.id }.joined(separator: " ") }
+    }
+    let full = dock("ann", "ben", "cleo"), noAnn = dock("ben", "cleo"), noBen = dock("ann", "cleo")
+    check(looks([full, full]) == ["", ""], "every icon in the Dock: nothing changes")
+    check(looks([full, noAnn, noAnn]) == ["", "", "-ann"], "one icon dragged out: off at the second look, not the first")
+    check(looks([noAnn, full, noAnn]) == ["", "", ""], "gone for one look only: never")
+    check(looks([noAnn, noBen, noBen]) == ["", "", "-ben"], "another one gone at the next look: its own two looks")
+    check(looks([nil, nil, nil]) == ["", "", ""], "a Dock that can't be read: never, however often")
+    check(looks([noAnn, nil, noAnn, noAnn]) == ["", "", "", "-ann"], "…and a look that couldn't read it starts the two over")
+    check(looks([[], [], []]) == ["", "", ""] && looks([[], [], []], [all[0]]) == ["", "", ""], "an empty Dock: never, a single profile's icon included")
+    check(looks([[other], [other], [other]]) == ["", "", ""], "every icon gone at once: never")
+    check(looks([dock("cleo"), dock("cleo"), dock("cleo")]) == ["", "", ""], "two of three gone at once: never")
+    check(looks([noAnn, dock("cleo"), noAnn, noAnn]) == ["", "", "", "-ann"], "a second one gone meanwhile starts the two over")
+    check(looks([[other], [other]], [all[0]]) == ["", "-ann"], "the only profile's icon, dragged out of a Dock with other apps: off")
+    check(looks([noAnn, noAnn], settled: ["ben", "cleo"]) == ["", ""], "an icon cl_audit is moving itself: not taken for a drag")
+    check(looks([dock("cleo"), dock("cleo")], settled: ["ann", "cleo"]) == ["", ""], "…but it counts towards several gone at once")
+    var off = all; off[0].iconHidden = true
+    check(looks([full], off) == ["+ann"] && looks([noAnn, noAnn], off) == ["", ""], "kept in the Dock by hand: on at once; off and out of it: as it should be")
+    var why = DockFollow()
+    _ = why.look(all, settled: ids, pins: nil); check(why.held == .unreadable, "why, for the log: it can't be read")
+    _ = why.look(all, settled: ids, pins: []); check(why.held == .empty, "…it is empty")
+    _ = why.look(all, settled: ids, pins: [other]); check(why.held == .several(3), "…several are gone")
+    _ = why.look(all, settled: ids, pins: full); check(why.held == nil, "…nothing")
+
+    // any run of looks: a switch goes off only after two looks in a row at a Dock that reads, isn't empty and lacks that one icon alone
+    var seed: UInt64 = 20_261_225, wrong = 0, offs = 0
+    func roll(_ n: UInt64) -> UInt64 { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return (seed >> 33) % n }
+    for _ in 0..<2000 {
+        var f = DockFollow(), alone: [String?] = []
+        for _ in 0..<8 {
+            let gone = Set(all.map(\.id).filter { _ in roll(4) == 0 })
+            let pins: [[String: Any]]? = roll(8) == 0 ? nil : roll(8) == 0 ? [] : [other] + all.filter { !gone.contains($0.id) }.map { DockManager.tile(Installer.appURL($0)) }
+            alone.append(pins?.isEmpty == false && gone.count == 1 ? gone.first : nil)
+            let went = f.look(all, settled: ids, pins: pins).filter(\.hidden).map(\.id)
+            let last = alone.last!, want = alone.count > 1 && last != nil && alone[alone.count - 2] == last ? [last!] : []
+            offs += went.count
+            if went != want { wrong += 1 }
+        }
+    }
+    check(wrong == 0 && offs > 100, "2000 runs of looks: exactly those switches go off (\(wrong) wrong, \(offs) off)")
+
+    // the list itself: one that can't be read is not an empty one
+    let real = DockManager.readPins, ann = Installer.appURL(all[0])
+    DockManager.readPins = { nil }
+    check(DockManager.pins() == nil && DockManager.pinState(ann) == nil && !DockManager.isPinned(ann) && DockManager.place(of: ann) == nil
+          && !DockManager.tidy(accounts: all) && !DockManager.status(accounts: all, prefs: .shared).tidy, "a Dock that can't be read: not known, nothing arranged")
+    DockManager.readPins = { [] }
+    check(DockManager.pins()?.isEmpty == true && DockManager.pinState(ann) == false, "an empty one: read, and the icon isn't in it")
+    DockManager.readPins = { full }
+    check(DockManager.pinState(ann) == true && DockManager.place(of: ann) != nil, "in it: pinned, with its place")
+    DockManager.readPins = real
+    // (the agent's look, by its text: the icon apps are in /Applications, where no check writes)
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/Rules.swift")
+    let rules = (try? String(contentsOf: src, encoding: .utf8)) ?? ""
+    check(rules.contains("follow.look(installed, settled: Set(settled.map(\\.id)), pins: DockManager.pins())")
+          && rules.contains("guard Store.update(id, { $0.iconHidden = hidden }) else { continue }"), "the agent goes by it, and takes no app away when the switch couldn't be saved")
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -688,7 +688,7 @@ final class SettingsModel: ObservableObject {
         var n = accounts.count + 1
         while accounts.contains(where: { $0.name == "profile \(n)" }) { n += 1 }
         let name = "profile \(n)"
-        let id = Store.newID(from: name, taken: accounts.map(\.id))
+        let id = Store.newID(from: name, taken: accounts.map(\.id) + Store.unreadIDs())
         let used = Set(accounts.map { expand($0.configDir) })     // suggest a settings folder no account uses yet
         let folder = configFolders.first { !used.contains(expand($0.path)) }?.path ?? ""
         accounts.append(AccountEntry(id: id, name: name, label: "ACC\(n)", configDir: folder))

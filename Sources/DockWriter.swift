@@ -21,7 +21,8 @@ enum DockWriter {
 
     /// Where the lists live and how the Dock is restarted (the real Dock, or a stand-in for tests).
     struct Backend {
-        var read: () -> Lists
+        /// nil: the lists can't be read (never the same as a Dock with nothing pinned).
+        var read: () -> Lists?
         var write: (Lists) -> Void
         /// Restarts the Dock and returns once the new one has started and settled.
         var restart: () -> Void
@@ -29,6 +30,8 @@ enum DockWriter {
 
     static var backend = Backend.dock
     static var lockURL = Store.folder.appendingPathComponent("dock.lock")
+    /// How long a change waits for another writer's to end, in seconds. A check's seam.
+    static var lockWait: TimeInterval = 60
     /// Command-line runs (--sync, --pin) end right after their work, so they change the Dock before returning.
     static var inline = false
 
@@ -44,14 +47,25 @@ enum DockWriter {
         }
     }
 
-    /// The same, waiting for it (off the main thread, or in a helper process).
+    /// The same, waiting for it (off the main thread, or in a helper process). Without the lock (its file can't be opened, or another
+    /// writer held it for `lockWait`) or without lists to change (they can't be read), the Dock is left as it is: false.
     @discardableResult
     static func updateNow(_ what: String, _ change: (inout Lists) -> Void, tries: Int = 3) -> Bool {
-        let lock = Lock(lockURL)
+        try? FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let lock: FileLock
+        do { lock = try FileLock(lockURL, wait: lockWait, every: 0.2) }
+        catch {
+            dockLog.error("\(what, privacy: .public): the Dock wasn't changed: \(PlainWords.why(error), privacy: .public)")
+            return false
+        }
         defer { lock.release() }
+        func unreadable() -> Bool {
+            dockLog.error("\(what, privacy: .public): the Dock's lists can't be read, nothing written")
+            return false
+        }
         var wrote = 0
         for _ in 1...tries {
-            let now = backend.read()
+            guard let now = backend.read() else { return unreadable() }
             var next = now
             change(&next)
             if next.same(now) {
@@ -65,25 +79,12 @@ enum DockWriter {
             wrote += 1
         }
         // the last restart: did it keep it?
-        var check = backend.read()
+        guard var check = backend.read() else { return unreadable() }
         let before = check
         change(&check)
         let ok = check.same(before)
         dockLog.log("\(what, privacy: .public): \(ok ? "kept" : "still not kept", privacy: .public) after \(wrote) write(s)")
         return ok
-    }
-
-    /// An exclusive lock on a file, held by one process (and thread) at a time; waits up to a minute for it.
-    private final class Lock {
-        private var fd: Int32 = -1
-        init(_ url: URL) {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            fd = Darwin.open(url.path, O_RDWR | O_CREAT, 0o600)
-            guard fd >= 0 else { return }
-            let deadline = Date().addingTimeInterval(60)
-            while flock(fd, LOCK_EX | LOCK_NB) != 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
-        }
-        func release() { if fd >= 0 { flock(fd, LOCK_UN); Darwin.close(fd); fd = -1 } }
     }
 }
 
@@ -91,11 +92,11 @@ extension DockWriter.Backend {
     /// The real Dock.
     static let dock = DockWriter.Backend(
         read: {
-            let d = "com.apple.dock" as CFString
-            CFPreferencesAppSynchronize(d)
-            return DockWriter.Lists(
-                pinned: CFPreferencesCopyAppValue("persistent-apps" as CFString, d) as? [[String: Any]] ?? [],
-                recent: CFPreferencesCopyAppValue("recent-apps" as CFString, d) as? [[String: Any]] ?? [])
+            // (the pins missing: the list can't be read. A Mac that never showed recent apps just has none)
+            guard let pinned = DockManager.pins() else { return nil }
+            let recent = CFPreferencesCopyAppValue("recent-apps" as CFString, DockManager.dock)
+            guard recent == nil || recent is [[String: Any]] else { return nil }
+            return DockWriter.Lists(pinned: pinned, recent: recent as? [[String: Any]] ?? [])
         },
         write: { l in
             let d = "com.apple.dock" as CFString
