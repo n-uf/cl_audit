@@ -206,8 +206,22 @@ final class UsageReader {
         return true
     }
 
-    /// The profile was removed: a read or renewal still under way saves nothing.
-    func stop() { send(.stop) }
+    /// The profile was removed: a read or renewal still under way saves nothing, and the kept sign-in goes.
+    func stop() {
+        send(.stop)
+        credential = nil
+        resetRead?.cancel(); resetRead = nil
+    }
+
+    /// The profile was disabled: as `stop`, and its Waiting on you notifications still showing are taken back. Its record, its
+    /// alert marks, its limit history and the helper in its Claude Code settings stay as they are: they are what it goes on from
+    /// once it is on again, with a new reader.
+    func rest() {
+        if !machine.stopped, !waitWatch.notified.isEmpty {
+            tellWaiting(waitWatch.look(log: WaitingOnYou.logURL(id).path, folder: account.authFolder, choice: nil))
+        }
+        stop()
+    }
 
     /// Every 30 s: the status line file if it's newer and fresh (UsageParser.fromStatusLine), a fetch when it's due, and the saved status. A full limit whose
     /// reset has passed is read again at once (then at most once a minute until Anthropic's numbers move on).
@@ -660,6 +674,11 @@ final class UsageReader {
         }
         let step = waitWatch.look(log: WaitingOnYou.logURL(id).path, folder: account.authFolder, choice: entry.waiting,
                                   makeBoard: makeBoard ?? { Waiting.Board(log: $0, folder: $1) })
+        tellWaiting(step)
+    }
+
+    /// Posts the notifications of a look and takes back those whose rows are gone.
+    private func tellWaiting(_ step: WaitingWatch.Step) {
         guard !step.post.isEmpty || !step.clear.isEmpty else { return }
         // what was notified and still shows, kept: a restart of the agent never notifies it again
         defaults.set(waitWatch.notified.sorted(), forKey: Self.notifiedKey(id))
@@ -812,6 +831,8 @@ final class UsageReader {
     /// read with, never the folder's .claude.json; a token whose account isn't known yet has its reading held, and at the
     /// second reading still without an owner, shown as "account not confirmed" (ReaderMachine).
     func finish(data: Data?, response: HTTPURLResponse?, error: Error?, asked: Date = Date(), gen: Int, key: String? = nil) {
+        // (removed or disabled while it was asked: nothing of the answer is kept, nor told to the other programs)
+        guard !machine.stopped else { return }
         let now = Date()
         let failure: ReaderMachine.Failure
         if let error {
@@ -1084,7 +1105,7 @@ final class UsageReader {
     /// One alert that isn't kept for later ("back", credits): tried once.
     private func sendOnce(title: String, body: String, slot: String, stamp: String) {
         let me = id, k = "\(slot).\(id)", seat = seatKey
-        guard !alerting.contains(k) else { return }
+        guard !machine.stopped, !alerting.contains(k) else { return }
         // a shared seat: once per window for the seat (its stamp: a reset's, or the moment credits started)
         guard SharedReads.claim(seat: seat, slot: slot, mark: stamp, by: me) else { return }
         alerting.insert(k)
