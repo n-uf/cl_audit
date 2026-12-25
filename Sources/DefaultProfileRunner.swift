@@ -168,9 +168,13 @@ final class DefaultProfileRunner: ObservableObject {
     /// The ~/.claude profile the offer makes when there is none: named after its account, looking like the old profile.
     static func makeDefaultProfile(from old: AccountEntry, among accounts: [AccountEntry], seat: Seat) -> Result<AccountEntry, Error> {
         var d = NewAccountDraft()
-        var name = FirstRun.suggestedName(folder: "~/.claude")
+        let takenIDs = Set(accounts.map(\.id) + Store.unreadIDs())
+        let base = FirstRun.suggestedName(folder: "~/.claude")
+        var name = base
         var n = 2
-        while accounts.contains(where: { $0.name.lowercased() == name.lowercased() || $0.id == Store.newID(from: name, taken: []) }) { name = "\(FirstRun.suggestedName(folder: "~/.claude")) \(n)"; n += 1 }
+        while accounts.contains(where: { $0.name.lowercased() == name.lowercased() }) || takenIDs.contains(Store.newID(from: name, taken: [])) {
+            name = "\(base) \(n)"; n += 1
+        }
         d.name = name; d.color = old.color; d.share = []; d.template = old
         d.source = .existing; d.existingDir = "~/.claude"
         d.standardTaken = FolderRules.windowOwner(.standard, FolderKey.standardDataDir, among: accounts) != nil
