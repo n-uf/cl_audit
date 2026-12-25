@@ -262,10 +262,11 @@ may honour it, but it is not promised.)
 **Other files in the folder.**
 - `accounts.json`: the profile list with names, folder paths, addresses and settings. Private. Only `accounts[].id` and
   `accounts[].pollMinutes` are promised (section 5, for the age rules); everything else in it, names included, is not.
-- `public-summaries/`: all the sandboxed widget may read, mode 0600 in folders of mode 0700. `surfaces/` has each enabled
-  profile's name and what may be shown of its numbers, with no address, folder or account id; `capacity.json` the drawn frames of the
-  Capacity widget (its own `version` key; it hides addresses when "Show emails" is off); `widget.json` the widgets' look. Not part of
-  this contract.
+- `public-summaries/`: all the sandboxed widget may read, mode 0600 in folders of mode 0700. `surfaces/` has a file
+  `p-<32 hex>.json` for each enabled profile, with its name and what may be shown of its numbers, and `index.json`, their order. The
+  `p-<32 hex>` is a key made from the profile's id (the start of its SHA-256), so neither a file's name nor what it holds says the id, an
+  address, a folder or an account id. `capacity.json` has the drawn frames of the Capacity widget (its own `version` key; it hides
+  addresses when "Show emails" is off), `widget.json` the widgets' look. Not part of this contract.
 - `status/<id>.prev`, and any other file: not part of the contract.
 
 **File mode.** The file's mode (0644 today) and the folder's location under Application Support are today's behaviour. A
