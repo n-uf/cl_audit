@@ -7,11 +7,13 @@
 //     capacity.json                   the Capacity widget's frames (CapacityWidgetWriter)
 //     widget.json                     the widgets' look (WidgetLook)
 //     surfaces/                       0700
-//       index.json                    the enabled profiles' ids in their order, and whether every profile is disabled
-//       <id>.json                     what may be shown of one enabled profile (Surface)
+//       index.json                    the enabled profiles' keys in their order, and whether every profile is disabled
+//       p-<32 hex>.json               what may be shown of one enabled profile (Surface), named by its key
 //
-// No file here holds an address, a folder, an account's or an organisation's id, or a token (but for capacity.json, whose names follow
-// Show emails, as ever). Every file is 0600, written whole, and read under a cap and never through a link: anything else counts as not there.
+// A profile's key is made from its id and doesn't say it (PublicSummaries.surfaceKey(for:), the writer's): an id is made from the
+// profile's name, which may be an address. No file here holds an address, a profile's id, a folder, an account's or an organisation's id, or
+// a token, and no file's name does (but for capacity.json, whose names follow Show emails, as ever). Every file is 0600, written whole, and
+// read under a cap and never through a link: anything else counts as not there.
 //
 // Foundation only: the widget compiles this file.
 
@@ -32,15 +34,16 @@ enum PublicSummaries {
         var schemaVersion = PublicSummaries.schemaVersion
         /// There are profiles, and every one is disabled.
         var allDisabled: Bool
-        /// The enabled profiles' ids, in the profiles' order.
+        /// The enabled profiles' keys, in the profiles' order.
         var order: [String]
     }
 
-    /// surfaces/<id>.json: a profile's name and colour, and its numbers as far as they may show. Whose the numbers are was judged as it was
+    /// surfaces/p-<32 hex>.json: a profile's name and colour, and its numbers as far as they may show. Whose the numbers are was judged as it was
     /// written (the split, a stale or unconfirmed reading, an expired sign-in, an ended plan: PublicSummaries.surface(_:record:)). What only time
     /// changes (a reset that passes, numbers that get old) is the reader's to judge, from the times kept here.
     struct Surface: Codable, Equatable {
         var schemaVersion = PublicSummaries.schemaVersion
+        /// The profile's key, never its id.
         var id: String
         /// The profile's name; "hidden address" for one that is an address or an account's id.
         var name: String
@@ -79,17 +82,16 @@ enum PublicSummaries {
 
     // MARK: names
 
-    /// An id that can name a file in the folder: one plain component, never hidden, never a way out of it.
-    static func validID(_ id: String) -> Bool {
-        !id.isEmpty && id.utf8.count <= 200 && !id.hasPrefix(".") && !id.contains("..") && !id.utf8.contains(0x2F) && !id.utf8.contains(0)
+    /// A profile's key: "p-" and 32 of 0-9 and a-f, byte for byte. So a key is one plain component that never leads out of the folder, never
+    /// is the index's name, and never is another key's to a disk that takes either case, or two spellings of an accent, for one name.
+    static func validSurfaceKey(_ key: String) -> Bool {
+        let bytes = Array(key.utf8)
+        return bytes.count == 34 && bytes[0] == 0x70 && bytes[1] == 0x2D
+            && bytes[2...].allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
     }
 
-    /// The file of profile `id`, or nil when the id can't name one. A profile called "index" has another name than the index (whatever the
-    /// case: the disk takes both for one).
-    static func surfaceName(_ id: String) -> String? {
-        guard validID(id) else { return nil }
-        return id.lowercased() == "index" ? "\(id)~.json" : "\(id).json"
-    }
+    /// The file of the profile with `key`, or nil when that is no key.
+    static func surfaceName(_ key: String) -> String? { validSurfaceKey(key) ? "\(key).json" : nil }
 
     // MARK: reading
 
@@ -99,10 +101,10 @@ enum PublicSummaries {
         return i
     }
 
-    /// The summary of profile `id`, or nil likewise.
-    static func surface(_ id: String, in folder: URL, now: Date = Date()) -> Surface? {
-        guard let name = surfaceName(id), let s: Surface = decode([surfacesName, name], in: folder, max: maxSurface),
-              s.schemaVersion == schemaVersion, s.id == id else { return nil }
+    /// The summary of the profile with `key`, or nil likewise.
+    static func surface(_ key: String, in folder: URL, now: Date = Date()) -> Surface? {
+        guard let name = surfaceName(key), let s: Surface = decode([surfacesName, name], in: folder, max: maxSurface),
+              s.schemaVersion == schemaVersion, s.id == key else { return nil }
         return s.drawable(now: now)
     }
 

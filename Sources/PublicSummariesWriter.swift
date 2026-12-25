@@ -5,24 +5,38 @@
 // the app, the agent and `--sync` do so as they start. Each time everything is worked out again from the files as they are, under a lock of
 // its own, so whichever process comes last has seen what the others wrote; a file whose bytes are the same isn't written again.
 //
-// It only ever writes and removes inside public-summaries/, and makes it only in a data folder that is there (after an uninstall a late
-// call makes nothing). The folders are never links: one in their place is refused, and the widget then has nothing to show.
+// It only ever writes and removes inside public-summaries/, and the summaries are made only in a data folder that is there (after an
+// uninstall a late call makes nothing; a look or the Capacity frames being saved make it). The folders are never links: one in their place
+// is refused, and the widget then has nothing to show. What is in them is reached through their open descriptors, never by a path again.
 
+import CryptoKit
 import Foundation
 import ProfileCore
 import SafeFS
 
 extension PublicSummaries {
+    // MARK: a profile's key
+
+    /// The key of the profile with `profileID`, always the same: "p-" and the first 32 hex digits of the id's SHA-256. (Here and not beside
+    /// `validSurfaceKey`: the widget makes no key, so it needs no CryptoKit.)
+    static func surfaceKey(for profileID: String) -> String {
+        "p-" + SHA256.hash(data: Data(profileID.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// An id that can name a record (status/<id>.json): one plain component, never hidden, never a way out of its folder.
+    static func validID(_ id: String) -> Bool { plainName(id) && id.utf8.count <= 200 && !id.hasPrefix(".") && !id.contains("..") }
+
     // MARK: a profile's summary
 
     /// What may be shown of profile `e`, by the rules the widget always went by: the headline's (Headline), with no numbers in the split, as
-    /// the widget names no account. No clock is asked: the answers that age are the reader's.
+    /// the widget names no account. No clock is asked, the headline's neither (it judges the record as at its own reading): the answers
+    /// that age are the reader's.
     static func surface(_ e: AccountEntry, record: StatusRecord?) -> Surface {
         // (a name that is an address stays out whatever Show emails says: the file never holds one)
-        var out = Surface(id: e.id, name: String(CapacityWidgetBuilder.said(e.name, blur: true).prefix(200)), accent: e.accent?.rawValue ?? "orange",
+        var out = Surface(id: surfaceKey(for: e.id), name: String(CapacityWidgetBuilder.said(e.name, blur: true).prefix(200)), accent: e.accent?.rawValue ?? "orange",
                           pollMinutes: e.pollMinutes, showFable: e.showFable)
         guard let r = record else { return out }
-        let answer = r.headline(ages: StatusAges.of(pollMinutes: e.pollMinutes))
+        let answer = r.headline(now: r.updatedAt ?? .distantPast, ages: StatusAges.of(pollMinutes: e.pollMinutes))
         if answer.readTime { out.updatedAt = r.updatedAt }
         // (the plan is gone: its name and its shape are the old one's, and it has no limits)
         guard !r.noPlan else { out.ended = true; return out }
@@ -65,16 +79,19 @@ extension PublicSummaries {
                 agentLog.error("the widget's summaries: the profiles file can't be read, so they stay as they are")
                 return
             }
-            try made(folder(in: base).path).sweepTemporaries()
-            let surfaces = try made(folder(in: base).appendingPathComponent(surfacesName).path)
+            let summaries = try made(folder(in: base).path)
+            summaries.sweepTemporaries()
+            let surfaces = try made(surfacesName, in: summaries)
             var order: [String] = []
-            for e in ActiveProfiles.enabled(list).prefix(maxProfiles) where !order.contains(e.id) {
-                guard let name = surfaceName(e.id) else { agentLog.error("the widget's summaries: a profile's id can't name a file, left out"); continue }
+            for e in ActiveProfiles.enabled(list).prefix(maxProfiles) {
+                let key = surfaceKey(for: e.id)
+                guard !order.contains(key) else { continue }
+                guard validID(e.id), let name = surfaceName(key) else { agentLog.error("the widget's summaries: a profile's id can't name a record, left out"); continue }
                 let record = SafeFiles.readPlain(AppPlaces.statusURL(e.id).path, max: SafeRead.recordMax).flatMap(StatusCodec.decode)
                 do {
                     try put(encoded(surface(e, record: record)), as: name, in: surfaces)
-                    order.append(e.id)
-                } catch { agentLog.error("the widget's summary of \(e.id, privacy: .public) wasn't written: \(PlainWords.why(error), privacy: .public)") }
+                    order.append(key)
+                } catch { agentLog.error("the widget's summary \(key, privacy: .public) wasn't written: \(PlainWords.why(error), privacy: .public)") }
             }
             try put(encoded(Index(allDisabled: ActiveProfiles.allDisabled(list), order: order)), as: indexName, in: surfaces)
             prune(surfaces, keeping: order.compactMap(surfaceName) + [indexName])
@@ -85,14 +102,8 @@ extension PublicSummaries {
 
     /// The summaries of profiles that are gone or disabled, removed: plain files called <something>.json only.
     private static func prune(_ surfaces: Folder, keeping: [String]) {
-        // (the disk takes two spellings of an accent, and either case, for one name)
-        func key(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.lowercased() }
-        let kept = Set(keeping.map(key))
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: surfaces.path)) ?? [] where name.hasSuffix(".json") && !kept.contains(key(name)) {
-            var st = stat()
-            guard fstatat(surfaces.descriptor, name, &st, AT_SYMLINK_NOFOLLOW) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
-            try? surfaces.remove(name)
-        }
+        // (the names kept are all lower case, and the disk may take either case for one name)
+        for name in names(in: surfaces) where name.hasSuffix(".json") && !keeping.contains(name.lowercased()) { removeFile(name, in: surfaces) }
         surfaces.sweepTemporaries()
     }
 
@@ -101,10 +112,37 @@ extension PublicSummaries {
     /// `data` as the file `name` of public-summaries/ in `base`: whole, 0600, over whatever had the name (a link is replaced, never followed).
     static func write(_ data: Data, as name: String, base: URL) throws { try made(folder(in: base).path).replace(name, data) }
 
-    /// The file `name` of public-summaries/ in `base` (or what stands in its place) removed; nothing when the folder is a link or isn't there.
+    /// The plain file `name` of public-summaries/ in `base` removed. Nothing is done when the folder is a link or isn't there, when the name
+    /// isn't one of a file in it, or when a link or a folder has the name (neither was written here, and the widget reads neither).
     static func remove(_ name: String, base: URL) {
-        guard isFolder(folder(in: base).path, followingLink: false) else { return }
-        try? FileManager.default.removeItem(at: folder(in: base).appendingPathComponent(name))
+        guard let summaries = try? Folder(folder(in: base).path) else { return }
+        removeFile(name, in: summaries)
+    }
+
+    private static func removeFile(_ name: String, in folder: Folder) {
+        var st = stat()
+        guard plainName(name), fstatat(folder.descriptor, name, &st, AT_SYMLINK_NOFOLLOW) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return }
+        unlinkat(folder.descriptor, name, 0)
+    }
+
+    /// One component that stays in its folder.
+    private static func plainName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.utf8.contains(0x2F) && !name.utf8.contains(0)
+    }
+
+    /// The names in the open folder itself, wherever its path leads by now.
+    private static func names(in folder: Folder) -> [String] {
+        let fd = openat(folder.descriptor, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { return [] }
+        guard let list = fdopendir(fd) else { close(fd); return [] }
+        defer { closedir(list) }
+        var out: [String] = []
+        while let entry = readdir(list) {
+            out.append(withUnsafePointer(to: &entry.pointee.d_name) { p in
+                p.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) { String(cString: $0) }
+            })
+        }
+        return out
     }
 
     private static func encoded<T: Encodable>(_ value: T) throws -> Data {
@@ -128,9 +166,26 @@ extension PublicSummaries {
         return f
     }
 
-    private static func isFolder(_ path: String, followingLink: Bool = true) -> Bool {
+    /// The folder `name` in the open folder `parent`, likewise: made and opened there, whatever the parent's path leads to by now.
+    private static func made(_ name: String, in parent: Folder) throws -> Folder {
+        guard plainName(name) else { throw FSError(.name, name, EINVAL) }
+        if mkdirat(parent.descriptor, name, 0o700) != 0, errno != EEXIST { throw FSError(.make, name) }
+        let fd = openat(parent.descriptor, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw FSError(.openFolder, name) }
+        defer { close(fd) }
+        // (SafeFS opens a folder by its path alone: what it opened must be the very folder opened here, which `fd` keeps from being another's)
+        let f = try Folder(parent.path + "/" + name)
+        var here = stat(), there = stat()
+        guard fstat(fd, &here) == 0, fstat(f.descriptor, &there) == 0, here.st_dev == there.st_dev, here.st_ino == there.st_ino else {
+            throw FSError(.openFolder, name, ESTALE)
+        }
+        guard fchmod(f.descriptor, 0o700) == 0 else { throw FSError(.make, name) }
+        return f
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
         var st = stat()
-        return (followingLink ? stat(path, &st) : lstat(path, &st)) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+        return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
     }
 
     // MARK: the look
@@ -149,9 +204,10 @@ extension PublicSummaries {
 }
 
 extension WidgetLook {
-    /// Saved where the widget reads it, in cl_audit's own folder (`base`).
+    /// Saved where the widget reads it, in cl_audit's own folder (`base`), which is made when there is none yet.
     func save(base: URL = Store.folder) throws {
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         try PublicSummaries.write(enc.encode(self), as: PublicSummaries.lookName, base: base)
     }
 }
