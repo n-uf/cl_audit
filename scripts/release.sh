@@ -137,6 +137,8 @@ if [ $push = 1 ]; then
   # One build at a time on this Mac: the build lock installs and checks take too, held from the build until the app is
   # copied out of build/, so the zip and the disk image always hold the app this build made (never another's).
   /usr/bin/lockf -k /private/tmp/cl_audit-build.lock bash -c './build.sh --no-install >/dev/null && ditto build/cl_audit.app "$1/cl_audit.app"' _ "$stage"
+  # Release hard-fails if an ad hoc launcher differs from Launcher/PIN (even from another Xcode); a Developer ID build passes by team.
+  scripts/launcher-pin.sh --release "$stage/cl_audit.app/Contents/Helpers/cl_audit-agent"
   mkdir -p dist && rm -f dist/cl_audit.zip dist/cl_audit.dmg
   ditto -c -k --keepParent "$stage/cl_audit.app" dist/cl_audit.zip
   if [ -n "$sign_id" ]; then
