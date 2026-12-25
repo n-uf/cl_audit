@@ -8,6 +8,8 @@ the notes before updating.
 
 ## Unreleased
 
+- **Encrypted `.dmg` exports require a longer password**: new encrypted `.dmg` exports now require at least 12 characters for the
+  password (up from 8); older 8–11 character `.dmg` exports still open and import as before.
 - **The widget can read only what it draws**: its sandbox opens one folder of summaries, written for it without folders, account ids or
   tokens, and no longer cl_audit's whole folder with your profile list, records and backups. A profile whose name is an address reads
   "hidden address" on the Claude usage widget; on Capacity that follows Show emails, as before.
