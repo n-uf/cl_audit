@@ -2641,5 +2641,151 @@ do {
     Store.announceStatus = ownAnnounce
 }
 
-print("reader checks: \(passed) passed, \(failed) failed")
+// ============ the requests that carry a token (DirectTransport): nothing kept, a capped reply, no redirect elsewhere ============
+
+/// Answers in the network's place, by the request's path. Nothing leaves the process.
+final class StandInServer: URLProtocol {
+    struct Reply { var headers: [String: String] = [:]; var chunks: [Data] = [] }
+    nonisolated(unsafe) static var replies: [String: Reply] = [:]
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "api.example.com" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, let reply = Self.replies[url.path],
+              let head = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: reply.headers)
+        else { client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist)); return }
+        client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .allowed)
+        for c in reply.chunks { client?.urlProtocol(self, didLoad: c) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+do {
+    let c = DirectTransport.configuration
+    check(c.urlCache == nil, "the transport: no URL cache")
+    check(c.httpCookieStorage == nil && !c.httpShouldSetCookies && c.httpCookieAcceptPolicy == .never, "…no cookie store, none sent, none taken")
+    check(c.requestCachePolicy == .reloadIgnoringLocalCacheData, "…and never an answer out of a cache")
+    for path in ["usage", "profile"] {
+        let r = UsageReader.request(path, DirectCredential("made-up-token")!)
+        check(r.cachePolicy == .reloadIgnoringLocalCacheData && !r.httpShouldHandleCookies, "the \(path) request itself: no cache, no cookies")
+        check(r.url?.absoluteString == "https://api.anthropic.com/api/oauth/\(path)"
+              && r.value(forHTTPHeaderField: "Authorization") == "Bearer made-up-token", "…to its endpoint, with its token")
+    }
+
+    let asked = URL(string: "https://api.anthropic.com/api/oauth/usage")
+    func follows(_ to: String?) -> Bool { DirectTransport.shouldFollowRedirect(from: asked, to: to.flatMap(URL.init(string:))) }
+    check(follows("https://api.anthropic.com/v2") && follows("HTTPS://API.Anthropic.com/v2"), "a redirect on the same host is followed")
+    for no in ["https://evil.example/api/oauth/usage", "https://sub.api.anthropic.com/v2", "https://anthropic.com/v2",
+               "https://api.anthropic.com.evil.example/v2", "https://api.anthropic.com@evil.example/v2", "http://api.anthropic.com/v2", "/v2"] {
+        check(!follows(no), "a redirect to \(no) is refused")
+    }
+    check(!follows(nil) && !DirectTransport.shouldFollowRedirect(from: nil, to: asked)
+          && !DirectTransport.shouldFollowRedirect(from: URL(string: "file:///x"), to: URL(string: "https:///x")), "…and one with no host to compare")
+
+    // sending, with the stand-in in the network's place on a copy of the transport's own settings
+    let config = c.copy() as! URLSessionConfiguration
+    config.protocolClasses = [StandInServer.self]
+    final class Answer: @unchecked Sendable { var data: Data?, response: URLResponse?, error: Error?, calls = 0, onMain = false }
+    /// Waits as the sign-in's word does: this thread, the main one, blocked on a semaphore.
+    func ask(_ path: String, _ reply: StandInServer.Reply, maxBytes: Int = DirectTransport.maxBytes, with config: URLSessionConfiguration) -> Answer? {
+        StandInServer.replies[path] = reply
+        let a = Answer(), done = DispatchSemaphore(value: 0)
+        DirectTransport.send(URLRequest(url: URL(string: "https://api.example.com\(path)")!), maxBytes: maxBytes, configuration: config) { d, r, e in
+            a.data = d; a.response = r; a.error = e; a.calls += 1; a.onMain = Thread.isMainThread
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 10) == .success ? a : nil
+    }
+    func status(_ a: Answer?) -> Int? { (a?.response as? HTTPURLResponse)?.statusCode }
+    func tooBig(_ a: Answer?) -> Bool { (a?.error as? URLError)?.code == .dataLengthExceedsMaximum && a?.data == nil && a?.calls == 1 }
+    let half = Data(repeating: 0x61, count: 8)
+    let fine = ask("/fine", .init(chunks: [Data("{\"a\":".utf8), Data("1}".utf8)]), with: config)
+    check(fine?.data == Data("{\"a\":1}".utf8) && status(fine) == 200 && fine?.error == nil && fine?.calls == 1,
+          "a reply within the cap: its whole body and its status, once")
+    check(fine?.onMain == false, "…given while the main thread waits for it (never by way of the main queue)")
+    check(ask("/exact", .init(headers: ["Content-Length": "16"], chunks: [half, half]), maxBytes: 16, with: config)?.data?.count == 16,
+          "a reply of exactly the cap: taken")
+    check(tooBig(ask("/says", .init(headers: ["Content-Length": "17"], chunks: [half]), maxBytes: 16, with: config)),
+          "a reply that says it is bigger: given up at its header, no body")
+    check(tooBig(ask("/grows", .init(chunks: [half, half, Data([0x61]), half]), maxBytes: 16, with: config)),
+          "one that grows past the cap without saying so: given up, no body")
+    let gone = ask("/gone-wrong", .init(headers: [:], chunks: []), with: { let k = config.copy() as! URLSessionConfiguration; k.protocolClasses = [FailingServer.self]; return k }())
+    check((gone?.error as? URLError)?.code == .notConnectedToInternet && gone?.data == nil, "a request that fails: its own error, no body")
+
+    // the delegate's own answers: the session has nothing to ask it about here, so it is asked directly
+    let session = URLSession(configuration: config), url = URL(string: "https://api.example.com/fine")!
+    let task = session.dataTask(with: url), collector = DirectTransport.Collector { _, _, _ in }
+    let kept = CachedURLResponse(response: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data: half)
+    var cached: [CachedURLResponse?] = []
+    collector.urlSession(session, dataTask: task, willCacheResponse: kept) { cached.append($0) }
+    check(cached.count == 1 && cached[0] == nil, "asked to cache a reply: no")
+    func redirected(to: String) -> [URLRequest?] {
+        var out: [URLRequest?] = []
+        let moved = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": to])!
+        collector.urlSession(session, task: task, willPerformHTTPRedirection: moved, newRequest: URLRequest(url: URL(string: to)!)) { out.append($0) }
+        return out
+    }
+    check(redirected(to: "https://api.example.com/v2").first??.url?.path == "/v2", "sent on to the same host: goes")
+    for no in ["https://evil.example/fine", "http://api.example.com/fine"] {
+        let r = redirected(to: no)
+        check(r.count == 1 && r[0] == nil, "sent on to \(no): stays")
+    }
+    session.invalidateAndCancel()
+    let databases = (fm.enumerator(atPath: home)?.compactMap { $0 as? String } ?? []).filter { ($0 as NSString).lastPathComponent.hasPrefix("Cache.db") }
+    check(databases.isEmpty, "no Cache.db anywhere in the home after all that: \(databases)")
+}
+/// A server that can't be reached.
+final class FailingServer: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
+}
+
+// ============ the cache earlier versions left (DirectTransport.purgeLegacyURLCaches): those files, and nothing through a link ============
+do {
+    let caches = "\(home)/purge/Caches", outside = "\(home)/purge/outside"
+    let app = "local.usage-n-uf", agent = "local.usage-n-uf-agent", three = ["Cache.db", "Cache.db-wal", "Cache.db-shm"]
+    func purge() { DirectTransport.purgeLegacyURLCaches(in: URL(fileURLWithPath: caches)) }
+    func there(_ p: String) -> Bool { var st = stat(); return lstat(p, &st) == 0 }
+    func text(_ p: String) -> String? { try? String(contentsOfFile: p, encoding: .utf8) }
+    func fresh() { try? fm.removeItem(atPath: "\(home)/purge"); [caches, outside].forEach(mkdir) }
+
+    fresh()
+    for id in [app, agent, "\(app).work", "com.example.other"] {
+        mkdir("\(caches)/\(id)/fsCachedData")
+        for f in three + ["Cache.db-journal", "notes.txt", "fsCachedData/one"] { write("\(caches)/\(id)/\(f)", "x") }
+    }
+    write("\(caches)/Cache.db", "x")
+    purge()
+    for id in [app, agent] {
+        check(three.allSatisfy { !there("\(caches)/\(id)/\($0)") }, "\(id): the database and its side files are gone")
+        check(["Cache.db-journal", "notes.txt", "fsCachedData/one"].allSatisfy { text("\(caches)/\(id)/\($0)") == "x" }, "…the other files stay")
+    }
+    check(["\(app).work", "com.example.other"].allSatisfy { id in three.allSatisfy { text("\(caches)/\(id)/\($0)") == "x" } }
+          && text("\(caches)/Cache.db") == "x", "another program's cache, and one beside the folders: untouched")
+    purge()
+    check(text("\(caches)/\(app)/notes.txt") == "x", "a second time, with nothing to remove: nothing happens")
+
+    // a folder that is a link; files that are links (one to nothing), and one that is a folder
+    fresh()
+    for f in three { write("\(outside)/\(f)", "x") }
+    try! fm.createSymbolicLink(atPath: "\(caches)/\(app)", withDestinationPath: outside)
+    mkdir("\(caches)/\(agent)/Cache.db-shm")
+    write("\(caches)/\(agent)/Cache.db-shm/inside", "x")
+    try! fm.createSymbolicLink(atPath: "\(caches)/\(agent)/Cache.db", withDestinationPath: "\(outside)/Cache.db")
+    try! fm.createSymbolicLink(atPath: "\(caches)/\(agent)/Cache.db-wal", withDestinationPath: "\(outside)/nothing")
+    purge()
+    check(three.allSatisfy { text("\(outside)/\($0)") == "x" }, "through a linked folder or a linked file: nothing outside is removed")
+    check(there("\(caches)/\(app)") && there("\(caches)/\(agent)/Cache.db") && there("\(caches)/\(agent)/Cache.db-wal"), "…the links themselves stay")
+    check(text("\(caches)/\(agent)/Cache.db-shm/inside") == "x", "…and a folder of that name")
+
+    // no folders, no caches folder, none known
+    fresh(); purge()
+    try? fm.removeItem(atPath: caches); purge()
+    DirectTransport.purgeLegacyURLCaches(in: nil)
+    check(!there(caches), "nothing there: nothing made")
+    try? fm.removeItem(atPath: "\(home)/purge")
+}
+
+print("reader checks:\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

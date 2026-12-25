@@ -358,7 +358,7 @@ final class UsageReader {
 
     /// How the usage endpoint is asked (the kept sign-in; its answer on any thread): a check that counts the asks gives its own.
     nonisolated(unsafe) static var usageSeam: (_ with: DirectCredential, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void = { credential, done in
-        URLSession.shared.dataTask(with: request("usage", credential), completionHandler: done).resume()
+        DirectTransport.send(request("usage", credential), done: done)
     }
 
     // MARK: readings shared with other programs of this user (SharedReadings)
@@ -743,6 +743,8 @@ final class UsageReader {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("usage-dock/0.1", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 20
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.httpShouldHandleCookies = false
         return req
     }
 
@@ -810,9 +812,9 @@ final class UsageReader {
     nonisolated(unsafe) static var profileSeam: ProfileSeam = { _, done in done(nil, false) }      // (a check build never asks the network)
 #else
     nonisolated(unsafe) static var profileSeam: ProfileSeam = { credential, done in
-        URLSession.shared.dataTask(with: request("profile", credential)) { data, resp, _ in
+        DirectTransport.send(request("profile", credential)) { data, resp, _ in
             done(data, (resp as? HTTPURLResponse)?.statusCode == 200)
-        }.resume()
+        }
     }
 #endif
 
@@ -1543,9 +1545,9 @@ final class UsageReader {
     nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
 #else
     nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { credential, done in
-        URLSession.shared.dataTask(with: UsageReader.request("profile", credential)) { data, resp, _ in
+        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, _ in
             done((resp as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
-        }.resume()
+        }
     }
 #endif
 

@@ -23,6 +23,9 @@ import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, 
 
 let args = CommandLine.arguments
 
+// Whatever runs below, no reply or request is kept in a URL cache (DirectTransport).
+DirectTransport.disableSharedURLCache()
+
 // First of all, before anything of the app's starts: it only looks. The profile list's ids are read here on their own, as the
 // app's loading of the list may tidy and save it.
 if args.count >= 2, args[1] == "--measure-storage" {
@@ -224,6 +227,8 @@ if args.count >= 2, args[1] == "--agent-unregister" {
 }
 
 // Two roles: the agent (the helper inside cl_audit.app) and cl_audit itself. (A profile's Dock icon is another program: IconHost/.)
+// What earlier versions left in the URL cache goes first; the command-line modes above have ended by now, so they never touch it.
+DirectTransport.purgeLegacyURLCaches()
 let app = NSApplication.shared
 let delegate: NSApplicationDelegate = Agent.isAgent ? AgentDelegate() : AppDelegate()
 app.delegate = delegate
