@@ -97,10 +97,13 @@ enum DockManager {
         let ours = accounts.map { key(Installer.appURL($0)) } + [key(settingsURL)]
         // a profile with no Dock icon (Usage in the Dock off, or disabled) is never pinned: its pin (if any) is dropped, not placed in the group
         let oursURLs = accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL]
-        // an unlisted installed icon app is dropped only when its profile is known to be gone (never an unread/future profile's)
+        // an installed icon app matching a listed profile ID (even at a non-canonical path) or a profile known to be gone is ours;
+        // an unread/future profile's icon app is left untouched
         func isOurs(_ t: [String: Any], _ p: String?) -> Bool {
             guard let p else { return false }
-            return ours.contains(p) || iconAppID(filePath(t) ?? p).map(Store.isGone) == true
+            return ours.contains(p) || iconAppID(filePath(t) ?? p).map { id in
+                accounts.contains { $0.id == id } || Store.isGone(id)
+            } == true
         }
         func isClaude(_ p: String?) -> Bool { p == claudeKey }
 
@@ -188,7 +191,9 @@ enum DockManager {
         let ours = Set(accounts.map { key(Installer.appURL($0)) } + [key(settingsURL), key(claudeURL)])
         return Set(tiles.indices.filter { i in
             guard let p = path(tiles[i]) else { return false }
-            return ours.contains(p) || iconAppID(filePath(tiles[i]) ?? p).map(Store.isGone) == true
+            return ours.contains(p) || iconAppID(filePath(tiles[i]) ?? p).map { id in
+                accounts.contains { $0.id == id } || Store.isGone(id)
+            } == true
         })
     }
 
@@ -228,7 +233,9 @@ enum DockManager {
         let paths = tiles.map(path)
         let found = paths.indices.filter { i in
             guard let p = paths[i] else { return false }
-            return wanted.contains(p) || ours.contains(p) || iconAppID(filePath(tiles[i]) ?? p).map(Store.isGone) == true
+            return wanted.contains(p) || ours.contains(p) || iconAppID(filePath(tiles[i]) ?? p).map { id in
+                accounts.contains { $0.id == id } || Store.isGone(id)
+            } == true
         }
         guard let first = found.first else { return wanted.isEmpty }
         let contiguous = found == Array(first..<(first + found.count))
@@ -237,6 +244,7 @@ enum DockManager {
 
     /// One line for the card: whether the Dock already matches, and what differs.
     static func status(accounts: [AccountEntry], prefs: DockPrefs) -> (tidy: Bool, text: String) {
+        guard !Store.exists || Store.loadWhole() != nil else { return (false, "The profiles file can't be read") }
         guard let current = pins() else { return (false, "The Dock's list can't be read") }
         let claudePins = current.filter { path($0) == key(claudeURL) }.count
         if same(current, plan(current, accounts: accounts, prefs: prefs)) {

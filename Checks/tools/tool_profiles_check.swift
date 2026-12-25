@@ -889,6 +889,9 @@ enum ToolProfilesCheckMain {
         let cycMerged = ProfileCatalog.merge(claudeProfiles: [c1], toolProfiles: [cycA, cycB])
         check(cycMerged.map(\.id.rawValue) == ["claude:work", "codex:cyc-a", "antigravity:cyc-b"],
               "cyclic .after anchors terminate and fall back cleanly to .end")
+        let cycWithEnd = ProfileCatalog.merge(claudeProfiles: [], toolProfiles: [cycA, tEnd, cycB])
+        check(cycWithEnd.map(\.id.rawValue) == ["codex:cyc-a", "antigravity:cyc-b", "antigravity:tool-end"],
+              "[a.after(b), E .end, b.after(a)] merges deterministically as [a, b, E]: got \(cycWithEnd.map(\.id.rawValue))")
 
         // Regression: `.after(X)` when `X` is an `.end` tool
         let rCodex = ToolProfileEntry(id: "codex", provider: .codex, name: "Codex", label: "CDX", position: .after("agy"))

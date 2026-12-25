@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The one entry point for cl_audit's check suites.
 #
-#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|profiles|updates|doctor|storage|storagecas|render|scan|gallery|uiguard|launcher|audit_ui|all] [--volume] [--no-build] [--clean]
+#   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|profiles|updates|doctor|storage|storagecas|toolprofiles|render|scan|gallery|uiguard|launcher|audit_ui|all] [--volume] [--no-build] [--clean]
 #
 #   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
 #             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
@@ -80,6 +80,8 @@
 #             wrong anywhere, the first format taken over and its originals' two starts, sweeps in any order), which may go
 #             (Sources/BackupRetention.swift), the billing journal put away by month (Sources/JournalRotation.swift) and the page's
 #             words and pictures (Checks/.work/storagecas/out). It prints its seed; none of the app's other sources is compiled
+#   toolprofiles  the non-Claude tool profiles sidecar store (Sources/ToolProfiles.swift) and provider capabilities
+#             (Sources/ProviderCapabilities.swift): Foundation + Darwin only, no app or kit compile, so it takes seconds
 #   render  pictures of the pages (switch, backups, restore, export, import, setup row, first run) into Checks/.work/render
 #   scan      the app's own SecretScan over every file in Checks/ (zero hits expected), then tools/leakscan.py: real addresses, ids and
 #             paths, and the personal and business words of a list kept out of the repository (LEAKWORDS=<file>, or Checks/.work/leakwords:
@@ -93,7 +95,7 @@
 #   launcher  the agent's launcher (Launcher/main.c): the pinned source, the same file from two builds (its SHA-256 printed, and compared
 #             with Launcher/PIN), and that it starts the agent of the app it lies in and nothing else, on a stand-in agent
 #   audit_ui  the screens module (Modules/audit_ui/) on its own: its sources and Checks/audit_ui/main.swift only, none of the app's
-#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, profiles, updates, doctor, storage, storagecas, render, scan, uiguard, launcher, audit_ui
+#   all       kit, reader, signin, backup, surfaces, docktile, accounts, firstrun, retention, setup, window, move, resume, sidefiles, claudestatus, limithistory, capacity, statsfacts, contract, exchange, register, removal, profiles, updates, doctor, storage, storagecas, toolprofiles, render, scan, uiguard, launcher, audit_ui
 #
 #   --volume    backup: mount a small HFS+ disk image and run the cross-volume checks on it (it is unmounted again)
 #   --no-build  run the binaries built by the last run
@@ -142,12 +144,12 @@ suites=(); volume=0; build=1; clean=0
 for a in "$@"; do
   case "$a" in
     --clean) clean=1 ;;
-    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|profiles|updates|doctor|storage|storagecas|render|scan|gallery|uiguard|launcher|audit_ui)
+    kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|profiles|updates|doctor|storage|storagecas|toolprofiles|render|scan|gallery|uiguard|launcher|audit_ui)
       if [[ $disturb -eq 0 ]] && why="$(disturbs "$a")"; then
         echo "refusing $a: $why. Set CL_AUDIT_DISTURB=1 when it may run now." >&2; exit 64
       fi
       suites+=("$a") ;;
-    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal profiles updates doctor storage storagecas render scan uiguard launcher audit_ui) ;;
+    all) suites+=(kit reader signin backup surfaces docktile accounts firstrun retention setup window move resume sidefiles claudestatus limithistory capacity statsfacts contract exchange register removal profiles updates doctor storage storagecas toolprofiles render scan uiguard launcher audit_ui) ;;
     --volume) volume=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n '2,/^set -/p' "$0" | sed '$d'; exit 0 ;;
@@ -280,6 +282,8 @@ if [[ ${#suites[@]} -eq 1 && "${suites[0]}" == gallery ]]; then
     echo "cl_ui ready in $(( $(date +%s) - t0 )) s"
   }
   build_gallery_modules || exit 1
+elif [[ ${#suites[@]} -eq 1 && "${suites[0]}" == toolprofiles ]]; then
+  :
 else
   build_kit || exit 1
 fi
@@ -666,6 +670,21 @@ run_storagecas() {
   rm -rf "$dir/out"
   # (the page's sizes read "10 GB" whatever the Mac's language is, as in run_render)
   run_binary "$dir" "$bin" -AppleLocale en_GB -AppleLanguages "(en-GB)"
+}
+
+# the non-Claude tool profiles sidecar store and provider capabilities (Checks/tools/tool_profiles_check.swift):
+# Foundation + Darwin only, none of the app's other sources or kit modules
+run_toolprofiles() {
+  local dir="$WORK/toolprofiles"; mkdir -p "$dir"
+  local bin="$dir/cl_audit-checks-toolprofiles"
+  if [[ $build -eq 1 ]]; then
+    rm -f "$bin"
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos13.0 -parse-as-library -o "$bin" \
+      "$HERE/tools/tool_profiles_check.swift" "$APP/Sources/ProviderCapabilities.swift" "$APP/Sources/ToolProfiles.swift" \
+      2>&1 | grep -E "error" || true
+  fi
+  [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
+  run_binary "$dir" "$bin"
 }
 
 # the stats card's numbers: the app's sources and the suite's fixture replies; no session file is read
