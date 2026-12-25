@@ -84,8 +84,8 @@ enum DockManager {
     static func plan(_ current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs) -> [[String: Any]] {
         let claudeKey = key(claudeURL)
         let ours = accounts.map { key(Installer.appURL($0)) } + [key(settingsURL)]
-        // a profile whose Dock icon is hidden is never pinned: its pin (if any) is dropped, not placed in the group
-        let oursURLs = accounts.filter { !$0.iconHidden }.map { Installer.appURL($0) } + [settingsURL]
+        // a profile with no Dock icon (Usage in the Dock off, or disabled) is never pinned: its pin (if any) is dropped, not placed in the group
+        let oursURLs = accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL]
         func isOurs(_ p: String?) -> Bool { p.map { ours.contains($0) || isIconApp($0) } ?? false }
         func isClaude(_ p: String?) -> Bool { p == claudeKey }
 
@@ -354,7 +354,7 @@ enum DockManager {
     /// Dock fresh; one Dock restart, only when something changed.
     static func reconcilePins(_ accounts: [AccountEntry], renew: [URL] = []) {
         let want = Dictionary(accounts.map { (Installer.bundleID($0), Installer.appURL($0)) }, uniquingKeysWith: { a, _ in a })
-        let hidden = Set(accounts.filter(\.iconHidden).map(Installer.bundleID))
+        let hidden = Set(accounts.filter { !$0.runs.dockIcon }.map(Installer.bundleID))
         let renewIDs = Set(renew.compactMap { Installer.info($0)?["CFBundleIdentifier"] as? String })
         var renewLeft = renewIDs            // a fresh entry once, not again on the writer's check
         DockWriter.update("Dock icons") { l in
@@ -385,10 +385,11 @@ enum DockManager {
 
     /// The Dock is the truth: when a profile's switch and the Dock disagree and cl_audit isn't changing it, the
     /// switch follows the Dock (you dragged the icon out, or kept it in the Dock by hand). Returns the new
-    /// setting, or nil when nothing changes.
+    /// setting, or nil when nothing changes. Never for a disabled profile: its icon is out because the profile is off, and its
+    /// switch stays as it was set, for when it is on again.
     static func adoptDock(_ e: AccountEntry) -> Bool? {
         let app = Installer.appURL(e)
-        guard FileManager.default.fileExists(atPath: app.path), !changing(app) else { return nil }
+        guard e.enabled, FileManager.default.fileExists(atPath: app.path), !changing(app) else { return nil }
         let pinned = isPinned(app)
         guard pinned == e.iconHidden else { return nil }
         dockLog.log("\(e.id, privacy: .public): Dock \(pinned ? "has" : "lacks", privacy: .public) it, switch follows (\(pinned ? "on" : "off", privacy: .public))")
@@ -401,7 +402,7 @@ enum DockManager {
     static func wantsShown(_ app: URL) -> Bool? {
         guard let id = Installer.info(app)?["UsageAccountID"] as? String,
               let e = Store.load().first(where: { $0.id == id }) else { return nil }
-        return !e.iconHidden
+        return e.runs.dockIcon
     }
 
     /// The helper's work: wait for the Dock to settle, pin, check, and try once more.

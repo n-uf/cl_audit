@@ -118,7 +118,8 @@ final class DockIconPanels {
         observers.append(center.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self, let shown = self.shown else { return }
             guard let all = Store.loadChecked() else { return }          // (a list that can't be read removes nobody)
-            guard let e = all.first(where: { $0.id == shown.entry.id }) else { self.forget(); return }
+            // (removed, or disabled)
+            guard let e = all.first(where: { $0.id == shown.entry.id }), e.enabled else { self.forget(); return }
             shown.entry = e; shown.load()
         })
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }

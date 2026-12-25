@@ -992,6 +992,12 @@ enum Installer {
             // A copy is made once Usage in the Dock is on; one already made is kept (and kept up to date) when it's
             // turned off, so it comes back as it was. The agent reads the usage either way.
             let exists = FileManager.default.fileExists(atPath: dst.path)
+            // A disabled profile has none: the agent takes it away as soon as the profile is disabled, and this does where the agent
+            // isn't running. Everything set for it stays, its place in the Dock too, so the next sync after it is on again makes it.
+            guard e.enabled else {
+                if exists { AccountRemoval.removeDockApp(id: e.id, app: dst); log.append("removed \(dst.deletingPathExtension().lastPathComponent)") }
+                continue
+            }
             guard e.runs.dockIcon || exists else { continue }
             if needsInstall(e, at: dst, source: source) {
                 let lookChanged = lookDiffers(e, at: dst)
@@ -1177,7 +1183,7 @@ enum Installer {
         lookWork?.cancel()
         let w = DispatchWorkItem {
             if busy > 0 { lookMayHaveChanged(after: 1); return }
-            refreshLooks(Store.load())
+            refreshLooks(Store.active())
         }
         lookWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
