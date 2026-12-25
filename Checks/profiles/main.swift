@@ -9,6 +9,7 @@
 import AddressPrivacy
 import AgentUsageDirect
 import AppKit
+import AppLifecycle
 @testable import audit_ui
 import ClaudeAuth
 @testable import CLUI
@@ -126,6 +127,28 @@ do {
     check(SessionsMove.read(try! JSONSerialization.data(withJSONObject: plain))?.profiles.first?.entry.enabled == true, "…and an older move's profiles are enabled")
     settings["enabled"] = "no"; one["settings"] = settings; plain["profiles"] = [one]
     check(SessionsMove.read(try! JSONSerialization.data(withJSONObject: plain))?.profiles.first?.entry.enabled == true, "…as one whose value isn't a yes or no")
+}
+
+// on again with its Dock icon app to be made (a stand-in installs it): installing saves the list first, and the page says so all the same
+do {
+    let own = SettingsModel.install
+    var installed: [[AccountEntry]] = []
+    SettingsModel.install = { installed.append($0); return [] }
+    SettingsModel.applyInstalls = true
+    let e = profile("made-up-dock", 30, enabled: false)
+    try! Store.save([e])
+    let m = SettingsModel()
+    m.selection = e.id
+    m.setEnabled(e.id, true)
+    check(entry(e.id)?.enabled == true && m.accounts == m.saved, "enabled, its Dock icon app missing: saved at once")
+    check(!m.autosaving && m.savedNote == "profile enabled", "…nothing is left waiting to be saved, and the display says it is (\(m.autosaving), \(m.savedNote ?? "no note"))")
+    pump(1)
+    check(installed.map { $0.map(\.id) } == [[e.id]] && installed.first?.first?.enabled == true, "…and its app is installed once (\(installed.count))")
+    check(!m.autosaving && m.message.isEmpty && m.savedNote == "profile enabled", "…with no second save a moment later (\(m.message))")
+    // (once more a little later, where the agent took the old one away meanwhile: waited for, so that it comes while the stand-in is there)
+    check(pump(8) { installed.count == 2 } && m.savedNote == nil && !m.autosaving, "…looked at once more, which says nothing new (\(installed.count), \(m.savedNote ?? "no note"))")
+    pump(0.2)
+    SettingsModel.applyInstalls = false; SettingsModel.install = own
 }
 
 // ============ 2. nothing of a disabled profile is a removed profile's ============
@@ -293,6 +316,72 @@ do {
     for k in agent.defaults.dictionaryRepresentation().keys where k.hasSuffix(".live") || k.hasSuffix(".quiet") { agent.defaults.removeObject(forKey: k) }
 }
 
+// what was asked while it was on and is answered once it is off: told to no other program, whether its reader is still there or let go
+do {
+    enum Then: CaseIterable { case stays, rests, letGo }
+    let e = profile("late", 14), readings = Store.folder.appendingPathComponent("readings").path
+    let suite = "cl-audit-profiles-late-\(getpid())", ownClaude = UsageReader.claudeUsageSeam
+    signIn(e); try! Store.save([e])
+    UsageReader.testPoster = { _, _, _, _, _ in 0 }
+    var profileDone: ((Data?, Bool) -> Void)?, usageDone: ((Data?, URLResponse?, Error?) -> Void)?, claudeDone: ((Usage?, Bool) -> Void)?
+    UsageReader.profileSeam = { _, done in profileDone = done }
+    UsageReader.usageSeam = { _, done in usageDone = done }
+    UsageReader.claudeUsageSeam = { _, _, done in claudeDone = done }
+    let whose = try! JSONSerialization.data(withJSONObject: ["account": ["uuid": e.seat!.account, "email": e.seat!.email!], "organization": ["uuid": e.seat!.organization!, "name": "Workshop"]])
+    var made = 0
+    /// A reader with its sign-in read, whose account and usage are being asked for.
+    func asking() -> (reader: UsageReader?, key: String) {
+        made += 1
+        profileDone = nil; usageDone = nil; claudeDone = nil
+        // (nothing of the one before: its record can say there is no plan, and then no usage is asked for)
+        Store.removeStatus(e.id); try? fm.removeItem(atPath: readings)
+        SharedReadings.live = SharedReadings(owner: Store.folder, peers: [], home: home, prefix: "test.\(getpid()).n-uf")
+        let token = "made-up-late-token-\(made)", key = Account.sha8(token)
+        let r = UsageReader(e, defaults: UserDefaults(suiteName: suite)!, startIn: 3600)
+        r.keepForChecks(token: token)
+        r.sendForChecks(.readNow, fresh: true)
+        r.sendForChecks(.signInRead(.token(key: key, expiresAt: nil, plan: nil), generation: r.generation, now: Date()))
+        check(pump { profileDone != nil && usageDone != nil }, "its account and its usage are asked for")
+        return (r, key)
+    }
+    func end(_ r: inout UsageReader?, _ then: Then) {
+        if then != .stays { r?.rest(); check(r?.wordsForChecks.kept == false, "disabled: what was noted of its sign-in goes with it") }
+        weak var gone = r
+        if then == .letGo { r = nil; check(gone == nil, "…and nothing else holds a reader the agent let go") }
+    }
+    for then in Then.allCases {
+        // whose the sign-in is
+        do {
+            var (r, key) = asking()
+            end(&r, then)
+            profileDone?(whose, true)
+            pump(0.4)
+            let numbers = Usage(fiveHour: 5, fiveHourResets: Date().addingTimeInterval(3600), weekly: 20, weeklyResets: Date().addingTimeInterval(86400), fetchedAt: Date(), source: UsageReader.endpointSource)
+            let shared = SharedReadings.live!, known = Uninstall.waited { await shared.publishNow(numbers, seat: e.seat!, key: key, creditsRead: false) }
+            check(known == (then == .stays), "Anthropic's word on whose the sign-in is, come late (\(then)): \(known ? "taken" : "not taken")")
+            r?.stop()
+        }
+        // Claude Code asked in its place, with nothing to give
+        for noLimits in [true, false] {
+            var r = asking().reader
+            profileDone?(whose, true); pump(0.3)
+            usageDone?(nil, HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 500, httpVersion: nil, headerFields: nil), nil)
+            check(pump { claudeDone != nil }, "its usage read failed: Claude Code is asked")
+            pump(0.5)
+            let before = disk(readings)
+            end(&r, then)
+            claudeDone?(nil, noLimits)
+            pump(0.7)
+            check((disk(readings) != before) == (then == .stays), "Claude Code's \(noLimits ? "“no limits”" : "no answer"), come late (\(then)): the shared readings are \(then == .stays ? "told" : "as they were")")
+            r?.stop()
+        }
+    }
+    UsageReader.claudeUsageSeam = ownClaude; UsageReader.profileSeam = { _, done in done(nil, false) }; UsageReader.usageSeam = { _, done in done(nil, nil, nil) }
+    UsageReader.testPoster = nil; SharedReadings.live = nil
+    Store.removeStatus(e.id); try? fm.removeItem(atPath: readings)
+    UserDefaults.standard.removePersistentDomain(forName: suite)
+}
+
 // ============ 4. every screen, over every mix of enabled and disabled ============
 let ids = ["ann", "ben", "cleo", "dan", "eve", "fay"]
 do {
@@ -374,6 +463,18 @@ do {
             check(PluginProfile.load(e.id) == PluginProfile(e), "\(what): the Dock tile reads \(e.id) as the app does")
             if !e.enabled { check(DockManager.adoptDock(e) == nil && UsageIconState.of(e) == .off, "\(what): \(e.id)'s icon being out of the Dock isn't its switch turned off") }
         }
+        // Diagnostics: a disabled profile has no Dock icon app and wants none, though its own switch is on; an enabled one without is said
+        func dockLooks(_ apps: [String]) -> [Doctor.Finding] {
+            var mac = Diagnostics.Mac()
+            mac.readers = []
+            mac.iconApps = { apps.map { (URL(fileURLWithPath: "/Applications/cl_audit \($0).app"), $0) } }
+            let looks = Diagnostics(mac).checks.filter { ["Icon apps", "Drawn by the Dock"].contains($0.name) }
+            return Uninstall.waited { await Doctor.examine(app: "cl_audit", version: "?", looks) }.sections.flatMap(\.findings)
+        }
+        let fine = dockLooks(on), bare = dockLooks([])
+        check(fine.map(\.status) == (none ? [.note, .note] : [.ok, .ok]) && (none || fine.last?.detail == "0 of \(on.count) now"),
+              "\(what): Diagnostics warns of no disabled profile's Dock icon (\(fine.map(\.detail)))")
+        check(bare.first?.status == (none ? .note : .warning) && list.allSatisfy { bare.first?.detail.contains("“\($0.name)” has none") == $0.enabled }, "\(what): …only of an enabled one's that is missing (\(bare.first?.detail ?? "nothing"))")
         let want = Dictionary(uniqueKeysWithValues: list.map { (Installer.bundleID($0), Installer.appURL($0)) })
         let pinned = list.map { e -> [String: Any] in
             var t = DockManager.tile(Installer.appURL(e)), d = t["tile-data"] as! [String: Any]
@@ -422,6 +523,74 @@ do {
     defaults.removePersistentDomain(forName: "cl-audit-profiles-\(getpid())")
 }
 
+// the only profile left on is one whose card is hidden: its key is there to show it
+do {
+    var list = [profile("ann", 20), profile("ben", 21)]
+    try! Store.save(list)
+    let model = LauncherModel()
+    model.hidden = []; model.reload()
+    let screen = MainScreenView(model: model, actions: LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})).live
+    let chips = AccountChips(model: model, moveProfile: { _ in })
+    func keys() -> Bool { TopStripValue(model, AgentStarter.shared).keys }
+    model.toggle("ben")
+    check(keys() && !screen.value.noneShown, "two profiles, one hidden: a key each")
+    list[0].enabled = false; try! Store.save(list); model.reload()
+    check(model.rows.map(\.id) == ["ben"] && screen.value.noneShown && keys() && chips.live.value.map(\.id) == ["ben"] && chips.live.value.first?.on == false,
+          "the one that showed is disabled: “No profile selected”, with the hidden one's key above it")
+    chips.toggle("ben")
+    check(!screen.value.noneShown && model.shownRows.map(\.id) == ["ben"] && !keys(), "…a press on it shows the card, and one shown profile needs no key")
+    list[1].enabled = false; try! Store.save(list); model.reload()
+    check(!keys() && !screen.value.noneShown && screen.value.allDisabled != nil, "…and with both off there is none, nor anything to pick")
+    model.hidden = []
+}
+
+// Billing: a disabled profile's plan is paid all the same, so the month's total is that of the rows listed; Capacity leaves it out
+MainActor.assumeIsolated {
+    let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    func day(_ m: Int, _ d: Int) -> Date { utc.date(from: DateComponents(year: 2026, month: m, day: d, hour: 9))! }
+    let now = day(12, 11), suite = "cl-audit-profiles-billing-\(getpid())", defaults = UserDefaults(suiteName: suite)!
+    CapacityPrefsStore.save(CapacityPrefs(), to: defaults)
+    let plans: [(name: String, plan: String, tier: String, price: Double)] = [("Ann", "Ultra", "default_claude_max_20x", 200), ("Ben", "Max", "default_claude_max_5x", 100)]
+    for mask in 0..<4 {
+        let ins = plans.enumerated().map { i, p -> Capacity.ProfileInput in
+            var s = StatusRecord(state: "ok")
+            s.weekly = 40; s.weeklyResets = now.addingTimeInterval(2 * 86400); s.updatedAt = now.addingTimeInterval(-120); s.numbersAccount = uuid(50 + i)
+            return Capacity.ProfileInput(id: p.name.lowercased(), name: p.name, seat: Seat(account: uuid(50 + i)),
+                                         plan: Capacity.PlanFacts(name: p.plan, organizationType: "claude_max", organizationTier: p.tier, billingType: "stripe_subscription", startedAt: day(5, 20)),
+                                         status: s, enabled: mask & (1 << i) != 0)
+        }
+        let what = "Billing, on: \(ins.filter(\.enabled).map(\.name).joined(separator: " "))", paid = plans.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element.price).reduce(0, +)
+        let bill = CapacityBilling(defaults: defaults, calendar: utc, clock: { now }, gather: { ins })
+        bill.refresh(force: true)
+        let rows = bill.source.accounts
+        check(rows.map(\.name) == ["Ann", "Ben"] && rows.map(\.price) == [200, 100] && rows.allSatisfy(\.paysThisMonth), "\(what): both plans are listed")
+        check(bill.source.total?.plans == 300 && bill.source.total?.plans == rows.compactMap(\.price).reduce(0, +), "\(what): the month's total is that of the rows (\(bill.source.total.map { "\($0.plans)" } ?? "none"))")
+        // the Capacity places: worked out from the enabled ones alone
+        let cap = Capacity.model(ins.filter(\.enabled), now: now, calendar: utc), counted = Capacity.model(ins, now: now, calendar: utc)
+        check(counted.spend.plans == paid && counted.totals == cap.totals && counted.totals.counted == ins.filter(\.enabled).count, "\(what): Capacity adds up the enabled ones ($\(Int(counted.spend.plans)), \(counted.totals.counted) counted)")
+        check(bill.card.value == CapacityCardBuilder.value(counted, prefs: CapacityPrefs(), calendar: utc) && bill.launcher.value == CapacityLauncherBuilder.value(counted, card: bill.card.value, calendar: utc),
+              "\(what): the card and the launcher say those")
+        let said = bill.card.value.needs.map(\.text).joined()
+        check(paid > 0 ? said.contains("$\(Int(paid)) plans") : !said.contains("$"), "\(what): the card's month is theirs (\(said))")
+        check((CapacityWidgetBuilder.frame(counted, prefs: CapacityPrefs(), blur: false, calendar: utc, locale: Locale(identifier: "en_GB")).spend?.plans ?? 0) == paid, "\(what): the widget's too")
+    }
+    defaults.removePersistentDomain(forName: suite)
+}
+
+// the Dock's order: a disabled profile's app, not taken away yet, isn't missed among the pins, and is out of place where it still stands
+do {
+    let ann = profile("ann", 20), cleo = profile("cleo", 22)
+    var ben = profile("ben", 21)
+    func inOrder(_ pinned: [AccountEntry]) -> Bool {
+        DockManager.iconsInOrder(pinned.map { DockManager.tile(Installer.appURL($0)) } + [DockManager.tile(DockManager.settingsURL)], accounts: [ann, ben, cleo], exists: { _ in true })
+    }
+    check(inOrder([ann, ben, cleo]) && !inOrder([ann, cleo]) && !inOrder([ben, ann, cleo]), "all on: every icon, in the profiles' order")
+    ben.enabled = false
+    check(inOrder([ann, cleo]) && !inOrder([ann, ben, cleo]) && !inOrder([cleo, ann]), "one disabled, its app still on the disk: the others side by side are in order")
+    ben.enabled = true; ben.iconHidden = true
+    check(inOrder([ann, cleo]), "…as with its Usage in the Dock off")
+}
+
 // ============ 5. the profile's page: off and on, nothing moves ============
 MainActor.assumeIsolated {
     _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber, with: "AXEnhancedUserInterface")
@@ -442,11 +611,11 @@ MainActor.assumeIsolated {
         return out
     }
     func settle(_ host: NSView) { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.9)); host.layoutSubtreeIfNeeded() }
-    let e = profile("page", 40), other = profile("next", 41)
-    signIn(e); signIn(other); record(e, week: 40); record(other, week: 10)
-    try! Store.save([e, other])
-    let model = SettingsModel()
-    model.selection = e.id
+    let other = profile("next", 41)
+    // (one with everything running, and a usage-only one, whose tile says so)
+    var lone = profile("lone", 42)
+    lone.iconHidden = true; lone.claudeWindow = false
+    signIn(other); record(other, week: 10)
     struct Page: View {
         @ObservedObject var model: SettingsModel
         let width: CGFloat
@@ -459,14 +628,25 @@ MainActor.assumeIsolated {
             }.frame(width: width, alignment: .topLeading).face(.std)
         }
     }
-    for width in [CGFloat(340), 460, 760, 1200] {
+    for (e, width) in [profile("page", 40), lone].flatMap({ e in [CGFloat(340), 460, 760, 1200].map { (e, $0) } }) {
+        signIn(e); record(e, week: 40)
+        try! Store.save([e, other])
+        let model = SettingsModel()
+        model.selection = e.id
+        var resting = e; resting.enabled = false
+        check(AccountTile.subtitle(resting, shown: true) == AccountTile.subtitle(e, shown: true) && AccountTile.subtitle(e, shown: true).contains("usage only") == (e == lone),
+              "\(e.name): its tile's second line is the same off as on (\(AccountTile.subtitle(resting, shown: true)))")
         let host = NSHostingView(rootView: Page(model: model, width: width))
         host.frame = CGRect(x: 0, y: 0, width: width, height: 5200)
         let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
         w.contentView = host
         settle(host)
         let first = elements(host), size = host.fittingSize
-        check(first.count > 20 && first.contains { $0.name == "AXCheckBox Enabled" }, "\(Int(width)) pt: the page is there, with its Enabled switch (\(first.count) elements)")
+        check(first.count > 20 && first.contains { $0.name == "AXCheckBox Enabled" }, "\(e.name), \(Int(width)) pt: the page is there, with its Enabled switch (\(first.count) elements)")
+        /// The next profile's tile, whatever it is to a screen reader.
+        func nextTile() -> [CGRect] { elements(host).filter { $0.name.contains("Next") }.map(\.frame) }
+        let tileWas = nextTile()
+        check(!tileWas.isEmpty, "\(e.name), \(Int(width)) pt: the next profile's tile is found")
         func compare(_ what: String) {
             let now = elements(host)
             func places(_ l: [(name: String, object: NSObject, frame: CGRect)]) -> [String: [CGRect]] { Dictionary(grouping: l, by: \.name).mapValues { $0.map(\.frame) } }
@@ -474,20 +654,23 @@ MainActor.assumeIsolated {
             var off: [String] = []
             // (the words of a state and the tile's second line change with it; cl_ui's switch is drawn a point deeper while it is off, from the
             // same top left corner)
-            for (name, was) in a where !name.hasPrefix("AXStaticText") && !name.lowercased().contains("page") {
+            for (name, was) in a where !name.hasPrefix("AXStaticText") && !name.lowercased().contains(e.id) {
                 guard let here = b[name], here.count == was.count else { off.append(name + " gone"); continue }
                 for (x, y) in zip(was, here) where abs(x.minX - y.minX) > 0.5 || abs(x.maxY - y.maxY) > 0.5 || abs(x.width - y.width) > 0.5 || (abs(x.height - y.height) > 0.5 && name != "AXCheckBox Enabled") {
                     off.append("\(name) \(x) → \(y)")
                 }
             }
-            check(off.isEmpty, "\(Int(width)) pt, \(what): no control moves or changes its size (\(off.prefix(4)))")
-            check(abs(host.fittingSize.height - size.height) <= 0.5 && abs(host.fittingSize.width - size.width) <= 0.5, "\(Int(width)) pt, \(what): nor does the page (\(size) → \(host.fittingSize))")
+            check(off.isEmpty, "\(e.name), \(Int(width)) pt, \(what): no control moves or changes its size (\(off.prefix(4)))")
+            check(abs(host.fittingSize.height - size.height) <= 0.5 && abs(host.fittingSize.width - size.width) <= 0.5, "\(e.name), \(Int(width)) pt, \(what): nor does the page (\(size) → \(host.fittingSize))")
+            let tile = nextTile()
+            check(tile.count == tileWas.count && zip(tileWas, tile).allSatisfy { abs($0.minX - $1.minX) <= 0.5 && abs($0.maxY - $1.maxY) <= 0.5 && abs($0.width - $1.width) <= 0.5 && abs($0.height - $1.height) <= 0.5 },
+                  "\(e.name), \(Int(width)) pt, \(what): nor the next profile's tile (\(tileWas) → \(tile))")
         }
         _ = elements(host).first { $0.name == "AXCheckBox Enabled" }?.object.perform(NSSelectorFromString("accessibilityPerformPress"))
         settle(host)
         check(model.accounts.first { $0.id == e.id }?.enabled == false && entry(e.id)?.enabled == false, "\(Int(width)) pt: a press on it disables the profile, and it is saved")
         compare("off")
-        check(elements(host).contains { $0.name.lowercased().contains("page") && $0.name.contains("Disabled") }, "\(Int(width)) pt: its tile says Disabled, to a screen reader too")
+        check(elements(host).contains { $0.name.lowercased().contains(e.id) && $0.name.contains("Disabled") }, "\(e.name), \(Int(width)) pt: its tile says Disabled, to a screen reader too")
         _ = elements(host).first { $0.name == "AXCheckBox Enabled" }?.object.perform(NSSelectorFromString("accessibilityPerformPress"))
         settle(host)
         check(entry(e.id) == e, "\(Int(width)) pt: a second press brings it back as it was")

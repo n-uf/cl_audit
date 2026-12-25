@@ -306,10 +306,11 @@ import ProfileCore
     private func push(worked: Capacity.Model? = nil) {
         pushes += 1
         model = worked ?? Capacity.model(inputs, prefs: prefs, now: clock(), calendar: calendar)
-        // (what is recorded of a disabled profile's account stays listed, and told to the register as it was; the month's total is the
-        // enabled ones')
+        // (what is recorded of a disabled profile's account stays listed, and told to the register as it was: its plan is paid all the same,
+        // so Billing's month total is that of the rows above it. The capacity places below take the enabled ones' model)
         recorded = inputs.allSatisfy(\.enabled) ? model : Capacity.model(inputs, prefs: prefs, now: model.at, calendar: calendar, all: true)
-        source.set(accounts: Self.rows(recorded, prefs: prefs, review: reviewWords), total: Self.total(model, rows: Self.rows(model, prefs: prefs)))
+        let rows = Self.rows(recorded, prefs: prefs, review: reviewWords)
+        source.set(accounts: rows, total: Self.total(recorded, rows: rows))
         choices.value = Self.choices(prefs)
         if loaded {
             card.value = CapacityCardBuilder.value(model, prefs: prefs, calendar: calendar)

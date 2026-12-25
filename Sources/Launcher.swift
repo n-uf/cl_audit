@@ -179,7 +179,8 @@ extension TopStripValue {
         case .updating: updating = true; help = "Updating…"
         default: help = Agent.isAlive(model.agent) ? "Refresh now (⌘R)" : "Start the agent and refresh (⌘R)"
         }
-        self.init(keys: model.rows.count > 1, words: StripWords(text: w.text, dim: w.dim, tone: w.tone, help: w.help, opens: opens),
+        // (one profile needs no key, unless it is a hidden one: with the others disabled its key is the only way to its card)
+        self.init(keys: model.rows.count > 1 || (!model.rows.isEmpty && model.shownRows.isEmpty), words: StripWords(text: w.text, dim: w.dim, tone: w.tone, help: w.help, opens: opens),
                   key: Key(waiting: waiting, updating: updating, refreshing: model.refreshing, help: help))
     }
 }

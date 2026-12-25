@@ -929,9 +929,12 @@ final class SettingsModel: ObservableObject {
     /// Saves the change just made without the usual moment's wait, unless something else on the page waits for Apply or can't be saved
     /// (then it is saved with that, as any change).
     private func saveAtOnce(_ what: String) {
-        guard !needsApply, problem == nil, accounts != saved else { return }
+        // (it is in the file already: bringing the Dock icon back saved it, and only the wait is left to end)
+        let done = accounts == saved
+        guard done || (!needsApply && problem == nil) else { return }
         saveWork?.cancel()
         autosaving = false
+        guard !done else { showSaved(what); return }
         do { try saveMerged(); showSaved(what) } catch { message = "Couldn't save: \(PlainWords.why(error))" }
     }
 
@@ -987,6 +990,9 @@ final class SettingsModel: ObservableObject {
 
     /// Checks only: false saves the list and installs nothing (no icon apps, no Dock).
     nonisolated(unsafe) static var applyInstalls = true
+    /// Makes the Dock icon apps follow the list just saved, and says what it did. A check that lets it install gives a stand-in: no
+    /// check touches /Applications.
+    nonisolated(unsafe) static var install: ([AccountEntry]) -> [String] = { Installer.sync($0) }
 
     func apply(then done: (() -> Void)? = nil) {
         guard problem == nil else { return }
@@ -996,7 +1002,7 @@ final class SettingsModel: ObservableObject {
             message = "Applying…"
             let list = accounts
             DispatchQueue.main.async {
-                let log = Installer.sync(list)
+                let log = Self.install(list)
                 // nothing to sync says nothing; a message set meanwhile ("Added …") stays
                 if !log.isEmpty { self.message = log.joined(separator: ", ") }
                 else if self.message == "Applying…" { self.message = "" }
