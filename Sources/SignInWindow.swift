@@ -255,12 +255,12 @@ enum SignInWindow {
         guard case let .signedIn(credential) = KeychainSignIn.read(folder, tool: KeychainSignIn.runSecurity) else { return nil }
         final class Box: @unchecked Sendable { var account: SignedInAccount? }
         let box = Box(), done = DispatchSemaphore(value: 0), mutex = NSLock()
-        URLSession.shared.dataTask(with: UsageReader.request("profile", credential)) { data, resp, _ in
+        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, _ in
             if (resp as? HTTPURLResponse)?.statusCode == 200, let data {
                 mutex.lock(); box.account = SignedInAccount.server(data); mutex.unlock()
             }
             done.signal()
-        }.resume()
+        }
         _ = done.wait(timeout: .now() + 25)
         mutex.lock(); defer { mutex.unlock() }
         return box.account

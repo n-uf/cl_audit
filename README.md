@@ -124,11 +124,15 @@ type to sign in goes straight to Anthropic; cl_audit never sees it.
 **What cl_audit reads, and how.** Claude Code saves its login in your macOS Keychain, in an item called
 `Claude Code-credentials` (`Claude Code-credentials-<8 characters>` for a profile's own Claude Code folder).
 cl_audit reads that item with Apple's `/usr/bin/security` tool, read-only, exactly the way Claude Code reads
-it. Only cl_audit's background agent reads it, one reader for every profile; the Dock icons and the cl_audit
-window never do. It asks for no Keychain permission; macOS shows no prompt because the item already trusts
-that tool.
+it. cl_audit's background agent does that reading, one reader for every profile. The cl_audit window reads it only
+for a sign-in you start there: a read-only check of which account it ended on, not kept up afterwards (and tried again a few
+times at most while the answer isn't clear). The Dock icons never read it.
+It asks for no Keychain permission; macOS shows no prompt because the item already trusts that tool.
 It keeps only the short-lived access token, in memory, and discards the rest (including the long-lived
-renewal token). It never writes, renews, copies or logs your login. On your Mac only, it also reads the
+renewal token). It never writes, renews, copies or logs your login. The requests that carry the token go through a
+session of their own (`Sources/DirectTransport.swift`) that keeps nothing on the disk: no cache and no cookies. Earlier
+versions used the system's shared session, which could keep a request in macOS's URL cache for cl_audit; cl_audit and its
+agent delete that cache database (`Cache.db` and its two side files) when they start. On your Mac only, it also reads the
 account email in Claude Code's settings file (`.claude.json`) and, for the usage history, Claude Code's
 session logs (only time, model, token counts, project folder, surface and session id of each reply). Settings ▸
 General ▸ Privacy ▸ **Usage history** turns that off.
