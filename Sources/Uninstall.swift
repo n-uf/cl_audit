@@ -57,10 +57,13 @@ enum Uninstall {
     }
 
     /// Does it, in order. Blocks; call off the main thread (or from the command line). `trash`: cl_audit.app to move to
-    /// the Trash at the end (nil when it's already there). Returns each thing's outcome and what was kept, in words.
+    /// the Trash at the end (nil when it's already there). Returns each thing's outcome and what was kept, in words. While sessions are
+    /// being moved or copied it does nothing and says so (Report.refused).
     @discardableResult
     static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?,
                     log: @escaping (String) -> Void = { print($0) }) -> Report {
+        // (before anything stops, closes or goes)
+        if let why = holdFlows() { log(why); return Report(refused: why) }
         nonisolated(unsafe) var report = Report()        // (written by the one step below, read after it)
         // (the removal closes the gate of this process's own writers, lets what they are writing end, and only then takes its steps, in
         // order: no late write makes the data folder again)
@@ -203,6 +206,8 @@ enum Uninstall {
             else { print("  Claude window data: " + (e.desktop == .standard ? "the standard window, never deleted" : "none of its own")) }
         }
         guard args.contains("--yes") else { print("\nNothing changed. Add --yes to uninstall" + (ids.isEmpty ? " (add --delete-folders=<ids> for folders)." : ".")); return 0 }
+        // (asked before cl_audit is quit: what is under way may be its own)
+        if let why = holdFlows() { print("\n\(why)"); return 1 }
         NSRunningApplication.runningApplications(withBundleIdentifier: Installer.managerID)
             .filter { $0.processIdentifier != getpid() }.forEach { $0.terminate() }
         let app = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleURL : nil
@@ -242,12 +247,27 @@ enum Uninstall {
         watch.invalidate()
         a.window.orderOut(nil)
         // (and once more as it is answered: a copy that is back is never cleaned up after)
-        let answer: TrashAnswer = !gone() ? .cameBack : said == .alertFirstButtonReturn ? .move : said == .alertSecondButtonReturn ? .keep : .cameBack
+        var answer: TrashAnswer = !gone() ? .cameBack : said == .alertFirstButtonReturn ? .move : said == .alertSecondButtonReturn ? .keep : .cameBack
+        // (sessions being moved or copied: the data stays until that is done, and this process goes on as it was meanwhile)
+        while answer == .move, let why = holdFlows() {
+            let again = sayRefused(why, "Try Again", "Keep Data")
+            answer = !gone() ? .cameBack : again ? .move : .keep
+        }
         agentLog.log("trash: \(answer == .move ? "moving what belongs to cl_audit to the Trash" : answer == .keep ? "the data is kept" : "cl_audit is back", privacy: .public)")
         finish(answer, move: {
             before()
             return run(deleteConfig: [], deleteWindow: [], trash: nil, claude: nil, log: { agentLog.log("trash clean-up: \($0, privacy: .public)") })
         }, tell: { sayProblems($0) }, unregister: { Agent.unregister(inside: app) }, leave: { exit($0) })
+    }
+
+    /// Why nothing is uninstalled now (holdFlows). True: the first button.
+    @discardableResult
+    static func sayRefused(_ why: String, _ buttons: String...) -> Bool {
+        let a = NSAlert()
+        a.messageText = "cl_audit can't be uninstalled right now"
+        a.informativeText = why
+        buttons.forEach { a.addButton(withTitle: $0) }
+        return a.runModal() == .alertFirstButtonReturn
     }
 
     /// What couldn't be moved, with Try Again as long as something is left; returns the last try's report.
@@ -326,6 +346,12 @@ extension UninstallSheet {
             let first = Uninstall.run(deleteConfig: choice.config, deleteWindow: choice.window, trash: app, claude: ClaudeCLI.find(),
                                       log: { line in DispatchQueue.main.async { watch.working = line } })
             DispatchQueue.main.async {
+                if let why = first.refused {         // nothing was touched: cl_audit goes on
+                    watch.working = nil
+                    AgentStarter.shared.suspended = false
+                    Uninstall.sayRefused(why, "OK")
+                    return
+                }
                 let report = Uninstall.sayProblems(first)
                 let a = NSAlert()
                 a.messageText = report.complete ? "cl_audit is uninstalled" : "cl_audit is only partly uninstalled"
