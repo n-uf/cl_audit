@@ -17,10 +17,13 @@ public struct MainScreenValue: Equatable {
     public var capacityPresent: Bool
     /// There is no profile yet; or none is chosen in the strip.
     public var noProfiles: Bool, noneShown: Bool
+    /// There are profiles, and every one is disabled: the title and the sentence that say so (nil: not so).
+    public var allDisabled: DisabledNote.Words?
     /// Usage history is on.
     public var history: Bool
-    public init(place: Place, capacityPresent: Bool, noProfiles: Bool, noneShown: Bool, history: Bool) {
-        self.place = place; self.capacityPresent = capacityPresent; self.noProfiles = noProfiles; self.noneShown = noneShown; self.history = history
+    public init(place: Place, capacityPresent: Bool, noProfiles: Bool, noneShown: Bool, allDisabled: DisabledNote.Words? = nil, history: Bool) {
+        self.place = place; self.capacityPresent = capacityPresent; self.noProfiles = noProfiles; self.noneShown = noneShown
+        self.allDisabled = allDisabled; self.history = history
     }
 }
 
@@ -100,13 +103,14 @@ public struct MainScreenView: View {
                         Button("Set up cl_audit", action: actions.settings).buttonStyle(PillButtonStyle(tint: nil, compact: true))
                     }
                 }
+                if let off = v.allDisabled { DisabledNote(words: off, open: actions.settings).transition(.opacity) }
                 if v.noneShown {
                     Text("No profile selected: pick one or more above.").foregroundStyle(face.muted)
                 }
                 if place == .aboveHistory { parts.capacity(.full).id(Self.cardID) }
                 // other AI tools signed in on this Mac (Modules/audit_ui/OtherProductsCard.swift): nothing at all with none
                 parts.others()
-                if !v.noneShown, let stats = parts.stats, v.history { stats().padding(.top, 6) }
+                if !v.noneShown, v.allDisabled == nil, let stats = parts.stats, v.history { stats().padding(.top, 6) }
             }
             .padding(16)
             .id(Self.topID)
@@ -229,9 +233,9 @@ private struct MainWindowBody: View {
     }
 }
 
-/// A change the app makes to what a view shows, animated as the view's own are.
+/// A change the app makes to what a view shows, animated as the view's own are; at once with Reduce motion (`still`, the app's to say).
 public enum Animated {
-    public static func change(_ body: () -> Void) { withAnimation { body() } }
+    public static func change(still: Bool = false, _ body: () -> Void) { withAnimation(still ? nil : .default) { body() } }
 }
 
 /// A page of the window as a picture, for checking the designs.

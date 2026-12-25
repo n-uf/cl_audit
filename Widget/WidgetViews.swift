@@ -68,8 +68,17 @@ enum AgentFiles {
 
     private struct Accounts: Decodable { let accounts: [Entry] }
     private struct Entry: Decodable {
-        let id: String; let name: String; let accent: String?; let showFable: Bool?; let pollMinutes: Int?
+        let id: String; let name: String; let accent: String?; let showFable: Bool?; let pollMinutes: Int?; let enabled: Bool?
+        /// Off: the profile is disabled in cl_audit (AccountEntry.enabled), and the widget leaves it out.
+        var on: Bool { enabled ?? true }
     }
+
+    private static func accounts(in dir: URL) -> Accounts? {
+        (try? Data(contentsOf: dir.appendingPathComponent("accounts.json"))).flatMap { try? JSONDecoder().decode(Accounts.self, from: $0) }
+    }
+
+    /// There are profiles, and every one is disabled: the widget says that, never "No profiles yet".
+    static func allDisabled(in dir: URL = folder) -> Bool { accounts(in: dir).map { !$0.accounts.isEmpty && !$0.accounts.contains(where: \.on) } ?? false }
 
     /// The widget's thresholds: the app's formula (StatusAges) over the read interval, 1 to 60 as AccountEntry reads it. The
     /// widget names no account, so in the split it shows none of Terminal's numbers (splitShowsNumbersOwner stays off).
@@ -77,13 +86,11 @@ enum AgentFiles {
 
     /// `dir`: cl_audit's folder (a check passes its own throwaway one).
     static func load(from dir: URL = folder, now: Date = Date()) -> [WidgetProfile] {
-        let dec = JSONDecoder()
-        guard let data = try? Data(contentsOf: dir.appendingPathComponent("accounts.json")),
-              let list = try? dec.decode(Accounts.self, from: data) else {
+        guard let list = accounts(in: dir) else {
             wlog.error("widget: can't read the profiles file")
             return []
         }
-        let profiles = list.accounts.map { e -> WidgetProfile in
+        let profiles = list.accounts.filter(\.on).map { e -> WidgetProfile in
             var p = WidgetProfile(id: e.id, name: e.name, accent: e.accent ?? "orange")
             // the record through the app's own codec and ProfileCore's Headline, as the menu bar and the Dock icon read it
             // (Store.status(for:)): no numbers past a reset or for a sign-in that is expired or gone, none in the split or for
@@ -543,6 +550,8 @@ struct WidgetContent: View {
     let look: WidgetLook
     let size: WidgetSize
     var now = Date()
+    /// There are profiles, and every one is disabled (AgentFiles.allDisabled).
+    var allDisabled = false
 
     /// A size picked by the large layout (it tries the bigger ones first); nil: the size's own.
     var forcedScale: WScale? = nil
@@ -559,7 +568,7 @@ struct WidgetContent: View {
             if profiles.isEmpty {
                 VStack(spacing: 4) {
                     Text("cl_audit").font(.headline).foregroundStyle(theme.ink)
-                    Text("No profiles yet: open cl_audit to add one.").font(.caption).foregroundStyle(theme.muted)
+                    Text(allDisabled ? "All profiles disabled: turn one on in cl_audit's Settings." : "No profiles yet: open cl_audit to add one.").font(.caption).foregroundStyle(theme.muted)
                         .multilineTextAlignment(.center)
                 }
             } else if profiles.count > (size == .large ? 4 : 2) {

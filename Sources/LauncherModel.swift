@@ -182,7 +182,12 @@ enum CardChange: Equatable {
 enum CardNotice { case openFailed, claudeAsking }
 
 final class LauncherModel: ObservableObject {
+    /// The enabled profiles (ActiveProfiles): the cards, the launcher's rows, their ⌘1…9.
     @Published var rows: [AccountRow] = []
+    /// There are profiles, and every one is disabled: said as that, with the way to Settings. The first one's id, whose page has the switch.
+    @Published private(set) var allDisabled: String?
+    /// Every profile's id in order, the disabled ones too: a move among the shown ones keeps the others' places (ProfileOrder.moving).
+    var order: [String] = []
     @Published var refreshing = false
     @Published var query = ""
     @Published var selected = 0
@@ -201,7 +206,11 @@ final class LauncherModel: ObservableObject {
     @Published var agent: AgentMark?
 
     func reload() {
-        let entries = Store.load()
+        let list = Store.load(), entries = ActiveProfiles.enabled(list)
+        let chosen = filtered.indices.contains(selected) ? filtered[selected].id : nil
+        order = list.map(\.id)
+        let off = ActiveProfiles.allDisabled(list) ? list.first?.id : nil
+        if allDisabled != off { allDisabled = off }
         let acts = Launcher.activity(for: entries.map(Account.init))
         let now = Date()
         agent = Agent.readMark()
@@ -212,7 +221,11 @@ final class LauncherModel: ObservableObject {
             settle(&r, now, doing[$0.id])
             return r
         }
-        selected = min(selected, max(filtered.count - 1, 0))
+        // the chosen profile stays chosen wherever it stands now; disabled, the next enabled one is (one removed: whichever took its place)
+        var at = min(selected, max(filtered.count - 1, 0))
+        if let chosen, order.contains(chosen), case .profile(let next) = ActiveProfiles.pick(chosen, in: list),
+           let i = filtered.firstIndex(where: { $0.id == next }) { at = i }
+        if selected != at { selected = at }
         if !doing.isEmpty { startFast() }
         else if pending.isEmpty && windowFollow.isEmpty { fastTimer?.invalidate(); fastTimer = nil }
     }
@@ -386,8 +399,10 @@ enum StripState: Equatable {
     case noAnswer(ago: String, names: [String], tip: String)   // amber: Anthropic didn't answer for these
     case updated(ago: String?, tip: String)
     case nothingToRead(tip: String)                   // every profile's plan has ended: no numbers to wait for, no words
+    case allDisabled                                  // every profile is disabled: nothing is read, by choice
 
     static func of(_ model: LauncherModel, _ starter: AgentStarter) -> StripState {
+        if model.allDisabled != nil { return .allDisabled }
         let newest = model.rows.compactMap { $0.status?.updatedAt }.max()
         let age = newest.map(Self.age) ?? "no numbers yet"
         let health = Agent.health(model.agent)
@@ -438,6 +453,8 @@ enum StripState: Equatable {
             return (ago == nil ? "Reading usage…" : "Updated", ago.map { "· \($0)" }, .normal, tip)
         case let .nothingToRead(tip):
             return ("", nil, .normal, tip)
+        case .allDisabled:
+            return (ActiveProfiles.allDisabledTitle, nil, .normal, ActiveProfiles.allDisabledDetail)
         }
     }
 }

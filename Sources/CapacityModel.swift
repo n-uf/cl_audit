@@ -17,6 +17,8 @@ extension Capacity {
         var pace: Pace?
         var timeline: Timeline
         var spend: Spend
+        /// There are profiles, and every one is disabled: no line, and not for want of a profile.
+        var allDisabled = false
 
         /// The line of an account.
         func line(_ key: String) -> Line? { lines.first { $0.key == key } }
@@ -24,13 +26,16 @@ extension Capacity {
         var counted: [Line] { lines.filter(\.counted) }
     }
 
-    /// The model for these profiles at `now`. `days`: how far the timeline looks.
+    /// The model for the enabled ones of these profiles at `now`. `days`: how far the timeline looks. `all`: the disabled ones too
+    /// (Settings ▸ Billing's list, and what the subscription register is told).
     static func model(_ inputs: [ProfileInput], prefs: CapacityPrefs = CapacityPrefs(), now: Date = Date(), days: Int = 7,
-                      calendar: Calendar = .current) -> Model {
-        let l = lines(inputs, prefs: prefs, now: now, calendar: calendar)
+                      calendar: Calendar = .current, all: Bool = false) -> Model {
+        let used = all ? inputs : inputs.filter(\.enabled)
+        let l = lines(used, prefs: prefs, now: now, calendar: calendar)
         let p = pace(l, now: now)
         return Model(at: now, compared: prefs.compared, lines: l, totals: totals(l), pace: p,
-                     timeline: timeline(l, pace: p, now: now, days: days, calendar: calendar), spend: spend(l, now: now, calendar: calendar))
+                     timeline: timeline(l, pace: p, now: now, days: days, calendar: calendar), spend: spend(l, now: now, calendar: calendar),
+                     allDisabled: used.isEmpty && !inputs.isEmpty)
     }
 
     // MARK: from the Mac
@@ -45,7 +50,7 @@ extension Capacity {
         entries.map { e in
             let r = record(e)
             return ProfileInput(id: e.id, name: e.name, seat: r?.seat ?? e.seat, plan: r.flatMap { PlanFacts($0) }, status: status(e.id),
-                                history: history(e.id))
+                                history: history(e.id), enabled: e.enabled)
         }
     }
 }

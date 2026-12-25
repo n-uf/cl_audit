@@ -177,7 +177,7 @@ final class CapacityWidgetWriter {
         p.placement = .top; p.launcherBlock = true; p.menuBar = .always; p.menuBarBelow = CapacityPrefs.defaultMenuBarBelow
         combineBytes((try? e.encode(p)) ?? Data())
         for i in inputs {
-            h.combine(i.id); h.combine(i.name); h.combine(i.seat?.account); h.combine(i.seat?.organization)
+            h.combine(i.id); h.combine(i.name); h.combine(i.enabled); h.combine(i.seat?.account); h.combine(i.seat?.organization)
             h.combine(String(describing: i.plan))
             combineBytes(i.status.map(capacityView).flatMap { StatusCodec.encode($0) } ?? Data())
             // (the history is long: its length, its ends and its newest reading say that it grew)

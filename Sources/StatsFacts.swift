@@ -328,7 +328,8 @@ final class StatsFactsModel: ObservableObject {
         if scanning { again = true; return }
         scanning = true
         let all = Store.load()
-        let entries = all.filter { !hidden.contains($0.id) }
+        let active = ActiveProfiles.enabled(all), entries = active.filter { !hidden.contains($0.id) }
+        // (a disabled profile exists: what was read of its sessions is kept for when it is on again)
         let existingIDs = Set(all.map(\.id))
         let gen = generation
         DispatchQueue.global(qos: .utility).async {
@@ -343,7 +344,7 @@ final class StatsFactsModel: ObservableObject {
                 guard gen == self.generation else { return }
                 self.facts = result
                 self.shown = entries.map(\.name)
-                self.existing = existingIDs.count
+                self.existing = active.count
                 self.loading = false
                 self.loaded = true
             }

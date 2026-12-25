@@ -173,6 +173,7 @@ extension TopStripValue {
         let help: String
         switch state {
         case .wontStart: opens = true; help = "Try again"
+        case .allDisabled: opens = true; help = "Nothing to refresh: every profile is disabled"
         case .starting: waiting = true; help = "Waiting for the agent to start"
         case .paused: help = "Start the agent now, skipping the pause"
         case .updating: updating = true; help = "Updating…"
@@ -180,6 +181,22 @@ extension TopStripValue {
         }
         self.init(keys: model.rows.count > 1, words: StripWords(text: w.text, dim: w.dim, tone: w.tone, help: w.help, opens: opens),
                   key: Key(waiting: waiting, updating: updating, refreshing: model.refreshing, help: help))
+    }
+}
+
+// MARK: - Every profile disabled
+
+extension LauncherModel {
+    /// What the Dashboard and the launcher say while every profile is disabled; nil: not so.
+    var allDisabledWords: DisabledNote.Words? {
+        allDisabled.map { _ in .init(title: ActiveProfiles.allDisabledTitle, detail: ActiveProfiles.allDisabledDetail) }
+    }
+}
+
+extension LauncherActions {
+    /// Settings; while every profile is disabled, at the first one's page, whose Profile card turns it on.
+    func openSettings(_ model: LauncherModel) {
+        if let id = model.allDisabled { settingsLink(SettingsLink(profile: id)) } else { settings() }
     }
 }
 
@@ -211,6 +228,7 @@ extension PaletteView {
         a.setQuery = { model.query = $0 }
         a.filtered = { model.selectMostRoom() }
         a.settings = actions.settings
+        a.enable = { actions.openSettings(model) }
         a.dismiss = actions.dismiss
         // the capacity block on top: whether the launcher shows it (Settings ▸ General ▸ Capacity ▸ In the launcher) and whether there is
         // anything to say (no profile: no block and no gap); the block observes its own value
@@ -218,6 +236,7 @@ extension PaletteView {
             var v = PaletteValue()
             v.rows = model.filtered.map { PaletteValue.Row($0) }
             v.selected = model.selected; v.profiles = model.rows.count; v.query = model.query
+            v.allDisabled = model.allDisabledWords
             v.showsBlock = capacity.choices.value.launcher && capacity.present.value && !model.rows.isEmpty
             v.face = face.face
             return v
@@ -255,7 +274,7 @@ extension MainWindowView {
                                 && CapacityBilling.placement(capacity.choices.value) == .topStrip && capacity.present.value)
             }, actions: a, parts: MainWindowParts(
                 strip: { dashboard, fill in
-                    TopStrip(model: model, settings: settings, dashboard: dashboard, fill: fill, refresh: actions.refreshAll, openGeneral: actions.settings, moveProfile: actions.moveProfile)
+                    TopStrip(model: model, settings: settings, dashboard: dashboard, fill: fill, refresh: actions.refreshAll, openGeneral: { actions.openSettings(model) }, moveProfile: actions.moveProfile)
                 },
                 capacity: { CapacityTopPanel(feed: capacity.card, privacy: AddressPrivacy.shared, billing: capacity.source) },
                 dashboard: { MainScreenView(model: model, stats: stats, actions: actions, jump: nav) },
@@ -282,7 +301,7 @@ extension MainScreenView {
     init(model: LauncherModel, stats: StatsModel? = nil, actions: LauncherActions, jump nav: WindowNav? = nil) {
         let capacity = CapacityBilling.shared, prefs = DashboardPrefs.shared, others = OtherProducts.shared
         var a = MainScreenActions()
-        a.settings = actions.settings
+        a.settings = { actions.openSettings(model) }
         // Capacity reads the profiles' files while the Dashboard shows a place for it (any but Off), whether or not it has a card to draw
         // at the moment: with no profile the card is gone, and the first one added must bring it back with no relaunch
         a.capacityShown = { capacity.shown() }; a.capacityHidden = { capacity.hidden() }
@@ -292,7 +311,8 @@ extension MainScreenView {
             // (Usage history off: no history section; where the capacity card sits, followed at once, and whether it has anything to say)
             live: LiveValue([model, prefs, capacity.choices, capacity.present]) {
                 MainScreenValue(place: .init(CapacityBilling.placement(capacity.choices.value)), capacityPresent: capacity.present.value,
-                                noProfiles: model.rows.isEmpty, noneShown: !model.rows.isEmpty && model.shownRows.isEmpty, history: prefs.history)
+                                noProfiles: model.rows.isEmpty && model.allDisabled == nil, noneShown: !model.rows.isEmpty && model.shownRows.isEmpty,
+                                allDisabled: model.allDisabledWords, history: prefs.history)
             },
             jump: LiveValue(nav.map { [$0] } ?? []) { nav?.jumpToCapacity ?? false }, actions: a,
             parts: MainScreenParts(

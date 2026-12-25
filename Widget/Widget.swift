@@ -15,6 +15,8 @@ struct UsageEntry: TimelineEntry {
     let date: Date
     let profiles: [WidgetProfile]
     let look: WidgetLook
+    /// Every profile is disabled in cl_audit.
+    var allDisabled = false
 }
 
 struct UsageProvider: TimelineProvider {
@@ -22,14 +24,14 @@ struct UsageProvider: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping (UsageEntry) -> Void) {
         let real = AgentFiles.load()
-        completion(UsageEntry(date: Date(), profiles: context.isPreview && real.isEmpty ? AgentFiles.demo : real, look: WidgetLook.load()))
+        completion(UsageEntry(date: Date(), profiles: context.isPreview && real.isEmpty ? AgentFiles.demo : real, look: WidgetLook.load(), allDisabled: AgentFiles.allDisabled()))
     }
 
     /// The files as they are now; macOS asks again in about five minutes (more rarely when it saves power), and at once
     /// when cl_audit changes the look.
     func getTimeline(in context: Context, completion: @escaping (Timeline<UsageEntry>) -> Void) {
         let now = Date()
-        completion(Timeline(entries: [UsageEntry(date: now, profiles: AgentFiles.load(), look: WidgetLook.load())],
+        completion(Timeline(entries: [UsageEntry(date: now, profiles: AgentFiles.load(), look: WidgetLook.load(), allDisabled: AgentFiles.allDisabled())],
                             policy: .after(now.addingTimeInterval(5 * 60))))
     }
 }
@@ -40,7 +42,7 @@ struct UsageWidgetView: View {
 
     var body: some View {
         WidgetContent(profiles: entry.profiles, look: entry.look,
-                      size: family == .systemSmall ? .small : family == .systemLarge ? .large : .medium, now: entry.date)
+                      size: family == .systemSmall ? .small : family == .systemLarge ? .large : .medium, now: entry.date, allDisabled: entry.allDisabled)
             .containerBackground(for: .widget) {
                 if entry.look.plate == .system { Rectangle().fill(.background) } else { WidgetPlate(plate: entry.look.plate) }
             }

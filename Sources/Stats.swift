@@ -264,7 +264,7 @@ final class StatsModel: ObservableObject {
         // The accounts change together with the bars (on the main thread, below): a bar for an account the
         // chart doesn't list makes Swift Charts crash.
         let all = Store.load()
-        let entries = all.filter { !hidden.contains($0.id) }, range = self.range
+        let entries = ActiveProfiles.enabled(all).filter { !hidden.contains($0.id) }, range = self.range
         let colours = ProfileLED.series(entries, among: all)
         let gen = generation
         DispatchQueue.global(qos: .utility).async {
@@ -362,7 +362,7 @@ final class WeekSummary: ObservableObject {
     func reload(hidden: Set<String>, wait: Bool = false) {
         guard StatsScanner.enabled else { generation += 1; result = WeekValue(); loaded = false; return }   // Usage history off
         let all = Store.load()
-        let entries = all.filter { !hidden.contains($0.id) }
+        let entries = ActiveProfiles.enabled(all).filter { !hidden.contains($0.id) }
         if wait { result = Self.compute(entries, among: all); loaded = true; return }
         generation += 1
         let gen = generation
