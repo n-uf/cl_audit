@@ -1,0 +1,141 @@
+// What the widget may know, and the one folder it may read: usage-n-uf/public-summaries/. The sandboxed widget has a read-only
+// exception for that folder and nothing else (Widget/widget.entitlements), so the profiles file, the records, the backups and the
+// transcripts beside it are closed to it. This file is the format and its reader, compiled into the widget and the app alike; the app and
+// the agent write it (PublicSummariesWriter.swift), and nothing else does.
+//
+//   public-summaries/                 0700
+//     capacity.json                   the Capacity widget's frames (CapacityWidgetWriter)
+//     widget.json                     the widgets' look (WidgetLook)
+//     surfaces/                       0700
+//       index.json                    the enabled profiles' ids in their order, and whether every profile is disabled
+//       <id>.json                     what may be shown of one enabled profile (Surface)
+//
+// No file here holds an address, a folder, an account's or an organisation's id, or a token (but for capacity.json, whose names follow
+// Show emails, as ever). Every file is 0600, written whole, and read under a cap and never through a link: anything else counts as not there.
+//
+// Foundation only: the widget compiles this file.
+
+import Foundation
+
+enum PublicSummaries {
+    static let folderName = "public-summaries", surfacesName = "surfaces", indexName = "index.json"
+    static let capacityName = "capacity.json", lookName = "widget.json"
+    static let schemaVersion = 1
+    /// The most of each file that is read, and the most profiles.
+    static let maxIndex = 256 << 10, maxSurface = 64 << 10, maxLook = 16 << 10, maxProfiles = 500
+
+    /// The folder, in cl_audit's own (`base`).
+    static func folder(in base: URL) -> URL { base.appendingPathComponent(folderName, isDirectory: true) }
+
+    /// surfaces/index.json.
+    struct Index: Codable, Equatable {
+        var schemaVersion = PublicSummaries.schemaVersion
+        /// There are profiles, and every one is disabled.
+        var allDisabled: Bool
+        /// The enabled profiles' ids, in the profiles' order.
+        var order: [String]
+    }
+
+    /// surfaces/<id>.json: a profile's name and colour, and its numbers as far as they may show. Whose the numbers are was judged as it was
+    /// written (the split, a stale or unconfirmed reading, an expired sign-in, an ended plan: PublicSummaries.surface(_:record:)). What only time
+    /// changes (a reset that passes, numbers that get old) is the reader's to judge, from the times kept here.
+    struct Surface: Codable, Equatable {
+        var schemaVersion = PublicSummaries.schemaVersion
+        var id: String
+        /// The profile's name; "hidden address" for one that is an address or an account's id.
+        var name: String
+        var accent: String
+        var pollMinutes: Int
+        var showFable: Bool
+        var updatedAt: Date?
+        var plan: String?
+        /// The plan has no 5-hour limit.
+        var noFiveHour: Bool?
+        /// The account's plan has ended.
+        var ended: Bool?
+        var fiveHour: Double?
+        var fiveHourResets: Date?
+        var weekly: Double?
+        var weeklyResets: Date?
+        /// Fable's own week, only when the profile shows it.
+        var fable: Double?
+        var fableResets: Date?
+
+        init(id: String, name: String, accent: String, pollMinutes: Int, showFable: Bool) {
+            self.id = id; self.name = name; self.accent = accent; self.pollMinutes = pollMinutes; self.showFable = showFable
+        }
+
+        /// Only numbers a view can draw, as the records' own reader has it (StatusCodec.drawable).
+        func drawable(now: Date) -> Surface {
+            func percent(_ p: Double?) -> Double? { p.flatMap { $0.isFinite && $0 >= 0 && $0 <= 1000 ? $0 : nil } }
+            func time(_ d: Date?) -> Date? { d.flatMap { abs($0.timeIntervalSince(now)) < 100 * 365 * 86400 ? $0 : nil } }
+            var s = self
+            s.fiveHour = percent(fiveHour); s.weekly = percent(weekly); s.fable = percent(fable)
+            s.fiveHourResets = time(fiveHourResets); s.weeklyResets = time(weeklyResets); s.fableResets = time(fableResets)
+            s.updatedAt = time(updatedAt)
+            return s
+        }
+    }
+
+    // MARK: names
+
+    /// An id that can name a file in the folder: one plain component, never hidden, never a way out of it.
+    static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.count <= 200 && !id.hasPrefix(".") && !id.contains("..") && !id.utf8.contains(0x2F) && !id.utf8.contains(0)
+    }
+
+    /// The file of profile `id`, or nil when the id can't name one. A profile called "index" has another name than the index (whatever the
+    /// case: the disk takes both for one).
+    static func surfaceName(_ id: String) -> String? {
+        guard validID(id) else { return nil }
+        return id.lowercased() == "index" ? "\(id)~.json" : "\(id).json"
+    }
+
+    // MARK: reading
+
+    /// The index in `folder` (public-summaries), or nil: not there, not ours, or of a version this build doesn't know.
+    static func index(in folder: URL) -> Index? {
+        guard let i: Index = decode([surfacesName, indexName], in: folder, max: maxIndex), i.schemaVersion == schemaVersion else { return nil }
+        return i
+    }
+
+    /// The summary of profile `id`, or nil likewise.
+    static func surface(_ id: String, in folder: URL, now: Date = Date()) -> Surface? {
+        guard let name = surfaceName(id), let s: Surface = decode([surfacesName, name], in: folder, max: maxSurface),
+              s.schemaVersion == schemaVersion, s.id == id else { return nil }
+        return s.drawable(now: now)
+    }
+
+    private static func decode<T: Decodable>(_ path: [String], in folder: URL, max: Int) -> T? {
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
+        return read(path, in: folder, max: max).flatMap { try? dec.decode(T.self, from: $0) }
+    }
+
+    /// The bytes of the file `path` leads to from `folder`: a regular file of at most `max` bytes, with no link at `folder`, at the file or on
+    /// the way between them, and never waited for (a FIFO). nil otherwise.
+    static func read(_ path: [String], in folder: URL, max: Int) -> Data? {
+        guard let name = path.last else { return nil }
+        var dir = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dir >= 0 else { return nil }
+        defer { close(dir) }
+        for step in path.dropLast() {
+            let next = openat(dir, step, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard next >= 0 else { return nil }
+            close(dir)
+            dir = next
+        }
+        let fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= off_t(max) else { return nil }
+        var out = Data(), buffer = [UInt8](repeating: 0, count: 64 << 10)
+        while true {
+            let n = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if n < 0 && errno == EINTR { continue }
+            guard n >= 0, out.count + n <= max else { return nil }
+            if n == 0 { return out }
+            out.append(contentsOf: buffer[0..<n])
+        }
+    }
+}

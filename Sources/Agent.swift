@@ -237,7 +237,10 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         agentLog.log("agent \(self.myBuild, privacy: .public) started, pid \(getpid()), \(Bundle.main.bundlePath, privacy: .public)")
         // a switch the agent sees settled (linkReached) opens the window it closed, behind what the person is doing
         SwitchEngine.settled = { ClaudeWindow.afterSwitch($0, activate: false) }
-        DispatchQueue.global(qos: .utility).async { Store.tightenStatus() }      // records from before they were owner only
+        DispatchQueue.global(qos: .utility).async {
+            Store.tightenStatus()              // records from before they were owner only
+            PublicSummaries.start()            // what the widget reads
+        }
         pausedUntil = Self.crashBackoff(defaults)
         beat()
         if let until = pausedUntil {
@@ -277,7 +280,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             guard let id = note.object as? String, let e = self?.readers[id]?.entry else { return }
             ClQuick.open(configDir: e.configDir)
         })
-        // The Capacity widget's file (usage-n-uf/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
+        // The Capacity widget's file (usage-n-uf/public-summaries/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
         // the capacity or billing choices change (looked at every beat) and, at once, when Show emails changes: the file never holds an address
         // the setting hides. The first look comes after the readers' first reads.
         // The menu bar's Capacity item takes the model the writer works out (one gathering, one model: CapacityGathering), and draws it
@@ -370,6 +373,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// refreshes, draws or alerts about goes by its readers and their order, so a disabled profile is in none of it.
     func reload() {
         guard let list = Store.loadChecked() else { return }
+        PublicSummaries.sync()               // (whoever saved the file did it too: this makes up for one that couldn't)
         let active = ActiveProfiles.enabled(list)
         signInWatch?.watch(active)
         let plan = ActiveProfiles.readers(list, reading: Set(readers.keys), resting: resting)

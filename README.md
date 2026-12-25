@@ -703,8 +703,9 @@ General ▸ **Widget**, built like the Dashboard cards card, with the real widge
 - **Look:** System (the Mac's own widget background, light or dark) or cl_audit's Std, Black and Silver faces
   (Numbers in a glowing display window on Std and Black).
 
-It only reads what cl_audit saves (the profiles, their usage and `widget.json` with its look), through a read-only
-sandbox exception for cl_audit's own folder; no Keychain, no network. macOS refreshes it every few minutes, and at
+It only reads the summaries cl_audit writes for it in `public-summaries` (each profile's name, colour and limits, and its look),
+through a read-only sandbox exception for that one folder. The profiles file, the records and the backups are closed to it, and a
+summary holds no address, folder, account id or token; no Keychain, no network. macOS refreshes it every few minutes, and at
 once when the look changes. It shows the limits only: no Credits row, no Waiting on you, and no marks for old numbers (a
 full limit that is old is just not shown as full).
 

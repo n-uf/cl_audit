@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **The widget can read only what it draws**: its sandbox opens one folder of summaries, written for it without folders, account ids or
+  tokens, and no longer cl_audit's whole folder with your profile list, records and backups. A profile whose name is an address reads
+  "hidden address" on the Claude usage widget; on Capacity that follows Show emails, as before.
 - **Requests with your sign-in keep nothing on the disk**: OAuth requests to Anthropic use an ephemeral session with no disk cache or
   cookies, and any earlier `Cache.db*` files in cl_audit's cache folders are removed on startup.
 - **A profile can be turned off without removing it**: Settings ▸ a profile ▸ Profile ▸ **Enabled**. Off, cl_audit doesn't read it, shows it

@@ -208,7 +208,7 @@ sign "$app/Contents/Helpers/AuditIconHost" --identifier local.usage-n-uf.icon-ho
 sign "$helper" ${ent[@]+"${ent[@]}"}
 
 # The widget (Widget/Widget.swift): every profile's limits on the desktop or in Notification Center. A sandboxed
-# extension that may only read the agent's folder (one read-only exception, Widget/widget.entitlements). macOS 14
+# extension that may only read public-summaries in the agent's folder (one read-only exception, Widget/widget.entitlements). macOS 14
 # and later; signed before cl_audit.app, which seals it. The Dock icon copies leave it out. Its second widget, Capacity,
 # draws with the UI module (audit_ui, with CLUI and AddressPrivacy under it) linked in, over the one file it reads. It never holds the
 # agent-usage library (scripts/app-report.sh).
@@ -217,7 +217,7 @@ mkdir -p "$wx/Contents/MacOS"
 echo "compiling the widget…"
 swiftc -O -wmo -swift-version 6 -target arm64-apple-macos14.0 -application-extension -parse-as-library \
   -o "$wx/Contents/MacOS/cl_audit-widget" "$here/Widget/Widget.swift" "$here/Widget/WidgetViews.swift" "$here/Widget/CapacityWidgetFeed.swift" \
-  "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" \
+  "$here/Sources/TileCountdown.swift" "$here/Sources/StatusRecord.swift" "$here/Sources/ClaudeStatus.swift" "$here/Sources/PublicSummaries.swift" \
   "${widget_link[@]}" -L "$mods" -lProfileCore "${privacy[@]}" \
   -framework WidgetKit -framework SwiftUI -framework AppKit -framework Charts "${strip_link[@]}" \
   -Xlinker -e -Xlinker _NSExtensionMain
