@@ -1310,7 +1310,8 @@ seconds.
 profile isn't read: no scheduled read, no Refresh now, no look at its Keychain sign-in, no request to Anthropic. It has no Dock icon
 and no menu bar icon, sends no alerts (Waiting on you's included), and the dashboard, the launcher and its ⌘1…⌘9, the usage history,
 the capacity totals, the widgets and cl_audit's Dock menu leave it out. Settings still lists it in its place, dimmed, with **Disabled** on
-its tile; its Profile, Folder and Sessions cards stay in use, the others wait.
+its tile; its Profile, Folder and Sessions cards stay in use, the others wait. Its plan is still paid, so General ▸ Billing keeps its row
+and counts it in the month's total there.
 
 Nothing is deleted or changed: its Claude Code folder with Waiting on you's helper, its Keychain sign-in, its saved numbers and limit history, its
 backups (never counted as a removed profile's) and every setting stay, and so does its place in the Dock. Turned on again, it goes on

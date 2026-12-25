@@ -201,9 +201,11 @@ enum DockManager {
         Set(after.indices).subtracting(kept(now, after).after)
     }
 
-    /// Whether the profile icons are pinned side by side, in profile order, with the cl_audit app last.
-    static func iconsInOrder(_ tiles: [[String: Any]], accounts: [AccountEntry]) -> Bool {
-        let wanted = (accounts.map { Installer.appURL($0) } + [settingsURL]).filter { FileManager.default.fileExists(atPath: $0.path) }.map(key)
+    /// Whether the profile icons are pinned side by side, in profile order, with the cl_audit app last. The profiles that have one, as in
+    /// `plan`: an app not taken away yet (disabled a moment ago) isn't missed. `exists`: the file system.
+    static func iconsInOrder(_ tiles: [[String: Any]], accounts: [AccountEntry],
+                             exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        let wanted = (accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL]).filter { exists($0.path) }.map(key)
         let paths = tiles.map(path)
         let found = paths.indices.filter { i in paths[i].map { wanted.contains($0) || isIconApp($0) } ?? false }
         guard let first = found.first else { return wanted.isEmpty }

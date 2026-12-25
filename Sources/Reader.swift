@@ -206,10 +206,11 @@ final class UsageReader {
         return true
     }
 
-    /// The profile was removed: a read or renewal still under way saves nothing, and the kept sign-in goes.
+    /// The profile was removed: a read or renewal still under way saves nothing and tells the other programs nothing, and the kept sign-in
+    /// goes, with what was noted of it.
     func stop() {
         send(.stop)
-        credential = nil
+        credential = nil; keptSignIn = nil
         resetRead?.cancel(); resetRead = nil
     }
 
@@ -596,7 +597,8 @@ final class UsageReader {
 
     private func askThroughClaude(_ req: ReaderMachine.Request, wanted: @escaping () -> Bool) {
         Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage, noLimits in
-            guard let self else { return }
+            // (removed or disabled while Claude Code was asked: as `finish`)
+            guard let self, !self.machine.stopped else { return }
             let now = Date()
             if let usage {
                 if self.keptSignInHolds(req.key) {
@@ -753,8 +755,6 @@ final class UsageReader {
             return
         }
         Self.profileSeam(kept) { [weak self] data, ok in
-            // (whose the numbers are published as is told by this very reply: SharedReadings.identify)
-            if ok, let data { SharedReadings.live?.identify(kept, reply: data) }
             let reply = ok ? data.flatMap(UsageParser.profile) : nil
             let email = reply?.email
             // (the reply's account id too: whose the numbers are, known by the id where the folder's record has no address; its
@@ -764,7 +764,10 @@ final class UsageReader {
             // (and its plan: no plan is told from this reply, PlanFacts)
             let plan = reply.flatMap { PlanFacts($0) }
             DispatchQueue.main.async {
-                guard let self else { return }
+                // (removed or disabled while it was asked, and let go or not: as `finish`)
+                guard let self, !self.machine.stopped else { return }
+                // (whose the numbers are published as is told by this very reply, so before the machine takes it: SharedReadings.identify)
+                if ok, let data { SharedReadings.live?.identify(kept, reply: data) }
                 if ok { self.readingOrganizationName = (req.key, organizationName) }      // (a failed lookup changes nothing)
                 self.noteSeat(req.key, account: account, organization: organization)
                 self.send(.lookupAnswer(email: email, key: req.key, asked: req.asked, generation: req.generation,

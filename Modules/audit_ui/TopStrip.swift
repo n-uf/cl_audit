@@ -21,7 +21,7 @@ public struct TopStripValue: Equatable {
         public let waiting: Bool, updating: Bool, refreshing: Bool, help: String
         public init(waiting: Bool, updating: Bool, refreshing: Bool, help: String) { self.waiting = waiting; self.updating = updating; self.refreshing = refreshing; self.help = help }
     }
-    /// There is more than one profile: a key each.
+    /// A key for each profile: there is more than one, or no card shows and a key is what brings one back.
     public let keys: Bool
     public let words: StripWords, key: Key
     public init(keys: Bool, words: StripWords, key: Key) { self.keys = keys; self.words = words; self.key = key }
