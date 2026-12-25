@@ -37,9 +37,15 @@ export LC_ALL=C
 # types already. Returns 1 when DIR is missing, can't be read in full, or holds no Swift file.
 # (find runs on its own: in a `< <(...)` its exit status would be lost.)
 scan() {
-  local mode="$1" dir="$2" views="${3:-}" files=() f raw sorted
+  local mode="$1" dir="$2" views="${3:-}" files=() f raw sorted links
   [ -d "$dir" ] || { echo "ui-guard: no directory $dir" >&2; return 1; }
   [ -r "$dir" ] && [ -x "$dir" ] || { echo "ui-guard: can't read $dir" >&2; return 1; }
+  links="$(find "$dir" -type l)" || { echo "ui-guard: can't read all of $dir (find failed)" >&2; return 1; }
+  if [ -n "$links" ]; then
+    echo "ui-guard: symlinks are not allowed in $dir:" >&2
+    while IFS= read -r f; do echo "  $f" >&2; done <<< "$links"
+    return 1
+  fi
   raw="$(find "$dir" -type f -name '*.swift')" || { echo "ui-guard: can't read all of $dir (find failed)" >&2; return 1; }
   [ -n "$raw" ] || { echo "ui-guard: no .swift file in $dir" >&2; return 1; }
   sorted="$(LC_ALL=C sort <<< "$raw")" || return 1
