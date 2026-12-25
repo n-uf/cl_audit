@@ -137,12 +137,12 @@ final class AuditIPCDirectory: Sendable {
     }
 
     private static func make(_ path: String) throws {
-        if mkdir(path, 0o700) == 0 { return }
+        if Darwin.mkdir(path, 0o700) == 0 { return }
         let code = errno
         if code == EEXIST || path == "/" { return }
         guard code == ENOENT else { throw AuditIPCError.system("mkdir", code) }
         try make(try AuditIPCPath(path).directory)
-        guard mkdir(path, 0o700) == 0 || errno == EEXIST else { throw AuditIPCError.system("mkdir", errno) }
+        guard Darwin.mkdir(path, 0o700) == 0 || errno == EEXIST else { throw AuditIPCError.system("mkdir", errno) }
     }
 }
 
@@ -492,7 +492,7 @@ enum AuditIPCSocket {
             let left = deadline.remainingMilliseconds
             guard left > 0 else { return .timedOut }
             var item = pollfd(fd: fd, events: events, revents: 0)
-            let count = poll(&item, 1, left)
+            let count = Darwin.poll(&item, 1, left)
             if count > 0 { return item.revents & Int16(POLLNVAL) != 0 ? .failed(EBADF) : .ready }
             if count < 0, errno != EINTR, errno != EAGAIN { return .failed(errno) }
         }
@@ -507,7 +507,7 @@ enum AuditIPCSocket {
             case .failed(let code): return .failed(code)
             case .ready: break
             }
-            let count = read(fd, &chunk, AuditIPCWire.maxLineBytes - line.count)
+            let count = Darwin.read(fd, &chunk, AuditIPCWire.maxLineBytes - line.count)
             if count < 0 {
                 let code = errno
                 if code == EINTR || code == EAGAIN { continue }
