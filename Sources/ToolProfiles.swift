@@ -12,72 +12,6 @@
 import Darwin
 import Foundation
 
-// MARK: - Lossless JSON Value (Unknown-Field Preservation)
-
-/// Self-contained JSON value type for preserving unknown fields across round-trips
-/// without colliding with `JSONValue` in other targets.
-enum ToolJSONValue: Codable, Equatable, Hashable, Sendable {
-    case null
-    case bool(Bool)
-    case int(Int64)
-    case number(Double)
-    case string(String)
-    case array([ToolJSONValue])
-    case object([String: ToolJSONValue])
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if c.decodeNil() {
-            self = .null
-        } else if let b = try? c.decode(Bool.self) {
-            self = .bool(b)
-        } else if let i = try? c.decode(Int64.self) {
-            self = .int(i)
-        } else if let d = try? c.decode(Double.self) {
-            self = .number(d)
-        } else if let s = try? c.decode(String.self) {
-            self = .string(s)
-        } else if let a = try? c.decode([ToolJSONValue].self) {
-            self = .array(a)
-        } else {
-            self = .object(try c.decode([String: ToolJSONValue].self))
-        }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        switch self {
-        case .null: try c.encodeNil()
-        case .bool(let b): try c.encode(b)
-        case .int(let i): try c.encode(i)
-        case .number(let d): try c.encode(d)
-        case .string(let s): try c.encode(s)
-        case .array(let a): try c.encode(a)
-        case .object(let o): try c.encode(o)
-        }
-    }
-}
-
-private struct ToolDynamicCodingKey: CodingKey {
-    let stringValue: String
-    let intValue: Int?
-
-    init?(stringValue: String) {
-        self.stringValue = stringValue
-        self.intValue = nil
-    }
-
-    init?(intValue: Int) {
-        self.stringValue = String(intValue)
-        self.intValue = intValue
-    }
-
-    init(_ raw: String) {
-        self.stringValue = raw
-        self.intValue = nil
-    }
-}
-
 // MARK: - Anchor Position
 
 /// Placement anchor for a non-Claude profile within the unified profile catalog.
@@ -116,6 +50,36 @@ enum ToolProfilePosition: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    /// Interprets raw JSON into a known `ToolProfilePosition` plus optional raw JSON to preserve
+    /// losslessly across re-encodes when the representation is unrecognized or carries extra fields.
+    static func parseLossless(_ raw: ToolJSONValue) -> (position: ToolProfilePosition, rawUnknown: ToolJSONValue?) {
+        switch raw {
+        case .string("start"):
+            return (.start, nil)
+        case .string("end"):
+            return (.end, nil)
+        case .object(let dict):
+            guard case .string(let anchor)? = dict["anchor"] else {
+                return (.end, raw)
+            }
+            switch anchor {
+            case "start":
+                return (.start, dict.count == 1 ? nil : raw)
+            case "end":
+                return (.end, dict.count == 1 ? nil : raw)
+            case "after":
+                if case .string(let pid)? = dict["profileId"], !pid.isEmpty {
+                    return (.after(pid), dict.count == 2 ? nil : raw)
+                }
+                return (.end, raw)
+            default:
+                return (.end, raw)
+            }
+        default:
+            return (.end, raw)
+        }
+    }
+
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
@@ -138,13 +102,20 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
     var provider: ProviderKind
     var name: String
     var label: String
-    var color: String
+    /// Profile identity colour (JSON key `"accent"`, matching `AccountEntry`; `"color"` is reserved for Dock face colour).
+    var accent: String
 
     private var _badgeSymbol: String?
+    private var _rawUnknownBadgeSymbol: String?
     /// Optional curated SF Symbol override; validated against `BadgeSymbolAllowlist` and omitted from JSON when `nil`.
+    /// Unrecognized badge symbols decoded from newer versions expose `nil` to callers while round-tripping
+    /// losslessly in JSON until overwritten via this setter.
     var badgeSymbol: String? {
         get { _badgeSymbol }
-        set { _badgeSymbol = BadgeSymbolAllowlist.validated(newValue) }
+        set {
+            _badgeSymbol = BadgeSymbolAllowlist.validated(newValue)
+            _rawUnknownBadgeSymbol = nil
+        }
     }
 
     var enabled: Bool
@@ -160,7 +131,18 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    var position: ToolProfilePosition
+    private var _position: ToolProfilePosition
+    private var _rawUnknownPosition: ToolJSONValue?
+    /// Catalog placement anchor. Unrecognized position JSON decoded from newer versions exposes `.end`
+    /// to callers while round-tripping losslessly in JSON until overwritten via this setter.
+    var position: ToolProfilePosition {
+        get { _position }
+        set {
+            _position = newValue
+            _rawUnknownPosition = nil
+        }
+    }
+
     var folder: String
     var agyPath: String?
     var hiddenGroups: [String]
@@ -195,7 +177,7 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         provider: ProviderKind,
         name: String,
         label: String,
-        color: String = "blue",
+        accent: String = "blue",
         badgeSymbol: String? = nil,
         enabled: Bool = true,
         autoDiscovered: Bool = false,
@@ -217,15 +199,17 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.provider = provider
         self.name = name
         self.label = label
-        self.color = color
+        self.accent = accent
         self._badgeSymbol = BadgeSymbolAllowlist.validated(badgeSymbol)
+        self._rawUnknownBadgeSymbol = nil
         self.enabled = enabled
         self.autoDiscovered = autoDiscovered
         // Auto-discovered profiles default to silent alerts (`false`); explicit adds default to `true`.
         self.notify = notify ?? !autoDiscovered
         let rawPoll = pollMinutes ?? caps.defaultPollMinutes
         self._pollMinutes = provider.isKnown ? caps.clampedPollMinutes(rawPoll) : rawPoll
-        self.position = position
+        self._position = position
+        self._rawUnknownPosition = nil
         self.folder = folder
         self.agyPath = agyPath
         self.hiddenGroups = hiddenGroups
@@ -242,7 +226,7 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         case provider
         case name
         case label
-        case color
+        case accent
         case badgeSymbol
         case enabled
         case autoDiscovered
@@ -269,13 +253,19 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
 
         let name = try c.decode(String.self, forKey: .name)
         let label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
-        let color = try c.decodeIfPresent(String.self, forKey: .color) ?? "blue"
+        let accent = try c.decodeIfPresent(String.self, forKey: .accent) ?? "blue"
         let rawBadge = try c.decodeIfPresent(String.self, forKey: .badgeSymbol)
         let enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         let autoDiscovered = try c.decodeIfPresent(Bool.self, forKey: .autoDiscovered) ?? false
         let notify = try c.decodeIfPresent(Bool.self, forKey: .notify) ?? !autoDiscovered
         let rawPoll = try c.decodeIfPresent(Int.self, forKey: .pollMinutes) ?? caps.defaultPollMinutes
-        let position = try c.decodeIfPresent(ToolProfilePosition.self, forKey: .position) ?? .end
+        let rawPosition = try c.decodeIfPresent(ToolJSONValue.self, forKey: .position)
+        let parsedPosition: (position: ToolProfilePosition, rawUnknown: ToolJSONValue?)
+        if let rawPosition {
+            parsedPosition = ToolProfilePosition.parseLossless(rawPosition)
+        } else {
+            parsedPosition = (.end, nil)
+        }
         let folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? ""
         let agyPath = try c.decodeIfPresent(String.self, forKey: .agyPath)
         let hiddenGroups = try c.decodeIfPresent([String].self, forKey: .hiddenGroups) ?? []
@@ -295,13 +285,25 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.provider = provider
         self.name = name
         self.label = label
-        self.color = color
-        self._badgeSymbol = BadgeSymbolAllowlist.validated(rawBadge)
+        self.accent = accent
+        if let rawBadge {
+            if let validBadge = BadgeSymbolAllowlist.validated(rawBadge) {
+                self._badgeSymbol = validBadge
+                self._rawUnknownBadgeSymbol = nil
+            } else {
+                self._badgeSymbol = nil
+                self._rawUnknownBadgeSymbol = rawBadge
+            }
+        } else {
+            self._badgeSymbol = nil
+            self._rawUnknownBadgeSymbol = nil
+        }
         self.enabled = enabled
         self.autoDiscovered = autoDiscovered
         self.notify = notify
         self._pollMinutes = provider.isKnown ? caps.clampedPollMinutes(rawPoll) : rawPoll
-        self.position = position
+        self._position = parsedPosition.position
+        self._rawUnknownPosition = parsedPosition.rawUnknown
         self.folder = folder
         self.agyPath = agyPath
         self.hiddenGroups = hiddenGroups
@@ -326,16 +328,22 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         try c.encode(provider, forKey: .provider)
         try c.encode(name, forKey: .name)
         try c.encode(label, forKey: .label)
-        try c.encode(color, forKey: .color)
-        // Explicitly omit `badgeSymbol` when nil.
+        try c.encode(accent, forKey: .accent)
+        // Explicitly omit `badgeSymbol` when nil, unless preserving a decoded unrecognized symbol losslessly.
         if let badge = _badgeSymbol {
             try c.encode(badge, forKey: .badgeSymbol)
+        } else if let rawUnknown = _rawUnknownBadgeSymbol {
+            try c.encode(rawUnknown, forKey: .badgeSymbol)
         }
         try c.encode(enabled, forKey: .enabled)
         try c.encode(autoDiscovered, forKey: .autoDiscovered)
         try c.encode(notify, forKey: .notify)
         try c.encode(_pollMinutes, forKey: .pollMinutes)
-        try c.encode(position, forKey: .position)
+        if let rawUnknownPosition = _rawUnknownPosition {
+            try c.encode(rawUnknownPosition, forKey: .position)
+        } else {
+            try c.encode(_position, forKey: .position)
+        }
         try c.encode(folder, forKey: .folder)
         if let agyPath {
             try c.encode(agyPath, forKey: .agyPath)
@@ -529,6 +537,8 @@ enum ToolStoreError: Error, Equatable, CustomStringConvertible {
     case lockTimeout(TimeInterval)
     case ioFailed(String, Int32)
     case invalidIdentifier(String)
+    case profileNotFound(String)
+    case futureSchemaVersion(found: Int, supported: Int)
     case fileTooLarge(Int)
     case decodeFailed(String)
     case encodeFailed(String)
@@ -541,6 +551,9 @@ enum ToolStoreError: Error, Equatable, CustomStringConvertible {
         case .lockTimeout(let secs): return "lock timed out after \(secs)s"
         case .ioFailed(let op, let code): return "\(op) failed: \(String(cString: strerror(code)))"
         case .invalidIdentifier(let id): return "invalid profile identifier: \(id)"
+        case .profileNotFound(let id): return "profile not found in tools.json: \(id)"
+        case .futureSchemaVersion(let found, let supported):
+            return "tools.json schemaVersion \(found) is newer than supported version \(supported)"
         case .fileTooLarge(let size): return "file exceeds read limit (\(size) bytes)"
         case .decodeFailed(let reason): return "decode failed: \(reason)"
         case .encodeFailed(let reason): return "encode failed: \(reason)"
@@ -587,10 +600,20 @@ struct ToolFileLock: Sendable {
         defer { _ = Darwin.close(dirFD) }
 
         let fileName = lockURL.lastPathComponent
-        let fd = openat(dirFD, fileName, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        if fd < 0 {
+        var fd: Int32 = -1
+        var openAttempts = 0
+        while true {
+            fd = openat(dirFD, fileName, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+            if fd >= 0 { break }
             let code = errno
             if code == ELOOP { throw ToolStoreError.symlinkRefused(lockURL.path) }
+            if code == EINTR { continue }
+            // APFS can transiently return ENOENT/EEXIST when multiple threads race on O_CREAT | O_NOFOLLOW.
+            if (code == ENOENT || code == EEXIST) && openAttempts < 8 {
+                openAttempts += 1
+                usleep(5_000)
+                continue
+            }
             throw ToolStoreError.lockOpenFailed(code)
         }
 
@@ -641,7 +664,7 @@ struct ToolFileLock: Sendable {
 enum ToolAtomicIO {
     static let defaultMaxReadBytes = 4 * 1024 * 1024
 
-    static func ensureDirectoryNoSymlink(_ dirURL: URL) throws {
+    static func ensureDirectoryNoSymlink(_ dirURL: URL, mode: mode_t? = nil) throws {
         var st = stat()
         if lstat(dirURL.path, &st) == 0 {
             if (st.st_mode & S_IFMT) == S_IFLNK {
@@ -650,16 +673,23 @@ enum ToolAtomicIO {
             if (st.st_mode & S_IFMT) != S_IFDIR {
                 throw ToolStoreError.ioFailed("stat(\(dirURL.path))", ENOTDIR)
             }
-            return
+        } else {
+            do {
+                try FileManager.default.createDirectory(
+                    at: dirURL,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: Int(mode ?? 0o700)]
+                )
+            } catch {
+                throw ToolStoreError.ioFailed("mkdir(\(dirURL.path))", errno != 0 ? errno : EIO)
+            }
         }
-        do {
-            try FileManager.default.createDirectory(
-                at: dirURL,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-        } catch {
-            throw ToolStoreError.ioFailed("mkdir(\(dirURL.path))", errno != 0 ? errno : EIO)
+        if let mode {
+            let dirFD = try openDirectoryNoFollow(dirURL)
+            defer { _ = Darwin.close(dirFD) }
+            if fchmod(dirFD, mode) != 0 {
+                throw ToolStoreError.ioFailed("fchmod(\(dirURL.path))", errno)
+            }
         }
     }
 
@@ -734,9 +764,9 @@ enum ToolAtomicIO {
 
     /// Writes `data` atomically to `url` with `O_NOFOLLOW` + temp + `F_FULLFSYNC` + rename + `fchmod(0600)`.
     /// Refuses symlinks at the parent directory or destination path.
-    static func writeAtomic(_ data: Data, to url: URL, mode: mode_t = 0o600) throws {
+    static func writeAtomic(_ data: Data, to url: URL, mode: mode_t = 0o600, directoryMode: mode_t? = nil) throws {
         let dirURL = url.deletingLastPathComponent()
-        try ensureDirectoryNoSymlink(dirURL)
+        try ensureDirectoryNoSymlink(dirURL, mode: directoryMode)
 
         let dirFD = try openDirectoryNoFollow(dirURL)
         defer { _ = Darwin.close(dirFD) }
@@ -891,7 +921,7 @@ struct ToolProfilesStore: Sendable {
         self.toolsURL = baseFolder.appendingPathComponent("tools.json", isDirectory: false)
         self.statusDirectoryURL = baseFolder.appendingPathComponent("tool-status", isDirectory: true)
         self.lock = ToolFileLock(
-            lockURL: lockURL ?? baseFolder.appendingPathComponent("tools.lock", isDirectory: false),
+            lockURL: lockURL ?? baseFolder.appendingPathComponent("accounts.lock", isDirectory: false),
             timeout: lockTimeout
         )
     }
@@ -944,18 +974,44 @@ struct ToolProfilesStore: Sendable {
         }
     }
 
+    private struct SchemaVersionProbe: Decodable {
+        let schemaVersion: Int?
+    }
+
+    private func checkOnDiskSchemaVersionUnlocked() throws {
+        guard let data = try ToolAtomicIO.readRegularFile(at: toolsURL) else { return }
+        if let probe = try? Self.makeDecoder().decode(SchemaVersionProbe.self, from: data),
+           let version = probe.schemaVersion,
+           version > ToolProfilesDocument.currentSchemaVersion {
+            throw ToolStoreError.futureSchemaVersion(
+                found: version,
+                supported: ToolProfilesDocument.currentSchemaVersion
+            )
+        }
+    }
+
     /// Atomically saves `document` to `tools.json` (`0600`) under the fail-closed lock.
+    /// Refuses to overwrite an on-disk `tools.json` with a newer `schemaVersion`.
     func save(_ document: ToolProfilesDocument) throws {
         try lock.withLock {
+            try checkOnDiskSchemaVersionUnlocked()
             try saveUnlocked(document)
         }
     }
 
     /// Acquires the fail-closed lock, loads `tools.json`, applies `mutate`, and writes atomically (`0600`).
+    /// Refuses to edit an on-disk `tools.json` with a newer `schemaVersion`.
     @discardableResult
     func edit(_ mutate: (inout ToolProfilesDocument) throws -> Void) throws -> ToolProfilesDocument {
         try lock.withLock {
+            try checkOnDiskSchemaVersionUnlocked()
             var doc = try load()
+            if doc.schemaVersion > ToolProfilesDocument.currentSchemaVersion {
+                throw ToolStoreError.futureSchemaVersion(
+                    found: doc.schemaVersion,
+                    supported: ToolProfilesDocument.currentSchemaVersion
+                )
+            }
             try mutate(&doc)
             try saveUnlocked(doc)
             return doc
@@ -967,7 +1023,14 @@ struct ToolProfilesStore: Sendable {
     @discardableResult
     func removeProfile(id: String, recordDismissedDefault: Bool = true) throws -> ToolProfilesDocument {
         try lock.withLock {
+            try checkOnDiskSchemaVersionUnlocked()
             var doc = try load()
+            if doc.schemaVersion > ToolProfilesDocument.currentSchemaVersion {
+                throw ToolStoreError.futureSchemaVersion(
+                    found: doc.schemaVersion,
+                    supported: ToolProfilesDocument.currentSchemaVersion
+                )
+            }
             if let idx = doc.profiles.firstIndex(where: { $0.id == id }) {
                 let removed = doc.profiles.remove(at: idx)
                 if recordDismissedDefault, removed.autoDiscovered,
@@ -1007,16 +1070,22 @@ struct ToolProfilesStore: Sendable {
     }
 
     /// Atomically saves `record` to `tool-status/<record.profileID>.json` (`0600`) under the fail-closed lock.
+    /// Verifies `record.profileID` is still a member of `tools.json` inside the lock so slow probes
+    /// cannot recreate status files for removed profiles, and enforces `0700` on `tool-status/`.
     func saveStatus(_ record: ToolStatusRecord) throws {
         let url = try statusURL(for: record.profileID)
         try lock.withLock {
+            let doc = try load()
+            guard doc.profiles.contains(where: { $0.id == record.profileID }) else {
+                throw ToolStoreError.profileNotFound(record.profileID)
+            }
             let data: Data
             do {
                 data = try Self.makeEncoder().encode(record)
             } catch {
                 throw ToolStoreError.encodeFailed("\(error)")
             }
-            try ToolAtomicIO.writeAtomic(data, to: url, mode: 0o600)
+            try ToolAtomicIO.writeAtomic(data, to: url, mode: 0o600, directoryMode: 0o700)
         }
     }
 
@@ -1072,7 +1141,7 @@ struct ClaudeProfileSummary: Equatable, Hashable, Sendable {
     var name: String
     var label: String
     var enabled: Bool
-    var color: String
+    var accent: String
     var badgeSymbol: String?
 
     init(
@@ -1080,14 +1149,14 @@ struct ClaudeProfileSummary: Equatable, Hashable, Sendable {
         name: String,
         label: String,
         enabled: Bool = true,
-        color: String = "orange",
+        accent: String = "orange",
         badgeSymbol: String? = nil
     ) {
         self.id = id
         self.name = name
         self.label = label
         self.enabled = enabled
-        self.color = color
+        self.accent = accent
         self.badgeSymbol = BadgeSymbolAllowlist.validated(badgeSymbol)
     }
 }
@@ -1141,10 +1210,10 @@ enum CatalogProfile: Identifiable, Equatable, Hashable, Sendable {
         }
     }
 
-    var color: String {
+    var accent: String {
         switch self {
-        case .claude(let c): return c.color
-        case .tool(let t): return t.color
+        case .claude(let c): return c.accent
+        case .tool(let t): return t.accent
         }
     }
 
@@ -1191,9 +1260,11 @@ enum ProfileCatalog {
         }
 
         var uniqueTools: [ToolProfileEntry] = []
+        var toolOrder: [CatalogProfileID: Int] = [:]
         for t in toolProfiles {
             let cid = CatalogProfileID(provider: t.provider, localID: t.id)
             if seen.insert(cid).inserted {
+                toolOrder[cid] = uniqueTools.count
                 uniqueTools.append(t)
             }
         }
@@ -1213,9 +1284,11 @@ enum ProfileCatalog {
             }
         }
 
-        var result = startItems + uniqueClaude
+        // Place `.end` items in `result` up front so `.after(X)` resolves cleanly when `X` is an `.end` tool.
+        var result = startItems + uniqueClaude + endItems
+        var tailAnchorIDs = Set(endItems.map(\.id))
 
-        // Resolve `.after(anchor)` iteratively so chains (tool B after tool A after Claude C) work cleanly.
+        // Resolve `.after(anchor)` iteratively so chains (tool B after tool A after Claude/end C) work cleanly.
         var pending = afterTools
         while !pending.isEmpty {
             var placedAny = false
@@ -1225,7 +1298,7 @@ enum ProfileCatalog {
 
             for t in pending {
                 guard case .after(let anchorID) = t.position else {
-                    endItems.append(.tool(t))
+                    stillPending.append(t)
                     continue
                 }
                 if let idx = resolveAnchorIndex(anchorID, in: result) {
@@ -1236,34 +1309,43 @@ enum ProfileCatalog {
                 }
             }
 
-            if !placedAny {
-                // Remaining `.after` tools target missing or cyclic IDs: fall back to `.end` in original order.
-                break
-            }
-
-            // Insert from highest index downward so earlier indices stay valid.
-            for idx in buckets.keys.sorted(by: >) {
-                if let group = buckets[idx] {
-                    result.insert(contentsOf: group, at: idx + 1)
+            if placedAny {
+                // Insert from highest index downward so earlier indices stay valid.
+                for idx in buckets.keys.sorted(by: >) {
+                    if let group = buckets[idx] {
+                        result.insert(contentsOf: group, at: idx + 1)
+                    }
                 }
-            }
-            pending = stillPending
-        }
-
-        // Preserve original `tools.json` relative order among unresolved `.after` and `.end` items.
-        if !pending.isEmpty || !endItems.isEmpty {
-            let unresolvedIDs = Set(pending.map { CatalogProfileID(provider: $0.provider, localID: $0.id) })
-            let endIDs = Set(endItems.map(\.id))
-            let tailIDs = unresolvedIDs.union(endIDs)
-            for t in uniqueTools {
-                let cid = CatalogProfileID(provider: t.provider, localID: t.id)
-                if tailIDs.contains(cid) {
-                    result.append(.tool(t))
+                pending = stillPending
+            } else {
+                // Remaining `.after` tools target missing or cyclic IDs: promote one root into the tail
+                // preserving `tools.json` relative order among tail anchors, then continue resolving dependents.
+                let promoteIdx = pending.firstIndex(where: { entry in
+                    guard case .after(let anchorID) = entry.position else { return true }
+                    return !pendingContainsAnchor(anchorID, in: pending)
+                }) ?? 0
+                let stuck = pending.remove(at: promoteIdx)
+                let stuckItem = CatalogProfile.tool(stuck)
+                let stuckOrder = toolOrder[stuckItem.id] ?? Int.max
+                if let insertIdx = result.firstIndex(where: { item in
+                    tailAnchorIDs.contains(item.id) && (toolOrder[item.id] ?? Int.max) > stuckOrder
+                }) {
+                    result.insert(stuckItem, at: insertIdx)
+                } else {
+                    result.append(stuckItem)
                 }
+                tailAnchorIDs.insert(stuckItem.id)
             }
         }
 
         return result
+    }
+
+    private static func pendingContainsAnchor(_ anchorID: String, in pending: [ToolProfileEntry]) -> Bool {
+        pending.contains { entry in
+            CatalogProfileID(provider: entry.provider, localID: entry.id).rawValue == anchorID
+                || entry.id == anchorID
+        }
     }
 
     /// Resolves `anchorID` against already-placed items:

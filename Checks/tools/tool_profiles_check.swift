@@ -111,13 +111,15 @@ enum ToolProfilesCheckMain {
         check(BadgeSymbolAllowlist.symbols.count == 16, "curated badgeSymbol allowlist has exactly 16 symbols")
         check(BadgeSymbolAllowlist.symbolSet.count == 16, "curated badgeSymbol allowlist has 16 unique symbols")
         check(ProviderCapabilities.curatedBadgeSymbols == BadgeSymbolAllowlist.symbols, "ProviderCapabilities exposes curated 16 symbols")
+        check(BadgeSymbolAllowlist.isAllowed("testtube.2"), "macOS 12+ testtube.2 symbol is allowed")
+        check(!BadgeSymbolAllowlist.isAllowed("flask"), "macOS 14-only flask symbol is excluded from macOS 13+ allowlist")
 
         for sym in BadgeSymbolAllowlist.symbols {
             check(BadgeSymbolAllowlist.isAllowed(sym), "allowed symbol accepted: \(sym)")
             check(BadgeSymbolAllowlist.validated(sym) == sym, "validated symbol preserved: \(sym)")
         }
 
-        let invalidSymbols = ["", "not.a.symbol", "🔥", "trash.fill", "person.crop.circle", "briefcase "]
+        let invalidSymbols = ["", "not.a.symbol", "flask", "🔥", "trash.fill", "person.crop.circle", "briefcase "]
         for bad in invalidSymbols {
             check(!BadgeSymbolAllowlist.isAllowed(bad), "invalid symbol rejected: '\(bad)'")
             check(BadgeSymbolAllowlist.validated(bad) == nil, "validated rejects: '\(bad)'")
@@ -151,24 +153,63 @@ enum ToolProfilesCheckMain {
             check(false, "failed to round-trip valid badgeSymbol")
         }
 
-        // Invalid badgeSymbol present in raw JSON is dropped on decode and omitted on re-encode
-        let rawJSON = """
+        // Unrecognized badgeSymbol and unrecognized position JSON expose nil / .end to callers
+        // while round-tripping losslessly on re-encode until explicitly overwritten.
+        let rawUnknownJSON = """
         {
-          "id": "tool-json-bad-badge",
+          "id": "tool-json-unknown-badge-pos",
           "provider": "codex",
           "name": "Codex",
           "label": "CDX",
-          "color": "teal",
-          "badgeSymbol": "unsupported.glyph"
+          "accent": "teal",
+          "badgeSymbol": "unsupported.glyph",
+          "position": { "anchor": "before", "profileId": "work", "weight": 2 }
         }
         """
-        if let decoded = try? ToolProfilesStore.makeDecoder().decode(ToolProfileEntry.self, from: Data(rawJSON.utf8)),
+        if var decoded = try? ToolProfilesStore.makeDecoder().decode(ToolProfileEntry.self, from: Data(rawUnknownJSON.utf8)),
+           let reencoded = try? enc.encode(decoded),
+           let reText = String(data: reencoded, encoding: .utf8),
+           let redecoded = try? ToolProfilesStore.makeDecoder().decode(ToolProfileEntry.self, from: reencoded) {
+            check(decoded.badgeSymbol == nil, "unrecognized badgeSymbol in JSON exposes nil to callers")
+            check(decoded.position == .end, "unrecognized position object in JSON exposes .end to callers")
+            check(reText.contains("\"badgeSymbol\" : \"unsupported.glyph\""), "unrecognized badgeSymbol round-trips losslessly on encode")
+            check(reText.contains("\"anchor\" : \"before\""), "unrecognized position anchor round-trips losslessly on encode")
+            check(reText.contains("\"profileId\" : \"work\""), "unrecognized position profileId round-trips losslessly on encode")
+            check(reText.contains("\"weight\" : 2"), "unrecognized position extra field round-trips losslessly on encode")
+            check(redecoded == decoded, "re-decoded unknown badgeSymbol & position entry matches identically")
+
+            // Explicitly overwriting via setters clears the preserved raw values
+            decoded.badgeSymbol = nil
+            decoded.position = .start
+            if let clearedData = try? enc.encode(decoded), let clearedText = String(data: clearedData, encoding: .utf8) {
+                check(!clearedText.contains("\"badgeSymbol\""), "explicitly clearing badgeSymbol omits key on encode")
+                check(clearedText.contains("\"anchor\" : \"start\"") && !clearedText.contains("\"before\""),
+                      "explicitly overwriting position replaces preserved raw position")
+            } else {
+                check(false, "failed to encode cleared entry")
+            }
+        } else {
+            check(false, "failed to decode rawUnknownJSON with unrecognized badgeSymbol and position")
+        }
+
+        // Unrecognized string position also exposes .end and round-trips losslessly
+        let rawStringPosJSON = """
+        {
+          "id": "tool-json-str-pos",
+          "provider": "codex",
+          "name": "Codex",
+          "label": "CDX",
+          "accent": "blue",
+          "position": "pinned-top"
+        }
+        """
+        if let decoded = try? ToolProfilesStore.makeDecoder().decode(ToolProfileEntry.self, from: Data(rawStringPosJSON.utf8)),
            let reencoded = try? enc.encode(decoded),
            let reText = String(data: reencoded, encoding: .utf8) {
-            check(decoded.badgeSymbol == nil, "invalid badgeSymbol in JSON sanitized to nil on decode")
-            check(!reText.contains("\"badgeSymbol\""), "sanitized nil badgeSymbol omitted on re-encode")
+            check(decoded.position == .end, "unrecognized string position exposes .end to callers")
+            check(reText.contains("\"position\" : \"pinned-top\""), "unrecognized string position round-trips losslessly")
         } else {
-            check(false, "failed to decode rawJSON with invalid badgeSymbol")
+            check(false, "failed to decode rawStringPosJSON")
         }
     }
 
@@ -265,22 +306,83 @@ enum ToolProfilesCheckMain {
             ToolLimitWindow(group: "group:gemini", kind: .weekly, usedPercent: 80, resetsAt: t2, active: true),
             ToolLimitWindow(group: "group:claude-gpt", kind: .fiveHour, usedPercent: 95, resetsAt: t2, active: true),
             ToolLimitWindow(group: "group:claude-gpt", kind: .weekly, usedPercent: 40, resetsAt: t1, active: true),
+            ToolLimitWindow(group: "group:claude-gpt", kind: .other("window_43200m"), usedPercent: 100, resetsAt: t1, active: true),
         ]
 
-        // Default worstAcrossVisibleGroups surfaces maxed 95% 5h in claude-gpt AND 80% wk in gemini
+        // Default worstAcrossVisibleGroups surfaces maxed 95% 5h in claude-gpt AND 80% wk in gemini,
+        // and ignores `.other("window_43200m")` cleanly.
         let worst = CompactLimitProjector.project(windows, mode: .worstAcrossVisibleGroups)
         check(worst.fiveHour?.group == "group:claude-gpt" && worst.fiveHour?.usedPercent == 95, "worst 5h picks 95% claude-gpt")
         check(worst.weekly?.group == "group:gemini" && worst.weekly?.usedPercent == 80, "worst weekly picks 80% gemini")
+
+        // Pure `.other` windows yield nil slots
+        let onlyOther = CompactLimitProjector.project([
+            ToolLimitWindow(group: "all", kind: .other("window_43200m"), usedPercent: 100, resetsAt: t1, active: true)
+        ])
+        check(onlyOther.fiveHour == nil && onlyOther.weekly == nil, "CompactLimitProjector ignores .other window kinds")
 
         // Hiding claude-gpt narrows worstAcrossVisibleGroups to gemini
         let hiddenCG = CompactLimitProjector.project(windows, mode: .worstAcrossVisibleGroups, hiddenGroups: ["group:claude-gpt"])
         check(hiddenCG.fiveHour?.group == "group:gemini" && hiddenCG.fiveHour?.usedPercent == 35, "hidden group excluded from 5h worst")
         check(hiddenCG.weekly?.group == "group:gemini" && hiddenCG.weekly?.usedPercent == 80, "visible gemini weekly remains")
 
-        // Pinned group restricts strictly to pinned group
+        // Pinned group restricts strictly to pinned group when visible
         let pinned = CompactLimitProjector.project(windows, mode: .pinnedGroup("group:gemini"))
         check(pinned.fiveHour?.group == "group:gemini" && pinned.fiveHour?.usedPercent == 35, "pinned gemini 5h")
         check(pinned.weekly?.group == "group:gemini" && pinned.weekly?.usedPercent == 80, "pinned gemini weekly")
+
+        // Pinned group that is hidden falls back to worst-across-visible
+        let pinnedHidden = CompactLimitProjector.project(
+            windows,
+            mode: .pinnedGroup("group:gemini"),
+            hiddenGroups: ["group:gemini"]
+        )
+        check(pinnedHidden.fiveHour?.group == "group:claude-gpt" && pinnedHidden.fiveHour?.usedPercent == 95,
+              "hidden pinned group falls back to worst-across-visible 5h")
+        check(pinnedHidden.weekly?.group == "group:claude-gpt" && pinnedHidden.weekly?.usedPercent == 40,
+              "hidden pinned group falls back to worst-across-visible weekly")
+
+        // All groups hidden guard returns (nil, nil) for both worst and pinned modes
+        let allHiddenWorst = CompactLimitProjector.project(
+            windows,
+            mode: .worstAcrossVisibleGroups,
+            hiddenGroups: ["group:gemini", "group:claude-gpt"]
+        )
+        let allHiddenPinned = CompactLimitProjector.project(
+            windows,
+            mode: .pinnedGroup("group:gemini"),
+            hiddenGroups: ["group:gemini", "group:claude-gpt"]
+        )
+        check(allHiddenWorst.fiveHour == nil && allHiddenWorst.weekly == nil, "all groups hidden returns nil slots (worst)")
+        check(allHiddenPinned.fiveHour == nil && allHiddenPinned.weekly == nil, "all groups hidden returns nil slots (pinned)")
+
+        // Active-vs-idle ordering: active 10% beats idle 95%
+        let activeVsIdle = CompactLimitProjector.project([
+            ToolLimitWindow(group: "group:idle-high", kind: .fiveHour, usedPercent: 95, resetsAt: t1, active: false),
+            ToolLimitWindow(group: "group:active-low", kind: .fiveHour, usedPercent: 10, resetsAt: t2, active: true),
+        ])
+        check(activeVsIdle.fiveHour?.group == "group:active-low", "active window beats higher-percent idle window")
+
+        // Tie-break 1: sooner resetsAt wins when active and usedPercent tie
+        let tieReset = CompactLimitProjector.project([
+            ToolLimitWindow(group: "group:alpha", kind: .fiveHour, usedPercent: 50, resetsAt: t2, active: true),
+            ToolLimitWindow(group: "group:beta", kind: .fiveHour, usedPercent: 50, resetsAt: t1, active: true),
+        ])
+        check(tieReset.fiveHour?.group == "group:beta", "sooner resetsAt breaks usedPercent tie")
+
+        // Tie-break 2: non-nil resetsAt beats nil resetsAt
+        let tieNilReset = CompactLimitProjector.project([
+            ToolLimitWindow(group: "group:alpha", kind: .fiveHour, usedPercent: 50, resetsAt: nil, active: true),
+            ToolLimitWindow(group: "group:beta", kind: .fiveHour, usedPercent: 50, resetsAt: t2, active: true),
+        ])
+        check(tieNilReset.fiveHour?.group == "group:beta", "non-nil resetsAt beats nil resetsAt")
+
+        // Tie-break 3: lexicographically earlier group wins deterministically when all else ties
+        let tieLex = CompactLimitProjector.project([
+            ToolLimitWindow(group: "group:zeta", kind: .weekly, usedPercent: 60, resetsAt: t1, active: true),
+            ToolLimitWindow(group: "group:alpha", kind: .weekly, usedPercent: 60, resetsAt: t1, active: true),
+        ])
+        check(tieLex.weekly?.group == "group:alpha", "lexicographically earlier group breaks full tie deterministically")
     }
 
     // MARK: 6. Round-trip encoding/decoding, lossless .unsupported("future-ai"), unknown-field passthrough
@@ -298,7 +400,8 @@ enum ToolProfilesCheckMain {
               "provider": "future-ai",
               "name": "Future AI",
               "label": "FUT",
-              "color": "purple",
+              "accent": "purple",
+              "color": "reserved-dock-face",
               "enabled": true,
               "autoDiscovered": false,
               "notify": true,
@@ -319,7 +422,7 @@ enum ToolProfilesCheckMain {
               "provider": "antigravity",
               "name": "Antigravity",
               "label": "AGY",
-              "color": "teal",
+              "accent": "teal",
               "badgeSymbol": "cpu",
               "enabled": true,
               "autoDiscovered": true,
@@ -355,6 +458,8 @@ enum ToolProfilesCheckMain {
 
         let p0 = doc.profiles[0]
         check(p0.provider == .unsupported("future-ai"), "lossless .unsupported(\"future-ai\") decoded")
+        check(p0.accent == "purple", "accent decoded from \"accent\" JSON key")
+        check(p0.extraFields["color"] == .string("reserved-dock-face"), "reserved \"color\" key preserved in extraFields")
         check(p0.pollMinutes == 3, "unsupported provider preserves raw pollMinutes losslessly")
         check(p0.effectivePollMinutes == 5, "unsupported effectivePollMinutes clamps to safe floor 5")
         check(p0.position == .after("work"), "position .after(\"work\") decoded")
@@ -384,10 +489,12 @@ enum ToolProfilesCheckMain {
 
         check(reDoc == doc, "ToolProfilesDocument round-trips identically (including .unsupported and extraFields)")
         check(reText.contains("\"provider\" : \"future-ai\""), "re-encoded JSON preserves \"future-ai\" provider string")
+        check(reText.contains("\"accent\" : \"purple\""), "re-encoded JSON emits \"accent\" key")
+        check(reText.contains("\"color\" : \"reserved-dock-face\""), "re-encoded JSON preserves reserved \"color\" key")
         check(reText.contains("\"futureTopFlag\" : true"), "re-encoded JSON preserves top-level unknown field")
         check(reText.contains("\"vendorExtension\""), "re-encoded JSON preserves profile-level unknown field")
 
-        // Status record unknown-field round-trip
+        // Status record unknown-field, `.other("window_43200m")`, and per-window unknown-field round-trip
         let rawStatus = """
         {
           "profileId": "tool-future-1",
@@ -395,18 +502,29 @@ enum ToolProfilesCheckMain {
           "state": "ok",
           "updatedAt": "2026-12-25T00:00:00Z",
           "limits": [
-            { "group": "all", "kind": "five_hour", "usedPercent": 12.5, "active": true }
+            { "group": "all", "kind": "five_hour", "usedPercent": 12.5, "active": true },
+            { "group": "all", "kind": "window_43200m", "usedPercent": 61.0, "active": true, "windowMinutes": 43200, "windowMeta": { "tier": "monthly" } }
           ],
           "futureMetric": "v9"
         }
         """
         if let st = try? dec.decode(ToolStatusRecord.self, from: Data(rawStatus.utf8)),
            let stData = try? enc.encode(st),
+           let stText = String(data: stData, encoding: .utf8),
            let st2 = try? dec.decode(ToolStatusRecord.self, from: stData) {
-            check(st2 == st, "ToolStatusRecord round-trips with .unsupported provider and unknown fields")
+            check(st2 == st, "ToolStatusRecord round-trips with .unsupported provider, .other window kind, and unknown fields")
+            check(st2.limits.count == 2, "both five_hour and window_43200m windows decoded")
+            check(st2.limits[1].kind == .other("window_43200m"), "window_43200m decodes as .other(\"window_43200m\")")
+            check(st2.limits[1].extraFields["windowMinutes"] == .int(43200), "per-window unknown int field preserved")
+            check(st2.limits[1].extraFields["windowMeta"] == .object(["tier": .string("monthly")]), "per-window unknown nested object preserved")
+            check(stText.contains("\"kind\" : \"window_43200m\""), "window_43200m re-encodes losslessly")
+            check(stText.contains("\"windowMinutes\" : 43200"), "per-window unknown field re-encodes losslessly")
             check(st2.extraFields["futureMetric"] == .string("v9"), "ToolStatusRecord unknown field preserved")
+            let projected = CompactLimitProjector.project(st2.limits)
+            check(projected.fiveHour?.usedPercent == 12.5 && projected.weekly == nil,
+                  "CompactLimitProjector projects five_hour and ignores window_43200m")
         } else {
-            check(false, "failed to round-trip ToolStatusRecord")
+            check(false, "failed to round-trip ToolStatusRecord with window_43200m and unknown window fields")
         }
     }
 
@@ -430,6 +548,10 @@ enum ToolProfilesCheckMain {
             try claudeStatusBytes.write(to: claudeStatusURL)
 
             let store = ToolProfilesStore(baseFolder: dir)
+            check(store.lock.lockURL.lastPathComponent == "accounts.lock", "default lockURL shares accounts.lock")
+            let customLockURL = dir.appendingPathComponent("custom.lock")
+            let customStore = ToolProfilesStore(baseFolder: dir, lockURL: customLockURL)
+            check(customStore.lock.lockURL == customLockURL, "lockURL remains injectable for tests")
             check((try store.load()).profiles.isEmpty, "empty store loads empty document")
 
             let codex = ToolProfileEntry(
@@ -437,7 +559,7 @@ enum ToolProfilesCheckMain {
                 provider: .codex,
                 name: "Codex",
                 label: "CDX",
-                color: "blue",
+                accent: "blue",
                 badgeSymbol: "terminal",
                 autoDiscovered: true,
                 folder: "/opt/mock/codex"
@@ -447,7 +569,7 @@ enum ToolProfilesCheckMain {
                 provider: .antigravity,
                 name: "Antigravity",
                 label: "AGY",
-                color: "teal",
+                accent: "teal",
                 autoDiscovered: false,
                 pollMinutes: 15,
                 position: .after("claude-1"),
@@ -461,7 +583,7 @@ enum ToolProfilesCheckMain {
             }
 
             check(posixMode(at: store.toolsURL.path) == 0o600, "tools.json has strict 0600 permissions")
-            check(posixMode(at: store.lock.lockURL.path) == 0o600, "tools.lock has strict 0600 permissions")
+            check(posixMode(at: store.lock.lockURL.path) == 0o600, "accounts.lock has strict 0600 permissions")
 
             let rec = ToolStatusRecord(
                 profileID: "tool-codex-1",
@@ -474,15 +596,107 @@ enum ToolProfilesCheckMain {
             try store.saveStatus(rec)
 
             let statusFile = try store.statusURL(for: "tool-codex-1")
+            check(posixMode(at: store.statusDirectoryURL.path) == 0o700, "newly created tool-status/ has strict 0700 permissions")
             check(posixMode(at: statusFile.path) == 0o600, "tool-status/<id>.json has strict 0600 permissions")
             check(try store.loadStatus(for: "tool-codex-1") == rec, "tool-status/<id>.json round-trips via store")
             check(try store.listStatusIDs() == ["tool-codex-1"], "listStatusIDs reports saved tool status")
+
+            // Existing permissive tool-status/ directory (0755) is tightened to 0700 via O_NOFOLLOW fchmod
+            check(chmod(store.statusDirectoryURL.path, 0o755) == 0, "loosen tool-status/ to 0755 for regression test")
+            check(posixMode(at: store.statusDirectoryURL.path) == 0o755, "tool-status/ confirmed 0755 before saveStatus")
+            try store.saveStatus(rec)
+            check(posixMode(at: store.statusDirectoryURL.path) == 0o700, "existing tool-status/ tightened back to 0700 via fchmod")
 
             // Remove auto-discovered Codex -> dismisses default & removes its tool-status file
             let afterRemove = try store.removeProfile(id: "tool-codex-1")
             check(afterRemove.profiles.map(\.id) == ["tool-agy-1"], "removed profile gone from tools.json")
             check(afterRemove.dismissedDefaults == ["codex"], "auto-discovered removed profile added to dismissedDefaults")
             check(try store.loadStatus(for: "tool-codex-1") == nil, "removed profile tool-status deleted")
+
+            // Slow probe saving status for removed profile is refused and does not recreate tool-status/<id>.json
+            do {
+                try store.saveStatus(rec)
+                check(false, "saveStatus() should refuse removed profileID")
+            } catch ToolStoreError.profileNotFound(let missingID) {
+                check(missingID == "tool-codex-1", "saveStatus() throws profileNotFound for removed profileID")
+            } catch {
+                check(false, "saveStatus() threw unexpected error for removed profileID: \(error)")
+            }
+            check(try store.loadStatus(for: "tool-codex-1") == nil, "removed profile status file was not recreated")
+
+            // Concurrent edit() calls under shared lock lose zero updates
+            let concDir = dir.appendingPathComponent("case-concurrent", isDirectory: true)
+            let concStore = ToolProfilesStore(baseFolder: concDir, lockTimeout: 10.0)
+            let workerCount = 16
+            let errLock = NSLock()
+            var concErrors: [String] = []
+            DispatchQueue.concurrentPerform(iterations: workerCount) { i in
+                do {
+                    try concStore.edit { doc in
+                        doc.profiles.append(ToolProfileEntry(
+                            id: "tool-conc-\(i)",
+                            provider: .codex,
+                            name: "Concurrent \(i)",
+                            label: "C\(i)"
+                        ))
+                    }
+                } catch {
+                    errLock.lock()
+                    concErrors.append("\(error)")
+                    errLock.unlock()
+                }
+            }
+            check(concErrors.isEmpty, "concurrent edit() calls produced zero errors: \(concErrors)")
+            let concDoc = try concStore.load()
+            let concIDs = Set(concDoc.profiles.map(\.id))
+            let expectedConcIDs = Set((0..<workerCount).map { "tool-conc-\($0)" })
+            check(concDoc.profiles.count == workerCount && concIDs == expectedConcIDs,
+                  "concurrent edit() calls lost zero updates (got \(concDoc.profiles.count)/\(workerCount))")
+
+            // Future schemaVersion > currentSchemaVersion: readable via load(), refused by edit()/save()/removeProfile()
+            let futureDir = dir.appendingPathComponent("case-future-schema", isDirectory: true)
+            try FileManager.default.createDirectory(at: futureDir, withIntermediateDirectories: true)
+            let futureStore = ToolProfilesStore(baseFolder: futureDir)
+            let futureRaw = Data("""
+            {
+              "schemaVersion": 2,
+              "profiles": [
+                { "id": "tool-v2", "provider": "codex", "name": "V2 Codex", "label": "CV2", "accent": "blue" }
+              ],
+              "dismissedDefaults": []
+            }
+            """.utf8)
+            try futureRaw.write(to: futureStore.toolsURL)
+            let loadedFuture = try futureStore.load()
+            check(loadedFuture.schemaVersion == 2 && loadedFuture.profiles.map(\.id) == ["tool-v2"],
+                  "load() still reads future schemaVersion 2 cleanly")
+
+            var futureEditMutated = false
+            do {
+                try futureStore.edit { _ in futureEditMutated = true }
+                check(false, "edit() should refuse schemaVersion > currentSchemaVersion")
+            } catch ToolStoreError.futureSchemaVersion(let found, let supported) {
+                check(found == 2 && supported == ToolProfilesDocument.currentSchemaVersion && !futureEditMutated,
+                      "edit() throws futureSchemaVersion(2, 1) without mutating")
+            }
+
+            do {
+                try futureStore.save(ToolProfilesDocument())
+                check(false, "save() should refuse overwriting schemaVersion > currentSchemaVersion")
+            } catch ToolStoreError.futureSchemaVersion(let found, let supported) {
+                check(found == 2 && supported == ToolProfilesDocument.currentSchemaVersion,
+                      "save() throws futureSchemaVersion(2, 1)")
+            }
+
+            do {
+                try futureStore.removeProfile(id: "tool-v2")
+                check(false, "removeProfile() should refuse schemaVersion > currentSchemaVersion")
+            } catch ToolStoreError.futureSchemaVersion(let found, let supported) {
+                check(found == 2 && supported == ToolProfilesDocument.currentSchemaVersion,
+                      "removeProfile() throws futureSchemaVersion(2, 1)")
+            }
+            check(try Data(contentsOf: futureStore.toolsURL) == futureRaw,
+                  "future schemaVersion tools.json remains untouched byte-for-byte")
 
             // Verify zero mutation to Claude-only accounts.json and status/
             let accountsAfter = try Data(contentsOf: accountsURL)
@@ -538,6 +752,9 @@ enum ToolProfilesCheckMain {
             let linkStatus = statusDir2.appendingPathComponent("tool-evil.json")
             try FileManager.default.createSymbolicLink(at: linkStatus, withDestinationURL: decoy)
             let store2 = ToolProfilesStore(baseFolder: sub2)
+            try store2.save(ToolProfilesDocument(profiles: [
+                ToolProfileEntry(id: "tool-evil", provider: .codex, name: "Evil", label: "EVL")
+            ]))
 
             do {
                 _ = try store2.loadStatus(for: "tool-evil")
@@ -567,6 +784,9 @@ enum ToolProfilesCheckMain {
             try FileManager.default.createDirectory(at: decoyDir, withIntermediateDirectories: true)
             try FileManager.default.createSymbolicLink(at: sub3.appendingPathComponent("tool-status"), withDestinationURL: decoyDir)
             let store3 = ToolProfilesStore(baseFolder: sub3)
+            try store3.save(ToolProfilesDocument(profiles: [
+                ToolProfileEntry(id: "tool-1", provider: .codex, name: "One", label: "ONE")
+            ]))
 
             do {
                 try store3.saveStatus(ToolStatusRecord(profileID: "tool-1", provider: .codex, state: "ok"))
@@ -607,13 +827,14 @@ enum ToolProfilesCheckMain {
             try lockB.withLock { bodyExecutedAfterRelease = true }
             check(bodyExecutedAfterRelease, "lock succeeds cleanly once prior holder releases")
 
-            // 8f. Path traversal IDs rejected
-            for badID in ["", "../escape", "a/b", ".hidden", "tool..bad", "a\\b", "space id"] {
+            // 8f. Path traversal & null-byte IDs rejected
+            for badID in ["", "../escape", "a/b", ".hidden", "tool..bad", "a\\b", "space id", "tool\0evil", "\0"] {
+                check(!ToolProfilesStore.isValidStatusID(badID), "isValidStatusID rejects '\(badID.debugDescription)'")
                 do {
                     _ = try store2.statusURL(for: badID)
-                    check(false, "invalid status ID '\(badID)' should be rejected")
+                    check(false, "invalid status ID '\(badID.debugDescription)' should be rejected")
                 } catch ToolStoreError.invalidIdentifier {
-                    check(true, "invalid status ID '\(badID)' rejected")
+                    check(true, "invalid status ID '\(badID.debugDescription)' rejected")
                 }
             }
         }
@@ -668,6 +889,20 @@ enum ToolProfilesCheckMain {
         let cycMerged = ProfileCatalog.merge(claudeProfiles: [c1], toolProfiles: [cycA, cycB])
         check(cycMerged.map(\.id.rawValue) == ["claude:work", "codex:cyc-a", "antigravity:cyc-b"],
               "cyclic .after anchors terminate and fall back cleanly to .end")
+
+        // Regression: `.after(X)` when `X` is an `.end` tool
+        let rCodex = ToolProfileEntry(id: "codex", provider: .codex, name: "Codex", label: "CDX", position: .after("agy"))
+        let rAgy = ToolProfileEntry(id: "agy", provider: .antigravity, name: "Antigravity", label: "AGY", position: .end)
+        let afterEnd1 = ProfileCatalog.merge(claudeProfiles: [], toolProfiles: [rCodex, rAgy])
+        check(afterEnd1.map(\.id.rawValue) == ["antigravity:agy", "codex:codex"],
+              "[Codex .after(agy), Agy .end] yields Agy, Codex: got \(afterEnd1.map(\.id.rawValue))")
+
+        let rA = ToolProfileEntry(id: "A", provider: .codex, name: "A", label: "A", position: .end)
+        let rB = ToolProfileEntry(id: "B", provider: .antigravity, name: "B", label: "B", position: .end)
+        let rC = ToolProfileEntry(id: "C", provider: .codex, name: "C", label: "C", position: .after("A"))
+        let afterEnd2 = ProfileCatalog.merge(claudeProfiles: [], toolProfiles: [rA, rB, rC])
+        check(afterEnd2.map(\.id.rawValue) == ["codex:A", "codex:C", "antigravity:B"],
+              "[A .end, B .end, C .after(A)] yields A, C, B: got \(afterEnd2.map(\.id.rawValue))")
 
         // Unified enabled / allDisabled helpers
         let allOff = ProfileCatalog.merge(

@@ -6,6 +6,72 @@
 
 import Foundation
 
+// MARK: - Lossless JSON Value (Unknown-Field Preservation)
+
+/// Self-contained JSON value type for preserving unknown fields across round-trips
+/// without colliding with `JSONValue` in other targets.
+enum ToolJSONValue: Codable, Equatable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case number(Double)
+    case string(String)
+    case array([ToolJSONValue])
+    case object([String: ToolJSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() {
+            self = .null
+        } else if let b = try? c.decode(Bool.self) {
+            self = .bool(b)
+        } else if let i = try? c.decode(Int64.self) {
+            self = .int(i)
+        } else if let d = try? c.decode(Double.self) {
+            self = .number(d)
+        } else if let s = try? c.decode(String.self) {
+            self = .string(s)
+        } else if let a = try? c.decode([ToolJSONValue].self) {
+            self = .array(a)
+        } else {
+            self = .object(try c.decode([String: ToolJSONValue].self))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .int(let i): try c.encode(i)
+        case .number(let d): try c.encode(d)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+}
+
+struct ToolDynamicCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        self.intValue = nil
+    }
+
+    init?(intValue: Int) {
+        self.stringValue = String(intValue)
+        self.intValue = intValue
+    }
+
+    init(_ raw: String) {
+        self.stringValue = raw
+        self.intValue = nil
+    }
+}
+
 /// Provider identity for a managed profile.
 ///
 /// Unknown future provider strings decode and re-encode losslessly via `.unsupported(String)`
@@ -166,8 +232,9 @@ enum CompactLimitProjection: Equatable, Hashable, Sendable, Codable {
 
 /// Curated 16-symbol SF Symbol allowlist for optional per-profile badge overrides.
 ///
-/// Restricting overrides to a vetted 16-symbol set guarantees crisp vector rendering across
-/// macOS 13+, High Contrast legibility, and zero arbitrary emoji/image asset leakage.
+/// Restricting overrides to a vetted 16-symbol set (all SF Symbols 1–3, macOS 12.0+ / macOS 13+ safe)
+/// guarantees crisp vector rendering across macOS 13+, High Contrast legibility, and zero arbitrary
+/// emoji/image asset leakage.
 enum BadgeSymbolAllowlist {
     static let symbols: [String] = [
         "briefcase",
@@ -175,7 +242,7 @@ enum BadgeSymbolAllowlist {
         "terminal",
         "sparkles",
         "bolt",
-        "flask",
+        "testtube.2",
         "globe",
         "building.2",
         "wrench",
@@ -433,9 +500,42 @@ struct ProviderCapabilities: Equatable, Sendable {
 // MARK: - Compact 2-Slot Limit Projection
 
 /// Window bucket kind for tool status snapshots and compact 2-slot projection.
-enum ToolLimitWindowKind: String, Codable, Equatable, Hashable, Sendable {
-    case fiveHour = "five_hour"
-    case weekly = "weekly"
+///
+/// Unknown or provider-specific window kinds (e.g. Codex `"window_43200m"`) decode and
+/// round-trip losslessly via `.other(String)` without failing snapshot decode.
+enum ToolLimitWindowKind: Hashable, Codable, Sendable, CustomStringConvertible {
+    case fiveHour
+    case weekly
+    case other(String)
+
+    init(rawValue: String) {
+        switch rawValue {
+        case "five_hour": self = .fiveHour
+        case "weekly": self = .weekly
+        default: self = .other(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .fiveHour: return "five_hour"
+        case .weekly: return "weekly"
+        case .other(let raw): return raw
+        }
+    }
+
+    var description: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 /// One measured limit window inside a non-Claude tool status snapshot.
@@ -445,19 +545,71 @@ struct ToolLimitWindow: Codable, Equatable, Hashable, Sendable {
     var usedPercent: Double
     var resetsAt: Date?
     var active: Bool
+    /// Unknown per-window fields preserved verbatim across decode -> encode round-trips.
+    var extraFields: [String: ToolJSONValue]
 
     init(
         group: String = "all",
         kind: ToolLimitWindowKind,
         usedPercent: Double,
         resetsAt: Date? = nil,
-        active: Bool = true
+        active: Bool = true,
+        extraFields: [String: ToolJSONValue] = [:]
     ) {
         self.group = group
         self.kind = kind
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
         self.active = active
+        self.extraFields = extraFields
+    }
+
+    private enum KnownKey: String, CodingKey, CaseIterable {
+        case group
+        case kind
+        case usedPercent
+        case resetsAt
+        case active
+
+        static let allNames: Set<String> = Set(allCases.map(\.rawValue))
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: KnownKey.self)
+        let group = try c.decodeIfPresent(String.self, forKey: .group) ?? "all"
+        let kind = try c.decode(ToolLimitWindowKind.self, forKey: .kind)
+        let usedPercent = try c.decode(Double.self, forKey: .usedPercent)
+        let resetsAt = try c.decodeIfPresent(Date.self, forKey: .resetsAt)
+        let active = try c.decodeIfPresent(Bool.self, forKey: .active) ?? true
+
+        let dynamic = try decoder.container(keyedBy: ToolDynamicCodingKey.self)
+        var extras: [String: ToolJSONValue] = [:]
+        for key in dynamic.allKeys where !KnownKey.allNames.contains(key.stringValue) {
+            extras[key.stringValue] = try dynamic.decode(ToolJSONValue.self, forKey: key)
+        }
+
+        self.group = group
+        self.kind = kind
+        self.usedPercent = usedPercent
+        self.resetsAt = resetsAt
+        self.active = active
+        self.extraFields = extras
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var dynamic = encoder.container(keyedBy: ToolDynamicCodingKey.self)
+        for key in extraFields.keys.sorted() where !KnownKey.allNames.contains(key) {
+            if let value = extraFields[key] {
+                try dynamic.encode(value, forKey: ToolDynamicCodingKey(key))
+            }
+        }
+
+        var c = encoder.container(keyedBy: KnownKey.self)
+        try c.encode(group, forKey: .group)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(usedPercent, forKey: .usedPercent)
+        if let resetsAt { try c.encode(resetsAt, forKey: .resetsAt) }
+        try c.encode(active, forKey: .active)
     }
 }
 
@@ -472,22 +624,34 @@ struct CompactLimitPair: Equatable, Hashable, Sendable {
 enum CompactLimitProjector {
     /// Projects `limits` onto `(fiveHour, weekly)` according to `mode` and `hiddenGroups`.
     ///
-    /// - `.pinnedGroup(groupID)`: restricts strictly to limits matching `groupID`.
-    /// - `.worstAcrossVisibleGroups`: excludes `hiddenGroups` and picks the highest-pressure
-    ///   limit per slot (tie-break: active over idle -> highest `usedPercent` -> soonest
-    ///   `resetsAt` -> lexicographical `group`).
+    /// - `hiddenGroups` is applied first; if all groups are hidden, returns `(nil, nil)`.
+    /// - `.pinnedGroup(groupID)`: restricts to limits matching `groupID` when visible; if
+    ///   `groupID` is hidden, falls back to `.worstAcrossVisibleGroups`.
+    /// - `.worstAcrossVisibleGroups`: picks the highest-pressure visible limit per slot
+    ///   (tie-break: active over idle -> highest `usedPercent` -> soonest `resetsAt` ->
+    ///   lexicographical `group`).
+    /// - Non-compact `.other(...)` window kinds are ignored cleanly.
     static func project(
         _ limits: [ToolLimitWindow],
         mode: CompactLimitProjection = .worstAcrossVisibleGroups,
         hiddenGroups: [String] = []
     ) -> CompactLimitPair {
+        let hidden = Set(hiddenGroups)
+        let visible = limits.filter { !hidden.contains($0.group) }
+        guard !visible.isEmpty else {
+            return CompactLimitPair(fiveHour: nil, weekly: nil)
+        }
+
         let candidates: [ToolLimitWindow]
         switch mode {
         case .pinnedGroup(let groupID):
-            candidates = limits.filter { $0.group == groupID }
+            if hidden.contains(groupID) {
+                candidates = visible
+            } else {
+                candidates = visible.filter { $0.group == groupID }
+            }
         case .worstAcrossVisibleGroups:
-            let hidden = Set(hiddenGroups)
-            candidates = limits.filter { !hidden.contains($0.group) }
+            candidates = visible
         }
 
         let fiveHour = best(candidates.filter { $0.kind == .fiveHour })
