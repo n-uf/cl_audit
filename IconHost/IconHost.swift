@@ -35,12 +35,13 @@ import ServiceManagement
 
     /// Two switches of the profile's the tile itself has no use for, read as leniently as PluginProfile is.
     private struct Switches: Decodable {
-        var id: String, dockIcon: Bool, longPressDetails: Bool
-        private enum Key: String, CodingKey { case id, iconHidden, longPressDetails }
+        var id: String, enabled: Bool, dockIcon: Bool, longPressDetails: Bool
+        private enum Key: String, CodingKey { case id, enabled, iconHidden, longPressDetails }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Key.self)
             id = try c.decode(String.self, forKey: .id)
-            dockIcon = !(((try? c.decodeIfPresent(Bool.self, forKey: .iconHidden)) ?? nil) ?? false)
+            enabled = ((try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? nil) ?? true
+            dockIcon = enabled && !(((try? c.decodeIfPresent(Bool.self, forKey: .iconHidden)) ?? nil) ?? false)
             longPressDetails = ((try? c.decodeIfPresent(Bool.self, forKey: .longPressDetails)) ?? nil) ?? true
         }
         private struct List: Decodable { var accounts: [One] }
@@ -104,8 +105,8 @@ import ServiceManagement
     }
 
     private func profilesChanged() {
-        // a removed profile: quit quietly (cl_audit takes the app away), never carry on with default settings
-        if let all = Switches.all(), !all.contains(where: { $0.id == id }) { quitQuietly(); return }
+        // a removed or disabled profile: quit quietly (cl_audit takes the app away), never carry on with default settings
+        if let all = Switches.all(), !all.contains(where: { $0.id == id && $0.enabled }) { quitQuietly(); return }
         if let p = PluginProfile.load(id) { profile = p }
         redraw()
     }

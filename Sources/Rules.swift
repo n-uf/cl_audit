@@ -11,9 +11,11 @@
 //   Usage in the Dock off              its Dock icon quits (the window left alone), is unpinned and its app removed,
 //                                      with what macOS keeps for it; its place in the Dock is remembered here. On
 //                                      again: cl_audit installs it, and it's pinned back in its place and started.
+//   A disabled profile (AccountEntry.enabled) has no Dock icon, as with Usage in the Dock off: AccountEntry.runs says so, and
+//   its own switch stays as it was set. On again, the icon comes back in its place the same way.
 //   A Dock icon dragged out of the Dock by hand turns Usage in the Dock off (kept in the Dock by hand: on); only the
 //   agent records that, through the one locked write of the profiles file.
-// None of this touches the usage: the agent reads it for every profile, always. Starting or quitting a Dock icon
+// None of this touches the usage: the agent reads it for every enabled profile, always. Starting or quitting a Dock icon
 // never restarts the Dock; only a pin or unpin does, once, through DockWriter.
 //
 // While the Dock draws a profile's tile itself (its Dock tile plug-in's heartbeat, TileTracker in DockTile.swift), the

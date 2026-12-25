@@ -282,7 +282,7 @@ struct Diagnostics: @unchecked Sendable {
     }
 
     private var iconApps: Found {
-        let there = Set(mac.iconApps().map(\.id)), wanted = list.filter { !$0.iconHidden }
+        let there = Set(mac.iconApps().map(\.id)), wanted = list.filter(\.runs.dockIcon)
         var bad: [Found] = wanted.filter { !there.contains($0.id) }.map { (.warning, "\(quoted($0)) has none: cl_audit makes it at its next start") }
         let extra = there.subtracting(wanted.map(\.id)).count
         if extra > 0 { bad.append((.note, "\(extra) that no profile wants")) }
@@ -291,7 +291,7 @@ struct Diagnostics: @unchecked Sendable {
     }
 
     private var drawn: Found {
-        let wanted = list.filter { !$0.iconHidden }, now = mac.clock(), n = wanted.filter { DockTile.drawn($0.id, now: now) }.count
+        let wanted = list.filter(\.runs.dockIcon), now = mac.clock(), n = wanted.filter { DockTile.drawn($0.id, now: now) }.count
         return wanted.isEmpty ? (.note, "no profile has one") : (.ok, "\(n) of \(wanted.count) now")
     }
 
