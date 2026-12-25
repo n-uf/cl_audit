@@ -147,6 +147,13 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     /// Waiting on you (Waiting.swift): on with its notifications and sound; nil: off. The helper in the profile's Claude Code
     /// settings is added and removed with it, after the person's Allow.
     var waiting: WaitingChoice? = nil
+    /// cl_audit works for this profile (Settings ▸ the profile ▸ Profile ▸ Enabled). Off: it isn't read, shown or alerted about,
+    /// and has no Dock or menu bar icon; it stays in Settings, and everything set or saved for it is kept (ActiveProfiles.swift).
+    /// This file alone says it: nothing in the profile's own folders and no reading shared with other programs does.
+    var enabled: Bool { get { enabledChoice ?? true } set { enabledChoice = newValue ? nil : false } }
+    /// `enabled` as the file has it: written only while the profile is disabled, so an enabled one's record (here, and in a move's receipts)
+    /// is byte for byte what it was before there was a switch. nil: enabled.
+    private var enabledChoice: Bool? = nil
 
     init(id: String, name: String, label: String, configDir: String) {
         self.id = id; self.name = name; self.label = label; self.configDir = configDir
@@ -154,6 +161,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, label, configDir, desktop, desktopDataDir, style, pollMinutes, notify, notifyPercent, notifyBack, autoRenew, color, frame, accent, dockOpensClaude, peekSeconds, longPressDetails, panelDesign, timeGone, windowDot, iconHidden, dockRuns, seat, claudeWindow, showFable, menuBar, menuBarLook, standby, leftoverFolders, accountNote, forgotten, waiting
+        case enabledChoice = "enabled"
     }
     private enum LegacyKeys: String, CodingKey { case clickShowsDetails, clickAction, opensFromDock, openAtLogin, lifecycle, keptFolder }
 
@@ -229,6 +237,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         accountNote = try? c.decodeIfPresent(AccountNote.self, forKey: .accountNote)
         forgotten = ((try? c.decodeIfPresent([String].self, forKey: .forgotten)) ?? nil) ?? []
         waiting = (try? c.decodeIfPresent(WaitingChoice.self, forKey: .waiting)) ?? nil
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabledChoice) ?? true     // (a file from before it: every profile is on)
     }
 
     /// Open Claude from a file before it (26.12.x and earlier), read once: Opens from ▸ Only when asked → off, whatever the
@@ -247,9 +256,10 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     }
 
     /// What runs for this profile: the one place that works it out from its switches (see ProfileRuns). The agent
-    /// reads its usage whatever this says. Saved choices stay stored while a switch makes them not apply.
+    /// reads its usage whatever this says, while the profile is enabled. Saved choices stay stored while a switch makes them not
+    /// apply; for a disabled profile none does.
     var runs: ProfileRuns {
-        let dock = !iconHidden, win = claudeWindow
+        let dock = enabled && !iconHidden, win = enabled && claudeWindow
         return ProfileRuns(dockIcon: dock, window: win, atLogin: dock && dockRuns == .atLogin,
                            withWindow: dock && win && dockRuns == .withWindow,
                            windowFollowsDock: dock && win && dockOpensClaude)
@@ -265,7 +275,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     /// Open Claude's words while on: "at once" with Usage shows for ▸ none, else "after the usage".
     var openClaudeOnWords: String { PeekDuration.shown(peekSeconds, none: true) == PeekDuration.none ? "at once" : "after the usage" }
     /// Usage in the Dock off and no Claude window: its usage shows on the dashboard, in the launcher and in alerts.
-    var usageOnly: Bool { runs.usageOnly }
+    var usageOnly: Bool { enabled && runs.usageOnly }
 
     /// The profile's own colour, or nil when it has none: no colour picked and its Dock icon coloured by usage or graphite
     /// (a neutral, not a colour of its own). Its light (ProfileLED) is unlit then.

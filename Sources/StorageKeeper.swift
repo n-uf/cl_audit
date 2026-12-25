@@ -22,7 +22,8 @@ import ProfileCore
 import SafeFS
 
 enum StorageWork {
-    /// The ids in the profile list; nil when it isn't there or can't be read: then nobody's backups are called a removed profile's.
+    /// The ids in the profile list, the disabled profiles' too: their backups are a profile's like any other. nil when it isn't there or
+    /// can't be read: then nobody's backups are called a removed profile's.
     static func profiles() -> Set<String>? { Store.loadChecked().map { Set($0.map(\.id)) } }
 
     /// The policy kept with the backups. What General ▸ Backups says is kept is kept here too, where that is more.

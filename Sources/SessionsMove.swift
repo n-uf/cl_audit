@@ -78,7 +78,7 @@ enum SessionsMove {
     /// The profile fields carried as they are (each checked when read back): how it looks and behaves.
     static let carried: [String] = ["style", "color", "frame", "accent", "panelDesign", "timeGone", "windowDot", "menuBar", "menuBarLook", "pollMinutes", "notify",
                                     "notifyPercent", "notifyBack", "autoRenew", "dockOpensClaude", "peekSeconds", "longPressDetails", "dockRuns",
-                                    "claudeWindow", "showFable"]
+                                    "claudeWindow", "showFable", "enabled"]
     /// What a move made by 26.12.x or earlier carries instead of Open Claude: read (each checked), never written;
     /// AccountEntry's decoding turns them into Open Claude (its With Dock icon is part of Open Claude now: not read).
     static let carriedBefore: [String] = ["clickAction", "opensFromDock"]
@@ -791,6 +791,8 @@ enum MoveWords {
     /// The done page's steps for one made profile: the accounts to sign in to, the Dock, and where its tasks are turned on.
     static func steps(_ m: SessionsMove.Made, tasks: Int = 0) -> [String] {
         var out: [String] = []
+        // (it comes as it was: its page's other cards wait for this switch)
+        if !m.entry.enabled { out.append("It was disabled on the other Mac, so it is here too: turn on Settings ▸ \(m.name) ▸ Profile ▸ Enabled first.") }
         // (the file's addresses as the setting says them now: the receipt keeps them, the sentence is made here)
         let who = m.signIns.map { AddressSettings.words($0) }.joined(separator: ", ")
         out.append("Sign in to \(m.signIns.count == 1 ? "its account" : "each of its \(m.signIns.count) accounts") (\(who)): Settings ▸ \(m.name) ▸ Claude Code ▸ Accounts ▸ Sign in with another account…. Nothing is signed in yet.")

@@ -7,8 +7,8 @@
 // entries of apps that are gone (one Dock change, only when there is one), and old Terminal scripts it wrote.
 // Never: Claude Code folders, Claude window data folders, Keychain items, or anything without cl_audit's id. Dock
 // icon apps of profiles with Usage in the Dock off are removed by the opening rules (Rules.swift), which also keep
-// their Dock place. Fail safe: with the profiles file missing or unreadable nothing is removed, and an app installed
-// or renamed in the last minute is left alone.
+// their Dock place, as are a disabled profile's: to this clean-up it is a profile like any other. Fail safe: with the
+// profiles file missing or unreadable nothing is removed, and an app installed or renamed in the last minute is left alone.
 
 import AppKit
 import ProfileCore

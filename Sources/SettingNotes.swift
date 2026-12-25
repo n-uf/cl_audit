@@ -22,6 +22,11 @@ enum SettingNotes {
     static func note(from a: AccountEntry, to b: AccountEntry) -> SettingNote? {
         guard a.id == b.id else { return nil }
         let p = b.name.trimmingCharacters(in: .whitespaces).isEmpty ? "this profile" : b.name
+        if a.enabled != b.enabled {
+            return SettingNote(title: "\(b.enabled ? "Enabled" : "Disabled") · \(p)", text: b.enabled
+                ? "cl_audit reads \(p)'s usage again and shows it everywhere, with its icons and alerts as they were set."
+                : "cl_audit no longer reads or shows \(p), and sends no alerts for it. Its folder, sign-in, history, backups and settings are kept; turn it on here again at any time.")
+        }
         if a.autoRenew != b.autoRenew {
             return SettingNote(title: "Renew sign-in · \(b.autoRenew ? "on" : "off")", text: b.autoRenew
                 ? "When \(p)'s access key runs out, cl_audit runs Claude Code once with a tiny prompt so it fetches a fresh one (a sliver of usage)."
