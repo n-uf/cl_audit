@@ -100,7 +100,7 @@ final class ClaudeUpdateWatch {
             if let testOpener { testOpener(e) } else { Launcher.openClaude(Account(e), activate: false) }
             return e.name
         }
-        log.log("claude update: updated to \(version ?? "?", privacy: .public); reopened \(names.joined(separator: ", "), privacy: .public)")
+        log.log("claude update: updated to \(version ?? "?", privacy: .public); reopened \(reopen.joined(separator: ", "), privacy: .public)")
         let body = names.count == 1 ? "Reopened \(names[0])'s window" : "Reopened the windows of \(Self.list(names))"
         let me = version ?? "update"
         DispatchQueue.global(qos: .utility).async {
