@@ -239,8 +239,10 @@ struct NewTile: View {
 public struct AccountTile: View {
     public struct Value {
         public let icon: NSImage, name: String, sub: String, light: NSColor?, selected: Bool
-        public init(icon: NSImage, name: String, sub: String, light: NSColor?, selected: Bool) {
-            self.icon = icon; self.name = name; self.sub = sub; self.light = light; self.selected = selected
+        /// Settings alone still shows it: dimmed, with a badge, and a click opens its page, where it is turned on.
+        public let disabled: Bool
+        public init(icon: NSImage, name: String, sub: String, light: NSColor?, selected: Bool, disabled: Bool = false) {
+            self.icon = icon; self.name = name; self.sub = sub; self.light = light; self.selected = selected; self.disabled = disabled
         }
     }
     @ObservedObject var live: LiveValue<Value>
@@ -248,6 +250,8 @@ public struct AccountTile: View {
     let remove: () -> Void
     /// What stands beside it while its Switch page is open, or a switch of it is unfinished.
     let display: () -> SwitchTileDisplay
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
 
     public init(live: LiveValue<Value>, choose: @escaping () -> Void, remove: @escaping () -> Void, display: @escaping () -> SwitchTileDisplay) {
         self.live = live; self.choose = choose; self.remove = remove; self.display = display
@@ -259,9 +263,12 @@ public struct AccountTile: View {
             TileKey(selected: v.selected, leading: 5) {
                 HStack(spacing: 9) {
                     Image(nsImage: v.icon).resizable().frame(width: 32, height: 32)
-                    TileText(title: v.name.isEmpty ? "New profile" : v.name, sub: v.sub, lamp: AnyView(ProfileLED(light: v.light)))
+                        .opacity(v.disabled ? RestingLook.strength(face) : 1)
+                        .animation(face.animation(.standard, reduceMotion: still), value: v.disabled)
+                    ProfileTileText(name: v.name.isEmpty ? "New profile" : v.name, sub: v.sub, light: v.light, disabled: v.disabled)
                 }
             }
+            .help(v.disabled ? "\(v.name) is disabled (\(v.sub)): turn it on in Profile ▸ Enabled" : "")
             .onTapGesture(perform: choose)
             .contextMenu { Button("Remove \(v.name)…", role: .destructive, action: remove) }
             // flush on its right

@@ -358,7 +358,10 @@ struct SavedProfile {
         a.rename = { v in save("Dock icon renamed") { $0.name = v } }
         a.relabel = { v in save("icon label changed") { $0.label = v } }
         a.dropEdit = { model.unsaved = nil }
-        a.choose = { now, was in edit { $0.take(now, was: was) } }
+        // (Enabled is the model's: the icons, the agent and the widgets follow it at once)
+        a.choose = { now, was in
+            if now.enabled != was.enabled { model.setEnabled(id, now.enabled) } else { edit { $0.take(now, was: was) } }
+        }
         a.pickAccent = { c in if let c = TileColor(rawValue: c) { edit { $0.accent = c } } }
         a.remove = { model.askRemove(id) }
         a.useFolder = { useFolder($0) }
@@ -479,6 +482,7 @@ struct SavedProfile {
 extension ProfileChoices {
     init(_ e: AccountEntry) {
         self.init()
+        enabled = e.enabled
         showFable = e.showFable; dockOpensClaude = e.dockOpensClaude; longPressDetails = e.longPressDetails; windowDot = e.windowDot
         notify = e.notify; notifyBack = e.notifyBack; notifyPercent = e.notifyPercent; pollMinutes = e.pollMinutes
         panelDesign = e.panelDesign; timeGone = e.timeGone.look

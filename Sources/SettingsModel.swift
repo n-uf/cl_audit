@@ -9,6 +9,7 @@ import ClaudeAuth
 import CLUI
 import Combine
 import ProfileCore
+import WidgetKit
 
 final class SettingsModel: ObservableObject {
     @Published var accounts: [AccountEntry] { didSet { scheduleSave() } }
@@ -205,13 +206,13 @@ final class SettingsModel: ObservableObject {
             self.noteAccounts()
             self.followFirstRun()
             self.watchClaude()
-            if Self.followsDock { self.resolveWithoutAgent(); self.signInFiles?.watch(self.accounts) }
+            if Self.followsDock { self.resolveWithoutAgent(); self.signInFiles?.watch(ActiveProfiles.enabled(self.accounts)) }
         }
         if Self.followsDock {
             detectClaude(force: true)
             // a sign-in changed in Terminal or the Claude app: followed within a second (SignInFiles)
             signInFiles = SignInFiles(onChange: { [weak self] in self?.tick += 1; self?.noteAccounts(); self?.resolveWithoutAgent() })
-            signInFiles?.watch(accounts)
+            signInFiles?.watch(ActiveProfiles.enabled(accounts))
             discoverAccounts()
         }
         // after the change, not inside it: an animated note started while the window is redrawing for the
@@ -235,7 +236,7 @@ final class SettingsModel: ObservableObject {
     func resolveWithoutAgent() {
         guard !isFirstRun, !Agent.isAlive(Agent.readMark()) else { return }
         let list = accounts
-        for e in list {
+        for e in list where e.enabled {
             let stamp = Store.stamp(e.id)            // before the read: a write landing meanwhile is the agent's, newer
             let s = Store.status(e.id)
             // (no reader here keeps the reading's sign-in: the saved reading isn't a verified word, the record decides)
@@ -255,7 +256,7 @@ final class SettingsModel: ObservableObject {
     /// read it now. The answer is kept in memory only (Store.hold) and never written: the agent's new record wins as soon
     /// as it lands. Another account's numbers then wait for that read (Store.status).
     func resolveNow(_ id: String) {
-        guard let e = accounts.first(where: { $0.id == id }) else { return }
+        guard let e = accounts.first(where: { $0.id == id }), e.enabled else { return }
         let stamp = Store.stamp(id)                  // before the read: a write landing meanwhile is the agent's, newer
         let s = Store.status(id)
         // (the saved reading is from before the switch or log-in: its sign-in isn't the kept one, so not a verified word)
@@ -278,7 +279,7 @@ final class SettingsModel: ObservableObject {
     /// any other change; the agent does the same while this window is closed.
     func noteAccounts() {
         guard Self.followsDock, !isFirstRun, !needsApply, problem == nil else { return }   // not under the first-run page
-        SwitchEngine.linkReached(accounts, signedIn: { Account.signedInSeat(configDir: $0) })
+        SwitchEngine.linkReached(ActiveProfiles.enabled(accounts), signedIn: { Account.signedInSeat(configDir: $0) })
         let noted = FolderRules.noteAccounts(accounts)
         if noted != accounts { accounts = noted }
     }
@@ -288,7 +289,7 @@ final class SettingsModel: ObservableObject {
     /// The accounts found on this Mac (AccountList) on each profile's standby list, once at the start (the agent does it
     /// every minute): read off the main thread, taken in here like any other change.
     func discoverAccounts() {
-        let list = accounts
+        let list = ActiveProfiles.enabled(accounts)
         guard !list.isEmpty, !isFirstRun else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let found = AccountList.find(list)
@@ -340,9 +341,11 @@ final class SettingsModel: ObservableObject {
     static let switchID = "__switch__"
 
     /// The profile and standby account the Switch page is about. Once its switch has reached that account (it's no longer
-    /// on standby), the page keeps showing it from the copy the runner took.
+    /// on standby), the page keeps showing it from the copy the runner took. A disabled profile is no target (a switch that was
+    /// already running when it was disabled is shown to its end).
     var switchTarget: (entry: AccountEntry, standby: StandbyAccount)? {
-        guard let k = switching, let p = SwitchOffer.parse(k), let e = accounts.first(where: { $0.id == p.profile }) else { return nil }
+        guard let k = switching, let p = SwitchOffer.parse(k), let e = accounts.first(where: { $0.id == p.profile }),
+              e.enabled || runners[p.profile]?.isRunning == true else { return nil }
         if let s = e.standby.first(where: { $0.id == p.standby }) { return (e, s) }
         if let snap = runners[p.profile]?.targetSnapshot, snap.id == p.standby { return (e, snap) }
         // Claude Code's own account with no standby entry (the finish line: the Terminal row's Switch account)
@@ -586,7 +589,7 @@ final class SettingsModel: ObservableObject {
             guard SwitchWaiting.waits(r.phase) else { return nil }
             let e = accounts.first { $0.id == r.profile }
             return SwitchWaiting.Waiting(step: SwitchWaiting.Step(key: r.key, phase: r.phase), name: e?.name ?? "",
-                                         notify: e?.notify ?? false)
+                                         notify: e.map { $0.enabled && $0.notify } ?? false)
         }.sorted { $0.step.key < $1.step.key }
     }
 
@@ -611,6 +614,8 @@ final class SettingsModel: ObservableObject {
             else if !(selection == Self.switchID && switching == key) { r.reset() }
         }
         switching = key
+        // (asked for from an alert or a menu made before its profile was disabled: the profile's page, where it is turned on)
+        if switchTarget == nil, let e = accounts.first(where: { $0.id == SwitchOffer.parse(key)?.profile }), !e.enabled { selection = e.id; return }
         selection = switchTarget == nil ? Self.dashboardID : Self.switchID
     }
 
@@ -872,7 +877,7 @@ final class SettingsModel: ObservableObject {
     /// the Dock icon app, remembering its place; on: it pins it back there and starts it) and reads the usage either
     /// way; this saves the switch and, turning it on, installs the app. The profile's settings are kept either way.
     func setUsageInDock(_ id: String, _ on: Bool) {
-        guard dockRestarting == nil, let i = accounts.firstIndex(where: { $0.id == id }) else { return }
+        guard dockRestarting == nil, let i = accounts.firstIndex(where: { $0.id == id }), accounts[i].enabled else { return }
         let before = accounts[i]
         accounts[i].iconHidden = !on
         if let n = SettingNotes.note(from: before, to: accounts[i]) { showNote(n) }
@@ -888,6 +893,8 @@ final class SettingsModel: ObservableObject {
         dockWatch?.invalidate()
         dockWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
             guard let self, self.dockRestarting == id, let e = self.accounts.first(where: { $0.id == id }) else { t.invalidate(); return }
+            // disabled meanwhile: its icon goes whatever the switch says, and the switch stays as it was just set
+            guard e.enabled else { t.invalidate(); self.dockRestarting = nil; return }
             if Self.dockSettled(e, on) {
                 t.invalidate()
                 self.dockRestarting = nil
@@ -900,6 +907,45 @@ final class SettingsModel: ObservableObject {
                 if let i = self.accounts.firstIndex(where: { $0.id == id }) { self.accounts[i].iconHidden = on }
             }
         }
+    }
+
+    // MARK: a profile on or off
+
+    /// The profile's Enabled switch. Off, cl_audit stops working for it (ActiveProfiles.swift): the agent stops its reader and takes
+    /// its Dock and menu bar icons away, and every list but Settings' leaves it out. Nothing of it is deleted, and nothing in its
+    /// Claude Code folder is changed. On again, it goes on as it was. Saved at once, so what follows the file follows now.
+    func setEnabled(_ id: String, _ on: Bool) {
+        guard let i = accounts.firstIndex(where: { $0.id == id }), accounts[i].enabled != on else { return }
+        if !on, signIns[id] == .waiting { cancelSignIn(id) }        // (nothing would follow where it ends)
+        let before = accounts[i]
+        accounts[i].enabled = on
+        if let n = SettingNotes.note(from: before, to: accounts[i]) { showNote(n) }
+        agentLog.log("\(id, privacy: .public): profile \(on ? "enabled" : "disabled", privacy: .public)")
+        if on { bringDockIconBack(id) }
+        saveAtOnce("profile \(on ? "enabled" : "disabled")")
+        if Self.followsDock { WidgetCenter.shared.reloadAllTimelines() }     // (placed widgets redraw now, not at their next look in 5 min)
+    }
+
+    /// Saves the change just made without the usual moment's wait, unless something else on the page waits for Apply or can't be saved
+    /// (then it is saved with that, as any change).
+    private func saveAtOnce(_ what: String) {
+        guard !needsApply, problem == nil, accounts != saved else { return }
+        saveWork?.cancel()
+        autosaving = false
+        do { try saveMerged(); showSaved(what) } catch { message = "Couldn't save: \(PlainWords.why(error))" }
+    }
+
+    /// The Dock icon app of a profile that is on again is installed (the agent then pins it in its place and starts it). A little later
+    /// once more: the agent may still have been taking the old one away.
+    private func bringDockIconBack(_ id: String) {
+        func missing() -> Bool {
+            guard let e = accounts.first(where: { $0.id == id }), e.runs.dockIcon else { return false }
+            return !FileManager.default.fileExists(atPath: Installer.appURL(e).path)
+        }
+        guard Self.applyInstalls else { return }
+        if let e = accounts.first(where: { $0.id == id }), e.runs.dockIcon { DockManager.markChange(Installer.appURL(e)) }
+        if missing() { apply() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in if missing() { self?.apply() } }
     }
 
     /// Usage in the Dock's change really done: on, its app is there and pinned (the agent starts it too); off, its

@@ -9,6 +9,8 @@ import SwiftUI
 
 /// The plain choices of a profile's page, by themselves: a change of one hands back all of them.
 public struct ProfileChoices: Equatable {
+    /// cl_audit works for the profile. Off, the cards about what it does for it are dimmed where they stand, their choices kept.
+    public var enabled = true
     public var showFable = false, dockOpensClaude = false, longPressDetails = false, windowDot = false
     public var notify = false, notifyBack = false
     public var notifyPercent = 80, pollMinutes = 5
@@ -297,12 +299,13 @@ struct AccountSettingsPage: View {
         // the left column: Profile, Claude Code, Claude window, Waiting on you, Alerts, then Sessions (operator, 2026-11-15)
         // Waiting on you right after Claude window, its own card and shown with the window off too: it watches every
         // Claude Code session on the profile's folder, Terminal's included (operator, 2026-12-02)
-        SettingsColumns(width: width, groups: [
-            [AnyView(accountCard), AnyView(codeCard), AnyView(windowCard), AnyView(parts.waiting()), AnyView(updatesCard), AnyView(parts.sessions())],
-            [AnyView(dockIconCard)],
-            [AnyView(parts.menuBar())]],
-            two: [[AnyView(accountCard), AnyView(codeCard), AnyView(windowCard), AnyView(parts.waiting()), AnyView(updatesCard), AnyView(parts.sessions()), AnyView(parts.menuBar())],
-                  [AnyView(dockIconCard)]])
+        // (a disabled profile: the cards about what cl_audit does for it rest in their places, codeCard its Accounts alone; the Profile
+        // card with its switch, the folder and the sessions with their backups stay in use)
+        let off = !v.choices.enabled
+        let window = AnyView(windowCard.resting(off)), waiting = AnyView(parts.waiting().resting(off)), alerts = AnyView(updatesCard.resting(off))
+        let dock = AnyView(dockIconCard.resting(off)), menuBar = AnyView(parts.menuBar().resting(off))
+        let left = [AnyView(accountCard), AnyView(codeCard), window, waiting, alerts, AnyView(parts.sessions())]
+        return SettingsColumns(width: width, groups: [left, [dock], [menuBar]], two: [left + [menuBar], [dock]])
     }
 
     private func bind<T>(_ key: WritableKeyPath<ProfileChoices, T>) -> Binding<T> {
@@ -317,7 +320,7 @@ struct AccountSettingsPage: View {
     // MARK: Profile
 
     var accountCard: some View {
-        SCard(title: "Profile", info: "Who this profile is in cl_audit: its name, the label on its icons, its colour, and whether Fable's own weekly limit shows.") {
+        SCard(title: "Profile", info: "Who this profile is in cl_audit: its name, the label on its icons, its colour, whether Fable's own weekly limit shows, and whether cl_audit works for it at all.") {
             SRow(label: "Name", info: "What cl_audit calls this profile; its Dock icon app is “cl_audit \(v.name.isEmpty ? "…" : v.name)”. Saved when you press Return or click elsewhere (Esc puts it back); saving restarts that Dock icon.", first: true) {
                 SField(placeholder: "name", text: .constant(v.name), width: nil,
                        commit: actions.rename, cancel: actions.dropEdit)
@@ -335,6 +338,9 @@ struct AccountSettingsPage: View {
             }
             SRow(label: "Fable's limit", info: "Fable's own weekly limit (Max and Ultra plans, premium Team and Enterprise seats): shown on this profile's dashboard card, usage panels, Dock and menu bar menus and the widget, with its alerts. Off: left out everywhere; it still counts in Anthropic's limits.") {
                 SSwitch(isOn: bind(\.showFable), on: "shown and alerted", off: "left out")
+            }
+            SRow(label: "Enabled", info: "On: cl_audit reads this profile's usage and shows it. Off: it isn't read, refreshed or alerted about, its Dock and menu bar icons go, and the dashboard, the launcher, the capacity totals, the usage history and the widget leave it out; only Settings still lists it. Nothing is deleted: its folder, sign-in, history, backups and settings stay, and turning it on brings everything back as it was. Claude itself and your other programs (cl_quick) don't change.") {
+                SSwitch(isOn: bind(\.enabled), on: "active in cl_audit", off: "disabled", onShort: "active")      // (short in a narrow column)
             }
             Button("Remove profile") { actions.remove() }
                 .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(face.danger)
@@ -362,6 +368,7 @@ struct AccountSettingsPage: View {
                 top: v.accounts.band.map { AnyView(splitBandRows($0)) }) {
             accountRows(v.accounts)
           }
+          .resting(!v.choices.enabled)
           .id(v.accountsID)                      // where a sign-in's way back lands
           // FOLDER, a card of its own: its header's hairline is the one line, so its first row has no separator of its own
           SCard(title: "Folder", info: "The Claude Code folder for this profile, like ~/.claude: its sign-in, settings and history live there. One profile per folder; folders are used where they are (Claude Code names a folder's Keychain sign-in after its path). Its Claude window comes with it: the usual Claude app for the profile using ~/.claude, its own Claude window (own sign-in, chats and settings) for any other.") {
