@@ -863,7 +863,8 @@ the card folds to that row, whose words say what's left ("no Dock icon", "none",
 
 - **Profile:** name, icon label (up to 6 letters, drawn on the icon), the profile's colour (launcher,
   dashboard, panels), **Fable's limit** ("shown and alerted" on its card, panels, menus and the widget; "left
-  out" everywhere) and **Remove profile**.
+  out" everywhere), **Enabled** ("active in cl_audit" / "disabled"; see [Disabling a profile](#disabling-a-profile)) and
+  **Remove profile**.
 
   Turning a part off never deletes anything; that happens only in **Remove profile**. No Dock icon and no Claude
   window is usage only. What the profile is doing now shows in the main display at the top: "Running · in the Dock",
@@ -1302,6 +1303,20 @@ cl_audit's folder (`default-moves/`) next to the restore's receipt and journal (
 into the record the moment the restore creates it. The agent watches a profile that has no readable sign-in every 3
 seconds (one stat of its folder's record) and reads the Keychain only once that record names an account, at most every 30
 seconds.
+
+### Disabling a profile
+
+**Enabled** (Settings ▸ the profile ▸ Profile, right above Remove profile) turns a profile off without losing anything. A disabled
+profile isn't read: no scheduled read, no Refresh now, no look at its Keychain sign-in, no request to Anthropic. It has no Dock icon
+and no menu bar icon, sends no alerts (Waiting on you's included), and the dashboard, the launcher and its ⌘1…⌘9, the usage history,
+the capacity totals, the widgets and cl_audit's Dock menu leave it out. Settings still lists it in its place, dimmed, with **Disabled** on
+its tile; its Profile, Folder and Sessions cards stay in use, the others wait.
+
+Nothing is deleted or changed: its Claude Code folder with Waiting on you's helper, its Keychain sign-in, its saved numbers and limit history, its
+backups (never counted as a removed profile's) and every setting stay, and so does its place in the Dock. Turned on again, it goes on
+from there. Only cl_audit's own profiles file says it (`"enabled": false`): Claude itself, cl_quick and any other program that reads the shared
+readings don't notice. With every profile disabled, the dashboard, the launcher, the widgets and the Dock menu say "All profiles
+disabled" and lead to Settings. A move to another Mac brings a disabled profile disabled.
 
 ### Removing a profile
 

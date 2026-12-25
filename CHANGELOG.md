@@ -8,6 +8,9 @@ the notes before updating.
 
 ## Unreleased
 
+- **A profile can be turned off without removing it**: Settings ▸ a profile ▸ Profile ▸ **Enabled**. Off, cl_audit doesn't read it, shows it
+  nowhere but in Settings and sends no alerts for it; its Dock and menu bar icons go. Its folder, sign-in, history, backups and
+  settings are kept, and turning it on brings it back as it was. Claude and your other programs don't notice.
 - **Backups can take much less room**: Settings ▸ General shows what they really take on the disk and offers **Make compact**, which keeps
   what several backups share once and compresses the older ones. Each is compared byte by byte first, its original stays until two
   later starts have proved the copy, and it goes to the Trash only when you say so. New backups in an empty backups folder are compact from
