@@ -419,6 +419,10 @@ enum DockBatcherCheck {
         for _ in 0..<3 { equal(q.observe(renamed, icons: ab), [], "there by its bundle id, or by its path") }
         for _ in 0..<2 { _ = q.observe(onlyB, icons: ab + ab) }
         equal(q.missing, "A", "an icon given twice is one icon")
+        q = DockVanishQuarantine()
+        let nameless = DockVanishQuarantine.Icon(id: "A", bundleID: "", path: path("A")), other = [tile("X"), DockEntry(bundleID: "", path: path("Y"))]
+        equal((0..<2).map { _ in q.observe(other, icons: [nameless]) }, [[], [.confirmedRemoved("A")]], "an empty bundle id is nobody's")
+        equal(q.observe([DockEntry(bundleID: "", path: path("A"))], icons: [nameless]), [], "and the path still counts")
         equal(DockVanishQuarantine(requiredLooks: 0).requiredLooks, 2, "never fewer than two looks")
         q = DockVanishQuarantine(requiredLooks: 3)
         equal((0..<3).map { _ in q.observe(onlyB, icons: ab).count }, [0, 0, 1], "or more, when asked")
@@ -498,6 +502,17 @@ enum DockBatcherCheck {
         let reset = MockDock(dock("XY"), afterRestart: .some(dock("")))
         equal(error(await run(reset, [pin("A")])), .unreadable(afterWrites: 1), "a Dock that was reset by the restart")
         equal(await counts(reset), [1, 1], "isn't given a list without the other apps")
+        // also when the batch asks nothing (more) of an empty list
+        for (what, before, left, op) in [
+            ("unpinned", dock("XA"), dock(""), unpin("A")),
+            ("unpinned, still in the recent apps", dock("XA", recent: "A"), dock("", recent: "A"), unpin("A")),
+            ("renewed", dock("XA"), dock(""), renew("A", 2)),
+            ("arranged, no Claude pin", dock("X*A"), dock(""), arrange("A", .none, together: false)),
+        ] {
+            let mock = MockDock(before, afterRestart: .some(left))
+            equal(error(await run(mock, [op])), .unreadable(afterWrites: 1), "\(what): a Dock that was reset is no success")
+            equal(await counts(mock), [1, 1], "\(what): and isn't written again")
+        }
         let last = MockDock(dock("A"))
         equal(outcome(await run(last, [unpin("A")]))?.lists, dock(""), "the only pin may go, though")
 
@@ -578,6 +593,29 @@ enum DockBatcherCheck {
         equal(error(await run(mock, [pin("A")], lock: linkedFolder.appendingPathComponent("new.lock"))), .symlinkRefused, "a folder that is a link")
         check(!files.fileExists(atPath: real.appendingPathComponent("new.lock").path), "and no file was made through it")
         equal(files.contents(atPath: target.path), Data("as it was".utf8), "the file behind the link is as it was")
+
+        // however the path is spelled: the link is seen, and a real folder is none
+        let sub = real.appendingPathComponent("sub", isDirectory: true)
+        try? files.createDirectory(at: sub, withIntermediateDirectories: false)
+        func inside() -> [String] { ((try? files.subpathsOfDirectory(atPath: real.path)) ?? []).sorted() }
+        equal(inside(), ["sub", "target.lock"], "a real folder in the real one")
+        let spellings = ["//new.lock", "/./new.lock", "/sub/../new.lock", "/sub/..//./new.lock", "/\u{301}new.lock"]
+        // (a lock file that is there already: only then does Foundation resolve the link in a path with "..")
+        for rest in ["/", "/.", "/sub/../target.lock", "/sub/..//./target.lock"] + spellings {
+            let lock = URL(fileURLWithPath: linkedFolder.path + rest)
+            equal(error(await run(mock, [pin("A")], lock: lock)), .symlinkRefused, "linked\(rest): a link")
+            equal(inside(), ["sub", "target.lock"], "linked\(rest): and nothing was made through it")
+        }
+        for rest in spellings {
+            let lock = URL(fileURLWithPath: real.path + rest), name = rest.hasSuffix("/new.lock") ? "new.lock" : "\u{301}new.lock"
+            equal(outcome(await run(MockDock(dock("X")), [pin("A")], lock: lock))?.writes, 1, "real\(rest): no link")
+            check(unlink(real.path + "/" + name) == 0, "real\(rest): its lock file is in the real folder")
+            equal(inside(), ["sub", "target.lock"], "real\(rest): and nowhere else")
+        }
+        for (none, code) in [("file:///", EISDIR), ("file:///..", EISDIR), ("dock:", EINVAL), ("..", EINVAL)] {
+            guard let lock = URL(string: none) else { check(false, "\(none) is a URL"); continue }
+            equal(error(await run(mock, [pin("A")], lock: lock)), .lockUnavailable(code), "\(none) names no file")
+        }
 
         equal(error(await run(mock, [pin("A")], lock: real)), .lockUnavailable(EISDIR), "a folder in the lock's place")
         equal(error(await run(mock, [pin("A")], lock: target.appendingPathComponent("x.lock"))), .lockUnavailable(ENOTDIR), "a file in the folder's place")

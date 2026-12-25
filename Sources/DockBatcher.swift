@@ -355,7 +355,7 @@ struct DockVanishQuarantine: Equatable, Sendable {
             reset()
             return expected.isEmpty ? [] : [.quarantined(.unreadableOrEmpty)]
         }
-        let ids = Set(pinned.compactMap(\.bundleID)), places = Set(pinned.map { DockPath.key($0.path) }).subtracting([""])
+        let ids = Set(pinned.compactMap(\.bundleID)).subtracting([""]), places = Set(pinned.map { DockPath.key($0.path) }).subtracting([""])
         func isThere(_ icon: Icon) -> Bool { icon.bundleID.map(ids.contains) == true || places.contains(DockPath.key(icon.path)) }
 
         let gone = expected.filter { !isThere($0) }, settled = gone.filter(\.settled)
@@ -437,16 +437,18 @@ actor DockBatchReconciler {
         let fd = try await lock.acquire()
         defer { DockBatchLock.release(fd) }
         var writes = 0, restarts = 0
-        var hadPins = false
+        var hadPins = false, wrotePins = false      // before the last write, and in it
         while true {
             guard let now = try await backend.read() else { throw DockBatchError.unreadable(afterWrites: writes) }
-            // (pins were there before the write and none are now: a Dock that was reset. Written again, the other apps' pins would be lost)
+            // (pins were there, pins were written, and none are there now: a Dock that was reset. That is no success, even when the batch
+            // asks nothing more of an empty list; and written again, the other apps' pins would be lost)
+            if writes > 0, hadPins, wrotePins, now.pinned.isEmpty { throw DockBatchError.unreadable(afterWrites: writes) }
             let wanted = DockBatchPlanner.apply(operations, to: now)
-            if writes > 0, hadPins, now.pinned.isEmpty, !wanted.pinned.isEmpty { throw DockBatchError.unreadable(afterWrites: writes) }
             if wanted == now { return DockBatchOutcome(lists: now, writes: writes, restarts: restarts) }
             guard writes < maxAttempts else { throw DockBatchError.changeDropped(attempts: writes) }
             try Task.checkCancellation()            // never between a write and its restart
             hadPins = !now.pinned.isEmpty
+            wrotePins = !wanted.pinned.isEmpty
             try await backend.write(wanted)
             writes += 1
             try await backend.restart()
@@ -457,16 +459,35 @@ actor DockBatchReconciler {
 
 /// The lock file: taken, or an error. Never followed through a link, neither the file nor its folder.
 struct DockBatchLock: Sendable {
-    let url: URL
+    /// No trailing slash (but "/" itself): with one, O_NOFOLLOW would follow a link.
+    let folderPath: String
+    /// "", "." or "..": the path names no file.
+    let fileName: String
     let timeout: TimeInterval
 
     init(url: URL, timeout: TimeInterval) {
-        self.url = url.standardizedFileURL
+        (folderPath, fileName) = Self.split(url.path)
         self.timeout = timeout > 0 ? min(timeout, 3600) : 0
+    }
+
+    /// The folder and the file of a path, without empty parts, "." and "..". Text only, the disk isn't asked: Foundation's own way of
+    /// standardizing a path resolves links in one with "..", and then nobody sees that there was a link. By bytes, as the system reads a
+    /// path: a slash before a combining accent is no "/" to String.
+    private static func split(_ path: String) -> (folder: String, file: String) {
+        let absolute = path.utf8.first == UInt8(ascii: "/")
+        var parts: [String] = []
+        for part in path.utf8.split(separator: UInt8(ascii: "/")).map({ String(Substring($0)) }) where part != "." {
+            if part != ".." { parts.append(part) }
+            else if let last = parts.last, last != ".." { parts.removeLast() }
+            else if !absolute { parts.append(part) }
+        }
+        let file = parts.popLast() ?? "", folder = (absolute ? "/" : "") + parts.joined(separator: "/")
+        return (folder.isEmpty ? "." : folder, file)
     }
 
     /// Waits up to `timeout` seconds, looking every few hundredths of one. Give the result to `release`.
     func acquire() async throws -> Int32 {
+        guard !["", ".", ".."].contains(fileName) else { throw DockBatchError.lockUnavailable(folderPath == "/" ? EISDIR : EINVAL) }
         let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(timeout))
         let folder = try openFolder()
         defer { close(folder) }
@@ -480,13 +501,14 @@ struct DockBatchLock: Sendable {
                     try await Task.sleep(for: .milliseconds(20))
                 }
                 if isCurrent(fd, in: folder) { return fd }
-                // the file was replaced while we waited: this lock keeps nobody out
-                guard clock.now < deadline else { throw DockBatchError.lockTimeout }
-                Self.release(fd)
             } catch {
                 Self.release(fd)
                 throw error
             }
+            // the file was replaced while we waited: this lock keeps nobody out. (Let go of here, past the catch: once, whatever comes next)
+            Self.release(fd)
+            guard clock.now < deadline else { throw DockBatchError.lockTimeout }
+            try await Task.sleep(for: .milliseconds(20))
         }
     }
 
@@ -496,7 +518,7 @@ struct DockBatchLock: Sendable {
     }
 
     private func openFolder() throws -> Int32 {
-        let path = url.deletingLastPathComponent().path, flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let path = folderPath, flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
         var fd = open(path, flags)
         if fd < 0, errno == ENOENT {
             try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -505,14 +527,15 @@ struct DockBatchLock: Sendable {
         guard fd < 0 else { return fd }
         let code = errno
         var st = stat()
-        if lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFLNK { throw DockBatchError.symlinkRefused }
+        // (ELOOP says it by itself: the link may be gone again by now)
+        if code == ELOOP || (lstat(path, &st) == 0 && st.st_mode & S_IFMT == S_IFLNK) { throw DockBatchError.symlinkRefused }
         throw DockBatchError.lockUnavailable(code)
     }
 
     private func openFile(in folder: Int32) throws -> Int32 {
         var fd: Int32 = -1, code: Int32 = 0, tries = 0
         repeat {
-            fd = openat(folder, url.lastPathComponent, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            fd = openat(folder, fileName, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
             code = errno
             tries += 1
             // (APFS can answer so for a moment when two make the file at once)
@@ -528,7 +551,7 @@ struct DockBatchLock: Sendable {
 
     private func isCurrent(_ fd: Int32, in folder: Int32) -> Bool {
         var ours = stat(), there = stat()
-        return fstat(fd, &ours) == 0 && fstatat(folder, url.lastPathComponent, &there, AT_SYMLINK_NOFOLLOW) == 0
+        return fstat(fd, &ours) == 0 && fstatat(folder, fileName, &there, AT_SYMLINK_NOFOLLOW) == 0
             && ours.st_dev == there.st_dev && ours.st_ino == there.st_ino
     }
 }
