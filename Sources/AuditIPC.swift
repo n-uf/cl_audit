@@ -567,6 +567,9 @@ final class AuditIPCServer: @unchecked Sendable {
         let folder: AuditIPCDirectory
         let name: String
         let identity: AuditIPCFileIdentity
+        /// Empty once this listener's descriptor is closed. Its own, not the server's: whoever waits for this listener must not
+        /// wait for one that `start()` has opened since.
+        let closed: DispatchGroup
 
         var ownsPath: Bool {
             guard let entry = try? folder.entry(name) else { return false }
@@ -581,7 +584,6 @@ final class AuditIPCServer: @unchecked Sendable {
     private let handler: Handler
     private let queue = DispatchQueue(label: "audit-ipc.server", qos: .userInitiated)
     private let ioQueue = DispatchQueue(label: "audit-ipc.server.io", qos: .userInitiated, attributes: .concurrent)
-    private let openListeners = DispatchGroup()
     private var listening: Listening?
     private var inFlight = 0
 
@@ -606,11 +608,15 @@ final class AuditIPCServer: @unchecked Sendable {
         guard let socketPath else { throw AuditIPCError.invalidPath }
         let path = try AuditIPCPath(socketPath)
         try AuditIPCSocket.checkLength(path.full)
+        var replaced: Listening?
+        // Outside `queue`, where the cancel handler runs; also when binding again fails.
+        defer { replaced?.closed.wait() }
         try queue.sync {
             if let current = listening {
                 if current.ownsPath { return }
                 listening = nil
                 Self.close(current)
+                replaced = current
             }
             let folder = try AuditIPCDirectory(path: path.directory, access: .createPrivate)
             listening = try folder.exclusively(wait: 0.5) { try listen(at: path, in: folder) }
@@ -618,14 +624,16 @@ final class AuditIPCServer: @unchecked Sendable {
     }
 
     /// Stops listening and removes its own socket, not one that has replaced it. Commands already being handled finish; none
-    /// starts after this returns. The listener is closed by then.
+    /// starts after this returns, unless `start()` is called again. The listener it stopped is closed by then.
     func stop() {
-        queue.sync {
-            guard let current = listening else { return }
+        let stopped: Listening? = queue.sync {
+            guard let current = listening else { return nil }
             listening = nil
             Self.close(current)
+            return current
         }
-        openListeners.wait()
+        // Outside `queue`, where the cancel handler runs.
+        stopped?.closed.wait()
     }
 
     private static func close(_ listening: Listening) {
@@ -656,7 +664,9 @@ final class AuditIPCServer: @unchecked Sendable {
                 throw AuditIPCError.unexpectedFileType("socket")
             }
             guard Darwin.listen(fd, 64) == 0 else { throw AuditIPCError.system("listen", errno) }
-            return Listening(source: watch(fd), folder: folder, name: path.name, identity: AuditIPCFileIdentity(entry))
+            let closed = DispatchGroup()
+            return Listening(source: watch(fd, closed: closed), folder: folder, name: path.name,
+                             identity: AuditIPCFileIdentity(entry), closed: closed)
         } catch {
             if let bound, let entry = try? folder.entry(path.name), AuditIPCFileIdentity(entry) == bound {
                 _ = unlinkat(folder.fd, path.name, 0)
@@ -689,13 +699,13 @@ final class AuditIPCServer: @unchecked Sendable {
         guard unlinkat(folder.fd, path.name, 0) == 0 || errno == ENOENT else { throw AuditIPCError.system("unlinkat", errno) }
     }
 
-    private func watch(_ fd: Int32) -> DispatchSourceRead {
+    private func watch(_ fd: Int32, closed: DispatchGroup) -> DispatchSourceRead {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptAll(fd) }
-        openListeners.enter()
-        source.setCancelHandler { [openListeners] in
+        closed.enter()
+        source.setCancelHandler {
             _ = Darwin.close(fd)
-            openListeners.leave()
+            closed.leave()
         }
         source.activate()
         return source
@@ -742,10 +752,14 @@ final class AuditIPCServer: @unchecked Sendable {
         case .closed, .timedOut, .failed: return finish(client)
         }
         guard queue.sync(execute: { listening != nil }) else { return finish(client) }
-        Task(priority: .userInitiated) { self.answer(client, await self.handler(command)) }
+        Task(priority: .userInitiated) {
+            let reply = await self.handler(command)
+            // Writing may block in `poll`, which Swift's few cooperative threads must not do.
+            self.ioQueue.async { self.answer(client, reply) }
+        }
     }
 
-    /// The answer fits the socket's own buffer, so this doesn't wait for the client to read it.
+    /// On `ioQueue`. The answer fits the socket's own buffer, so this doesn't wait for the client to read it.
     private func answer(_ client: Int32, _ reply: AuditIPCReply) {
         if let line = (try? AuditIPCWire.line(reply)) ?? (try? AuditIPCWire.line(AuditIPCReply(ok: reply.ok, reason: "reason too long"))) {
             _ = AuditIPCSocket.write(line, to: client, deadline: AuditIPCDeadline(after: ioTimeout))
