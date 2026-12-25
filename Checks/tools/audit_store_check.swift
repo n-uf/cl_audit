@@ -111,6 +111,24 @@ enum AuditStoreCheck {
         same(AuditJSONValue.double(5).intValue, 5, "5.0 is a whole number")
         same(AuditJSONValue.bool(true).intValue, nil, "a boolean is no number")
         same(AuditJSONValue.string("5").intValue, nil, "a string is no number")
+        let zeros = String(repeating: "0", count: 400)
+        let whole: [(String, Int?)] = [
+            ("1e1", 10), ("1E+1", 10), ("1e0", 1), ("5.00", 5), ("-5.00", -5), ("-0", 0), ("-0.0", 0), ("0.00e5", 0), ("100e-2", 1), ("1.50e1", 15),
+            ("0.05e2", 5), ("1e-1", nil), ("1.50", nil), ("0.5", nil), ("105e-2", nil), ("1e18", 1_000_000_000_000_000_000), ("1e19", nil),
+            // past 2^53, where a double would say a neighbour
+            ("9007199254740993.0", 9_007_199_254_740_993), ("9007199254740993.5", nil), ("9.223372036854775e+18", 9_223_372_036_854_775_000),
+            ("9223372036854775807.0", .max), ("9223372036854775807.5", nil), ("9.223372036854775807e18", .max), ("922337203685477580700e-2", .max),
+            ("9223372036854775808", nil), ("9223372036854775808.0", nil), ("9.223372036854775808e18", nil),
+            ("-9223372036854775808.0", .min), ("-9.223372036854775808e18", .min), ("-9223372036854775809", nil), ("-9.223372036854776e+18", nil),
+            ("18446744073709551615", nil),
+            // exponents and digits without end
+            ("1" + zeros + "e-400", 1), ("0." + zeros + "1e401", 1), ("1e0000000000000000000000001", 10), ("1e400", nil), ("1e-400", nil),
+            ("0e99999999999999999999", 0), ("1e99999999999999999999", nil), ("1e-99999999999999999999", nil),
+            ("1.5e9223372036854775807", nil), ("1.5e-9223372036854775808", nil),
+        ]
+        for (text, want) in whole { same(try parse(text).intValue, want, "\(text.prefix(40)) as a whole number") }
+        for x in [Double.nan, .infinity, -.infinity, 1e300, 0.5] { same(AuditJSONValue.double(x).intValue, nil, "\(x) is no whole number") }
+        for text in ["", "x", "+1", " 10.0", "10.0 ", "1e1 ", "1,0", "true"] { same(AuditJSONValue.numberText(text).intValue, nil, "no number's text: \(text)") }
         // what the store writes, Foundation reads
         let read = try JSONSerialization.jsonObject(with: try parse(sample).serialized()) as? [String: Any]
         same((read?["accounts"] as? [Any])?.count, 3, "Foundation reads the text")
@@ -539,7 +557,28 @@ enum AuditStoreCheck {
         let inLinked = AuditFileStore(fileURL: through.appendingPathComponent("target.json"))
         same(await refused("isn't read through") { _ = try await inLinked.load() }, .symlinkRefused("the folder"), "for being a link")
         same(await refused("nor written through") { try await inLinked.edit { $0.accounts = [] } }, .symlinkRefused("the folder"), "for being a link")
+        // the same link, spelled so that the path's last part isn't the link itself
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("sub"), withIntermediateDirectories: false)
+        let before = try names(real)
+        for tail in ["/", "//", "///", "/.", "/./", "/.//.", "/sub/..", "/sub/../", "/sub/../.", "/./sub//.././"] {
+            for url in [URL(fileURLWithPath: through.path + tail + "/target.json"), URL(string: "file://" + through.path + tail + "/target.json")!] {
+                let spelled = AuditFileStore(fileURL: url)
+                same(await refused("isn't read through link\(tail)") { _ = try await spelled.load() }, .symlinkRefused("the folder"), "for being a link")
+                same(await refused("nor written through link\(tail)") { try await spelled.edit { $0.accounts = [] } }, .symlinkRefused("the folder"), "for being a link")
+                same(await spelled.decodeCount, 0, "nothing decoded")
+            }
+            let plain = AuditFileStore(fileURL: URL(fileURLWithPath: real.path + tail + "/target.json"))
+            same(try await plain.load().accounts.count, 3, "a folder that is none is read as real\(tail)")
+        }
+        same(try names(real), before, "no lock file made there")
         same(try text(target), bytes, "the target stays as it was")
+        let above = AuditFileStore(fileURL: through.appendingPathComponent("sub/accounts.json"))
+        same(try await above.load(), AuditStoreDocument(), "a link further up is followed")
+        for (path, want) in [("/", "/"), ("//", "/"), ("/.", "/"), ("/..", "/"), ("/../a", "/a"), ("/a", "/a"), ("/a//", "/a"), ("/a/./", "/a"),
+                             ("/a/b/..", "/a"), ("/a/b/../../..", "/"), ("/a/.b/..c/", "/a/.b/..c"), ("/a/\u{301}b/", "/a/\u{301}b"),
+                             ("", "."), (".", "."), ("a/..", "."), ("./a/", "a"), ("../a", "../a"), ("a/../../b", "../b"), ("../..", "../..")] {
+            same(AuditFileStore.plainPath(path), want, "the plain path of \(path)")
+        }
 
         // planted between the read and the write
         let planted = folder.appendingPathComponent("planted.json"), path = planted.path, aim = target.path
@@ -554,7 +593,8 @@ enum AuditStoreCheck {
         let url = folder.appendingPathComponent("accounts.json"), store = AuditFileStore(fileURL: url)
         for bad in ["", "not json", "{\"accounts\":[", "[]", "3", #"{"accounts":{}}"#, #"{"accounts":null}"#, #"{"accounts":[1]}"#,
                     #"{"accounts":[{"name":"no id"}]}"#, #"{"accounts":[{"id":""}]}"#, #"{"accounts":[{"id":7}]}"#,
-                    #"{"accounts":[{"id":"a"},{"id":"a"}]}"#, #"{"schemaVersion":"1"}"#, #"{"schemaVersion":0}"#, #"{"schemaVersion":null}"#] {
+                    #"{"accounts":[{"id":"a"},{"id":"a"}]}"#, #"{"schemaVersion":"1"}"#, #"{"schemaVersion":0}"#, #"{"schemaVersion":null}"#,
+                    #"{"schemaVersion":-1}"#, #"{"schemaVersion":-0}"#, #"{"schemaVersion":1.5}"#, #"{"schemaVersion":1e-1}"#] {
             try put(bad, url)
             let read = await refused("isn't read: \(bad)") { _ = try await store.load() }
             if case .malformed = read { check(true, "") } else { check(false, "as malformed: \(bad)") }
@@ -573,6 +613,16 @@ enum AuditStoreCheck {
         same(await refused("but not changed") { try await store.edit { $0.unknownTopLevel["x"] = .null } }, .futureSchemaVersion(found: 2, supported: 1), "for its version")
         try put(sample, url)
         await refused("nor is one made") { try await store.edit { $0.schemaVersion = 2 } }
+        let known = try await store.load()
+        for version in [0, -1] {
+            var local = known
+            local.schemaVersion = version
+            let wrong = local
+            let results = [await refused("version \(version) isn't written") { try await store.edit { $0.schemaVersion = version } },
+                           await refused("nor merged in") { try await store.patch(base: known, local: wrong) },
+                           await refused("nor made into text") { _ = try wrong.serialized() }]
+            for result in results { if case .malformed = result { check(true, "") } else { check(false, "as malformed: version \(version)") } }
+        }
         await refused("two accounts with one id aren't written") { try await store.edit { $0.accounts.append($0.accounts[0]) } }
         await refused("nor a number JSON doesn't have") { try await store.edit { $0.unknownTopLevel["x"] = .double(.nan) } }
         same(try text(url), sample, "the file stays")
@@ -607,6 +657,10 @@ enum AuditStoreCheck {
         check(mkfifo(folder.appendingPathComponent("odd.lock").path, 0o600) == 0, "a named pipe in the lock's place")
         same(await refused("isn't a lock") { try await AuditFileStore(fileURL: locked).edit { $0.unknownTopLevel["x"] = .null } }, .notRegularFile("odd.lock"), "as no file")
         check(access(locked.path, F_OK) != 0, "and nothing was written")
+        let barred = folder.appendingPathComponent("barred.json")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("barred.lock"), withIntermediateDirectories: false)
+        same(await refused("nor is a folder") { try await AuditFileStore(fileURL: barred).edit { $0.unknownTopLevel["x"] = .null } }, .notRegularFile("barred.lock"), "as no file")
+        check(access(barred.path, F_OK) != 0, "and nothing was written there either")
         let file = folder.appendingPathComponent("accounts.json/x.json")
         await refused("a file in the folder's place") { _ = try await AuditFileStore(fileURL: file).load() }
     }
