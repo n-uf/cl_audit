@@ -475,6 +475,7 @@ enum SessionsMove {
         var p = Plan(move: f.move, fingerprinted: f.fingerprinted)
         p.notes = f.notes
         var taken = here                                    // what is here, and what this plan makes, as it goes
+        let unread = Store.unreadIDs()
         for fp in f.profiles.sorted(by: { $0.place != $1.place ? $0.place < $1.place : $0.name < $1.name }) {
             // (with their addresses, as apply's made profiles have them: one remembered here by its address only is this account too)
             let seats = fp.accounts.map { Seat(account: $0.seat.account, organization: $0.seat.organization, email: $0.email) }
@@ -494,7 +495,7 @@ enum SessionsMove {
                 continue
             }
             var e = fp.entry
-            let ids = taken.map(\.id)
+            let ids = taken.map(\.id) + unread
             if ids.contains(e.id) { e.id = Store.newID(from: e.name, taken: ids) }
             if !validID(e.id) || ids.contains(e.id) { e.id = Store.newID(from: "profile", taken: ids) }
             var notes = fp.notes

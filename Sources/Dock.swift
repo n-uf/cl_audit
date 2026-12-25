@@ -80,9 +80,15 @@ enum DockManager {
                        "file-data": ["_CFURLString": url.absoluteString, "_CFURLStringType": 15]]]
     }
 
+    /// The profile id of a pinned cl_audit icon app (from its Info.plist), or nil.
+    static func iconAppID(_ p: String) -> String? {
+        let full = p.hasPrefix("/") ? p : "/" + p
+        return Installer.info(URL(fileURLWithPath: full))?["UsageAccountID"] as? String
+    }
+
     /// Whether a pinned app is a cl_audit icon app (by its Info.plist), even one whose account is gone.
     static func isIconApp(_ p: String) -> Bool {
-        Installer.info(URL(fileURLWithPath: "/" + p))?["UsageAccountID"] != nil
+        iconAppID(p) != nil
     }
 
     /// The pin list as these settings want it, from the current one. Apps that aren't cl_audit's or Claude stay in place.
@@ -91,7 +97,11 @@ enum DockManager {
         let ours = accounts.map { key(Installer.appURL($0)) } + [key(settingsURL)]
         // a profile with no Dock icon (Usage in the Dock off, or disabled) is never pinned: its pin (if any) is dropped, not placed in the group
         let oursURLs = accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL]
-        func isOurs(_ p: String?) -> Bool { p.map { ours.contains($0) || isIconApp($0) } ?? false }
+        // an unlisted installed icon app is dropped only when its profile is known to be gone (never an unread/future profile's)
+        func isOurs(_ t: [String: Any], _ p: String?) -> Bool {
+            guard let p else { return false }
+            return ours.contains(p) || iconAppID(filePath(t) ?? p).map(Store.isGone) == true
+        }
         func isClaude(_ p: String?) -> Bool { p == claudeKey }
 
         let managesIcons = prefs.icons == .together, managesClaude = prefs.claude != .leave
@@ -109,7 +119,7 @@ enum DockManager {
                 if !managesIcons && prefs.claude == .one && !keptClaude { out.append(t); keptClaude = true }
                 continue
             }
-            if isOurs(p) && managesIcons {
+            if isOurs(t, p) && managesIcons {
                 if let p { existing[p] = t }
                 if anchor == nil { anchor = out.count }
                 continue
@@ -176,7 +186,10 @@ enum DockManager {
     /// Pins cl_audit looks after: its icon apps and Claude.
     static func managedMarks(_ tiles: [[String: Any]], accounts: [AccountEntry]) -> Set<Int> {
         let ours = Set(accounts.map { key(Installer.appURL($0)) } + [key(settingsURL), key(claudeURL)])
-        return Set(tiles.indices.filter { i in path(tiles[i]).map { ours.contains($0) || isIconApp($0) } ?? false })
+        return Set(tiles.indices.filter { i in
+            guard let p = path(tiles[i]) else { return false }
+            return ours.contains(p) || iconAppID(filePath(tiles[i]) ?? p).map(Store.isGone) == true
+        })
     }
 
     /// The pins that keep their order between `now` and `after` (longest common run), by index on each side.
@@ -210,9 +223,13 @@ enum DockManager {
     /// `plan`: an app not taken away yet (disabled a moment ago) isn't missed. `exists`: the file system.
     static func iconsInOrder(_ tiles: [[String: Any]], accounts: [AccountEntry],
                              exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Bool {
+        let ours = Set(accounts.map { key(Installer.appURL($0)) } + [key(settingsURL)])
         let wanted = (accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL]).filter { exists($0.path) }.map(key)
         let paths = tiles.map(path)
-        let found = paths.indices.filter { i in paths[i].map { wanted.contains($0) || isIconApp($0) } ?? false }
+        let found = paths.indices.filter { i in
+            guard let p = paths[i] else { return false }
+            return wanted.contains(p) || ours.contains(p) || iconAppID(filePath(tiles[i]) ?? p).map(Store.isGone) == true
+        }
         guard let first = found.first else { return wanted.isEmpty }
         let contiguous = found == Array(first..<(first + found.count))
         return contiguous && found.compactMap { paths[$0] } == wanted
@@ -241,11 +258,13 @@ enum DockManager {
     /// Writes the planned list and restarts the Dock, only if it differs. Saves the original list first.
     @discardableResult
     static func tidy(accounts: [AccountEntry], prefs: DockPrefs = .shared) -> Bool {
+        guard !Store.exists || Store.loadWhole() != nil else { return false }
         guard let current = pins() else { return false }
         let wanted = plan(current, accounts: accounts, prefs: prefs)
         guard !same(current, wanted) else { return false }
         prefs.saveBackup(current)
         DockWriter.update("arrange the Dock") { l in
+            guard !Store.exists || Store.loadWhole() != nil else { return }
             let w = plan(l.pinned, accounts: accounts, prefs: prefs)
             if !same(l.pinned, w) { l.pinned = w }
         }

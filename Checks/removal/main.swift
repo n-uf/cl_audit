@@ -351,5 +351,178 @@ do {
     check(u.contains("Move Data to Trash") && u.contains("Keep Data") && u.contains("NSApp.abortModal()"), "the question has its two answers and takes itself back")
 }
 
+// MARK: 9. Dock plan/tidy, clean-up and unread profile ids
+do {
+    let realRead = DockManager.readPins
+    let realDock = (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline)
+    let prefs = DockPrefs.shared
+    let realPrefs = (prefs.manage, prefs.icons, prefs.claude)
+    defer {
+        DockManager.readPins = realRead
+        (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline) = realDock
+        (prefs.manage, prefs.icons, prefs.claude) = realPrefs
+        prefs.clearBackup()
+        try? fm.removeItem(at: Store.configURL)
+        try? fm.removeItem(at: Cleanup.recordURL)
+    }
+
+    // fake icon apps in the throwaway home, each with a UsageAccountID in Info.plist
+    let fakeApps = URL(fileURLWithPath: home + "/DockApps")
+    try? fm.removeItem(at: fakeApps)
+    func makeIconApp(_ name: String, id: String) -> URL {
+        let u = fakeApps.appendingPathComponent("cl_audit \(name).app")
+        try! fm.createDirectory(at: u.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        (["CFBundleIdentifier": "\(Installer.managerID).\(id)", "UsageAccountID": id] as NSDictionary)
+            .write(to: u.appendingPathComponent("Contents/Info.plist"), atomically: true)
+        return u
+    }
+    let otherApp = fakeApps.appendingPathComponent("Other.app")
+    try! fm.createDirectory(at: otherApp, withIntermediateDirectories: true)
+    let aApp = makeIconApp("Alpha", id: "alpha")
+    let nextApp = makeIconApp("Next", id: "next")
+    let goneApp = makeIconApp("Gone", id: "gone")
+
+    let alphaJSON = #"{"id":"alpha","name":"Alpha","label":"ALPHA","configDir":"~/.claude-alpha"}"#
+    let futureNext = #"{"id":"next","name":"Next","notify":{"level":[1,2]}}"#
+    let futureClaude = #"{"id":"claude","name":"Claude","notify":{"level":[1,2]}}"#
+    let dockLock = Store.folder.appendingPathComponent("dock-check.lock")
+    DockWriter.lockURL = dockLock
+    DockWriter.lockWait = 0.2
+    DockWriter.inline = true
+    prefs.icons = .together
+    prefs.claude = .leave
+
+    var dockLists: DockWriter.Lists? = DockWriter.Lists(pinned: [], recent: [])
+    var dockWrites = 0
+    DockWriter.backend = DockWriter.Backend(read: { dockLists }, write: { dockLists = $0; dockWrites += 1 }, restart: {})
+    DockManager.readPins = { dockLists?.pinned }
+
+    // 9a. unread/future profile keeps its Dock icon in DockManager.plan and DockManager.tidy
+    put(Store.configURL.path, #"{"accounts":["# + alphaJSON + "," + futureNext + "]}")
+    let loaded = Store.load()
+    check(loaded.map(\.id) == ["alpha"] && Store.unreadIDs() == ["next"] && Store.loadWhole() == nil && !Store.isGone("next"),
+          "unread/future profile is reported in unreadIDs and is not gone")
+    let withUnread = [DockManager.tile(otherApp), DockManager.tile(nextApp)]
+    let plannedUnread = DockManager.plan(withUnread, accounts: loaded, prefs: prefs)
+    check(plannedUnread.compactMap(DockManager.path).contains(DockManager.key(nextApp)),
+          "DockManager.plan keeps an unread/future profile's Dock icon")
+    dockLists = DockWriter.Lists(pinned: withUnread, recent: [])
+    dockWrites = 0
+    prefs.claude = .one        // would otherwise differ and trigger a Dock write
+    check(!DockManager.tidy(accounts: loaded, prefs: prefs) && dockWrites == 0
+          && dockLists?.pinned.compactMap(DockManager.path).contains(DockManager.key(nextApp)) == true,
+          "DockManager.tidy refuses to rewrite the Dock while an unread/future profile exists")
+
+    // 9b. corrupt accounts.json leaves all profile Dock icons intact in DockManager.tidy (and plan)
+    put(Store.configURL.path, "{ not json")
+    let corruptPins = [DockManager.tile(otherApp), DockManager.tile(aApp), DockManager.tile(nextApp)]
+    dockLists = DockWriter.Lists(pinned: corruptPins, recent: [])
+    dockWrites = 0
+    let plannedCorrupt = DockManager.plan(corruptPins, accounts: Store.load(), prefs: prefs)
+    check(Store.load().isEmpty && Store.loadWhole() == nil
+          && plannedCorrupt.compactMap(DockManager.path).contains(DockManager.key(aApp))
+          && plannedCorrupt.compactMap(DockManager.path).contains(DockManager.key(nextApp)),
+          "DockManager.plan keeps installed profile Dock icons when accounts.json is corrupt")
+    check(!DockManager.tidy(accounts: Store.load(), prefs: prefs) && dockWrites == 0
+          && dockLists?.pinned.compactMap(DockManager.path) == corruptPins.compactMap(DockManager.path),
+          "DockManager.tidy leaves all profile Dock icons intact when accounts.json is corrupt")
+
+    // 9c. an explicitly gone profile (Store.isGone(id)) is still removed by DockManager.plan and DockManager.tidy
+    put(Store.configURL.path, #"{"accounts":["# + alphaJSON + "]}")
+    prefs.claude = .leave
+    let wholeAccounts = Store.load()
+    check(Store.loadWhole()?.map(\.id) == ["alpha"] && Store.isGone("gone") && !Store.isGone("alpha"),
+          "whole accounts.json marks unlisted profile as gone")
+    let withGone = [DockManager.tile(otherApp), DockManager.tile(goneApp)]
+    let plannedGone = DockManager.plan(withGone, accounts: wholeAccounts, prefs: prefs)
+    check(!plannedGone.compactMap(DockManager.path).contains(DockManager.key(goneApp))
+          && plannedGone.compactMap(DockManager.path).contains(DockManager.key(otherApp)),
+          "DockManager.plan still removes an explicitly gone profile's Dock icon")
+    dockLists = DockWriter.Lists(pinned: withGone, recent: [])
+    dockWrites = 0
+    check(DockManager.tidy(accounts: wholeAccounts, prefs: prefs) && dockWrites == 1
+          && dockLists?.pinned.compactMap(DockManager.path).contains(DockManager.key(goneApp)) == false
+          && dockLists?.pinned.compactMap(DockManager.path).contains(DockManager.key(otherApp)) == true,
+          "DockManager.tidy still removes an explicitly gone profile's Dock icon")
+
+    // 9d. Cleanup.run records stale Dock entries in removed/cleanup.json only when dry or DockWriter.updateNow succeeds
+    let staleTile = DockManager.tile(Installer.appsFolder.appendingPathComponent("cl_audit StaleCheckOnly-\(getpid()).app"))
+    func hasDockEntry(_ list: [String]?) -> Bool { (list ?? []).contains { $0.contains("Dock entr") } }
+    // (1) dock.lock held by another holder -> updateNow returns false -> not recorded
+    try? fm.removeItem(at: Cleanup.recordURL)
+    dockLists = DockWriter.Lists(pinned: [DockManager.tile(otherApp), staleTile], recent: [])
+    dockWrites = 0
+    let lockFD = Darwin.open(dockLock.path, O_RDWR | O_CREAT, 0o600)
+    check(lockFD >= 0 && flock(lockFD, LOCK_EX | LOCK_NB) == 0, "dock.lock held for Cleanup check")
+    let heldRemoved = Cleanup.run("check")
+    check(!hasDockEntry(heldRemoved) && !hasDockEntry(Cleanup.lastRecord()?.removed) && dockWrites == 0,
+          "Cleanup.run does not record Dock entries when dock.lock is held (\(heldRemoved))")
+    flock(lockFD, LOCK_UN); close(lockFD)
+    // (2) dock.lock is a symlink -> unopenable -> not recorded
+    try? fm.removeItem(at: Cleanup.recordURL)
+    try? fm.removeItem(at: dockLock)
+    try! fm.createSymbolicLink(atPath: dockLock.path, withDestinationPath: Store.folder.appendingPathComponent("elsewhere-dock").path)
+    let linkRemoved = Cleanup.run("check")
+    check(!hasDockEntry(linkRemoved) && !hasDockEntry(Cleanup.lastRecord()?.removed) && dockWrites == 0,
+          "Cleanup.run does not record Dock entries when dock.lock is a symlink (\(linkRemoved))")
+    try? fm.removeItem(at: dockLock)
+    // (3) unreadable Dock (first read returns nil, and read turns nil inside updateNow) -> not recorded
+    try? fm.removeItem(at: Cleanup.recordURL)
+    dockLists = nil
+    let nilRemoved = Cleanup.run("check")
+    check(!hasDockEntry(nilRemoved) && !hasDockEntry(Cleanup.lastRecord()?.removed),
+          "Cleanup.run does not record Dock entries when Dock is unreadable")
+    var readCount = 0
+    DockWriter.backend = DockWriter.Backend(
+        read: { readCount += 1; return readCount == 1 ? DockWriter.Lists(pinned: [DockManager.tile(otherApp), staleTile], recent: []) : nil },
+        write: { dockLists = $0; dockWrites += 1 }, restart: {})
+    try? fm.removeItem(at: Cleanup.recordURL)
+    let raceNilRemoved = Cleanup.run("check")
+    check(readCount >= 2 && !hasDockEntry(raceNilRemoved) && !hasDockEntry(Cleanup.lastRecord()?.removed) && dockWrites == 0,
+          "Cleanup.run does not record Dock entries when Dock turns unreadable inside updateNow")
+    // (4) dry run reports stale Dock entry without writing; live run removes and records it
+    dockLists = DockWriter.Lists(pinned: [DockManager.tile(otherApp), staleTile], recent: [])
+    DockWriter.backend = DockWriter.Backend(read: { dockLists }, write: { dockLists = $0; dockWrites += 1 }, restart: {})
+    try? fm.removeItem(at: Cleanup.recordURL)
+    let dryRemoved = Cleanup.run("check", dry: true)
+    check(hasDockEntry(dryRemoved) && dockWrites == 0 && Cleanup.lastRecord() == nil,
+          "Cleanup.run(dry: true) reports stale Dock entries without writing Dock or cleanup.json")
+    let liveRemoved = Cleanup.run("check")
+    check(hasDockEntry(liveRemoved) && hasDockEntry(Cleanup.lastRecord()?.removed) && dockWrites == 1
+          && dockLists?.pinned.count == 1,
+          "Cleanup.run removes and records stale Dock entries when DockWriter.updateNow succeeds")
+
+    // 9e. ID allocation avoids Store.unreadIDs() in SessionsMove.plan and DefaultProfileRunner.makeDefaultProfile
+    put(Store.configURL.path, #"{"accounts":["# + alphaJSON + "," + futureNext + "," + futureClaude + "]}")
+    let readable = Store.load()
+    check(Set(Store.unreadIDs()) == ["next", "claude"], "both unread ids visible to ID allocation")
+    let moveEntry = AccountEntry(id: "next", name: "Next", label: "NEXT", configDir: "~/.claude-next")
+    let moveFile = SessionsMove.File(
+        move: true,
+        profiles: [SessionsMove.Profile(id: "next", name: "Next", part: nil, place: 1, inDock: false, accounts: [], entry: moveEntry)],
+        general: [:], backups: [:])
+    let movePlan = SessionsMove.plan(moveFile, accounts: readable)
+    check(movePlan.create.count == 1 && movePlan.create[0].id == "next-2" && movePlan.create[0].entry.id == "next-2",
+          "SessionsMove.plan allocates around unread id 'next' (got \(movePlan.create.map(\.id)))")
+    if let madeMove = movePlan.create.first?.entry {
+        var savedMove = false
+        do { try Store.edit { $0 + [madeMove] }; savedMove = true } catch {}
+        check(savedMove && Store.load().contains { $0.id == "next-2" },
+              "Store.edit accepts SessionsMove.plan's profile without Store.Refused.idTaken")
+    }
+    let oldDP = AccountEntry(id: "alpha", name: "Alpha", label: "ALPHA", configDir: "~/.claude-alpha")
+    let seat = Seat(account: "00000000-0000-4000-8000-000000000001", organization: "00000000-0000-4000-8000-0000000000d1", email: "ann@example.com")
+    if case .success(let madeDP) = DefaultProfileRunner.makeDefaultProfile(from: oldDP, among: Store.load(), seat: seat) {
+        check(madeDP.id == "claude-2" && madeDP.name == "Claude 2",
+              "DefaultProfileRunner.makeDefaultProfile allocates around unread id 'claude' (got id=\(madeDP.id), name=\(madeDP.name))")
+        var savedDP = false
+        do { try Store.edit { $0 + [madeDP] }; savedDP = true } catch {}
+        check(savedDP && Store.load().contains { $0.id == "claude-2" },
+              "Store.edit accepts DefaultProfileRunner's profile without Store.Refused.idTaken")
+    } else {
+        check(false, "DefaultProfileRunner.makeDefaultProfile succeeds with unread id 'claude'")
+    }
+}
+
 print(failed == 0 ? "removal: \(passed) checks passed" : "removal: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)
