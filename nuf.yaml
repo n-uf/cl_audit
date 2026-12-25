@@ -1,20 +1,13 @@
-# Checks for the public, free-only nuf runner: Linux, no secrets, no build. A request names them with "free-only" in
-# requires.capabilities.
-#
-# cl_audit is a macOS app, so only what reads the repository runs here (scripts/static-gates.sh: bash, git, awk, python3):
-#   - ui: Sources/ holds no view and no SwiftUI file (all UI is in Modules/audit_ui/);
-#   - leaks: no real address, id or personal path in the checks, the contract and its docs;
-#   - launcher: the agent's launcher is the pinned source;
-#   - package: Package.swift names the files the recipes compile;
-#   - net: no code of the app's names the system's shared or default URL session, which may keep a token on the disk;
-#   - ci: the CI workflow runs every suite that needs no screen.
-# The build, the key scan (it is the app's own Swift code) and the suites need macOS: .github/workflows/ci.yml runs them.
+# Checks for the public, free-only nuf runners (no secrets):
+#   - Linux (`remote-check`, `quick` / `full`): static gates (scripts/static-gates.sh).
+#   - macOS (`remote-check-macos`, `mac-*`): app build, fast suites, and 8 sharded Checks/run.sh sets sized <= 19m each.
+#     Not covered: `surfaces` (needs a screen) and the owner's local leakscan word list.
 version: 1
 ceilings:
-  total: 5m
+  total: 19m
 env:
   CI: "1"
-  PATH: "/usr/bin:/bin"
+  PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
   LANG: "C.UTF-8"
 checks:
   quick:
@@ -25,3 +18,35 @@ checks:
     - { name: ci, run: [bash, scripts/static-gates.sh, ci], timeout: 1m, proving: true }
     - { name: net, run: [bash, scripts/static-gates.sh, net], timeout: 1m, proving: true }
   full: [ui, leaks, launcher, package, ci, net]
+  mac-build:
+    - { name: mac-vendor-fetch, run: [bash, scripts/vendor.sh, --check], timeout: 1m, proving: false }
+    - { name: mac-build-app, run: [bash, build.sh, --no-install], timeout: 15m, proving: true }
+    - { name: mac-app-report, run: [bash, scripts/app-report.sh, build/cl_audit.app], timeout: 1m, proving: true }
+    - { name: mac-package-check, run: [bash, scripts/package.sh], timeout: 2m, proving: true }
+  mac-fast-suites:
+    - mac-vendor-fetch
+    - { name: mac-fast-suites-run, run: [bash, Checks/run.sh, uiguard, launcher, audit_ui, storage, storagecas, scan], timeout: 16m, proving: true }
+  mac-suites-1a:
+    - mac-vendor-fetch
+    - { name: mac-suites-1a-run, run: [bash, Checks/run.sh, kit, backup], timeout: 18m, proving: true }
+  mac-suites-1b:
+    - mac-vendor-fetch
+    - { name: mac-suites-1b-run, run: [bash, Checks/run.sh, accounts, docktile], timeout: 18m, proving: true }
+  mac-suites-2a:
+    - mac-vendor-fetch
+    - { name: mac-suites-2a-run, run: [bash, Checks/run.sh, resume, window, setup], timeout: 18m, proving: true }
+  mac-suites-2b:
+    - mac-vendor-fetch
+    - { name: mac-suites-2b-run, run: [bash, Checks/run.sh, claudestatus, updates, doctor, profiles], timeout: 18m, proving: true }
+  mac-suites-3a:
+    - mac-vendor-fetch
+    - { name: mac-suites-3a-run, run: [sh, -c, "LABELS_ONLY=1 RENDER_ONLY=labels- exec bash Checks/run.sh render signin"], timeout: 18m, proving: true }
+  mac-suites-3b:
+    - mac-vendor-fetch
+    - { name: mac-suites-3b-run, run: [bash, Checks/run.sh, move, sidefiles, statsfacts], timeout: 18m, proving: true }
+  mac-suites-4a:
+    - mac-vendor-fetch
+    - { name: mac-suites-4a-run, run: [bash, Checks/run.sh, reader, firstrun, retention, limithistory], timeout: 18m, proving: true }
+  mac-suites-4b:
+    - mac-vendor-fetch
+    - { name: mac-suites-4b-run, run: [bash, Checks/run.sh, capacity, contract, exchange, register, removal], timeout: 18m, proving: true }
