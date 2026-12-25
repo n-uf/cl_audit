@@ -110,13 +110,39 @@ enum AuditJSONValue: Codable, Equatable, Sendable {
     var stringValue: String? { if case .string(let s) = self { return s }; return nil }
     var objectValue: [String: AuditJSONValue]? { if case .object(let o) = self { return o }; return nil }
     var arrayValue: [AuditJSONValue]? { if case .array(let a) = self { return a }; return nil }
-    /// A whole number, also one written as 5.0; never a boolean.
+    /// A whole number, also one written as 5.0 or 1e1; never a boolean. It is the number the file's text says, to the last digit: nil for a
+    /// fraction, and for one past Int.
     var intValue: Int? {
         switch self {
         case .int(let i): return i
-        case .double(let x): return Int(exactly: x)
+        // (by its text, which is what the file has: past 2^53 a double may stand for a neighbour of the number written)
+        case .double(let x): return AuditJSONValue.wholeNumber("\(x)")
+        case .numberText(let text): return AuditJSONValue.wholeNumber(text)
         default: return nil
         }
+    }
+
+    /// The Int a JSON number's text stands for, worked out on its digits alone.
+    private static func wholeNumber(_ text: String) -> Int? {
+        guard number(text) != nil else { return nil }
+        let zero = UInt8(ascii: "0"), minus = UInt8(ascii: "-")
+        let parts = text.utf8.split(maxSplits: 1) { $0 == UInt8(ascii: "e") || $0 == UInt8(ascii: "E") }
+        let negative = parts[0].first == minus
+        let halves = (negative ? parts[0].dropFirst() : parts[0]).split(separator: UInt8(ascii: "."))
+        let fractionDigits = halves.count == 2 ? halves[1].count : 0
+
+        var digits = halves.flatMap { Array($0) }.drop { $0 == zero }
+        guard !digits.isEmpty else { return 0 }   // (whatever its exponent)
+        var shift = -fractionDigits
+        while digits.last == zero { digits.removeLast(); shift += 1 }
+        if parts.count == 2 {
+            // (an exponent this far out makes a fraction or an overflow of any text that fits in memory)
+            guard let exponent = Int(String(decoding: parts[1], as: UTF8.self)), exponent.magnitude < 1 << 62 else { return nil }
+            shift += exponent
+        }
+        // The last digit isn't 0 now, so a negative shift leaves a fraction. Int.max has 19 digits.
+        guard shift >= 0, shift <= 19, digits.count + shift <= 19 else { return nil }
+        return Int((negative ? "-" : "") + String(decoding: digits, as: UTF8.self) + String(repeating: "0", count: shift))
     }
 
     /// The value as JSON text, keys sorted and indented as the app's other files are.
@@ -481,7 +507,7 @@ struct AuditStoreDocument: Equatable, Sendable {
             accounts = []
         }
         if let version = all[Self.versionKey] {
-            guard let number = version.intValue, number >= 1 else { throw AuditStoreError.malformed("no schema version this could be") }
+            guard version.intValue != nil else { throw AuditStoreError.malformed("no schema version this could be") }
         }
         top = all
         try validate()
@@ -495,6 +521,7 @@ struct AuditStoreDocument: Equatable, Sendable {
     }
 
     func validate() throws {
+        guard schemaVersion >= 1 else { throw AuditStoreError.malformed("no schema version this could be") }
         var seen = Set<String>()
         for account in accounts {
             guard !account.id.isEmpty else { throw AuditStoreError.malformed("an account without an id") }
@@ -582,7 +609,8 @@ struct AuditStoreDocument: Equatable, Sendable {
 /// nothing: no folder, no lock file. A change takes the lock (`accounts.lock` for `accounts.json`, the one the app's other writers take),
 /// reads what the file holds now, and puts a whole new file in its place, or throws and leaves the file as it was.
 ///
-/// Links are refused for the file, the lock file and the folder they are in; folders above that one may be links.
+/// Links are refused for the file, the lock file and the folder they are in, however the folder's path is spelled (`link/`, `link/.`,
+/// `link/sub/..`); folders above that one may be links.
 actor AuditFileStore {
     static let maxBytes = 4 * 1024 * 1024
     private static let lockPoll: Duration = .milliseconds(10)
@@ -609,9 +637,24 @@ actor AuditFileStore {
     init(fileURL: URL, lockTimeout: TimeInterval = 5) {
         self.fileURL = fileURL
         self.lockTimeout = lockTimeout.isFinite ? min(max(lockTimeout, 0), 60) : 5
-        folder = fileURL.deletingLastPathComponent().path
+        folder = Self.plainPath(fileURL.deletingLastPathComponent().path)
         fileName = fileURL.lastPathComponent
         lockName = (fileName.hasSuffix(".json") ? String(fileName.dropLast(5)) : fileName) + ".lock"
+    }
+
+    /// `path` without empty, `.` and `..` parts and without a slash at its end, worked out on the text alone. O_NOFOLLOW and lstat look at a
+    /// path's last part only: after `link/`, `link/.` or `link/sub/..` they would already be past the link.
+    static func plainPath(_ path: String) -> String {
+        let isAbsolute = path.utf8.first == UInt8(ascii: "/")
+        var parts: [String] = []
+        // (split by bytes, as the system does: a combining mark after a slash makes another Character of it)
+        for part in path.utf8.split(separator: UInt8(ascii: "/")).map({ String(decoding: $0, as: UTF8.self) }) where part != "." {
+            if part != ".." { parts.append(part) }
+            else if let last = parts.last, last != ".." { parts.removeLast() }
+            else if !isAbsolute { parts.append(part) }
+        }
+        let joined = parts.joined(separator: "/")
+        return isAbsolute ? "/" + joined : joined.isEmpty ? "." : joined
     }
 
     /// What the file holds; an empty document when there is no file.
@@ -691,6 +734,7 @@ actor AuditFileStore {
             if fd < 0 {
                 let code = errno
                 if code == ELOOP { throw AuditStoreError.symlinkRefused(lockName) }
+                if code == EISDIR { throw AuditStoreError.notRegularFile(lockName) }
                 // (several makers of one new file at once: APFS answers some of them with these for a moment)
                 openAttempts += 1
                 guard [EINTR, ENOENT, EEXIST].contains(code), openAttempts < 10 else { throw AuditStoreError.io("opening \(lockName)", code) }
