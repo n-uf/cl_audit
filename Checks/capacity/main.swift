@@ -1789,7 +1789,8 @@ do {
     let url = CapacityWidgetWriter.url(in: wf)
     check(w2.writes == 1 && fm.fileExists(atPath: url.path) && asked == 1, "the first look writes the file once and asks for one redraw (\(w2.writes), \(asked))")
     if let a = try? fm.attributesOfItem(atPath: url.path), let p = a[.posixPermissions] as? Int { check(p & 0o022 == 0 && p & 0o400 != 0, "the file isn't writable by others (\(String(p, radix: 8)))") }
-    check(CapacityWidgetFeed.load(from: wf)?.frames.first?.counted == 5, "what the agent wrote is what the widget reads")
+    let pub = PublicSummaries.folder(in: wf)
+    check(CapacityWidgetFeed.load(from: pub)?.frames.first?.counted == 5 && CapacityWidgetFeed.load(from: wf) == nil, "what the agent wrote is what the widget reads, in the one folder it may read")
     let stamp = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     clk = now.addingTimeInterval(60); gathered = sketch(); w2.changed(); w2.beat()
     check(w2.writes == 1 && asked == 1, "nothing capacity-related changed: no rewrite, no redraw ask (\(w2.writes), \(asked))")
@@ -1918,17 +1919,22 @@ do {
     let ud = UserDefaults(suiteName: suite)!; ud.removePersistentDomain(forName: suite)
     var gathered = sketch(), clk = now, blurNow = true, asked = 0
     let w = CapacityWidgetWriter(folder: wf, defaults: ud, gather: { gathered }, blur: { blurNow }, clock: { clk }, calendar: utc, locale: gb, ask: { asked += 1 }, background: false, minGap: 0, askGap: 300)
-    let url = CapacityWidgetWriter.url(in: wf)
+    let url = CapacityWidgetWriter.url(in: wf), pub = PublicSummaries.folder(in: wf)
+    // (an earlier version kept the file beside the profiles file, where it may still hold addresses)
+    let earlier = wf.appendingPathComponent("capacity.json")
+    try? fm.createDirectory(at: wf, withIntermediateDirectories: true); try? Data(ann.utf8).write(to: earlier)
     w.start()
-    let f0 = CapacityWidgetFeed.load(from: wf)?.frames.first
+    let f0 = CapacityWidgetFeed.load(from: pub)?.frames.first
     // 14. the file is the owner's alone, and no temporary file is left
     let attrs = try? fm.attributesOfItem(atPath: url.path)
-    check(w.writes == 1 && (attrs?[.posixPermissions] as? Int) == 0o600 && ((try? fm.contentsOfDirectory(atPath: wf.path)) ?? []) == ["capacity.json"], "the file is written 0600 and nothing else is left in the folder")
+    check(w.writes == 1 && (attrs?[.posixPermissions] as? Int) == 0o600 && ((try? fm.contentsOfDirectory(atPath: pub.path)) ?? []) == ["capacity.json"], "the file is written 0600 and nothing else is left in the folder")
+    check((try? fm.contentsOfDirectory(atPath: wf.path)) == [PublicSummaries.folderName] && ((try? fm.attributesOfItem(atPath: pub.path))?[.posixPermissions] as? Int) == 0o700,
+          "…which is the widget's own, 0700; the file an earlier version kept outside it is gone")
     // 4. made again once an hour whatever changed (and after a wake), the digest deciding about a redraw
     clk = now.addingTimeInterval(1800); w.beat()
     check(w.writes == 1, "nothing changed, half an hour on: no rewrite")
     clk = now.addingTimeInterval(3660); w.beat()
-    let again = CapacityWidgetFeed.load(from: wf)
+    let again = CapacityWidgetFeed.load(from: pub)
     check(w.writes == 2 && asked == 1 && again?.written == clk && again?.frames.first?.at == clk, "an hour on with nothing changed: the file is made again for the new moment, no redraw asked for (\(w.writes) writes, \(asked) asks; changes \(String(describing: f0?.changes.prefix(3).map(\.amount))) / \(String(describing: again?.frames.first?.changes.prefix(3).map(\.amount))); total \(f0?.total ?? -1) / \(again?.frames.first?.total ?? -1); pace \(String(describing: f0?.paceWeek)) / \(String(describing: again?.frames.first?.paceWeek)); renewals \(f0?.renewals == again?.frames.first?.renewals); spend \(f0?.spend == again?.frames.first?.spend); cells \(f0?.cells == again?.frames.first?.cells))")
     clk = now.addingTimeInterval(3700); w.wake()
     check(w.writes == 3 && asked == 1, "after a wake the file is made again (\(w.writes) writes, \(asked) asks)")
@@ -1955,8 +1961,9 @@ do {
     // 9. a file that can't be written while addresses are hidden: the old one is taken away
     blurNow = true; clk = now.addingTimeInterval(7600)
     try? fm.removeItem(at: url); try? fm.createDirectory(at: url.appendingPathComponent("blocks"), withIntermediateDirectories: true)   // (a folder where the file goes: the rename fails)
+    try? Data(ann.utf8).write(to: earlier)
     gathered = named; w2.privacyChanged()
-    check(!fm.fileExists(atPath: url.path) && w2.writes == 2, "the file can't be written while addresses are hidden: nothing is left in its place (\(w2.writes))")
+    check(!fm.fileExists(atPath: url.path) && !fm.fileExists(atPath: earlier.path) && w2.writes == 2, "the file can't be written while addresses are hidden: nothing is left in its place, nor where an earlier version kept it (\(w2.writes))")
     try? fm.createDirectory(at: url.appendingPathComponent("blocks"), withIntermediateDirectories: true)
     blurNow = false; clk = now.addingTimeInterval(7700); w2.privacyChanged()
     check(fm.fileExists(atPath: url.appendingPathComponent("blocks").path) && w2.writes == 2, "...and with addresses shown the old file stays (no removal)")
@@ -1966,7 +1973,7 @@ do {
 
     // 10. no agent: the app takes the file away itself, and asks for the redraw
     let af = URL(fileURLWithPath: home + "/capwidget-app")
-    try? fm.removeItem(at: af); try? fm.createDirectory(at: af, withIntermediateDirectories: true)
+    try? fm.removeItem(at: af); try? fm.createDirectory(at: PublicSummaries.folder(in: af), withIntermediateDirectories: true)
     try? Data("{}".utf8).write(to: CapacityWidgetWriter.url(in: af))
     var reloads = 0
     CapacityWidgetWriter.hideWithoutAgent(hidden: false, agentRuns: false, folder: af) { reloads += 1 }
@@ -1975,6 +1982,14 @@ do {
     CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: false, folder: af) { reloads += 1 }
     CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: false, folder: af) { reloads += 1 }
     check(!fm.fileExists(atPath: CapacityWidgetWriter.url(in: af).path) && reloads == 1, "addresses hidden with no agent: the file is removed and the redraw asked for, once")
+    // (an earlier version's file likewise: plain files only)
+    let old = af.appendingPathComponent("capacity.json"), elsewhere = af.appendingPathComponent("elsewhere")
+    try? Data("{}".utf8).write(to: old)
+    CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: false, folder: af) { reloads += 1 }
+    check(!fm.fileExists(atPath: old.path) && reloads == 2, "…an earlier version's file too")
+    try? Data("{}".utf8).write(to: elsewhere); try? fm.createSymbolicLink(at: old, withDestinationURL: elsewhere)
+    CapacityWidgetWriter.hideWithoutAgent(hidden: true, agentRuns: false, folder: af) { reloads += 1 }
+    check((try? fm.destinationOfSymbolicLink(atPath: old.path)) != nil && fm.fileExists(atPath: elsewhere.path) && reloads == 2, "…but a link of that name is left alone")
     try? fm.removeItem(at: af)
 }
 

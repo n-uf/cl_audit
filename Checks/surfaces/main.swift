@@ -906,16 +906,25 @@ do {
             if l.contains("section not found") { reads.append(l) }
         }
     }
-    // the widget: built on its own, and it may read the profiles file for its profiles and their seats (its decoder, until it
-    // takes the record's answer), but never the sign-in files or the folder's address itself
-    for f in ["WidgetViews.swift", "CapacityWidgetFeed.swift"] {
+    // the widget: built on its own, it reads the summaries cl_audit writes for it (Sources/PublicSummaries.swift) and nothing else: never the
+    // sign-in files, nor the profiles file or a record, which its sandbox doesn't open to it
+    let beyondWidget = fileReads + ["accounts.json", "status/", "\"status\"", "StatusCodec", "StatusRecord(", "Data(contentsOf", "String(contentsOf", "Store.", "AppPlaces"]
+    for f in ["Widget.swift", "WidgetViews.swift", "CapacityWidgetFeed.swift", "../Sources/PublicSummaries.swift"] {
         let lines = (try? String(contentsOf: widgetSrc.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? ["(missing Widget/\(f))"]
         for (i, l) in lines.enumerated() where !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
-            for p in fileReads where l.contains(p) { reads.append("Widget/\(f):\(i + 1) \(p)") }
+            for p in beyondWidget where l.contains(p) { reads.append("Widget/\(f):\(i + 1) \(p)") }
             if l.hasPrefix("(missing") { reads.append(l) }
         }
     }
     check(reads.isEmpty, "no screen reads .claude.json, config.json, the app's log or a seat itself: \(reads)")
+    // its sandbox: the one folder, read only; and the writer of that folder isn't in the widget
+    let rights = NSDictionary(contentsOf: widgetSrc.appendingPathComponent("widget.entitlements")) as? [String: Any] ?? [:]
+    check(Set(rights.keys) == ["com.apple.security.app-sandbox", "com.apple.security.temporary-exception.files.home-relative-path.read-only"]
+          && rights["com.apple.security.app-sandbox"] as? Bool == true
+          && rights["com.apple.security.temporary-exception.files.home-relative-path.read-only"] as? [String]
+              == ["/Library/Application Support/usage-n-uf/\(PublicSummaries.folderName)/"], "the widget's sandbox opens public-summaries, to read, and nothing else: \(rights)")
+    let widgetShares = (try? fm.contentsOfDirectory(atPath: widgetSrc.deletingLastPathComponent().appendingPathComponent("SwiftPM/cl_audit_widget").path)) ?? []
+    check(widgetShares.contains("PublicSummaries.swift") && !widgetShares.contains("PublicSummariesWriter.swift"), "the widget has the summaries' reader, never their writer: \(widgetShares.sorted())")
 
     // every launcher of `claude` (or of the Claude app with CLAUDE_CONFIG_DIR) asks FolderGuard before it starts anything
     func body(_ f: String, from a: String, until b: String) -> String {
@@ -1855,7 +1864,7 @@ do {
     check(Store.status("spt")?.resolved?.clash == nil && Store.status(for: twin)?.weekly == 100,
           "the twin shares the seat: no clash, its card shows the same numbers, and it stays quiet")
     // and the plan: both records have it, so every reader of them, the widget too, shows it on both
-    let widgetShared = AgentFiles.load(from: Store.folder, now: now)
+    let widgetShared = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now)
     check(Store.status("spm")?.plan == "Ultra" && Store.status("spt")?.plan == "Ultra"
           && widgetShared.first { $0.id == "spm" }?.plan == "Ultra" && widgetShared.first { $0.id == "spt" }?.plan == "Ultra",
           "a shared seat's plan shows on both profiles, the widget's too: \(Store.status("spt")?.plan ?? "nil")")
@@ -1876,22 +1885,22 @@ do {
     // limit shows, an old one doesn't
     _ = Store.writeStatus("spl", record(app: appPat, code: mo, reading: mo.email, weekly: 100))
     _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 100, age: 60))
-    var w = AgentFiles.load(from: Store.folder, now: now)
+    var w = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now)
     check(w.first { $0.id == "spl" }.map { $0.week == nil && $0.five == nil && $0.plan == nil && $0.full(now: now) == nil } == true,
           "the widget in the split: no numbers, no plan, nothing full for the profile")
     check(w.first { $0.id == "spm" }?.week == 100 && w.first { $0.id == "spm" }?.full(now: now) != nil, "the widget without the split: the full week, as read")
     _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 100, age: 20 * 60))
-    w = AgentFiles.load(from: Store.folder, now: now)
+    w = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now)
     check(w.first { $0.id == "spm" }.map { $0.week == nil && $0.full(now: now) == nil } == true, "the widget: 20-minute-old numbers never full")
     // the widget's `old` (no time-gone mark) turns where the app's grey tier turns (the read interval's three misses, 30 minutes at least)
     for minutes in [1, 20, 29, 31, 60] {
         _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 40, age: Double(minutes) * 60))
-        let widgetOld = AgentFiles.load(from: Store.folder, now: now).first { $0.id == "spm" }?.old
+        let widgetOld = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now).first { $0.id == "spm" }?.old
         let appStale = cardRow(same, now: now).display.tier == .stale
         check(widgetOld == appStale && appStale == (minutes > 30), "the widget's old numbers flip with the app's grey tier (\(minutes) min: widget \(String(describing: widgetOld)), app \(appStale))")
     }
     _ = Store.writeStatus("spm", record(app: .unknown, code: mo, reading: mo.email, weekly: 40, age: 31 * 60))
-    check(AgentFiles.load(from: Store.folder, now: now).first { $0.id == "spm" }.map { $0.weekElapsed(now: now) == nil && $0.fableElapsed(now: now) == nil } == true,
+    check(AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now).first { $0.id == "spm" }.map { $0.weekElapsed(now: now) == nil && $0.fableElapsed(now: now) == nil } == true,
           "old numbers: the widget draws no time-gone mark, Fable's included")
     // Time gone reads Mark wherever nobody picked Bar: the widget's file, the dashboard's preference, a move's setting
     func look(_ json: String) -> WidgetLook? { try? JSONDecoder().decode(WidgetLook.self, from: Data(json.utf8)) }
@@ -1924,7 +1933,7 @@ do {
     renamedRec.resolved = AccountResolver.resolve(same, among: [same], app: .unknown, code: mo, loginEmail: renamedRec.loginEmail,
                                                   loginAccount: mo.account, names: [:], now: now)
     _ = Store.writeStatus("spm", renamedRec)
-    w = AgentFiles.load(from: Store.folder, now: now)
+    w = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now)
     check(renamedRec.resolved?.readStale == nil && Store.status(for: same, now: now)?.weekly == 40 && w.first { $0.id == "spm" }?.week == 40,
           "the widget: the seat's id read under another address shows, as on the card (no seat address of its own)")
     var otherRec = renamedRec
@@ -1932,9 +1941,169 @@ do {
                                                 names: [:], now: now)
     otherRec.loginEmail = "else@example.com"; otherRec.numbersOwner = otherRec.loginEmail; otherRec.numbersAccount = nil
     _ = Store.writeStatus("spm", otherRec)
-    w = AgentFiles.load(from: Store.folder, now: now)
+    w = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now)
     check(otherRec.resolved?.readStale == true && Store.status(for: same, now: now)?.weekly == nil && w.first { $0.id == "spm" }?.week == nil,
           "…and another account's reading (stale) shows in neither")
+
+    // what the widget is given (Sources/PublicSummaries.swift, PublicSummariesWriter.swift): a file for each enabled profile and the index,
+    // in the one folder its sandbox opens; nothing in them says whose an account is, or where anything lies
+    do {
+        let base = Store.folder, pub = PublicSummaries.folder(in: base), dir = pub.appendingPathComponent("surfaces")
+        let outside = URL(fileURLWithPath: home + "/summaries-outside")
+        try? fm.removeItem(at: outside); try! fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: outside) }
+        func text(_ u: URL) -> String { (try? String(contentsOf: u, encoding: .utf8)) ?? "" }
+        func file(_ name: String) -> URL { dir.appendingPathComponent(name) }
+        func files() -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted() }
+        func mode(_ u: URL) -> Int? { (try? fm.attributesOfItem(atPath: u.path))?[.posixPermissions] as? Int }
+        func isLink(_ u: URL) -> Bool { (try? fm.destinationOfSymbolicLink(atPath: u.path)) != nil }
+
+        let shown = profile("ps-a", "~/.claude-ps-a", mo)
+        var quiet = profile("ps-b", "~/.claude-ps-b", mo), off = profile("ps-off", "~/.claude-ps-off", pat), named = profile("ps-named", "~/.claude-ps-named", mo)
+        quiet.showFable = false; quiet.accent = .teal; quiet.pollMinutes = 20
+        off.enabled = false
+        named.name = mo.email!
+        var rec = record(app: .unknown, code: mo, reading: mo.email, weekly: 64, age: 60)
+        rec.noFiveHour = nil; rec.fiveHour = 12; rec.fiveHourResets = now.addingTimeInterval(3600)
+        rec.scoped = [ScopedLimit(name: "Fable", percent: 7, resets: now.addingTimeInterval(86400))]
+        rec.expectedEmail = mo.email; rec.numbersAccount = mo.account; rec.numbersOrganization = mo.organization
+        rec.problem = "couldn't read ~/.claude-ps-a for \(mo.email!)"; rec.renewNote = "signed in as \(mo.email!)"; rec.source = "~/.claude-ps-a/usage.json"
+        try! Store.save([shown, quiet, off, named])
+        for p in [shown, quiet, off, named] { _ = Store.writeStatus(p.id, rec) }
+        check(files() == ["index.json", "ps-a.json", "ps-b.json", "ps-named.json"], "a summary for each enabled profile and the index, nothing else: \(files())")
+        check(PublicSummaries.index(in: pub) == PublicSummaries.Index(allDisabled: false, order: ["ps-a", "ps-b", "ps-named"]), "the index: the enabled profiles in their order")
+        check(mode(pub) == 0o700 && mode(dir) == 0o700 && files().allSatisfy { mode(file($0)) == 0o600 }, "the folders are 0700, the files 0600")
+
+        // no address, folder, id or token: neither by what the files say nor by the keys they have
+        let secrets = ["@", "example.com", mo.account, mo.organization!, pat.account, pat.organization!, ".claude", "~/", home, "usage.json", "signed in", "couldn't"]
+        let said = files().map { text(file($0)) }
+        check(said.allSatisfy { t in !t.isEmpty && !secrets.contains { t.contains($0) } }, "no summary holds an address, a folder, an account's or an organisation's id, or a record's own words: \(said)")
+        let keys: Set = ["schemaVersion", "id", "name", "accent", "pollMinutes", "showFable", "updatedAt", "plan", "noFiveHour", "ended", "fiveHour", "fiveHourResets",
+                         "weekly", "weeklyResets", "fable", "fableResets"]
+        for n in files() where n != "index.json" {
+            let j = (try? JSONSerialization.jsonObject(with: Data(text(file(n)).utf8))) as? [String: Any] ?? ["(unreadable)": 1]
+            check(Set(j.keys).isSubset(of: keys), "\(n) has only the keys a widget draws from: \(j.keys.sorted())")
+        }
+        let given = AgentFiles.load(from: pub, now: now)
+        check(given.map(\.id) == ["ps-a", "ps-b", "ps-named"] && given.map(\.name) == ["Ps-A", "Ps-B", "hidden address"] && given.map(\.accent) == ["orange", "teal", "orange"],
+              "the widget's profiles: their names and colours, and no address for one named by its address (\(given.map(\.name)))")
+        check(given[0].fable == 7 && given[1].fable == nil && PublicSummaries.surface("ps-b", in: pub)?.fable == nil && given[0].five == 12 && given[0].week == 64,
+              "their numbers; Fable's only where the profile shows it, and not in the other's file at all")
+
+        // the same answer as the whole rule gave when the widget read the record itself, whatever the record and however much time has gone since
+        func whole(_ p: AccountEntry, _ r: StatusRecord, _ at: Date) -> [AnyHashable?] {
+            let ages = AgentFiles.ages(pollMinutes: p.pollMinutes), raw = r.current(now: at), s = raw.shown(raw.headline(now: at, ages: ages), now: at)
+            let f = p.showFable ? s.scoped?.first { $0.name == "Fable" } : nil
+            return [s.fiveHour, s.fiveHourResets, s.weekly, s.weeklyResets, f?.percent, f?.resets, s.updatedAt, s.plan, s.noFiveHour ?? false, s.noPlan]
+        }
+        func halves(_ p: AccountEntry, _ r: StatusRecord, _ at: Date) -> [AnyHashable?] {
+            let w = AgentFiles.profile(PublicSummaries.surface(p, record: r), now: at)
+            return [w.five, w.fiveResets, w.week, w.weekResets, w.fable, w.fableResets, w.updated, w.plan, w.noFive, w.ended]
+        }
+        var fullRec = rec; fullRec.fiveHour = 100; fullRec.weekly = 100; fullRec.scoped = [ScopedLimit(name: "Fable", percent: 100, resets: nil)]
+        var cases: [(String, StatusRecord)] = [("as read", rec), ("full", fullRec), ("the split", record(app: appPat, code: mo, reading: mo.email, weekly: 100)), ("another account's reading", otherRec)]
+        for state in ["expired", "noLogin", "noPlan", "denied", "failed(500)"] {
+            for base in [rec, fullRec] {
+                var r = base; r.state = state; cases.append((state, r))
+                r.numbersShared = true; cases.append((state + ", shared", r))
+            }
+        }
+        for base in [rec, fullRec] {
+            var r = base; r.ownerUnconfirmed = true; cases.append(("unconfirmed", r))
+            r = base; r.updatedAt = nil; cases.append(("undated", r))
+            r = base; r.noFiveHour = true; r.fiveHour = nil; r.fiveHourResets = nil; cases.append(("no 5-hour limit", r))
+        }
+        for (what, r) in cases {
+            for (p, later) in [shown, quiet].flatMap({ p in [0, 7, 25, 45, 61, 1500, 3000].map { (p, Double($0) * 60) } }) {
+                let at = now.addingTimeInterval(later), a = whole(p, r, at), b = halves(p, r, at)
+                if a != b { check(false, "\(what), \(p.id), \(Int(later / 60)) min on: the summary says \(b), the record \(a)") }
+            }
+        }
+        check(cases.count == 30, "the summary's answer is the record's own, now and later (\(cases.count) records)")
+        let stamp = (try? fm.attributesOfItem(atPath: file("ps-a.json").path))?[.systemFileNumber] as? Int
+        PublicSummaries.sync()
+        check((try? fm.attributesOfItem(atPath: file("ps-a.json").path))?[.systemFileNumber] as? Int == stamp, "nothing changed: nothing is written again")
+
+        // what belongs to no enabled profile goes, plain files only; a link in the folder is neither read, followed nor taken away
+        put(file("ps-gone.json").path, "{}"); put(file("notes.txt").path, "kept"); put(outside.path + "/target.json", text(file("ps-a.json")))
+        try! fm.createSymbolicLink(at: file("ps-link.json"), withDestinationURL: outside.appendingPathComponent("target.json"))
+        quiet.enabled = false
+        try! Store.save([shown, quiet, off, named])
+        check(files() == ["index.json", "notes.txt", "ps-a.json", "ps-link.json", "ps-named.json"] && fm.fileExists(atPath: outside.path + "/target.json"),
+              "a profile turned off, or gone: its summary goes, the index stays, a link and what it leads to are left (\(files()))")
+        try? fm.removeItem(at: file("ps-link.json")); try? fm.removeItem(at: file("notes.txt"))
+        Store.removeStatus("ps-a")
+        check(AgentFiles.load(from: pub, now: now).first.map { $0.id == "ps-a" && $0.week == nil && $0.updated == nil } == true, "a record that is removed takes its numbers out of the summary")
+        _ = Store.writeStatus("ps-a", rec)
+
+        // a file that is a link, garbled, too large, of another version or another profile's is no summary
+        let good = try! Data(contentsOf: file("ps-a.json"))
+        func reads(_ bytes: Data) -> Bool { try! bytes.write(to: file("ps-a.json")); return AgentFiles.load(from: pub, now: now).contains { $0.id == "ps-a" } }
+        check(reads(good) && !reads(Data("{ not".utf8)) && !reads(Data()) && !reads(good + Data(repeating: 32, count: PublicSummaries.maxSurface))
+              && !reads(Data(String(decoding: good, as: UTF8.self).replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":2").utf8))
+              && !reads(try! Data(contentsOf: file("ps-named.json"))), "a summary that is garbled, empty, too large, newer or another profile's isn't read")
+        try! fm.removeItem(at: file("ps-a.json")); try! fm.createSymbolicLink(at: file("ps-a.json"), withDestinationURL: outside.appendingPathComponent("target.json"))
+        let target = text(outside.appendingPathComponent("target.json"))
+        check(!AgentFiles.load(from: pub, now: now).contains { $0.id == "ps-a" }, "…nor one that is a link")
+        PublicSummaries.sync()
+        check(!isLink(file("ps-a.json")) && mode(file("ps-a.json")) == 0o600 && AgentFiles.load(from: pub, now: now).first?.id == "ps-a" && text(outside.appendingPathComponent("target.json")) == target,
+              "the next write takes the link's place and never goes through it")
+        for bad in ["{ not", "", #"{"schemaVersion":2,"allDisabled":true,"order":["ps-a"]}"#, #"{"schemaVersion":1,"allDisabled":false,"order":["../../ps-a","ps-a/../ps-a",""]}"#] {
+            put(file("index.json").path, bad)
+            check(AgentFiles.load(from: pub, now: now).isEmpty && !AgentFiles.allDisabled(in: pub), "an index that can't be read, or leads elsewhere: no profiles, and nothing said of them (\(bad))")
+        }
+        PublicSummaries.sync()
+
+        // a profiles file that can't be read is no empty one; every profile disabled is said
+        let list = try! Data(contentsOf: Store.configURL)
+        put(Store.configURL.path, "{ not"); PublicSummaries.sync()
+        check(PublicSummaries.index(in: pub)?.order == ["ps-a", "ps-named"], "the profiles file can't be read: the summaries stay as they are")
+        try! list.write(to: Store.configURL)
+        try! Store.save([off])
+        check(AgentFiles.load(from: pub, now: now).isEmpty && AgentFiles.allDisabled(in: pub) && files() == ["index.json"], "every profile disabled: said, with no summary left")
+
+        // names: a profile called "index" has a file beside the index; an id that could lead out of the folder names none
+        try! Store.save([profile("index", "~/.claude-ps-index", nil), shown])
+        check(AgentFiles.load(from: pub, now: now).map(\.id) == ["index", "ps-a"] && PublicSummaries.index(in: pub)?.order == ["index", "ps-a"], "a profile called “index” and the index don't meet: \(files())")
+        check(["", ".", "..", "../x", "a/b", "/x", "a\0b", ".x", "a..b", String(repeating: "x", count: 201)].allSatisfy { PublicSummaries.surfaceName($0) == nil }
+              && PublicSummaries.surfaceName("work-2") == "work-2.json" && PublicSummaries.surfaceName("Index") != "Index.json", "only a plain name is a file's")
+        try! Store.save([profile("../ps-out", "~/.claude-ps-out", nil), shown])
+        check(PublicSummaries.index(in: pub)?.order == ["ps-a"] && !fm.fileExists(atPath: pub.appendingPathComponent("ps-out.json").path), "an id that leads out of the folder is left out, and nothing is written there")
+
+        // the folder itself a link: nothing is written through it, and nothing read
+        for (at, what) in [(pub.path, "public-summaries"), (dir.path, "surfaces")] {
+            let aside = outside.path + "/aside-\(what)", empty = outside.path + "/empty-\(what)"
+            try! fm.moveItem(atPath: at, toPath: aside); try! fm.createDirectory(atPath: empty, withIntermediateDirectories: true)
+            try! fm.createSymbolicLink(atPath: at, withDestinationPath: empty)
+            put(empty + "/capacity.json", "kept")
+            PublicSummaries.sync(); try? WidgetLook(plate: .black).save(); PublicSummaries.remove(PublicSummaries.capacityName, base: base)
+            check((try? fm.contentsOfDirectory(atPath: empty)) == ["capacity.json"] && isLink(URL(fileURLWithPath: at)), "\(what) is a link: nothing is written, or taken away, through it")
+            unlink(at); try! fm.createSymbolicLink(atPath: at, withDestinationPath: aside)
+            check(AgentFiles.load(from: pub, now: now).isEmpty, "…nor read (\(what))")
+            unlink(at); try! fm.moveItem(atPath: aside, toPath: at)
+        }
+
+        // the look: taken over once from where an earlier version kept it, which stays as it is; anything that is no look reads as the default
+        let looks = outside.appendingPathComponent("looks"), earlier = looks.appendingPathComponent("widget.json"), newer = PublicSummaries.folder(in: looks)
+        try! fm.createDirectory(at: looks, withIntermediateDirectories: true)
+        PublicSummaries.migrateLook(base: looks)
+        check(!fm.fileExists(atPath: newer.path) && WidgetLook.load(from: newer) == WidgetLook(), "no look saved yet: the default, and nothing is made")
+        let bar = #"{"design":"pace","plate":"silver","timeGone":"bar","timeGoneChosen":true}"#
+        put(earlier.path, bar); put(looks.path + "/accounts.json", "profiles")
+        PublicSummaries.migrateLook(base: looks)
+        check(WidgetLook.load(from: newer) == WidgetLook(plate: .silver, design: .pace, timeGone: .bar, timeGoneChosen: true) && mode(newer.appendingPathComponent("widget.json")) == 0o600,
+              "an earlier version's look is taken over")
+        check(text(earlier) == bar && text(looks.appendingPathComponent("accounts.json")) == "profiles", "…its own file, and the profiles file, are left as they were")
+        try! WidgetLook(plate: .black).save(base: looks); PublicSummaries.migrateLook(base: looks)
+        check(WidgetLook.load(from: newer) == WidgetLook(plate: .black), "…once: a look saved since stays")
+        for bad in ["[", "", String(repeating: " ", count: PublicSummaries.maxLook) + bar] {
+            put(newer.path + "/widget.json", bad)
+            check(WidgetLook.load(from: newer) == WidgetLook(), "a look that can't be read, or is too large: the default")
+        }
+        try? fm.removeItem(at: newer.appendingPathComponent("widget.json")); try! fm.createSymbolicLink(at: newer.appendingPathComponent("widget.json"), withDestinationURL: earlier)
+        check(WidgetLook.load(from: newer) == WidgetLook(), "…and one that is a link")
+        for id in ["ps-a", "ps-b", "ps-off", "ps-named"] { Store.removeStatus(id) }
+    }
 
     // the owner arrives later: numbers read with a token whose account isn't known yet are held (none shown, no alert);
     // when its account comes back they are taken, with their alerts (spm: no split, Claude Code's account in use)
@@ -3058,7 +3227,7 @@ MainActor.assumeIsolated {
     // the widget reads the same record: "Plan ended", no numbers
     var widgetEnded = endedRec; widgetEnded.state = "noPlan"
     _ = Store.writeStatus(e.id, widgetEnded)
-    let widgetsOwn = AgentFiles.load(from: Store.folder, now: now).first { $0.id == e.id }      // (in two steps: one expression is too much for the type checker)
+    let widgetsOwn = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now).first { $0.id == e.id }      // (in two steps: one expression is too much for the type checker)
     let endedBare = widgetsOwn.map { p -> Bool in p.ended && p.week == nil && p.five == nil && p.plan == nil } ?? false
     check(endedBare, "the plan ended: the widget's profile is the ended one, with no numbers")
     // Terminal signed out, its sign-in expired or on another account, with no numbers: the menu bar icon says "sign in" (never

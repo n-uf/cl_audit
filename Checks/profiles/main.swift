@@ -447,9 +447,10 @@ do {
         let dock = app.managerDockMenu().items.map(\.title)
         check(dock.filter { $0.hasPrefix("Open Claude ") } == on.map { "Open Claude \($0.capitalized)" } && dock.contains("All profiles disabled…") == none
               && !dock.contains { $0.hasPrefix("Set up") }, "\(what): cl_audit's Dock menu (\(dock))")
-        // the widget reads the file by itself
+        // the widget reads its summaries by itself
         // (handed the throwaway folder: by itself it looks in the real home, as its own is its sandbox's)
-        check(AgentFiles.load(from: Store.folder).map(\.id) == on && AgentFiles.allDisabled(in: Store.folder) == none, "\(what): the widget")
+        let summaries = PublicSummaries.folder(in: Store.folder)
+        check(AgentFiles.load(from: summaries).map(\.id) == on && AgentFiles.allDisabled(in: summaries) == none, "\(what): the widget")
         // capacity: totals of the enabled ones, the widget's message, the menu bar's item
         let inputs = Capacity.inputs(list, record: { _ in nil }, history: { _ in [] })
         let cap = Capacity.model(inputs, now: Date(), calendar: utc), whole = Capacity.model(inputs, now: Date(), calendar: utc, all: true)
