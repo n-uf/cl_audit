@@ -111,7 +111,7 @@ extension DashboardSettings {
         let p = usagePreview
         let mark = p == nil ? Agent.readMark() : nil
         let health = p?.health ?? Agent.health(mark)
-        let newest = p.map { $0.newest } ?? Store.load().compactMap { Store.status($0.id)?.updatedAt }.max()
+        let newest = p.map { $0.newest } ?? Store.active().compactMap { Store.status($0.id)?.updatedAt }.max()
         let stoppedSince = p.map { $0.stoppedSince } ?? mark?.beat
         let allowed = p.map { Optional($0.allowed) } ?? AlertsPermission.shared.allowed
         let stopped: Bool = { if case .stopped = health { return !starter.starting }; return false }()
@@ -120,6 +120,8 @@ extension DashboardSettings {
                             stopped: stopped, whyNot: stopped && starter.failures >= 3 ? reason() : nil)
         }
         switch health {
+        case .reading where p == nil && ActiveProfiles.allDisabled(Store.load()):
+            return value("Nothing to read", ["· all profiles disabled", "· all disabled"], .normal)
         case let .reading(n, lo, hi):
             let profiles = "· \(n) profile\(n == 1 ? "" : "s")", every = "\(lo == hi ? "\(lo)" : "\(lo)–\(hi)") min"
             return value("Reading usage", [profiles + " · every " + every, profiles + " · " + every, profiles], .ok)

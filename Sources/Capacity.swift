@@ -144,9 +144,12 @@ enum Capacity {
         var status: StatusRecord?
         /// LimitHistory.load(id): the profile's weekly percent readings, oldest first.
         var history: [LimitSnapshot] = []
+        /// The profile is enabled. A disabled one is in no total, pace, timeline or spend (`model`); Settings ▸ Billing still lists
+        /// what is recorded of its account (CapacityBilling).
+        var enabled = true
 
-        init(id: String, name: String, seat: Seat?, plan: PlanFacts? = nil, status: StatusRecord? = nil, history: [LimitSnapshot] = []) {
-            self.id = id; self.name = name; self.seat = seat; self.plan = plan; self.status = status; self.history = history
+        init(id: String, name: String, seat: Seat?, plan: PlanFacts? = nil, status: StatusRecord? = nil, history: [LimitSnapshot] = [], enabled: Bool = true) {
+            self.id = id; self.name = name; self.seat = seat; self.plan = plan; self.status = status; self.history = history; self.enabled = enabled
         }
     }
 

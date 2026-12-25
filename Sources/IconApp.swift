@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // alerts come from cl_audit: macOS asks once, here, while the window is open (when a profile has them on, its
         // usage alerts or Waiting on you's notifications)
-        if Store.load().contains(where: { $0.notify || ($0.waiting.map { $0.notify != .off } ?? false) }) {
+        if Store.active().contains(where: { $0.notify || ($0.waiting.map { $0.notify != .off } ?? false) }) {
             let center = UNUserNotificationCenter.current()
             center.getNotificationSettings { s in
                 guard s.authorizationStatus == .notDetermined else {
@@ -106,6 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.showMain(page: .settings, account: account, section: section)
     }
     @objc func showMainScreen() { manager.showMain() }
+    /// Settings at the first profile's page, whose Profile card turns it on (the Dock menu's line while every profile is disabled).
+    @objc func showDisabledProfiles() { manager.closePalette(); manager.showMain(page: .settings, account: Store.load().first?.id) }
 
     /// A click on the Capacity widget (cl-audit://dashboard) opens the Dashboard, also while cl_audit is open with no window (a plain click
     /// on a widget would only show the launcher then). No other address does anything.
@@ -216,10 +218,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return m
         }
         let list = Store.load()
-        for e in list {
+        for e in ActiveProfiles.enabled(list) {
             let i = NSMenuItem(title: "Open Claude \(e.name)", action: #selector(openAccountFromMenu(_:)), keyEquivalent: "")
             i.target = self; i.representedObject = e.id; m.addItem(i)
         }
+        // every one disabled: said, and a click leads to the first one's page, where it is turned on
+        if ActiveProfiles.allDisabled(list) { add(ActiveProfiles.allDisabledTitle + "…", #selector(showDisabledProfiles)) }
         // no profile yet (or only the "main" an older version made by itself): the way in is the first-run page
         if FirstRun.needed(list) { add("Set up cl_audit…", #selector(showSettingsWindow)) }
         m.addItem(.separator())

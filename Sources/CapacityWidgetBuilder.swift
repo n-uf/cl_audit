@@ -90,6 +90,11 @@ enum CapacityWidgetBuilder {
         f.unit = unit; f.accounts = t.accounts; f.counted = t.counted
         guard !m.lines.isEmpty else {
             f.kind = .message
+            if m.allDisabled {
+                f.message = CapacityMessage(title: ActiveProfiles.allDisabledTitle, detail: "Turn a profile on in cl_audit's Settings and its week is added up here.")
+                f.short = ActiveProfiles.allDisabledTitle
+                return f
+            }
             f.message = CapacityMessage(title: "No profiles yet", detail: "Add a profile in cl_audit and its week is added up here.")
             f.short = "No profiles yet"
             return f

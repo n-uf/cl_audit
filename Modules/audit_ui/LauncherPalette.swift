@@ -28,6 +28,8 @@ public struct PaletteValue {
     }
     /// The profiles the filter lets through, the chosen one among them, and how many there are in all.
     public var rows: [Row] = [], selected = 0, profiles = 0
+    /// Every profile is disabled: the words that say so.
+    public var allDisabled: DisabledNote.Words?
     public var query = ""
     /// The capacity block is there: switched on, something to say, and a profile to say it of.
     public var showsBlock = false
@@ -42,6 +44,8 @@ public struct PaletteActions {
     /// The filter changed: the row to start on is chosen again.
     public var filtered: () -> Void = {}
     public var settings: () -> Void = {}
+    /// Where a disabled profile is turned on.
+    public var enable: () -> Void = {}
     /// A click on the clear rest under the box.
     public var dismiss: () -> Void = {}
     public init() {}
@@ -197,7 +201,9 @@ public struct PaletteView: View {
     private func rowsList(_ v: PaletteValue) -> some View {
         VStack(spacing: 6) {
             if v.rows.isEmpty {
-                if v.profiles == 0 {
+                if let off = v.allDisabled {
+                    DisabledNote(words: off, onMaterial: true, open: actions.enable).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.vertical, 6)
+                } else if v.profiles == 0 {
                     Button("Set up cl_audit", action: actions.settings).padding(.vertical, 14)
                 } else {
                     Text("No account matches.").font(.callout).foregroundStyle(.secondary).padding(.vertical, 14)

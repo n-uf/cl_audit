@@ -69,6 +69,8 @@ import ProfileCore
     private var inputs: [Capacity.ProfileInput] = []
     private var gathered: Date?
     private var model: Capacity.Model
+    /// The same with the disabled profiles' accounts in it (Capacity.model's `all`): what Billing lists and the register is told.
+    private var recorded: Capacity.Model
     private var observer: NSObjectProtocol?
     /// How many places showing billing are on screen (on the Dashboard's window: it is "seen" while the window can be seen); the reading
     /// of the files is stale when the profiles changed while none was.
@@ -104,6 +106,7 @@ import ProfileCore
         let p = CapacityPrefsStore.load(defaults)
         prefs = p
         model = Capacity.model([], prefs: p, now: clock(), calendar: calendar)
+        recorded = model
         // (weak: the source lives in this object, so a strong reference back would keep the two alive for ever)
         weak var holder: CapacityBilling?
         source = BillingSource(edit: { key, e in holder?.apply(key, e) })
@@ -303,8 +306,10 @@ import ProfileCore
     private func push(worked: Capacity.Model? = nil) {
         pushes += 1
         model = worked ?? Capacity.model(inputs, prefs: prefs, now: clock(), calendar: calendar)
-        let rows = Self.rows(model, prefs: prefs, review: reviewWords)
-        source.set(accounts: rows, total: Self.total(model, rows: rows))
+        // (what is recorded of a disabled profile's account stays listed, and told to the register as it was; the month's total is the
+        // enabled ones')
+        recorded = inputs.allSatisfy(\.enabled) ? model : Capacity.model(inputs, prefs: prefs, now: model.at, calendar: calendar, all: true)
+        source.set(accounts: Self.rows(recorded, prefs: prefs, review: reviewWords), total: Self.total(model, rows: Self.rows(model, prefs: prefs)))
         choices.value = Self.choices(prefs)
         if loaded {
             card.value = CapacityCardBuilder.value(model, prefs: prefs, calendar: calendar)
@@ -435,7 +440,7 @@ import ProfileCore
     private func resolveRegister() {
         guard background, let b = book, b.revision != resolvedRevision else { return }
         resolvedRevision = b.revision
-        let pays = Dictionary(model.lines.map { ($0.key, $0.payment) }, uniquingKeysWith: { a, _ in a }), now = clock()
+        let pays = Dictionary(recorded.lines.map { ($0.key, $0.payment) }, uniquingKeysWith: { a, _ in a }), now = clock()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let found = Self.disputed(b, payments: pays, now: now)
             DispatchQueue.main.async {

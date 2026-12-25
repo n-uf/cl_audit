@@ -22,6 +22,7 @@ final class WidgetPrefs: ObservableObject {
 /// The profiles as the widget reads them, again whenever they change.
 private final class WidgetProfiles: ObservableObject {
     @Published private(set) var list = AgentFiles.load()
+    var allDisabled: Bool { list.isEmpty && AgentFiles.allDisabled() }
     private var observer: NSObjectProtocol?
 
     init() {
@@ -57,7 +58,10 @@ extension WidgetCard where Content == WidgetContent, Plate == WidgetPlate {
             case .plate(let id): l.plate = WidgetLook.Plate(rawValue: id) ?? l.plate
             }
             prefs.set(l)
-        }, content: { WidgetContent(profiles: ($0.object as! WidgetProfiles).list, look: prefs.look, size: .medium) },
+        }, content: { o in
+            let p = o.object as! WidgetProfiles
+            return WidgetContent(profiles: p.list, look: prefs.look, size: .medium, allDisabled: p.allDisabled)
+        },
         plate: { WidgetPlate(plate: prefs.look.plate) })
     }
 }

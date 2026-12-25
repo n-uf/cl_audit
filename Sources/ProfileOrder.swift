@@ -6,8 +6,8 @@
 // profile file from before keeps its order. The Dock icons stay where they are in the Dock; the Dock is macOS's, and
 // they're moved there by hand. (The dragging itself and the lists are audit_ui's: ProfileDrag.swift, ProfileOrderViews.swift.)
 
+import AppKit
 import audit_ui
-import Foundation
 import WidgetKit
 
 enum ProfileOrder {
@@ -96,10 +96,17 @@ extension SettingsModel {
 // MARK: - The others follow it at once
 
 extension ManagerUI {
-    /// The profiles file changed: a new order shows on the dashboard (cards, profile keys, history) and in the
-    /// launcher right away, not at the next 10-second look.
+    /// The profiles file changed: a new order, or a profile disabled or enabled, shows on the dashboard (cards, profile keys,
+    /// history) and in the launcher right away, not at the next 10-second look.
     func followOrder() {
-        let ids = Store.load().map(\.id)
+        let list = Store.load(), ids = list.map(\.id)
+        // (nothing to follow while neither was ever shown: they read the file as they open)
+        if !model.order.isEmpty, Set(ActiveProfiles.enabled(list).map(\.id)) != Set(model.rows.map(\.id)) {
+            Animated.change(still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { model.reload() }
+            stats.reload()
+            if paletteShown { week.reload(hidden: model.hidden) }
+            return
+        }
         guard ProfileOrder.reordered(from: model.rows.map(\.id), to: ids)
                 || ProfileOrder.reordered(from: stats.accounts.map(\.id), to: ids) else { return }
         model.reload()
@@ -240,13 +247,15 @@ extension ProfileTiles {
 
 extension LauncherModel {
     /// A profile dropped on the dashboard (a card among the shown cards, a key among the strip's keys): `to` is its place
-    /// among `shown`, and the others, hidden ones included, keep their places. The rows take the new order at once (no
+    /// among `shown`, and the others, hidden and disabled ones included, keep their places. The rows take the new order at once (no
     /// wait for the file) and `save` saves it with the tile bar's own save. The new order, or nil when nothing moved.
     @discardableResult
     func move(_ id: String, to: Int, among shown: [String], save: ([String]) -> Void) -> [String]? {
-        let all = rows.map(\.id)
+        // (every profile in order, the disabled ones too, as the last look had them)
+        let all = Set(order).isSuperset(of: rows.map(\.id)) ? order : rows.map(\.id)
         let ids = ProfileOrder.moving(id, to: to, among: shown, in: all)
         guard ids != all else { return nil }
+        order = ids
         rows = ProfileOrder.apply(ids, to: rows, id: \.id)
         save(ids)
         return ids
