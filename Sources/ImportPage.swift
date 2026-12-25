@@ -135,7 +135,7 @@ extension MoveSteps {
         self.init(live: LiveValue([model, runner, AddressPrivacy.shared]) {
             Value(made: runner.madeProfiles.map { m in
                 Made(id: m.id, name: m.name, steps: MoveWords.steps(m, tasks: Self.tasks(m.id, model, runner)),
-                     addsToDock: m.inDock && model.accounts.contains { $0.id == m.id && $0.iconHidden })
+                     addsToDock: m.inDock && model.accounts.contains { $0.id == m.id && $0.enabled && $0.iconHidden })
             }, dockBusy: model.dockRestarting != nil, undoes: runner.isRunning, busy: runner.moveBusy, note: runner.moveNote)
         }, addToDock: { model.setUsageInDock($0, true) }, undo: { runner.undoMove() })
     }

@@ -117,7 +117,7 @@ extension PluginProfile: Decodable {
     /// AccountEntry's keys for the fields the tile and its menu use. A new field the face or the menu reads must be added
     /// here, to init(from:) and to PluginProfile(_ e:) (DockTileApps.swift); Checks/docktile compares the two.
     private enum Keys: String, CodingKey {
-        case id, name, label, style, timeGone, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, dockOpensClaude
+        case id, name, label, style, timeGone, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, dockOpensClaude, enabled
         case opensFromDock, clickAction, clickShowsDetails       // files before Open Claude (read, never written)
     }
 
@@ -137,7 +137,7 @@ extension PluginProfile: Decodable {
         accent = get(.accent)
         windowDot = get(.windowDot) ?? true
         claudeWindow = get(.claudeWindow) ?? true
-        let dock = !(get(.iconHidden) ?? false)
+        let dock = (get(.enabled) ?? true) && !(get(.iconHidden) ?? false)
         let opens = get(.dockOpensClaude)
             ?? Self.opensClaudeBefore(opensFrom: get(.opensFromDock), click: get(.clickAction), clickShowsDetails: get(.clickShowsDetails))
         windowFollowsDock = dock && claudeWindow && opens
