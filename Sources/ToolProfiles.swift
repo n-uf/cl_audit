@@ -916,6 +916,12 @@ struct ToolProfilesStore: Sendable {
     let statusDirectoryURL: URL
     let lock: ToolFileLock
 
+    /// Creates a sidecar store rooted at `baseFolder`.
+    ///
+    /// By default, `lockURL` shares `accounts.lock` with `Store.edit` (`Sources/Config.swift`).
+    /// `flock` on separate file descriptors is not re-entrant: never call a `ToolProfilesStore`
+    /// write (`save`, `edit`, `removeProfile`, `saveStatus`, `deleteStatus`) inside a `Store.edit`
+    /// closure (or vice versa), as it will deadlock until `lockTimeout` expires.
     init(baseFolder: URL, lockURL: URL? = nil, lockTimeout: TimeInterval = 5.0) {
         self.baseFolder = baseFolder
         self.toolsURL = baseFolder.appendingPathComponent("tools.json", isDirectory: false)
@@ -1243,8 +1249,11 @@ enum ProfileCatalog {
     /// - `.after(anchorID)` tools are inserted immediately after their matching anchor (matching
     ///   first by exact namespaced `CatalogProfileID.rawValue`, then Claude `localID`, then non-Claude
     ///   `localID`). Multiple tools sharing the same anchor preserve their relative `tools.json` order.
-    /// - `.end` tools, as well as `.after(missingOrCyclicID)` tools whose anchor cannot be resolved,
-    ///   are appended at the end in their relative `tools.json` order.
+    /// - `.end` tools are placed in the tail in their relative `tools.json` order.
+    /// - Unresolved `.after(missingID)` roots and broken cycles are promoted into the tail at their
+    ///   relative `tools.json` position among tail anchors, and remaining `.after` dependents then
+    ///   resolve immediately after the promoted entry (e.g. `[a.after(b), E .end, b.after(a)]`
+    ///   merges deterministically as `[a, b, E]`).
     /// - Duplicate `CatalogProfileID`s are ignored (first occurrence wins).
     static func merge(
         claudeProfiles: [ClaudeProfileSummary],

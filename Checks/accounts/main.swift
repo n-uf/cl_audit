@@ -3826,6 +3826,40 @@ do {
     DockManager.readPins = { full }
     check(DockManager.pinState(ann) == true && DockManager.place(of: ann) != nil, "in it: pinned, with its place")
     DockManager.readPins = real
+    // a listed profile's icon app pinned from a non-canonical path is still ours, and a corrupt profiles file fails closed in status
+    do {
+        let prefs = DockPrefs.shared
+        let savedPrefs = (prefs.icons, prefs.claude)
+        let savedPins = DockManager.readPins
+        let copyDir = URL(fileURLWithPath: home + "/NonCanonicalDock")
+        let copyApp = copyDir.appendingPathComponent("cl_audit Ann Copy.app")
+        defer {
+            (prefs.icons, prefs.claude) = savedPrefs
+            DockManager.readPins = savedPins
+            try? fm.removeItem(at: copyDir)
+            try? fm.removeItem(at: Store.configURL)
+        }
+        try? fm.removeItem(at: copyDir)
+        try! fm.createDirectory(at: copyApp.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        (["CFBundleIdentifier": "\(Installer.managerID).ann", "UsageAccountID": "ann"] as NSDictionary)
+            .write(to: copyApp.appendingPathComponent("Contents/Info.plist"), atomically: true)
+        try! Store.save([all[0]])
+        prefs.icons = .together; prefs.claude = .leave
+        let tiles = [other, DockManager.tile(copyApp)]
+        let planned = DockManager.plan(tiles, accounts: [all[0]], prefs: prefs)
+        check(!planned.compactMap(DockManager.path).contains(DockManager.key(copyApp)),
+              "plan treats a listed profile's non-canonical icon app as ours")
+        check(DockManager.managedMarks(tiles, accounts: [all[0]]).contains(1),
+              "managedMarks marks a listed profile's non-canonical icon app as ours")
+        check(!DockManager.iconsInOrder(tiles, accounts: [all[0]], exists: { _ in false }),
+              "iconsInOrder flags a listed profile's non-canonical icon app as out of order")
+
+        DockManager.readPins = { [other] }
+        put(Store.configURL.path, "{corrupt")
+        let bad = DockManager.status(accounts: [all[0]], prefs: prefs)
+        check(!bad.tidy && bad.text == "The profiles file can't be read",
+              "corrupt profiles file fails closed in DockManager.status")
+    }
     // (the agent's look, by its text: the icon apps are in /Applications, where no check writes)
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/Rules.swift")
     let rules = (try? String(contentsOf: src, encoding: .utf8)) ?? ""
