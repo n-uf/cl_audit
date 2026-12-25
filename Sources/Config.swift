@@ -180,7 +180,8 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
             if desktopDataDir.isEmpty { desktopDataDir = "~/Library/Application Support/Claude-\(id)" }
         default: desktop = .standard
         }
-        style = try c.decodeIfPresent(IconStyle.self, forKey: .style) ?? .bars
+        // (the choices with a fixed set of values: one a newer cl_audit wrote, or a hand edit, is its default here, never a profile lost)
+        style = (try? c.decodeIfPresent(IconStyle.self, forKey: .style)) ?? .bars
         // 1 to 60 minutes, as a move carries it (SessionsMove.fieldOK): a hand-edited or hostile value can't overflow the
         // readers' seconds (Reader's poll, Store.heldLifetime) or poll faster than once a minute
         pollMinutes = min(max(try c.decodeIfPresent(Int.self, forKey: .pollMinutes) ?? 5, 1), 60)
@@ -188,12 +189,12 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         notifyPercent = try c.decodeIfPresent(Int.self, forKey: .notifyPercent) ?? 90
         notifyBack = try c.decodeIfPresent(Bool.self, forKey: .notifyBack) ?? true
         autoRenew = try c.decodeIfPresent(Bool.self, forKey: .autoRenew) ?? false
-        color = try c.decodeIfPresent(TileColor.self, forKey: .color) ?? .orange
-        frame = try c.decodeIfPresent(TileColor.self, forKey: .frame)
-        accent = try c.decodeIfPresent(TileColor.self, forKey: .accent)
+        color = (try? c.decodeIfPresent(TileColor.self, forKey: .color)) ?? .orange
+        frame = (try? c.decodeIfPresent(TileColor.self, forKey: .frame)) ?? nil
+        accent = (try? c.decodeIfPresent(TileColor.self, forKey: .accent)) ?? nil
         peekSeconds = try c.decodeIfPresent(Double.self, forKey: .peekSeconds) ?? 3
         longPressDetails = try c.decodeIfPresent(Bool.self, forKey: .longPressDetails) ?? true
-        panelDesign = try c.decodeIfPresent(PanelDesign.self, forKey: .panelDesign) ?? .glow
+        panelDesign = (try? c.decodeIfPresent(PanelDesign.self, forKey: .panelDesign)) ?? .glow
         timeGone = (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark
         windowDot = try c.decodeIfPresent(Bool.self, forKey: .windowDot) ?? true
         iconHidden = try c.decodeIfPresent(Bool.self, forKey: .iconHidden) ?? false
@@ -202,7 +203,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         let oldLogin = try legacy.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? true
         let oldLife = (try? legacy.decodeIfPresent(LegacyLifecycle.self, forKey: .lifecycle)) ?? .independent
-        dockRuns = try c.decodeIfPresent(DockRuns.self, forKey: .dockRuns)
+        dockRuns = (try? c.decodeIfPresent(DockRuns.self, forKey: .dockRuns))
             ?? (oldLogin ? .atLogin : oldLife.dockFollowsWindow ? .withWindow : .whenStarted)
         seat = try c.decodeIfPresent(Seat.self, forKey: .seat)
         claudeWindow = try c.decodeIfPresent(Bool.self, forKey: .claudeWindow) ?? true
@@ -337,8 +338,90 @@ enum PeekDuration {
     }
 }
 
+/// The profiles file. Each entry is read on its own: one this version can't read (a newer cl_audit's, a hand edit) is set aside as the file
+/// has it and written back in its place, so it neither hides the other profiles nor is lost when one of them is saved. A file none of whose
+/// entries can be read is one that can't be read.
 struct ConfigFile: Codable {
     var accounts: [AccountEntry]
+    /// An entry that can't be read, and its place in the file's list.
+    struct Unread: Equatable {
+        var entry: JSONValue
+        var at: Int
+        var id: String? { entry["id"]?.string }
+    }
+    var unread: [Unread] = []
+
+    init(accounts: [AccountEntry], unread: [Unread] = []) { self.accounts = accounts; self.unread = unread }
+
+    private enum CodingKeys: String, CodingKey { case accounts }
+    private enum Item: Codable {
+        case profile(AccountEntry), other(JSONValue)
+        init(from decoder: Decoder) throws {
+            if let e = try? AccountEntry(from: decoder) { self = .profile(e) } else { self = .other(try JSONValue(from: decoder)) }
+        }
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .profile(let e): try e.encode(to: encoder)
+            case .other(let v): try v.encode(to: encoder)
+            }
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        accounts = []
+        for (i, item) in try c.decode([Item].self, forKey: .accounts).enumerated() {
+            switch item {
+            case .profile(let e): accounts.append(e)
+            case .other(let v): unread.append(Unread(entry: v, at: i))
+            }
+        }
+        if accounts.isEmpty, !unread.isEmpty {
+            throw DecodingError.dataCorruptedError(forKey: .accounts, in: c, debugDescription: "no profile in it can be read")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var items = accounts.map(Item.profile)
+        for u in unread { items.insert(.other(u.entry), at: min(u.at, items.count)) }
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(items, forKey: .accounts)
+    }
+}
+
+/// An exclusive lock on a file of cl_audit's own (a flock: one holder at a time, in this process or another), or an error: whoever can't have
+/// it does without the change, never without the lock.
+final class FileLock {
+    enum Refused: Error, Equatable, CustomStringConvertible {
+        case unopenable                     // the lock file can't be made or opened, is a link, or isn't a plain file
+        case held                           // someone else had it all the while
+        var description: String {
+            switch self {
+            case .unopenable: return "its lock file can't be opened, so nothing was written"
+            case .held: return "another cl_audit is still writing it, so nothing was written; try again"
+            }
+        }
+    }
+
+    private var fd: Int32
+
+    /// Waits up to `wait` seconds for it, looking `every` so often.
+    init(_ url: URL, wait: TimeInterval, every: TimeInterval) throws {
+        fd = Darwin.open(url.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Refused.unopenable }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { release(); throw Refused.unopenable }
+        let deadline = Date().addingTimeInterval(wait)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let why = errno
+            guard why == EWOULDBLOCK || why == EINTR else { release(); throw Refused.unopenable }
+            guard Date() < deadline else { release(); throw Refused.held }
+            Thread.sleep(forTimeInterval: every)
+        }
+    }
+
+    func release() { if fd >= 0 { flock(fd, LOCK_UN); Darwin.close(fd); fd = -1 } }
+    deinit { release() }
 }
 
 // (the status record and its codec: cl_kit's ProfileCore, StatusRecord and StatusCodec)
@@ -593,10 +676,22 @@ enum Store {
     private static let tidyLock = NSLock()
 
     /// The profiles exactly as the file has them (nothing tidied), or nil when it can't be read.
-    static func loadRaw() -> [AccountEntry]? {
+    static func loadRaw() -> [AccountEntry]? { loadFile()?.accounts }
+
+    private static func loadFile() -> ConfigFile? {
         guard let data = try? Data(contentsOf: configURL) else { return nil }
-        return (try? JSONDecoder().decode(ConfigFile.self, from: data))?.accounts
+        return try? JSONDecoder().decode(ConfigFile.self, from: data)
     }
+
+    /// The profiles, only when every entry of the file could be read; nil otherwise. For whoever takes away what belongs to no profile: a
+    /// profile that can't be read (ConfigFile.unread) isn't a removed one.
+    static func loadWhole() -> [AccountEntry]? { loadFile().flatMap { $0.unread.isEmpty ? $0.accounts : nil } }
+
+    /// The file says that there is no such profile (any more): every entry in it was read, and none is `id`'s; or there is no file.
+    static func isGone(_ id: String) -> Bool { !exists || loadWhole().map { all in !all.contains { $0.id == id } } ?? false }
+
+    /// The ids of the entries that couldn't be read: taken, for a new profile.
+    static func unreadIDs() -> [String] { loadFile()?.unread.compactMap(\.id) ?? [] }
 
     // MARK: a copy before a new shape
 
@@ -647,23 +742,40 @@ enum Store {
         return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && Int(st.st_size) == data.count
     }
 
+    /// How long a change waits for another cl_audit's to end, in seconds. A check's seam.
+    nonisolated(unsafe) static var lockWait: TimeInterval = 10
+
+    /// A change that isn't made, in words.
+    enum Refused: Error, Equatable, CustomStringConvertible {
+        /// A new profile's id is that of an entry this version can't read: two profiles would have one id.
+        case idTaken(String)
+        var description: String {
+            switch self { case .idTaken(let id): return "a profile this version of cl_audit can't read has the id “\(id)”, so nothing was written" }
+        }
+    }
+
     /// The one way the profiles file is written: under a lock shared by every cl_audit process, the file read fresh,
-    /// `change` applied to it, and saved, so no process writes an older copy over another one's change.
+    /// `change` applied to it, and saved, so no process writes an older copy over another one's change. Without the lock (its file
+    /// can't be opened, or another held it for `lockWait`) nothing is read, changed or written: it throws (FileLock.Refused).
     @discardableResult
     static func edit(_ change: ([AccountEntry]) -> [AccountEntry]) throws -> [AccountEntry] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let fd = Darwin.open(folder.appendingPathComponent("accounts.lock").path, O_RDWR | O_CREAT, 0o600)
-        if fd >= 0 {
-            let deadline = Date().addingTimeInterval(10)
-            while flock(fd, LOCK_EX | LOCK_NB) != 0 && Date() < deadline { usleep(20_000) }
+        let lock: FileLock
+        do { lock = try FileLock(folder.appendingPathComponent("accounts.lock"), wait: lockWait, every: 0.02) }
+        catch {
+            agentLog.error("the profiles file wasn't changed: \(PlainWords.why(error), privacy: .public)")
+            throw error
         }
-        defer { if fd >= 0 { flock(fd, LOCK_UN); Darwin.close(fd) } }
+        defer { lock.release() }
         // a file that's there but can't be read is never written over (that would lose every profile in it)
-        guard let before = exists ? loadRaw() : [] else { throw CocoaError(.fileReadCorruptFile) }
+        guard let file = exists ? loadFile() : ConfigFile(accounts: []) else { throw CocoaError(.fileReadCorruptFile) }
+        let before = file.accounts
         // the standby lists tidied before any change (one entry per seat)
         let tidy = StandbyTidy.apply(before, recordOrgs: { AccountList.recordOrgs(before) })
         var after = change(tidy.accounts)
         guard after != before || !exists else { return after }
+        let known = Set(before.map(\.id)), unread = Set(file.unread.compactMap(\.id))
+        if let id = after.map(\.id).first(where: { !known.contains($0) && unread.contains($0) }) { throw Refused.idTaken(id) }
         // a new shape (the old fields go, or the lists were tidied): the file as it was, copied first. A copy that can't be
         // kept never stops the write: each Accounts card then says so, once
         if exists, let old = try? Data(contentsOf: configURL), tidy.changed || oldShape(old), !preCopy(old) {
@@ -671,7 +783,7 @@ enum Store {
         }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try enc.encode(ConfigFile(accounts: after)).write(to: configURL, options: .atomic)
+        try enc.encode(ConfigFile(accounts: after, unread: file.unread)).write(to: configURL, options: .atomic)
         announce()
         return after
     }
@@ -701,13 +813,14 @@ enum Store {
     /// Replaces the whole list (the cl_audit window, after merging its changes into the file as it is).
     static func save(_ accounts: [AccountEntry]) throws { try edit { _ in accounts } }
 
-    /// Change one entry, keeping the others as they are on disk.
-    static func update(_ id: String, _ change: @escaping (inout AccountEntry) -> Void) {
-        _ = try? edit { all in
+    /// Change one entry, keeping the others as they are on disk. False: the file couldn't be changed and is as it was.
+    @discardableResult
+    static func update(_ id: String, _ change: @escaping (inout AccountEntry) -> Void) -> Bool {
+        (try? edit { all in
             var all = all
             if let i = all.firstIndex(where: { $0.id == id }) { change(&all[i]) }
             return all
-        }
+        }) != nil
     }
 
     /// A profile's (or a standby account's) record, as it may be shown now (StatusRecord.current): every screen reads it here.
@@ -973,8 +1086,8 @@ enum Installer {
                 try? FileManager.default.removeItem(at: url)
                 run(AccountRemoval.lsregister, ["-u", url.path])
                 log.append("removed \(url.deletingPathExtension().lastPathComponent)")
-            } else {
-                // The profile is gone: everything macOS and the app kept for it goes too.
+            } else if Store.isGone(id) {
+                // The profile is gone (one that can't be read isn't): everything macOS and the app kept for it goes too.
                 stop(url)
                 try? FileManager.default.removeItem(at: url)
                 AccountRemoval.purgeApp(id: id, app: url)
@@ -983,7 +1096,7 @@ enum Installer {
         }
         // Leftovers of accounts removed by earlier versions.
         let live = Set(accounts.map(\.id)).union(installed().map(\.id))
-        for id in AccountRemoval.orphanIDs(keeping: live) {
+        for id in AccountRemoval.orphanIDs(keeping: live) where Store.isGone(id) {
             AccountRemoval.purgeApp(id: id, app: appsFolder.appendingPathComponent("cl_audit \(id).app"))
             log.append("cleaned up \(id)")
         }

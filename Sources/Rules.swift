@@ -14,7 +14,8 @@
 //   A disabled profile (AccountEntry.enabled) has no Dock icon, as with Usage in the Dock off: AccountEntry.runs says so, and
 //   its own switch stays as it was set. On again, the icon comes back in its place the same way.
 //   A Dock icon dragged out of the Dock by hand turns Usage in the Dock off (kept in the Dock by hand: on); only the
-//   agent records that, through the one locked write of the profiles file.
+//   agent records that, through the one locked write of the profiles file. A Dock that can't be read, is empty or lost
+//   several of them at once turns none off (DockFollow).
 // None of this touches the usage: the agent reads it for every enabled profile, always. Starting or quitting a Dock icon
 // never restarts the Dock; only a pin or unpin does, once, through DockWriter.
 //
@@ -43,6 +44,7 @@ final class AgentRules {
     private let defaults: UserDefaults                  // the agent's: each profile's Dock place ("dockPlace.<id>")
     private var removing: Set<String> = []
     private var pinning: Set<String> = []
+    private var follow = DockFollow()                   // what the last looks at the Dock saw
     private var quietAt: [String: Date] = [:]           // a Dock icon asked to quit without its window
     private var seeded = false
     /// The Dock draws the tiles: each Dock icon app by its tile's heartbeat (DockTile.swift), and the build of each copy
@@ -148,7 +150,7 @@ final class AgentRules {
         for e in list {
             lastOpen[e.id] = acts[Account(e).configDir]?.desktopOpen ?? false
             let app = Installer.appURL(e)
-            let behind = e.runs.dockIcon && FileManager.default.fileExists(atPath: app.path) && !DockManager.isPinned(app)
+            let behind = e.runs.dockIcon && FileManager.default.fileExists(atPath: app.path) && DockManager.pinState(app) == false
             lastDock[e.id] = behind ? false : e.runs.dockIcon
             if behind { DockManager.markChange(app) }
             if e.runs.dockIcon { DockTile.setWindowOpen(e.id, lastOpen[e.id] ?? false) }
@@ -301,7 +303,8 @@ final class AgentRules {
         tiles.tick(now: now)
         for e in accounts where e.runs.dockIcon && !removing.contains(e.id) && !pinning.contains(e.id) {
             let app = Installer.appURL(e)
-            guard FileManager.default.fileExists(atPath: app.path) else { continue }
+            // (the Dock's list can't be read: nothing is said of its tile this time)
+            guard FileManager.default.fileExists(atPath: app.path), let pinned = DockManager.pinState(app) else { continue }
             // another build, or a copy made again: it starts over (its one open included)
             let build = Installer.info(app)?["UsageBuild"] as? String ?? "-"
             if let was = copyBuilds[e.id], was != build { tiles.forget(e.id) }
@@ -310,7 +313,7 @@ final class AgentRules {
             // the agent's own start carries --no-follow (startDock; an update's restart of one you started also says
             // it's yours); a click carries nothing. A copy macOS reopens at login counts as yours: it quits by itself
             // once left (IconHost.quitIfLeft), not here
-            let facts = TileTracker.Facts(pinned: DockManager.isPinned(app), running: !running.isEmpty,
+            let facts = TileTracker.Facts(pinned: pinned, running: !running.isEmpty,
                                           ours: running.contains { DockTile.agentStarted(Processes.arguments(of: $0.processIdentifier)) },
                                           inFront: running.contains(where: \.isActive), lastBeat: DockTile.lastBeat(e.id))
             switch tiles.step(e.id, facts, now: now) {
@@ -410,13 +413,21 @@ final class AgentRules {
         }
     }
 
-    /// The switch follows the Dock: a Dock icon dragged out by hand → Usage in the Dock off (and its app goes);
-    /// kept in the Dock by hand → on.
+    /// The switch follows the Dock: a Dock icon dragged out by hand → Usage in the Dock off (and its app goes), once two looks in a row
+    /// see it gone, alone, from a list that can be read (DockFollow); kept in the Dock by hand → on.
     private func adoptDock() {
-        for e in accounts where !pinning.contains(e.id) && !removing.contains(e.id) {
-            guard let hidden = DockManager.adoptDock(e) else { continue }
-            Store.update(e.id) { $0.iconHidden = hidden }
-            lastDock[e.id] = !hidden            // the Dock already shows it as it is
+        let installed = accounts.filter { $0.enabled && FileManager.default.fileExists(atPath: Installer.appURL($0).path) }
+        let settled = installed.filter { !pinning.contains($0.id) && !removing.contains($0.id) && !DockManager.changing(Installer.appURL($0)) }
+        let was = follow.held
+        let changes = follow.look(installed, settled: Set(settled.map(\.id)), pins: DockManager.pins())
+        if let held = follow.held, held != was { dockLog.error("the Dock: \(held.words, privacy: .public), so no Usage in the Dock is turned off") }
+        for (id, hidden) in changes {
+            guard let e = installed.first(where: { $0.id == id }) else { continue }
+            // (not saved: nothing else is done, and the next look tries again)
+            guard Store.update(id, { $0.iconHidden = hidden }) else { continue }
+            dockLog.log("\(id, privacy: .public): Dock \(hidden ? "lacks" : "has", privacy: .public) it, switch follows (\(hidden ? "off" : "on", privacy: .public))")
+            DockManager.markChange(Installer.appURL(e))
+            lastDock[id] = !hidden            // the Dock already shows it as it is
             if hidden { var off = e; off.iconHidden = true; removeApp(off) }
         }
     }

@@ -378,14 +378,22 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             readers[id] = nil
             agentLog.log("agent: \(id, privacy: .public) disabled")
         }
+        // (a profile whose entry can't be read, a newer cl_audit's say, isn't a removed one: it rests, with all that is kept for it)
+        var unread: Set<String> = []
         for id in plan.forget {
+            guard Store.isGone(id) else {
+                unread.insert(id)
+                if let r = readers[id] { r.rest(); agentLog.error("agent: \(id, privacy: .public) can't be read from the profiles file, resting") }
+                readers[id] = nil
+                continue
+            }
             readers[id]?.stop()
             readers[id] = nil
             UsageReader.forget(id, in: defaults)
             Store.removeStatus(id)
             agentLog.log("agent: \(id, privacy: .public) removed")
         }
-        resting = plan.resting
+        resting = plan.resting.union(unread)
         var fresh = 0
         for e in active {
             if let r = readers[e.id] { r.update(e) }

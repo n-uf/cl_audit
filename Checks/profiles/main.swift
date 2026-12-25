@@ -461,7 +461,10 @@ do {
         for e in list {
             check(e.runs.dockIcon == e.enabled && e.runs.window == e.enabled && !(e.usageOnly) && !e.iconHidden, "\(what): \(e.id)'s Dock icon runs \(e.enabled ? "" : "not ")")
             check(PluginProfile.load(e.id) == PluginProfile(e), "\(what): the Dock tile reads \(e.id) as the app does")
-            if !e.enabled { check(DockManager.adoptDock(e) == nil && UsageIconState.of(e) == .off, "\(what): \(e.id)'s icon being out of the Dock isn't its switch turned off") }
+            var follow = DockFollow()
+            let other = [DockManager.tile(URL(fileURLWithPath: "/Applications/Other.app"))]
+            let followed = (1...3).flatMap { _ in follow.look([e], settled: [e.id], pins: other) }
+            if !e.enabled { check(followed.isEmpty && UsageIconState.of(e) == .off, "\(what): \(e.id)'s icon being out of the Dock isn't its switch turned off") }
         }
         // Diagnostics: a disabled profile has no Dock icon app and wants none, though its own switch is on; an enabled one without is said
         func dockLooks(_ apps: [String]) -> [Doctor.Finding] {
