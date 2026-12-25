@@ -2674,6 +2674,8 @@ do {
     let asked = URL(string: "https://api.anthropic.com/api/oauth/usage")
     func follows(_ to: String?) -> Bool { DirectTransport.shouldFollowRedirect(from: asked, to: to.flatMap(URL.init(string:))) }
     check(follows("https://api.anthropic.com/v2") && follows("HTTPS://API.Anthropic.com/v2"), "a redirect on the same host is followed")
+    check(follows("https://api.anthropic.com:443/v2"), "…also with its own port written out")
+    check(!follows("https://api.anthropic.com:8443/v2"), "a redirect to another port is refused")
     for no in ["https://evil.example/api/oauth/usage", "https://sub.api.anthropic.com/v2", "https://anthropic.com/v2",
                "https://api.anthropic.com.evil.example/v2", "https://api.anthropic.com@evil.example/v2", "http://api.anthropic.com/v2", "/v2"] {
         check(!follows(no), "a redirect to \(no) is refused")
@@ -2744,7 +2746,7 @@ final class FailingServer: URLProtocol {
 // ============ the cache earlier versions left (DirectTransport.purgeLegacyURLCaches): those files, and nothing through a link ============
 do {
     let caches = "\(home)/purge/Caches", outside = "\(home)/purge/outside"
-    let app = "local.usage-n-uf", agent = "local.usage-n-uf-agent", three = ["Cache.db", "Cache.db-wal", "Cache.db-shm"]
+    let app = "local.usage-n-uf", agent = "local.usage-n-uf-agent", database = ["Cache.db", "Cache.db-journal", "Cache.db-wal", "Cache.db-shm"]
     func purge() { DirectTransport.purgeLegacyURLCaches(in: URL(fileURLWithPath: caches)) }
     func there(_ p: String) -> Bool { var st = stat(); return lstat(p, &st) == 0 }
     func text(_ p: String) -> String? { try? String(contentsOfFile: p, encoding: .utf8) }
@@ -2753,29 +2755,29 @@ do {
     fresh()
     for id in [app, agent, "\(app).work", "com.example.other"] {
         mkdir("\(caches)/\(id)/fsCachedData")
-        for f in three + ["Cache.db-journal", "notes.txt", "fsCachedData/one"] { write("\(caches)/\(id)/\(f)", "x") }
+        for f in database + ["notes.txt", "fsCachedData/one"] { write("\(caches)/\(id)/\(f)", "x") }
     }
     write("\(caches)/Cache.db", "x")
     purge()
     for id in [app, agent] {
-        check(three.allSatisfy { !there("\(caches)/\(id)/\($0)") }, "\(id): the database and its side files are gone")
-        check(["Cache.db-journal", "notes.txt", "fsCachedData/one"].allSatisfy { text("\(caches)/\(id)/\($0)") == "x" }, "…the other files stay")
+        check(database.allSatisfy { !there("\(caches)/\(id)/\($0)") }, "\(id): the database and its side files are gone")
+        check(["notes.txt", "fsCachedData/one"].allSatisfy { text("\(caches)/\(id)/\($0)") == "x" }, "…the other files stay")
     }
-    check(["\(app).work", "com.example.other"].allSatisfy { id in three.allSatisfy { text("\(caches)/\(id)/\($0)") == "x" } }
+    check(["\(app).work", "com.example.other"].allSatisfy { id in database.allSatisfy { text("\(caches)/\(id)/\($0)") == "x" } }
           && text("\(caches)/Cache.db") == "x", "another program's cache, and one beside the folders: untouched")
     purge()
     check(text("\(caches)/\(app)/notes.txt") == "x", "a second time, with nothing to remove: nothing happens")
 
     // a folder that is a link; files that are links (one to nothing), and one that is a folder
     fresh()
-    for f in three { write("\(outside)/\(f)", "x") }
+    for f in database { write("\(outside)/\(f)", "x") }
     try! fm.createSymbolicLink(atPath: "\(caches)/\(app)", withDestinationPath: outside)
     mkdir("\(caches)/\(agent)/Cache.db-shm")
     write("\(caches)/\(agent)/Cache.db-shm/inside", "x")
     try! fm.createSymbolicLink(atPath: "\(caches)/\(agent)/Cache.db", withDestinationPath: "\(outside)/Cache.db")
     try! fm.createSymbolicLink(atPath: "\(caches)/\(agent)/Cache.db-wal", withDestinationPath: "\(outside)/nothing")
     purge()
-    check(three.allSatisfy { text("\(outside)/\($0)") == "x" }, "through a linked folder or a linked file: nothing outside is removed")
+    check(database.allSatisfy { text("\(outside)/\($0)") == "x" }, "through a linked folder or a linked file: nothing outside is removed")
     check(there("\(caches)/\(app)") && there("\(caches)/\(agent)/Cache.db") && there("\(caches)/\(agent)/Cache.db-wal"), "…the links themselves stay")
     check(text("\(caches)/\(agent)/Cache.db-shm/inside") == "x", "…and a folder of that name")
 
@@ -2787,5 +2789,5 @@ do {
     try? fm.removeItem(atPath: "\(home)/purge")
 }
 
-print("reader checks:\(passed) passed, \(failed) failed")
+print("reader checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -6,6 +6,7 @@
 #   - leaks: no real address, id or personal path in the checks, the contract and its docs;
 #   - launcher: the agent's launcher is the pinned source;
 #   - package: Package.swift names the files the recipes compile;
+#   - net: no code of the app's names the system's shared or default URL session, which may keep a token on the disk;
 #   - ci: the CI workflow runs every suite that needs no screen.
 # The build, the key scan (it is the app's own Swift code) and the suites need macOS: .github/workflows/ci.yml runs them.
 version: 1
@@ -22,4 +23,5 @@ checks:
     - { name: launcher, run: [bash, scripts/static-gates.sh, launcher], timeout: 1m, proving: true }
     - { name: package, run: [bash, scripts/static-gates.sh, package], timeout: 1m, proving: true }
     - { name: ci, run: [bash, scripts/static-gates.sh, ci], timeout: 1m, proving: true }
-  full: [ui, leaks, launcher, package, ci]
+    - { name: net, run: [bash, scripts/static-gates.sh, net], timeout: 1m, proving: true }
+  full: [ui, leaks, launcher, package, ci, net]

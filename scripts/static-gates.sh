@@ -10,8 +10,8 @@
 #             and business words are in nobody's reach but their owner's: that part says it is skipped where there is no list
 #   launcher  the agent's launcher is the pinned source (Launcher/PIN)
 #   package   scripts/package.sh --check: Package.swift names the files the recipes compile (building it needs a Mac)
-#   net       no code of the app's names URLSession.shared, whose cache on the disk may keep a request with its token: such a
-#             request goes through Sources/DirectTransport.swift
+#   net       no code of the app's names URLSession.shared or URLSessionConfiguration.default, whose cache on the disk may keep
+#             a request with its token: such a request goes through Sources/DirectTransport.swift
 #   ci        every suite of `Checks/run.sh all` is in the CI workflow, but the one that needs a person's screen (surfaces),
 #             and its static job runs this script
 # Exit 1 when any of them is red.
@@ -33,15 +33,15 @@ gate_net() {
   local folders=(Sources Modules DockTile IconHost Widget) f hits st
   # (a folder that is gone is no pass, and macOS's grep doesn't always say so in its exit code)
   for f in "${folders[@]}"; do [ -d "$f" ] || { echo "net: no folder $f"; return 1; }; done
-  hits="$(grep -rnE --include='*.swift' 'URLSession\.shared' "${folders[@]}")"; st=$?
+  hits="$(grep -rnE --include='*.swift' 'URLSession\.shared|URLSessionConfiguration\.default' "${folders[@]}")"; st=$?
   [ "$st" -le 1 ] || { echo "net: the sources can't be searched (grep exit $st)"; return 1; }
   hits="$(printf '%s\n' "$hits" | grep -vE '^[^:]*:[0-9]+:[[:space:]]*//' | grep .)"
   if [ -n "$hits" ]; then
     printf '%s\n' "$hits"
-    echo "net: URLSession.shared can keep a request, its token too, in a cache on the disk: use DirectTransport.send"
+    echo "net: URLSession.shared and URLSessionConfiguration.default can keep a request, its token too, in a cache on the disk: use DirectTransport.send"
     return 1
   fi
-  echo "net: no URLSession.shared in ${folders[*]}"
+  echo "net: no URLSession.shared or URLSessionConfiguration.default in ${folders[*]}"
 }
 
 gate_ci() {

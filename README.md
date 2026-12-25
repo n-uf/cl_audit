@@ -157,8 +157,8 @@ measured, from files in its own folder; see [Readings shared on this Mac](#readi
 
 **What it doesn't change.** Any app running under your macOS user can read Claude Code's saved login the
 same way; that is how Claude Code stores it. cl_audit makes it neither safer nor more exposed, so install
-only software you trust. cl_audit's code is open to check: `Login.read` in `Sources/Model.swift` and
-`request` in `Sources/Reader.swift`.
+only software you trust. cl_audit's code is open to check: `KeychainSignIn.read` in `Sources/Keychain.swift`,
+`request` in `Sources/Reader.swift`, and `DirectTransport` in `Sources/DirectTransport.swift`.
 
 **One sign-in per profile.** cl_audit reads only the sign-in of the account in use in each profile's folder. A
 profile's standby accounts have no sign-in kept anywhere: switching to one is Claude Code's own sign-in again, in
