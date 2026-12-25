@@ -31,7 +31,10 @@ private struct BundlePlace {
         let name = String(decoding: bytes[(cut + 1)...], as: UTF8.self)
         guard Self.isComponent(name) else { return nil }
         leaf = name
-        parent = cut == 0 ? "/" : String(decoding: bytes[..<cut], as: UTF8.self)
+        // ("way//leaf" and "way/./leaf" are in "way": with a "/" or "/." left at its end, O_NOFOLLOW and lstat would follow a link there)
+        var folder = bytes[..<cut]
+        while folder.last == slash || folder.suffix(2) == [slash, UInt8(ascii: ".")] { folder.removeLast() }
+        parent = folder.isEmpty ? "/" : String(decoding: folder, as: UTF8.self)
     }
 
     /// One name in a folder. Judged by its bytes: as characters, a "/" with a combining mark after it is no "/".
@@ -262,9 +265,8 @@ private struct CanonicalPlist {
         case CFNumberGetTypeID():
             guard let number = value as? NSNumber else { throw unsupported }
             if CFNumberIsFloatType(number) {
-                let real = number.doubleValue
                 try head("r", 8)
-                word((real.isNaN ? Double.nan : real).bitPattern)
+                word(Self.bits(number.doubleValue))
             } else {
                 // (in decimal: a list's integers go from Int64.min to UInt64.max, which no one integer type of 8 bytes holds)
                 let digits = Array(number.stringValue.utf8)
@@ -273,8 +275,10 @@ private struct CanonicalPlist {
             }
         case CFDateGetTypeID():
             guard let date = value as? NSDate else { throw unsupported }
+            // (Foundation can give a date of -0.0 back as some microseconds below zero: whatever it makes of -0.0 is zero here)
+            let time = date.timeIntervalSinceReferenceDate, minusZero = NSDate(timeIntervalSinceReferenceDate: -0.0).timeIntervalSinceReferenceDate
             try head("m", 8)
-            word((date.timeIntervalSinceReferenceDate + 0.0).bitPattern)
+            word(Self.bits(time == minusZero ? 0 : time))
         case CFDataGetTypeID():
             guard let blob = value as? NSData else { throw unsupported }
             try head("b", blob.length)
@@ -285,6 +289,9 @@ private struct CanonicalPlist {
     }
 
     private var unsupported: IconHostIntegrity.ReadError { .malformedPlist("a value of a type no Info.plist has") }
+
+    /// A number's bits, the same for -0.0 and 0.0 (Foundation writes both as 0.0 in XML, but not in binary) and for every NaN.
+    private static func bits(_ value: Double) -> UInt64 { (value.isNaN ? Double.nan : (value + 0.0)).bitPattern }
 
     /// A text's UTF-16 units as they are: a half of a surrogate pair, which UTF-8 can't hold, stays told from another.
     private func units(_ text: NSString) -> [unichar] {
@@ -507,15 +514,20 @@ enum AtomicBundleSwap {
         return fromID
     }
 
-    /// Whether `folder` is the folder `id` or anywhere inside it: by the files themselves, whatever the path's case or links.
+    /// Whether `folder` is the folder `id` or anywhere inside it: by the files themselves, whatever the path's case or links. A folder that
+    /// isn't there is where the nearest one above it is.
     private static func isInside(_ folder: String, _ id: FileIdentity) throws -> Bool {
-        guard let real = realpath(folder, nil) else {
+        var path = folder
+        while true {
+            if let real = realpath(path, nil) {
+                path = String(cString: real)
+                free(real)
+                break
+            }
             let code = errno
-            if code == ENOENT { return false }
-            throw BundleSwapError.ioFailed("realpath", code)
+            guard code == ENOENT, path != "/" else { throw BundleSwapError.ioFailed("realpath", code) }
+            path = (path as NSString).deletingLastPathComponent
         }
-        defer { free(real) }
-        var path = String(cString: real)
         while true {
             if let st = try Descriptors.look(path), FileIdentity(st) == id { return true }
             if path == "/" { return false }
@@ -530,6 +542,10 @@ enum AtomicBundleSwap {
         do {
             let fd = try IconHostIntegrity.openBundle(staged)
             defer { close(fd) }
+            // Still the bundle seen before the wait for the lock: `verify` is never given another one
+            var read = stat()
+            guard fstat(fd, &read) == 0 else { throw BundleSwapError.ioFailed("fstat", errno) }
+            guard FileIdentity(read) == id else { throw BundleSwapError.stagedReplaced }
             func matches() throws -> Bool {
                 try IconHostIntegrity.fingerprint(ofDirectory: fd, executableName: executableName) == expected
             }
@@ -540,11 +556,7 @@ enum AtomicBundleSwap {
                 guard try matches() else { throw BundleSwapError.stagedMismatch }
             }
             // What was read is what is about to be renamed
-            var read = stat()
-            guard fstat(fd, &read) == 0 else { throw BundleSwapError.ioFailed("fstat", errno) }
-            guard FileIdentity(read) == id, let now = try Descriptors.look(place.path), FileIdentity(now) == id else {
-                throw BundleSwapError.stagedReplaced
-            }
+            guard let now = try Descriptors.look(place.path), FileIdentity(now) == id else { throw BundleSwapError.stagedReplaced }
         } catch let error as IconHostIntegrity.ReadError {
             throw BundleSwapError.stagedUnreadable(error)
         }
