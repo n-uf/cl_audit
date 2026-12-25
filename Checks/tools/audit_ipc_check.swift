@@ -94,6 +94,7 @@ enum AuditIPCCheckMain {
             ("too many at once", testInFlightLimit),
             ("replaced socket", testReplacedSocket),
             ("servers racing to start", testStartRace),
+            ("one server started and stopped at once", testStartStopRace),
         ]
         for (name, body) in sections {
             var template = Array("/tmp/aipc.XXXXXX".utf8CString)
@@ -313,6 +314,37 @@ enum AuditIPCCheckMain {
         equal(busy.reduce(0, +), 1600, "every probe sees the live lease")
         winners.all.forEach { $0.release() }
         check(!AuditAgentLease.isHeld(at: url), "not held once the winner lets go")
+
+        // A probe's shared lock refuses an agent's exclusive one for a moment: `acquire` must try again, not report another agent.
+        let done = Gathered<Bool>()
+        let probers = DispatchGroup()
+        for _ in 0..<3 {
+            probers.enter()
+            Thread.detachNewThread {
+                while done.all.isEmpty { _ = AuditAgentLease.isHeld(at: url) }
+                probers.leave()
+            }
+        }
+        var collisions = 0
+        var refused: [String] = []
+        let deadline = AuditIPCDeadline(after: 10)
+        var rounds = 0
+        while rounds < 200 || (collisions == 0 && !deadline.expired) {
+            rounds += 1
+            // One try of the same lock, without the retry: shows that the probes do get in the way.
+            let fd = Darwin.open(url.path, O_RDWR | O_CLOEXEC)
+            if flock(fd, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK { collisions += 1 }
+            _ = Darwin.close(fd)
+            do {
+                let lease = try AuditAgentLease.acquire(at: url)
+                if !AuditAgentLease.isHeld(at: url) { refused.append("not held") }
+                lease.release()
+            } catch { refused.append("\(error)") }
+        }
+        done.add(true)
+        probers.wait()
+        check(collisions > 0, "probes and an exclusive lock do collide")
+        equal(refused, [], "the lease is taken in spite of probes at the same moment")
     }
 
     static func testLeaseOfKilledProcess(_ dir: String) throws {
@@ -745,5 +777,38 @@ enum AuditIPCCheckMain {
             started.all.forEach { $0.stop() }
             check(lstatOf(path) == nil, "round \(round): nothing is left")
         }
+    }
+
+    /// `stop()` waits for the listener it stopped, and must not wait for one a `start()` on another thread opens meanwhile.
+    static func testStartStopRace(_ dir: String) throws {
+        let path = dir + "/a.sock"
+        let server = AuditIPCServer(socketPath: path) { _ in AuditIPCReply(ok: true) }
+        let errors = Gathered<String>()
+        let threads = DispatchGroup()
+        func thread(_ body: @escaping @Sendable () -> Void) {
+            threads.enter()
+            Thread.detachNewThread {
+                body()
+                threads.leave()
+            }
+        }
+        // One thread starts, and takes the socket away half of the time, so that `start()` also replaces a listener.
+        thread {
+            for turn in 0..<400 {
+                do { try server.start() } catch { errors.add("\(error)") }
+                if turn % 2 == 0 { unlink(path) }
+            }
+        }
+        for _ in 0..<2 { thread { for _ in 0..<400 { server.stop() } } }
+        // With a limit: a deadlock is a failed check, not a check that never ends.
+        guard threads.wait(timeout: .now() + 20) == .success else {
+            return check(false, "start and stop at the same moment never block each other")
+        }
+        equal(errors.all, [], "every start among the stops succeeds")
+
+        try server.start()
+        equal(AuditIPCClient(socketPath: path).send(.ping), .acked(AuditIPCReply(ok: true)), "the server answers after all that")
+        server.stop()
+        check(!server.isReachable && lstatOf(path) == nil, "and stops, with nothing left")
     }
 }
