@@ -59,13 +59,25 @@ enum IconAsk: String, CaseIterable {
 }
 
 extension DockTile {
-    /// A Dock icon app asks the agent (AgentDelegate.answer), off the main thread, and goes on with `otherwise` on it unless the agent said
-    /// that it does it: at once when no agent listens, and after AuditIPCClient.defaultTimeout at the latest when one doesn't answer.
+    /// A Dock icon app asks the agent (AgentDelegate.answer), off the main thread, and goes on with `otherwise` on it when the agent has given
+    /// no answer to go by (goesOn): at once when none listens, and after AuditIPCClient.defaultTimeout at the latest when one doesn't answer.
     static func tellAgent(_ command: AuditIPCCommand, by client: AuditIPCClient = AuditIPCClient(timeout: AuditIPCClient.defaultTimeout),
                           otherwise: @escaping @MainActor @Sendable () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            if case .acked(let reply) = client.send(command), reply.ok { return }
+            guard goesOn(after: client.send(command)) else { return }
             DispatchQueue.main.async { otherwise() }
+        }
+    }
+
+    /// The refusals that say nothing of the command itself: the agent got to it too late, is leaving, or is another version.
+    private static let passingRefusals: Set<String> = ["too late", "leaving", "unsupported schema"]
+
+    /// Whether the asker does it another way: only with no answer, or a passing refusal. Any other refusal is the agent's last word (cl_audit
+    /// is in the Trash, the profile is unknown or just turned off): another way would start cl_audit from the Trash, or open it for nothing.
+    static func goesOn(after outcome: AuditIPCClient.SendOutcome) -> Bool {
+        switch outcome {
+        case .fallbackNeeded: return true
+        case .acked(let reply): return !reply.ok && (reply.reason.map(passingRefusals.contains) ?? false)
         }
     }
 
