@@ -1,7 +1,7 @@
 // SignInWindow: cl_audit's one use of ClaudeAuth's ClaudeSignIn (Auth/ClaudeSignIn.swift): Claude Code's own `claude auth login`
 // for a profile's ONE folder, opened in a Terminal window, followed until it ends one way or another, and its window closed
 // after it. New profile's Sign in and Settings' sign-in keys go through it; the other sign-ins (first run, the default profile's offer, the switch, the menus) still use
-// ClaudeCLI.openLogin.
+// ClaudeLogin.openLogin.
 //
 // What this file adds to ClaudeSignIn, and nothing else:
 // - cl_audit's own work folder (Application Support/usage-n-uf/sign-in: the script, its status files, Terminal's settings file
@@ -14,7 +14,7 @@
 //   "signed in";
 // - the sweep of Terminal's kept profiles at the app's start and quit (ClaudeSignIn.sweep), in this work folder only.
 // One sign-in window per app: starting one ends the earlier (`replaced`). Only the settings app starts them (the agent and
-// the Dock icons keep ClaudeCLI.openLogin's script), so the work folder has one owner.
+// the Dock icons keep ClaudeLogin.openLogin's script), so the work folder has one owner.
 
 import AddressPrivacy
 import AgentUsageDirect
@@ -160,6 +160,7 @@ enum SignInWindow {
                                startGrace: t.startGrace, terminalProfiles: terminalProfiles, lateSweep: t.lateSweep,
                                locks: locks, poll: t.poll, processTable: guardTable)
         let mine = Active(profile: profile.id, folder: dir, run: run)
+        AuthReturn.followWindow { runs(on: $0) }          // (before it is the active one: a look never misses it)
         lock.lock(); active = mine; lock.unlock()
         // the person leaves for the browser: the page this was started from is where cl_audit lands on their way back (AuthReturn)
         AuthReturn.begin(AuthReturn.start(folder: account.configDir, origin: .window))

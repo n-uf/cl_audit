@@ -1,5 +1,5 @@
 // ClaudeWindow: the one place that finds, opens, quits and reopens a profile's Claude window (the Claude app started with the
-// profile's own data folder, or the usual one). A window is found by its data folder (Launcher.isWindow: the --user-data-dir it
+// profile's own data folder, or the usual one). A window is found by its data folder (Processes.isWindow: the --user-data-dir it
 // was started with, read from the kernel); it is opened by Launcher.openClaude (which keeps a window a run holds closed); it is
 // quit with Claude's own quit (it may ask about work under way), and a quit is confirmed by process identity, pid and start
 // time, so a pid given to another process meanwhile never counts as the window still open, and a new instance of the same window

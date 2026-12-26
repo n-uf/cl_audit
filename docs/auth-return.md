@@ -21,8 +21,8 @@ cl_audit's** in the way back; the only address cl_audit answers is `cl-audit://d
   (`auth-return.json` in the agent's folder: the folder signed in, the profile's id, the page ids, two dates; nothing secret).
   One pending return; the newest sign-in replaces an older one. A file, because a sign-in is started by the settings app, a
   profile's Dock icon app or the agent, and the first two answer a Dock click.
-- Every sign-in starts through `ClaudeCLI.startLogin` or `SignInWindow.start`, and both write the pending return
-  (`AuthReturn.begin`), so no flow can forget. `ClaudeCLI.logIn` (the launcher, the menu bar, a Dock icon, a Dashboard key)
+- Every sign-in starts through `ClaudeLogin.startLogin` or `SignInWindow.start`, and both write the pending return
+  (`AuthReturn.begin`), so no flow can forget. `ClaudeLogin.logIn` (the launcher, the menu bar, a Dock icon, a Dashboard key)
   makes its start itself, with where the key was.
 - `ManagerUI.arrive(_:)` (Launcher.swift) is the one place the settings app answers a return: it asks `decide`, then shows the
   place. `togglePalette` (every Dock click), `applicationDidBecomeActive`, Settings…, press-and-hold, a cold start, the end of a
@@ -76,12 +76,12 @@ Every start opens Terminal (which opens the browser). "Place" is what `AuthRetur
 |---|---|---|---|---|
 | S1 | Settings ▸ profile ▸ Accounts card: "+ Sign in with another account…" | Terminal, cl_audit's own sign-in window (`SignInWindow`) | the window's poll every 2 s (login exit, then the app's verified word) | that profile's Accounts card |
 | S2a | Settings ▸ profile ▸ Accounts card: the red in-use box's "Sign in…", no address | the same | the same | that profile's Accounts card |
-| S2b | Settings ▸ profile ▸ Accounts card: sign in again with an address | Terminal script (`SwitchRunner.signInAgain`, `ClaudeCLI.startLogin`) | its timer reads the folder's account and a marker file | the page shown (the Accounts card) |
+| S2b | Settings ▸ profile ▸ Accounts card: sign in again with an address | Terminal script (`SwitchRunner.signInAgain`, `ClaudeLogin.startLogin`) | its timer reads the folder's account and a marker file | the page shown (the Accounts card) |
 | S3 | Settings ▸ Switch page (a standby account, or Terminal's account) | Terminal script (`SwitchRunner`) | its timer, as S2b | the Switch page and its key |
 | S4 | Settings ▸ New profile (the draft's Account) | Terminal, sign-in window | as S1 | the New profile page (it scrolls itself); the draft stays in the model |
 | S5 | First-run page, step 2 "Sign in…" | Terminal script on `~/.claude` | `followFirstRun` every few seconds | the first-run page |
 | S6 | Settings ▸ Default profile page | Terminal script on `~/.claude` | the page's timer, 2 s | the default-profile page |
-| S7 | Dashboard card: "Sign in" notice key (also "Sign in with another account") | Terminal script (`ClaudeCLI.logIn`) | the login no longer runs (looked at, 3 s) | the Dashboard |
+| S7 | Dashboard card: "Sign in" notice key (also "Sign in with another account") | Terminal script (`ClaudeLogin.logIn`) | the login no longer runs (looked at, 3 s) | the Dashboard |
 | S8 | Launcher palette row: "Sign in" | the same | the same | that profile's Accounts card (the palette closes; it is no place to come back to) |
 | S9 | Menu bar profile menu: "Sign in…", "Sign in to another account…" (the agent's process) | the same | looked at on a click, or by the settings app's timer | that profile's Accounts card |
 | S10 | Profile Dock icon: details panel "Sign in" (the Dock icon's process) | the same | looked at on a click, or by the settings app's timer | that profile's Accounts card |
@@ -120,7 +120,7 @@ Dashboard.
 
 `Checks/run.sh surfaces` drives `AuthReturn.decide` for every start row × every return (R1–R8, R9, R10) × seven times the sign-in can
 be in (waiting with the login running, unknown, just started, ended and seen now, in the grace, past the grace, past the
-longest), then the funnel (`ClaudeCLI.startLogin`), then the real window (`ManagerUI.arrive`): closed window, double-click, press and
+longest), then the funnel (`ClaudeLogin.startLogin`), then the real window (`ManagerUI.arrive`): closed window, double-click, press and
 hold, activation, Settings…, the Switch page's key, New profile's draft, a page that is gone, the Dashboard card's key, and after
 the return is over a double-click opening the Dashboard and a Dock click the launcher. `Checks/run.sh signin` checks the sign-in
 window's own funnel: its start leaves the Accounts card, its end starts the grace, Cancel and a replaced sign-in.

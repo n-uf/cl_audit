@@ -89,9 +89,9 @@ final class DockIconPanel: NSObject {
     }
 
     private func logIn() {
-        // the profile's one folder; a folder that is gone is said, never made again (ClaudeCLI.logIn).
+        // the profile's one folder; a folder that is gone is said, never made again (ClaudeLogin.logIn).
         // The split: Claude Code logs in to the Claude app's account (ProfileShow.loginAddress)
-        ClaudeCLI.logIn(account, email: show.map { $0.loginAddress } ?? record?.expectedEmail)
+        ClaudeLogin.logIn(account, email: show.map { $0.loginAddress } ?? record?.expectedEmail)
     }
 }
 

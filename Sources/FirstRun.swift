@@ -141,9 +141,9 @@ extension SettingsModel {
         // always ~/.claude: the first profile is the default one, never a new folder
         let dir = FirstRun.signInFolder
         let probe = AccountEntry(id: "setup", name: "setup", label: "SETUP", configDir: dir)
-        let started = ClaudeCLI.startLogin(claude, account: Account(probe), email: email.isEmpty ? nil : email, creating: true)
+        let started = ClaudeLogin.startLogin(claude, account: Account(probe), email: email.isEmpty ? nil : email, creating: true)
         guard started == .opened else {
-            firstRun.problem = ClaudeCLI.loginWords(started, folder: dir); return
+            firstRun.problem = ClaudeLogin.loginWords(started, folder: dir); return
         }
         firstRun.signInDir = dir
         firstRun.seatAtAsk = Account.signedInSeat(configDir: dir)

@@ -19,23 +19,8 @@ import ProfileCore
 enum Launcher {
     static let claudeBundleID = Handover.claudeID
 
-    /// The data folder a running Claude desktop app was started with (nil = the standard window), as one
-    /// comparable key. Exact, so "Claude-work" never matches "Claude-work-2". Its arguments come from the kernel
-    /// (Processes): no helper process, so it's safe to call while SwiftUI draws.
-    static func dataDirKey(of pid: pid_t) -> String {
-        let dir = Processes.arguments(of: pid).first { $0.hasPrefix("--user-data-dir=") }.map { String($0.dropFirst("--user-data-dir=".count)) }
-        return FolderKey.canonical(dir ?? FolderKey.standardDataDir)
-    }
-
-    /// The key of the window an account opens (its own data folder, or the standard one).
-    static func dataDirKey(of account: Account) -> String {
-        FolderKey.canonical(account.claudeUserDataDir ?? FolderKey.standardDataDir)
-    }
-
-    /// Whether a running Claude desktop app is this account's window (its own data folder, or the standard one).
-    static func isWindow(of account: Account, _ app: NSRunningApplication) -> Bool {
-        dataDirKey(of: app.processIdentifier) == dataDirKey(of: account)
-    }
+    /// The key of the window an account opens (Processes.dataDirKey, which tells the running ones apart by it).
+    static func dataDirKey(of account: Account) -> String { Processes.dataDirKey(of: account) }
 
     /// Brings the account's Claude window to the front, or starts it. activate: false starts it behind the window in
     /// front (the agent reopening windows after a Claude update). `front`: the app in front, when it isn't this one (the Dock icon
@@ -56,7 +41,7 @@ enum Launcher {
             return
         }
         let running = Processes.claudeApps()
-        if let app = running.first(where: { isWindow(of: account, $0) }) {
+        if let app = running.first(where: { Processes.isWindow(of: account, $0) }) {
             app.unhide()
             Handover.bring(app, inPlaceOf: front, options: [.activateAllWindows])
             return
@@ -64,7 +49,7 @@ enum Launcher {
         // its Claude Code folder gone: not started with it (the app's own claude would make it again); asked for by a click,
         // the alert says why, in the sign-in keys' words
         guard FolderGuard.mayLaunch("window", account.configDir) else {
-            if activate, let why = ClaudeCLI.goneLine(account.configDir, nothing: "the Claude window wasn't opened") { ClaudeCLI.tellGone(why) }
+            if activate, let why = ClaudeCLI.goneLine(account.configDir, nothing: "the Claude window wasn't opened") { ClaudeLogin.tellGone(why) }
             return
         }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: claudeBundleID) else { return }
@@ -87,7 +72,7 @@ enum Launcher {
 
     static func activity(for accounts: [Account]) -> [String: Activity] {
         let running = Processes.claudeApps()
-        let keys = Set(running.map { dataDirKey(of: $0.processIdentifier) })
+        let keys = Set(running.map { Processes.dataDirKey(of: $0.processIdentifier) })
         var result: [String: Activity] = [:]
         for a in accounts { result[a.configDir] = Activity(desktopOpen: keys.contains(dataDirKey(of: a))) }
         return result
@@ -107,7 +92,7 @@ enum Launcher {
     /// only once Terminal was opened.
     static func openTerminal(_ account: Account, what: String, script file: URL, write: @escaping (_ claude: String, _ file: URL) -> Bool,
                              launched: (() -> Void)? = nil) {
-        if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeCLI.tellGone(why); return }
+        if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeLogin.tellGone(why); return }
         DispatchQueue.global(qos: .userInitiated).async {
             guard let claude = ClaudeCLI.find() else { ClaudeInstall.showAlert(); return }
             guard FolderGuard.mayLaunch(what, account.configDir), write(claude, file) else { return }
