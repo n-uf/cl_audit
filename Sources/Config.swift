@@ -4,6 +4,8 @@
 //   ~/Library/Application Support/usage-n-uf/accounts.json   the accounts (edited by the settings window)
 //   ~/Library/Application Support/usage-n-uf/status/<id>.json what each icon last saw (no secrets)
 //   ~/Library/Application Support/usage-n-uf/public-summaries/ what the widget may read of them (PublicSummaries.swift)
+//   ~/Library/Application Support/usage-n-uf/icon-fingerprints/<id>.json what each icon app was made of (IconHostIntegrity.swift)
+//   ~/Library/Application Support/usage-n-uf/bundles.lock     held by whoever changes the icon apps
 //
 // The settings app ("cl_audit") has no account of its own. Each icon app is a copy of it whose
 // Info.plist carries UsageAccountID, so it knows which entry of accounts.json it shows.
@@ -14,6 +16,7 @@ import ClaudeAuth
 import CryptoKit
 import ProfileCore
 import Runs
+import SafeFS
 
 /// When a profile's Dock icon app runs (Dock icon ▸ Dock app runs): the Dock icon's own app, not Claude. The agent starts
 /// and quits it by this. The raw values are the agent's and the files': never renamed.
@@ -1034,7 +1037,8 @@ enum Detect {
 
 enum Installer {
     static let managerID = ManagerOpen.appID
-    static var appsFolder: URL { ManagerOpen.appsFolder }
+    /// Where the Dock icon apps are kept. A check's seam.
+    static var appsFolder = ManagerOpen.appsFolder
     static var oldAppsFolders: [URL] { ManagerOpen.oldAppsFolders }
     /// The program of a Dock icon app (IconHost/), as cl_audit.app carries it and as each app's own.
     static let iconProgram = "AuditIconHost"
@@ -1063,29 +1067,99 @@ enum Installer {
         }
     }
 
+    // MARK: One process at a time
+
+    /// Held by whoever changes a Dock icon app, in any cl_audit process (BundleSwapLock). A check's seam, as the wait is.
+    static var bundleLockURL = Store.folder.appendingPathComponent("bundles.lock")
+    /// How long a change waits for another one's to end, in seconds.
+    static var bundleLockWait = BundleSwapLock.defaultTimeout
+    /// The lock AtomicBundleSwap takes for its one step. It always takes one, and a process that holds `bundleLockURL` can't take that
+    /// again: so a file of its own, taken only under `bundleLockURL`, where nobody else wants it.
+    private static var swapLockURL: URL {
+        bundleLockURL.deletingLastPathComponent().appendingPathComponent(bundleLockURL.deletingPathExtension().lastPathComponent + "-swap.lock")
+    }
+
+    /// The right to change Dock icon apps, or an error: then nothing may be changed. Whoever holds it calls the `…Locked` functions only.
+    static func lockBundles(wait: TimeInterval? = nil) throws -> BundleSwapLock {
+        do { return try BundleSwapLock.acquire(at: bundleLockURL, timeout: wait ?? bundleLockWait) }
+        catch {
+            dockLog.error("the Dock icon apps weren't changed: \(PlainWords.why(error), privacy: .public)")
+            throw error
+        }
+    }
+
+    // MARK: What each app was made of
+
+    static var fingerprintsFolder: URL { Store.folder.appendingPathComponent("icon-fingerprints") }
+
+    /// Where the fingerprint of a profile's Dock icon app is kept; nil: its id is no plain file name.
+    static func fingerprintURL(for id: String) -> URL? {
+        // (by its bytes too: as characters, a "/" with a combining mark after it is no "/")
+        guard DockTile.plainID(id) != nil, !id.utf8.contains(UInt8(ascii: "/")) else { return nil }
+        return fingerprintsFolder.appendingPathComponent("\(id).json")
+    }
+
+    /// The fingerprint kept for it; nil: none, or one that can't be read as itself (a link, another file kind, not a fingerprint).
+    static func storedFingerprint(for id: String) -> IconHostIntegrity.Fingerprint? {
+        guard let url = fingerprintURL(for: id),
+              let data = try? Folder(fingerprintsFolder.path).read(url.lastPathComponent, max: 4096) else { return nil }
+        return try? JSONDecoder().decode(IconHostIntegrity.Fingerprint.self, from: data)
+    }
+
+    /// Written whole or not at all, the owner's only; a link in the file's place is replaced, one in the folder's place refused.
+    private static func store(_ fingerprint: IconHostIntegrity.Fingerprint, for id: String) throws {
+        guard let url = fingerprintURL(for: id) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(fingerprint)
+        try FileManager.default.createDirectory(at: fingerprintsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Folder(fingerprintsFolder.path).replace(url.lastPathComponent, data)
+    }
+
+    /// The app is gone, or about to be: so is its fingerprint. Makes no folder.
+    static func removeFingerprint(for id: String) {
+        guard let url = fingerprintURL(for: id) else { return }
+        try? Folder(fingerprintsFolder.path).remove(url.lastPathComponent)
+    }
+
+    // MARK: Making the apps match the profiles
+
     /// Make /Applications match the account list: add, update, rename and remove icon apps,
-    /// then start the ones that aren't running. `source` is the app to copy (this one).
+    /// then start the ones that aren't running. `source` is the app to copy (this one). While another process changes them,
+    /// nothing is done, and the log says so.
     @discardableResult
     static func sync(_ accounts: [AccountEntry], source: URL = Bundle.main.bundleURL) -> [String] {
         busy += 1
         defer { busy -= 1 }
-        var log: [String] = []
+        let lock: BundleSwapLock
+        // (inside another sync, which waits on the run loop for an app to quit: that one can't go on while this one waits)
+        do { lock = try lockBundles(wait: busy > 1 ? 0 : nil) }
+        catch { return ["couldn't update the Dock icon apps: \(PlainWords.why(error))"] }
         var restyled: [URL] = []
+        let log = syncLocked(accounts, source: source, restyled: &restyled)
+        lock.release()                      // the Dock has a lock of its own, and a restart to wait for
         // Last: the Dock's pins follow the profiles by id (a renamed app's pin moves in place, leftovers go, new looks
         // get a fresh entry), in one Dock restart at most.
-        defer {
-            DockManager.reconcilePins(accounts, renew: restyled)
-            // the agent pins and starts what this sync just installed
-            DistributedNotificationCenter.default().postNotificationName(appsChangedNote, object: nil, userInfo: nil, deliverImmediately: true)
-        }
+        DockManager.reconcilePins(accounts, renew: restyled)
+        // the agent pins and starts what this sync just installed
+        DistributedNotificationCenter.default().postNotificationName(appsChangedNote, object: nil, userInfo: nil, deliverImmediately: true)
+        return log
+    }
+
+    private static func syncLocked(_ accounts: [AccountEntry], source: URL, restyled: inout [URL]) -> [String] {
+        var log: [String] = []
         let wanted = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, appURL($0).standardizedFileURL) })
         for (url, id) in installed() where wanted[id] != url.standardizedFileURL {
             if let to = wanted[id], let e = accounts.first(where: { $0.id == id }) {
+                // (a link where it should go is never written through nor taken away: the app stays under its old name)
+                if fileKind(to) == S_IFLNK {
+                    log.append("couldn't rename \(url.deletingPathExtension().lastPathComponent): a link is in the new name's place")
+                    continue
+                }
                 // Renamed: the same app moves to its new name. Its bundle id, settings, login item and Dock place stay;
                 // the change is cl_audit's, so it mustn't read "not in the Dock" as "hidden".
                 DockManager.markChange(bundleID: bundleID(e))
                 stop(url)
-                if move(url, to: to, for: e) { log.append("renamed \(url.deletingPathExtension().lastPathComponent) → \(to.deletingPathExtension().lastPathComponent)"); continue }
+                if moveLocked(url, to: to, for: e) { log.append("renamed \(url.deletingPathExtension().lastPathComponent) → \(to.deletingPathExtension().lastPathComponent)"); continue }
                 // couldn't move it: the old copy goes and a new one is installed below
                 try? FileManager.default.removeItem(at: url)
                 run(AccountRemoval.lsregister, ["-u", url.path])
@@ -1112,7 +1186,8 @@ enum Installer {
             // A disabled profile has none: the agent takes it away as soon as the profile is disabled, and this does where the agent
             // isn't running. Everything set for it stays, its place in the Dock too, so the next sync after it is on again makes it.
             guard e.enabled else {
-                if exists { AccountRemoval.removeDockApp(id: e.id, app: dst); log.append("removed \(dst.deletingPathExtension().lastPathComponent)") }
+                AccountRemoval.removeDockAppLocked(id: e.id, app: dst)
+                if exists { log.append("removed \(dst.deletingPathExtension().lastPathComponent)") }
                 continue
             }
             guard e.runs.dockIcon || exists else { continue }
@@ -1122,7 +1197,7 @@ enum Installer {
                 // one you started stays yours after the restart (the agent quits only its own once the Dock draws the tile)
                 let yours = running(e).contains { !DockTile.agentStarted(Processes.arguments(of: $0.processIdentifier)) }
                 stop(dst)
-                do { try install(e, at: dst, source: source); log.append("installed \(dst.deletingPathExtension().lastPathComponent)") }
+                do { try installLocked(e, at: dst, source: source); log.append("installed \(dst.deletingPathExtension().lastPathComponent)") }
                 catch { log.append("couldn't install \(e.name): \(PlainWords.why(error))"); continue }
                 if lookChanged { restyled.append(dst) }
                 // as it was: running again if it ran (in the background, its window left as it is); nothing else is
@@ -1149,7 +1224,11 @@ enum Installer {
         if i["NSDockTilePlugIn"] != nil,
            !FileManager.default.fileExists(atPath: dst.appendingPathComponent("Contents/PlugIns/\(DockTile.bundleName)").path) { return true }
         // Signing a copy changes its programs, so copies are matched by the ones they were made from.
-        return i["UsageBuild"] as? String != iconStamp(source)
+        guard i["UsageBuild"] as? String == iconStamp(source) else { return true }
+        // What the copy says of itself isn't enough: its program and Info.plist must be the ones it was made with. A copy from before
+        // fingerprints were kept has none, and is made again once.
+        guard let expected = storedFingerprint(for: e.id) else { return true }
+        return IconHostIntegrity.needsInstall(installed: dst, executableName: iconProgram, expected: expected)
     }
 
     /// A short fingerprint of an app's program (the agent's mark says it: Agent.swift).
@@ -1173,10 +1252,19 @@ enum Installer {
     /// A rename: moves the profile's app to its new name and writes that name inside it (re-signed and registered
     /// again), instead of building a new one. False when it couldn't (then sync installs a fresh copy).
     static func move(_ from: URL, to: URL, for e: AccountEntry) -> Bool {
+        guard let lock = try? lockBundles() else { return false }
+        defer { lock.release() }
+        return moveLocked(from, to: to, for: e)
+    }
+
+    private static func moveLocked(_ from: URL, to: URL, for e: AccountEntry) -> Bool {
         let fm = FileManager.default
-        if fm.fileExists(atPath: to.path) {
-            // something already at the new name: only a copy of this same profile, or a broken one, may be replaced
-            guard info(to).map({ $0["UsageAccountID"] as? String == e.id }) ?? true else { return false }
+        // Only an app that still is what cl_audit made: a new signature and fingerprint would pass a changed one off as cl_audit's
+        guard let made = storedFingerprint(for: e.id),
+              !IconHostIntegrity.needsInstall(installed: from, executableName: iconProgram, expected: made) else { return false }
+        if let kind = fileKind(to) {
+            // something already at the new name: only a copy of this same profile, or a broken one, may be replaced; never a link
+            guard kind == S_IFDIR, info(to).map({ $0["UsageAccountID"] as? String == e.id }) ?? true else { return false }
             try? fm.removeItem(at: to)
         }
         guard (try? fm.moveItem(at: from, to: to)) != nil else { return false }
@@ -1188,8 +1276,19 @@ enum Installer {
         plist["CFBundleDisplayName"] = name
         guard (try? plist.write(to: plistURL)) != nil,
               run("/usr/bin/codesign", ["--force", "--sign", "-", to.path]) == 0 else { return false }
+        do { try store(IconHostIntegrity.fingerprint(of: to, executableName: iconProgram), for: e.id) }
+        catch {
+            dockLog.error("\(e.id, privacy: .public): renamed, but its fingerprint wasn't kept: \(PlainWords.why(error), privacy: .public)")
+            return false
+        }
         forgetOldIcon(to)
         return true
+    }
+
+    /// What is at `url` itself, a link not followed; nil: nothing is.
+    private static func fileKind(_ url: URL) -> mode_t? {
+        var st = stat()
+        return lstat(url.path, &st) == 0 ? st.st_mode & S_IFMT : nil
     }
 
     /// What a Dock icon app's Info.plist keeps of cl_audit's: not its address (cl-audit://, which the Capacity widget's click uses: a copy that
@@ -1199,22 +1298,38 @@ enum Installer {
         plist.removeObject(forKey: "NSAppleEventsUsageDescription")
     }
 
+    /// A new Dock icon app is made beside its place under a name that starts with this. It ends in no ".app", so neither macOS nor
+    /// `installed()` takes a half-made one for an app.
+    static let stagingPrefix = ".cl_audit-staging-"
+
     /// A profile's Dock icon app, made here: the icon host as its one program, the Dock tile plug-in, its own icon and Info.plist. Nothing
-    /// else of cl_audit's is in it.
+    /// else of cl_audit's is in it. It is made and signed beside `dst` and takes its place in one step: on any error before that, what was
+    /// at `dst` and its fingerprint are as they were.
     static func install(_ e: AccountEntry, at dst: URL, source: URL) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: appsFolder, withIntermediateDirectories: true)
-        // (looked for first: without them the copy that is there stays)
+        let lock = try lockBundles()
+        defer { lock.release() }
+        try installLocked(e, at: dst, source: source)
+    }
+
+    private static func installLocked(_ e: AccountEntry, at dst: URL, source: URL) throws {
+        let fm = FileManager.default, folder = dst.deletingLastPathComponent()
+        guard fingerprintURL(for: e.id) != nil else { throw CocoaError(.fileWriteInvalidFileName) }
         guard let plist = NSMutableDictionary(contentsOf: source.appendingPathComponent("Contents/Info.plist")) else { throw CocoaError(.fileReadCorruptFile) }
         guard fm.fileExists(atPath: iconHost(in: source).path) else { throw CocoaError(.fileNoSuchFile) }
-        if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-        let contents = dst.appendingPathComponent("Contents")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        // (what a process that was stopped half-way left: only the lock's holder makes one, so none of these is in use)
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(stagingPrefix) {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let staged = folder.appendingPathComponent(stagingPrefix + UUID().uuidString)
+        defer { try? fm.removeItem(at: staged) }
+        let contents = staged.appendingPathComponent("Contents")
         for f in ["MacOS", "Resources"] { try fm.createDirectory(at: contents.appendingPathComponent(f), withIntermediateDirectories: true) }
         try fm.copyItem(at: iconHost(in: source), to: contents.appendingPathComponent("MacOS/\(iconProgram)"))
-        let tile = installTile(e, at: dst, source: source)
+        let tile = installTile(e, at: staged, source: source)
         // A downloaded cl_audit carries macOS's download mark, and the copy would too: every Dock icon app
         // would then ask to be allowed in Privacy & Security. The copy is made here, so it isn't a download.
-        run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dst.path])
+        run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", staged.path])
 
         let plistURL = contents.appendingPathComponent("Info.plist")
         let name = dst.deletingPathExtension().lastPathComponent
@@ -1239,8 +1354,13 @@ enum Installer {
         try? fm.removeItem(at: tmp)
 
         // The app is made here, so it is signed here (ad hoc, like the build), with no entitlement.
-        if run("/usr/bin/codesign", ["--force", "--sign", "-", dst.path]) != 0 { throw CocoaError(.fileWriteUnknown) }
+        if run("/usr/bin/codesign", ["--force", "--sign", "-", staged.path]) != 0 { throw CocoaError(.fileWriteUnknown) }
+        let fingerprint = try IconHostIntegrity.fingerprint(of: staged, executableName: iconProgram)
+        try AtomicBundleSwap.replace(destination: dst, withStaged: staged, lockURL: swapLockURL, executableName: iconProgram, expected: fingerprint)
+        // (not kept: the new app is in place all the same, and the next sync makes it again)
+        let kept = Result { try store(fingerprint, for: e.id) }
         forgetOldIcon(dst)
+        try kept.get()
     }
 
     /// The Dock tile plug-in (DockTile/) from `source` into the copy's PlugIns, its Info.plist naming the copy's profile,
@@ -1320,15 +1440,26 @@ enum Installer {
     /// to `sync`.
     @discardableResult
     static func refreshLooks(_ accounts: [AccountEntry], source: URL = Bundle.main.bundleURL) -> [String] {
+        // (nothing to redraw, no lock: it would make the data folder again after an uninstall)
+        guard accounts.contains(where: { lookDiffers($0, at: appURL($0)) && !isRunning($0) }) else { return [] }
         busy += 1
         defer { busy -= 1 }
-        var log: [String] = []
+        let lock: BundleSwapLock
+        do { lock = try lockBundles(wait: busy > 1 ? 0 : nil) }
+        catch { return ["couldn't redraw the Dock icon apps: \(PlainWords.why(error))"] }
         var restyled: [URL] = []
-        defer { refreshDock(restyled) }
+        let log = refreshLooksLocked(accounts, source: source, restyled: &restyled)
+        lock.release()
+        refreshDock(restyled)
+        return log
+    }
+
+    private static func refreshLooksLocked(_ accounts: [AccountEntry], source: URL, restyled: inout [URL]) -> [String] {
+        var log: [String] = []
         for e in accounts {
             let dst = appURL(e)
             guard lookDiffers(e, at: dst), !isRunning(e) else { continue }
-            do { try install(e, at: dst, source: source); log.append("redrew \(dst.deletingPathExtension().lastPathComponent)") }
+            do { try installLocked(e, at: dst, source: source); log.append("redrew \(dst.deletingPathExtension().lastPathComponent)") }
             catch { log.append("couldn't redraw \(e.name): \(PlainWords.why(error))"); continue }
             restyled.append(dst)
         }

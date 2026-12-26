@@ -524,5 +524,207 @@ do {
     }
 }
 
+// MARK: 10. a Dock icon app made, changed, renamed and taken away (Installer, AccountRemoval)
+do {
+    let realApps = Installer.appsFolder, realLock = (Installer.bundleLockURL, Installer.bundleLockWait)
+    let realDock = (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline)
+    defer {
+        Installer.appsFolder = realApps
+        (Installer.bundleLockURL, Installer.bundleLockWait) = realLock
+        (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline) = realDock
+    }
+    try? fm.removeItem(at: Store.folder)
+    let apps = URL(fileURLWithPath: home + "/IconApps"), elsewhere = URL(fileURLWithPath: home + "/Elsewhere")
+    try! fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+    Installer.appsFolder = apps
+    Installer.bundleLockWait = 0.2
+    check(Installer.bundleLockURL == Store.folder.appendingPathComponent("bundles.lock"), "the lock is bundles.lock in cl_audit's own folder")
+    DockWriter.lockURL = Store.folder.appendingPathComponent("dock-check.lock")
+    DockWriter.lockWait = 0.2
+    DockWriter.inline = true
+    var dock = DockWriter.Lists(pinned: [], recent: [])
+    DockWriter.backend = DockWriter.Backend(read: { dock }, write: { dock = $0 }, restart: {})
+
+    // a stand-in cl_audit.app: a small program of the system's as the icon host and as the plug-in's
+    func makeSource(_ name: String) -> URL {
+        let s = URL(fileURLWithPath: home + "/\(name)/cl_audit.app"), tile = "Contents/PlugIns/\(DockTile.bundleName)/Contents"
+        for d in ["Contents/Helpers", tile + "/MacOS"] { try! fm.createDirectory(at: s.appendingPathComponent(d), withIntermediateDirectories: true) }
+        try! fm.copyItem(atPath: "/usr/bin/true", toPath: Installer.iconHost(in: s).path)
+        try! fm.copyItem(atPath: "/usr/bin/true", toPath: s.appendingPathComponent(tile + "/MacOS/DockTile").path)
+        try! (["CFBundleIdentifier": "local.usage-n-uf", "CFBundleExecutable": "UsageDock", "CFBundlePackageType": "APPL"] as NSDictionary)
+            .write(to: s.appendingPathComponent("Contents/Info.plist"))
+        try! (["CFBundleIdentifier": "local.usage-n-uf.docktile", "CFBundleExecutable": "DockTile", "CFBundlePackageType": "BNDL"] as NSDictionary)
+            .write(to: s.appendingPathComponent(tile + "/Info.plist"))
+        return s
+    }
+    let source = makeSource("Source")
+    /// Every file, folder and link in it with its bytes (a link's: where it leads), and which folder it is itself.
+    func snapshot(_ u: URL) -> [String: Data] {
+        var out: [String: Data] = [:], st = stat()
+        if lstat(u.path, &st) == 0 { out["."] = Data("\(st.st_ino)".utf8) }
+        for p in fm.enumerator(atPath: u.path)?.allObjects as? [String] ?? [] {
+            let full = u.path + "/" + p
+            out[p] = (try? fm.destinationOfSymbolicLink(atPath: full)).map { Data($0.utf8) } ?? fm.contents(atPath: full) ?? Data()
+        }
+        return out
+    }
+    func mode(_ u: URL) -> Int { ((try? fm.attributesOfItem(atPath: u.path))?[.posixPermissions] as? Int) ?? -1 }
+    func signed(_ u: URL) -> Bool { Installer.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", u.path]) == 0 }
+    func stagings() -> [String] { ((try? fm.contentsOfDirectory(atPath: apps.path)) ?? []).filter { !$0.hasPrefix("cl_audit ") } }
+    func program(_ app: URL) -> URL { app.appendingPathComponent("Contents/MacOS/\(Installer.iconProgram)") }
+    func plist(_ app: URL) -> URL { app.appendingPathComponent("Contents/Info.plist") }
+    func installs(_ e: AccountEntry, at u: URL, from s: URL) -> Error? { do { try Installer.install(e, at: u, source: s); return nil } catch { return error } }
+    func flipByte(_ u: URL) {
+        let h = try! FileHandle(forUpdating: u), at = try! h.seekToEnd() / 2
+        try! h.seek(toOffset: at); let was = try! h.read(upToCount: 1)![0]
+        try! h.seek(toOffset: at); try! h.write(contentsOf: Data([was ^ 1])); try! h.close()
+    }
+    /// The same content behind a link: the file moved elsewhere, a link to it in its place.
+    func link(_ u: URL) -> URL {
+        let to = elsewhere.appendingPathComponent(UUID().uuidString)
+        try! fm.moveItem(at: u, to: to); try! fm.createSymbolicLink(at: u, withDestinationURL: to)
+        return to
+    }
+
+    let e = AccountEntry(id: "wired", name: "Wired", label: "WIRED", configDir: "~/.claude-wired")
+    let app = Installer.appURL(e), printFile = Installer.fingerprintURL(for: e.id)!
+    func stale() -> Bool { Installer.needsInstall(e, at: app, source: source) }
+    func again() -> Bool { installs(e, at: app, from: source) == nil && !stale() && signed(app) && stagings().isEmpty }
+
+    // 10a. a clean one
+    check(app.path.hasPrefix(apps.path + "/") && printFile.path == Store.folder.path + "/icon-fingerprints/wired.json", "everything is in the throwaway home")
+    check(stale(), "none there: it has to be made")
+    let first = installs(e, at: app, from: source)
+    check(first == nil && signed(app), "made and validly signed, the plug-in inside too (\(first.map { "\($0)" } ?? "ok"))")
+    check(there(app.path + "/Contents/PlugIns/\(DockTile.bundleName)/Contents/MacOS/DockTile") && there(app.path + "/Contents/Resources/AppIcon.icns")
+          && Installer.info(app)?["NSDockTilePlugIn"] as? String == DockTile.bundleName, "…with its plug-in and its icon")
+    check(mode(printFile) == 0o600 && mode(Installer.fingerprintsFolder) == 0o700, "its fingerprint is the owner's only")
+    check(Installer.storedFingerprint(for: e.id) == (try? IconHostIntegrity.fingerprint(of: app, executableName: Installer.iconProgram)), "…and that of the app in place")
+    check(!stale() && stagings().isEmpty, "nothing to make again, and nothing left beside it")
+    check(Installer.installed().map(\.id) == ["wired"], "it is the one app installed")
+
+    // 10b. a changed program or Info.plist, with UsageBuild as it was
+    let build = Installer.info(app)?["UsageBuild"] as? String, was = snapshot(app)["."]
+    flipByte(program(app))
+    check(Installer.info(app)?["UsageBuild"] as? String == build && build == Installer.iconStamp(source) && stale(), "one byte of its program changed: made again, whatever its Info.plist says")
+    check(again() && snapshot(app)["."] != was, "…whole, by another folder put in its place")
+    let more = NSMutableDictionary(contentsOf: plist(app))!; more["LSEnvironment"] = ["A": "b"]; try! more.write(to: plist(app))
+    check(stale() && again(), "a key added to its Info.plist: the same")
+
+    // 10c. links in the place of its parts, to the very same bytes
+    for part in [program(app), plist(app)] {
+        let to = link(part), bytes = fm.contents(atPath: to.path)
+        check(stale(), "\(part.lastPathComponent) is a link: made again")
+        check(again() && fm.contents(atPath: to.path) == bytes, "…and what the link led to isn't touched")
+    }
+
+    // 10d. the fingerprint gone, damaged, or a link
+    try! fm.removeItem(at: printFile)
+    check(stale() && again(), "no fingerprint (an app of an earlier version): made again, once")
+    put(printFile.path, "{ not json")
+    check(stale() && again(), "a damaged one: the same")
+    let led = link(printFile), ledBytes = fm.contents(atPath: led.path)
+    check(stale(), "a link to a good one isn't read")
+    check(again() && mode(printFile) == 0o600 && (try? fm.destinationOfSymbolicLink(atPath: printFile.path)) == nil && fm.contents(atPath: led.path) == ledBytes, "…and is replaced, never written through")
+    for bad in ["", ".", "..", "../x", "a/b", "a/\u{301}b", "a\0b", ".x"] { check(Installer.fingerprintURL(for: bad) == nil, "no fingerprint file for the id \(bad.debugDescription)") }
+    let outside = AccountEntry(id: "../../out", name: "Out", label: "O", configDir: "~/.claude-out")
+    check(installs(outside, at: Installer.appURL(outside), from: source) != nil && !there(Installer.appURL(outside).path), "a profile of such an id gets no app")
+
+    // 10e. an install that fails leaves everything as it was
+    let whole = snapshot(app), kept = fm.contents(atPath: printFile.path)
+    func untouched() -> Bool { snapshot(app) == whole && fm.contents(atPath: printFile.path) == kept && stagings().isEmpty && !stale() }
+    let noHost = makeSource("NoHost"); try! fm.removeItem(at: Installer.iconHost(in: noHost))
+    check(installs(e, at: app, from: noHost) != nil && untouched(), "a cl_audit without the icon host: refused, the app and its fingerprint untouched")
+    let badHost = makeSource("BadHost"); try! fm.removeItem(at: Installer.iconHost(in: badHost))
+    try! fm.createDirectory(at: Installer.iconHost(in: badHost), withIntermediateDirectories: true)
+    check(installs(e, at: app, from: badHost) != nil && untouched(), "one that fails half-way (what was staged can't be signed): the same, and nothing left beside it")
+    try! fm.createDirectory(at: apps.appendingPathComponent(Installer.stagingPrefix + "old/Contents"), withIntermediateDirectories: true)
+    check(Installer.installed().count == 1 && again(), "what a stopped install left isn't taken for an app, and goes with the next one")
+
+    // 10f. a link in the app's place
+    let linked = AccountEntry(id: "linked", name: "Linked", label: "L", configDir: "~/.claude-linked"), target = elsewhere.appendingPathComponent("Target.app")
+    put(target.path + "/Contents/keep.txt")
+    try! fm.createSymbolicLink(at: Installer.appURL(linked), withDestinationURL: target)
+    let theirs = snapshot(target)
+    check(installs(linked, at: Installer.appURL(linked), from: source) as? BundleSwapError == .destinationSymlinkRefused, "an install onto a link is refused")
+    check(snapshot(target) == theirs && (try? fm.destinationOfSymbolicLink(atPath: Installer.appURL(linked).path)) == target.path && !there(Installer.fingerprintURL(for: "linked")!.path) && stagings().isEmpty,
+          "…the link and what it leads to stay, and no fingerprint is kept")
+
+    // 10g. without the lock nothing changes
+    var renamed = e; renamed.name = "Renamed"
+    let to = Installer.appURL(renamed)
+    var red = e; red.frame = nil; red.color = type(of: e.color).allCases.first { $0 != e.color }!
+    check(!Installer.lookDiffers(e, at: app) && Installer.lookDiffers(red, at: app), "another colour is another look")
+    let now = snapshot(app), nowKept = fm.contents(atPath: printFile.path)
+    func nothingChanged() -> Bool { snapshot(app) == now && fm.contents(atPath: printFile.path) == nowKept && stagings().isEmpty && !there(to.path) }
+    func allRefused(_ why: BundleSwapError) {
+        check(installs(e, at: app, from: source) as? BundleSwapError == why, "\(why): install throws it")
+        check(!Installer.move(app, to: to, for: renamed), "\(why): no rename")
+        let said = Installer.sync([renamed], source: source)
+        check(said.count == 1 && said[0].contains(why.description), "\(why): sync does nothing and says why (\(said))")
+        let redrew = Installer.refreshLooks([red], source: source)
+        check(redrew.count == 1 && redrew[0].contains(why.description), "\(why): no redraw (\(redrew))")
+        check(!AccountRemoval.removeDockApp(id: e.id, app: app), "\(why): no removal")
+        check(nothingChanged(), "\(why): the app and its fingerprint are untouched")
+    }
+    let holder = Darwin.open(Installer.bundleLockURL.path, O_RDWR | O_CREAT, 0o600)
+    check(holder >= 0 && flock(holder, LOCK_EX | LOCK_NB) == 0, "another one holds the lock (and none is left held by the installs before)")
+    allRefused(.lockTimeout)
+    flock(holder, LOCK_UN); close(holder)
+    Installer.bundleLockURL = Store.folder.appendingPathComponent("linked.lock")
+    try! fm.createSymbolicLink(at: Installer.bundleLockURL, withDestinationURL: elsewhere.appendingPathComponent("made-by-link"))
+    allRefused(.lockSymlinkRefused)
+    check(!there(elsewhere.path + "/made-by-link"), "…and nothing is made where the link leads")
+    Installer.bundleLockURL = URL(fileURLWithPath: home + "/no-folder/bundles.lock")
+    check(Installer.refreshLooks([e], source: source).isEmpty && AccountRemoval.removeDockApp(id: "none", app: apps.appendingPathComponent("cl_audit None.app")) && !there(home + "/no-folder"),
+          "nothing to redraw or remove: no lock is taken, and no folder made for it")
+    Installer.bundleLockURL = realLock.0
+
+    // 10h. a rename
+    try! fm.createSymbolicLink(at: to, withDestinationURL: target)
+    check(!Installer.move(app, to: to, for: renamed) && snapshot(target) == theirs && (try? fm.destinationOfSymbolicLink(atPath: to.path)) == target.path && snapshot(app) == now, "a rename onto a link is refused, and nothing moves")
+    try! fm.removeItem(at: to)
+    flipByte(program(app))
+    let changed = snapshot(app)
+    check(!Installer.move(app, to: to, for: renamed) && snapshot(app) == changed && fm.contents(atPath: printFile.path) == nowKept, "a changed app isn't renamed: that would sign it anew")
+    check(again() && Installer.move(app, to: to, for: renamed) && !there(app.path), "a good one is")
+    check(!Installer.needsInstall(renamed, at: to, source: source) && signed(to) && mode(printFile) == 0o600 && Installer.info(to)?["CFBundleName"] as? String == "cl_audit Renamed", "…with its new name, signature and fingerprint: nothing to make again")
+    flipByte(program(to))
+    check(Installer.needsInstall(renamed, at: to, source: source), "…and a change after it is seen")
+
+    // 10i. its removal, either way, takes the fingerprint
+    check(installs(renamed, at: to, from: source) == nil && there(printFile.path), "made again")
+    check(AccountRemoval.removeDockApp(id: e.id, app: to) && !there(to.path) && !there(printFile.path), "removeDockApp: the app and its fingerprint are gone")
+    check(again() && there(printFile.path), "made again")
+    try! fm.removeItem(at: app)
+    AccountRemoval.purgeApp(id: e.id, app: app)
+    check(!there(printFile.path), "purgeApp: the fingerprint is gone")
+
+    // 10j. sync: one lock for all of it
+    try! fm.removeItem(at: Installer.appURL(linked))
+    let b = AccountEntry(id: "second", name: "Second", label: "SECOND", configDir: "~/.claude-second")
+    func prints() -> [String] { ((try? fm.contentsOfDirectory(atPath: Installer.fingerprintsFolder.path)) ?? []).sorted() }
+    func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: apps.path)) ?? []).sorted() }
+    func sync(_ list: [AccountEntry]) -> [String] {
+        put(Store.configURL.path, #"{"accounts":["# + list.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) }.joined(separator: ",") + "]}")
+        return Installer.sync(list, source: source)
+    }
+    check(sync([e, b]) == ["installed cl_audit Wired", "installed cl_audit Second"] && prints() == ["second.json", "wired.json"], "two profiles: two apps, two fingerprints")
+    check(sync([e, b]).isEmpty, "again: nothing to do")
+    flipByte(program(app))
+    check(sync([e, b]) == ["installed cl_audit Wired"] && !stale(), "one changed: it alone is made again")
+    check(sync([renamed, b]) == ["renamed cl_audit Wired → cl_audit Renamed"] && !Installer.needsInstall(renamed, at: to, source: source), "a rename keeps the app: nothing is made again after it")
+    try! fm.createSymbolicLink(at: app, withDestinationURL: target)
+    check(sync([e, b]).first?.hasPrefix("couldn't rename cl_audit Renamed") == true && there(to.path) && snapshot(target) == theirs, "a link in the new name's place: the app stays under its old one")
+    try! fm.removeItem(at: app)
+    red.name = "Renamed"
+    check(Installer.refreshLooks([red, b], source: source) == ["redrew cl_audit Renamed"] && !Installer.needsInstall(red, at: to, source: source), "a new colour: redrawn, and nothing to make again")
+    var off = b; off.enabled = false
+    check(sync([red, off]) == ["removed cl_audit Second"] && prints() == ["wired.json"], "a disabled profile's app goes with its fingerprint")
+    put(Installer.fingerprintsFolder.path + "/stray.json", "{}")
+    check(sync([]).sorted() == ["cleaned up stray", "removed cl_audit Renamed"] && prints().isEmpty && names().isEmpty, "no profile left: no app, no fingerprint, nor one whose app was gone already")
+    check((try? BundleSwapLock.acquire(at: Installer.bundleLockURL, timeout: 0)) != nil, "and the lock is free")
+}
+
 print(failed == 0 ? "removal: \(passed) checks passed" : "removal: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)
