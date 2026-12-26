@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Swift 6 DAG strongly connected component and nonisolated(unsafe) ratchet.
 
-Scans Sources/*.swift, strips Swift comments and string literals accurately,
+Scans Sources/**/*.swift, strips Swift comments and string literals accurately,
 computes directed file-level and type-level reference graphs, runs iterative
 Tarjan's SCC algorithm, and enforces monotonic ratchet ceilings.
 """
@@ -90,19 +90,24 @@ INVALID_TYPE_NAMES = frozenset(
 NONISOLATED_UNSAFE_RE = re.compile(r"(?<![A-Za-z0-9_])nonisolated\s*\(\s*unsafe\s*\)")
 IDENT_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])")
 TOKEN_RE = re.compile(
-    r"`[A-Za-z_][A-Za-z0-9_]*`|[A-Za-z_][A-Za-z0-9_]*|->|\n|[{}()\[\]:;,.=@#]"
+    r"`[A-Za-z_][A-Za-z0-9_]*`|[A-Za-z_][A-Za-z0-9_]*|->|\n|[{}()\[\]:;,.=@#&]"
 )
 
 
 def strip_swift_comments_and_strings(text: str) -> str:
-    """Strip Swift comments and string literals while preserving newlines.
+    """Strip Swift comments, strings, and extended regex literals while preserving newlines.
 
     Handles:
       - // line comments
       - nested /* ... /* ... */ ... */ block comments
       - standard "..." strings with escapes and \\(...) interpolations
       - multiline \"\"\"...\"\"\" strings with escapes and \\(...) interpolations
-      - raw strings #"..."#, ##"..."##, #\"\"\"...\"\"\"#, etc. with \\#(...) interpolations
+      - raw strings #"..."#, ##"..."##, #\"\"\"# (single-line), #\"\"\"...\"\"\"# (multiline)
+        with \\#(...) interpolations
+      - extended regex literals #/.../#, ##/.../## (single-line and multiline)
+
+    Raises ValueError on unterminated comments, strings, interpolations, or
+    extended regex literals.
     """
     out: list[str] = []
     i = 0
@@ -147,22 +152,47 @@ def strip_swift_comments_and_strings(text: str) -> str:
                     else:
                         out.append(" ")
                         i += 1
+                if depth > 0:
+                    raise ValueError("Unterminated block comment")
                 continue
 
-            # Raw or standard string literal
+            # Extended regex literal (#/.../#) or raw/standard string literal
             if ch == "#" or ch == '"':
                 j = i
                 while j < n and text[j] == "#":
                     j += 1
                 h_count = j - i
+                if h_count > 0 and j < n and text[j] == "/":
+                    out.append(" " * (h_count + 1))
+                    i = j + 1
+                    closing_hashes = "#" * h_count
+                    closed = False
+                    while i < n:
+                        if (
+                            text[i] == "/"
+                            and text[i + 1 : i + 1 + h_count] == closing_hashes
+                        ):
+                            out.append(" " * (1 + h_count))
+                            i += 1 + h_count
+                            closed = True
+                            break
+                        out.append("\n" if text[i] == "\n" else " ")
+                        i += 1
+                    if not closed:
+                        raise ValueError("Unterminated extended regex literal")
+                    continue
                 if j < n and text[j] == '"':
                     if text[j : j + 3] == '"""':
-                        out.append(" " * (h_count + 3))
-                        i = j + 3
-                        mode = "string"
-                        is_multiline = True
-                        hashes = h_count
-                        continue
+                        k = j + 3
+                        while k < n and text[k] in (" ", "\t", "\r"):
+                            k += 1
+                        if k < n and text[k] == "\n":
+                            out.append(" " * (h_count + 3))
+                            i = j + 3
+                            mode = "string"
+                            is_multiline = True
+                            hashes = h_count
+                            continue
                     out.append(" " * (h_count + 1))
                     i = j + 1
                     mode = "string"
@@ -213,6 +243,8 @@ def strip_swift_comments_and_strings(text: str) -> str:
                 out.append(" " * (k - i))
                 i = k
                 if i < n:
+                    if not is_multiline and text[i] == "\n":
+                        raise ValueError("Unterminated single-line string literal")
                     out.append("\n" if text[i] == "\n" else " ")
                     i += 1
                 continue
@@ -236,13 +268,12 @@ def strip_swift_comments_and_strings(text: str) -> str:
                     mode = "code"
                     continue
                 if ch == "\n":
-                    # Defensively exit unterminated single-line string
-                    out.append("\n")
-                    i += 1
-                    mode = "code"
-                    continue
+                    raise ValueError("Unterminated single-line string literal")
                 out.append(" ")
                 i += 1
+
+    if mode != "code" or interp_stack:
+        raise ValueError("Unterminated string literal or interpolation")
 
     return "".join(out)
 
@@ -279,14 +310,17 @@ def extract_top_level_types_and_scopes(
         tok = tokens[idx]
 
         if tok == "\n":
-            if (
-                active_kind == "typealias"
-                and brace_depth == 0
-                and paren_depth == 0
-                and bracket_depth == 0
-            ):
-                active_kind = None
-                active_owner = None
+            if brace_depth == 0 and paren_depth == 0 and bracket_depth == 0:
+                if active_kind == "typealias":
+                    nxt = idx + 1
+                    while nxt < total and tokens[nxt] == "\n":
+                        nxt += 1
+                    nxt_tok = tokens[nxt] if nxt < total else None
+                    if prev_sig_tok not in ("=", "&") and nxt_tok != "&":
+                        active_kind = None
+                        active_owner = None
+                if active_kind != "typealias" or prev_sig_tok not in ("=", "&"):
+                    prev_sig_tok = None
             idx += 1
             continue
 
@@ -537,13 +571,14 @@ def compute_greedy_type_cuts(
 
 
 def analyze_repo(root: Path) -> dict[str, Any]:
-    """Analyze Sources/*.swift under root and return full metrics and diagnostics."""
+    """Analyze Sources/**/*.swift under root and return full metrics and diagnostics."""
     sources_dir = root / "Sources"
     if not sources_dir.is_dir():
         raise FileNotFoundError(f"Missing Sources directory: {sources_dir}")
 
     swift_files = sorted(
-        p for p in sources_dir.iterdir() if p.is_file() and p.suffix == ".swift"
+        (p for p in sources_dir.rglob("*.swift") if p.is_file()),
+        key=lambda p: p.relative_to(sources_dir).as_posix(),
     )
     if not swift_files:
         raise ValueError(f"No .swift files found in {sources_dir}")
@@ -556,9 +591,12 @@ def analyze_repo(root: Path) -> dict[str, Any]:
     nonisolated_by_file: dict[str, int] = {}
 
     for path in swift_files:
-        name = path.name
+        name = path.relative_to(sources_dir).as_posix()
         raw = path.read_text(encoding="utf-8")
-        stripped = strip_swift_comments_and_strings(raw)
+        try:
+            stripped = strip_swift_comments_and_strings(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from exc
         file_stripped[name] = stripped
         file_tokens[name] = set(IDENT_RE.findall(stripped))
 
@@ -576,7 +614,9 @@ def analyze_repo(root: Path) -> dict[str, Any]:
     all_types = set(type_to_files.keys())
 
     # Build directed file-level reference graph (ignoring self-edges)
-    file_graph: dict[str, set[str]] = {p.name: set() for p in swift_files}
+    file_graph: dict[str, set[str]] = {
+        p.relative_to(sources_dir).as_posix(): set() for p in swift_files
+    }
     for fname, toks in file_tokens.items():
         own_types = set(file_declared_types[fname])
         referenced_types = (toks & all_types) - own_types
@@ -714,6 +754,30 @@ def run_self_test() -> int:
         if actual != expected:
             failures.append(f"{label}: expected {expected!r}, got {actual!r}")
 
+    def run_cli_with_ceilings(
+        argv: list[str],
+        *,
+        file_ceiling: int,
+        type_ceiling: int,
+        nonisolated_ceiling: int,
+    ) -> tuple[int, str, str]:
+        global CEILING_FILE_SCC, CEILING_TYPE_SCC, CEILING_NONISOLATED_UNSAFE
+        saved = (CEILING_FILE_SCC, CEILING_TYPE_SCC, CEILING_NONISOLATED_UNSAFE)
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        try:
+            CEILING_FILE_SCC = file_ceiling
+            CEILING_TYPE_SCC = type_ceiling
+            CEILING_NONISOLATED_UNSAFE = nonisolated_ceiling
+            with (
+                contextlib.redirect_stdout(out_buf),
+                contextlib.redirect_stderr(err_buf),
+            ):
+                rc = main(argv)
+        finally:
+            CEILING_FILE_SCC, CEILING_TYPE_SCC, CEILING_NONISOLATED_UNSAFE = saved
+        return rc, out_buf.getvalue(), err_buf.getvalue()
+
     # (a) Acyclic graph passes with file_max_scc == 1, type_max_scc == 1, nonisolated_unsafe == 0
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -730,13 +794,16 @@ def run_self_test() -> int:
         assert_eq("(a) file_max_scc", res["metrics"]["file_max_scc"], 1)
         assert_eq("(a) type_max_scc", res["metrics"]["type_max_scc"], 1)
         assert_eq("(a) nonisolated_unsafe", res["metrics"]["nonisolated_unsafe"], 0)
-        ok, _ = evaluate_ceilings(
-            res["metrics"],
-            {"file_max_scc": 1, "type_max_scc": 1, "nonisolated_unsafe": 0},
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--check"],
+            file_ceiling=1,
+            type_ceiling=1,
+            nonisolated_ceiling=0,
         )
-        assert_eq("(a) check passes", ok, True)
+        assert_eq("(a) within-ceiling --check exits 0", rc, 0)
 
-    # (b) Planted 3-file cycle fails a ceiling of 2
+    # (b) Planted 3-file/3-type cycle tests file_max_scc and type_max_scc ceilings
+    # separately through main(), plus --report/--json exit codes with and without --check
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src = root / "Sources"
@@ -753,13 +820,51 @@ def run_self_test() -> int:
         res = analyze_repo(root)
         assert_eq("(b) file_max_scc", res["metrics"]["file_max_scc"], 3)
         assert_eq("(b) type_max_scc", res["metrics"]["type_max_scc"], 3)
-        ok, _ = evaluate_ceilings(
-            res["metrics"],
-            {"file_max_scc": 2, "type_max_scc": 2, "nonisolated_unsafe": 0},
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--check"],
+            file_ceiling=2,
+            type_ceiling=10,
+            nonisolated_ceiling=10,
         )
-        assert_eq("(b) ceiling 2 fails", ok, False)
+        assert_eq("(b) file_max_scc breach exits 1", rc, 1)
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--check"],
+            file_ceiling=10,
+            type_ceiling=2,
+            nonisolated_ceiling=10,
+        )
+        assert_eq("(b) type_max_scc breach exits 1", rc, 1)
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--report"],
+            file_ceiling=2,
+            type_ceiling=2,
+            nonisolated_ceiling=0,
+        )
+        assert_eq("(b) --report alone on breach exits 0", rc, 0)
+        rc, json_out, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--json"],
+            file_ceiling=2,
+            type_ceiling=2,
+            nonisolated_ceiling=0,
+        )
+        assert_eq("(b) --json alone on breach exits 0", rc, 0)
+        assert_eq("(b) --json passed is false", json.loads(json_out)["passed"], False)
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--report", "--check"],
+            file_ceiling=2,
+            type_ceiling=2,
+            nonisolated_ceiling=0,
+        )
+        assert_eq("(b) --report --check on breach exits 1", rc, 1)
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--json", "--check"],
+            file_ceiling=2,
+            type_ceiling=2,
+            nonisolated_ceiling=0,
+        )
+        assert_eq("(b) --json --check on breach exits 1", rc, 1)
 
-    # (c) Planted nonisolated(unsafe) fails a ceiling of 0
+    # (c) Planted nonisolated(unsafe) fails a ceiling of 0 separately through main()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src = root / "Sources"
@@ -770,14 +875,16 @@ def run_self_test() -> int:
         )
         res = analyze_repo(root)
         assert_eq("(c) nonisolated_unsafe", res["metrics"]["nonisolated_unsafe"], 1)
-        ok, _ = evaluate_ceilings(
-            res["metrics"],
-            {"file_max_scc": 1, "type_max_scc": 1, "nonisolated_unsafe": 0},
+        rc, _, _ = run_cli_with_ceilings(
+            ["--root", str(root), "--check"],
+            file_ceiling=10,
+            type_ceiling=10,
+            nonisolated_ceiling=0,
         )
-        assert_eq("(c) ceiling 0 fails", ok, False)
+        assert_eq("(c) nonisolated_unsafe breach exits 1", rc, 1)
 
-    # (d) Comments (//, nested /* /* */ */) and standard/multiline/raw strings
-    # produce zero false positives
+    # (d) Comments (//, nested /* /* */ */), standard/multiline/raw strings (including #"""#),
+    # and extended regex literals produce zero false positives while preserving real code after them
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src = root / "Sources"
@@ -799,16 +906,36 @@ def run_self_test() -> int:
             '    nonisolated(unsafe) Bar """#\n'
             '    """##\n'
             '  let s7 = "ok \\(Foo.self) \\"Bar nonisolated(unsafe)\\""\n'
+            '  let s8 = #"""#\n'
+            '  let s9 = #""""#\n'
+            '  let s10 = ##"""##\n'
+            "  let r1 = #/Bar nonisolated(unsafe)/#\n"
+            "  let r2 = ##/\n"
+            "    Bar /# nonisolated(unsafe)\n"
+            "  /##\n"
+            "  nonisolated(unsafe) static var liveFlag = 0\n"
+            "  let baz: Baz\n"
             "}\n",
             encoding="utf-8",
         )
         (src / "Bar.swift").write_text(
             "struct Bar { let f: Foo }\n", encoding="utf-8"
         )
+        (src / "Baz.swift").write_text(
+            "struct Baz { let f: Foo }\n", encoding="utf-8"
+        )
         res = analyze_repo(root)
-        assert_eq("(d) file_max_scc", res["metrics"]["file_max_scc"], 1)
-        assert_eq("(d) type_max_scc", res["metrics"]["type_max_scc"], 1)
-        assert_eq("(d) nonisolated_unsafe", res["metrics"]["nonisolated_unsafe"], 0)
+        assert_eq("(d) nonisolated_unsafe", res["metrics"]["nonisolated_unsafe"], 1)
+        assert_eq(
+            "(d) largest_file_scc",
+            res["largest_file_scc"],
+            {"size": 2, "members": ["Baz.swift", "Foo.swift"]},
+        )
+        assert_eq(
+            "(d) largest_type_scc",
+            res["largest_type_scc"],
+            {"size": 2, "members": ["Baz", "Foo"]},
+        )
 
     # (e) Empty Sources/ directory (and missing Sources/) fails closed (non-zero exit)
     with tempfile.TemporaryDirectory() as tmp:
@@ -826,12 +953,149 @@ def run_self_test() -> int:
             rc = main(["--root", str(root), "--check"])
         assert_eq("(e) missing Sources/ exit non-zero", rc != 0, True)
 
+    # (f) Top-level struct and extension immediately following literal-valued lines
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "Sources"
+        src.mkdir()
+        (src / "Alpha.swift").write_text(
+            "let limit = 10\n"
+            "struct Alpha {\n"
+            "  let beta: Beta\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (src / "Beta.swift").write_text(
+            "struct Beta {}\n"
+            'let label = "x"\n'
+            "extension Beta {\n"
+            "  var alpha: Alpha { fatalError() }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        res = analyze_repo(root)
+        assert_eq("(f) top_level_type_count", res["top_level_type_count"], 2)
+        assert_eq(
+            "(f) largest_file_scc",
+            res["largest_file_scc"],
+            {"size": 2, "members": ["Alpha.swift", "Beta.swift"]},
+        )
+        assert_eq(
+            "(f) largest_type_scc",
+            res["largest_type_scc"],
+            {"size": 2, "members": ["Alpha", "Beta"]},
+        )
+
+    # (g) Multiline typealias preserves outgoing edges without swallowing following struct
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "Sources"
+        src.mkdir()
+        (src / "Aliases.swift").write_text(
+            "typealias A =\n"
+            "\n"
+            "    Foo\n"
+            "struct AfterA {\n"
+            "  let a: A\n"
+            "}\n"
+            "typealias B = Foo &\n"
+            "    Bar\n"
+            "typealias C = Foo\n"
+            "    & Bar\n",
+            encoding="utf-8",
+        )
+        (src / "Foo.swift").write_text(
+            "struct Foo {\n"
+            "  let after: AfterA\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (src / "Bar.swift").write_text(
+            "struct Bar {\n"
+            "  let b: B\n"
+            "  let c: C\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        decl, scopes = extract_top_level_types_and_scopes(
+            (src / "Aliases.swift").read_text(encoding="utf-8")
+        )
+        assert_eq("(g) declared types", decl, ["A", "AfterA", "B", "C"])
+        assert_eq("(g) A refs", scopes["A"], {"Foo"})
+        assert_eq("(g) B refs", scopes["B"], {"Bar", "Foo"})
+        assert_eq("(g) C refs", scopes["C"], {"Bar", "Foo"})
+        res = analyze_repo(root)
+        assert_eq("(g) top_level_type_count", res["top_level_type_count"], 6)
+        assert_eq(
+            "(g) largest_type_scc",
+            res["largest_type_scc"],
+            {"size": 3, "members": ["A", "AfterA", "Foo"]},
+        )
+
+    # (h) Recursive Sources/ scan discovers nested Swift files keyed by POSIX relative path
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src = root / "Sources"
+        sub = src / "Sub"
+        sub.mkdir(parents=True)
+        (src / "Root.swift").write_text(
+            "struct Root { let n: Nested }\n", encoding="utf-8"
+        )
+        (sub / "Nested.swift").write_text(
+            "struct Nested {\n"
+            "  let r: Root\n"
+            "  nonisolated(unsafe) static var flag = 1\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        res = analyze_repo(root)
+        assert_eq("(h) swift_file_count", res["swift_file_count"], 2)
+        assert_eq(
+            "(h) largest_file_scc",
+            res["largest_file_scc"],
+            {"size": 2, "members": ["Root.swift", "Sub/Nested.swift"]},
+        )
+        assert_eq(
+            "(h) largest_type_scc",
+            res["largest_type_scc"],
+            {"size": 2, "members": ["Nested", "Root"]},
+        )
+        assert_eq(
+            "(h) nonisolated_unsafe_by_file",
+            res["nonisolated_unsafe_by_file"],
+            {"Sub/Nested.swift": 1},
+        )
+
+    # (i) Fail-closed EOF/unterminated comments, strings, interpolations, and extended regexes
+    unterminated_cases = [
+        ("block comment", "struct Bad { /* unterminated\n"),
+        ("single-line string", 'struct Bad { let s = "unterminated\n}\n'),
+        ("multiline string", 'struct Bad { let s = """\nunterminated\n'),
+        ("interpolation", 'struct Bad { let s = "\\(Foo'),
+        ("extended regex", "struct Bad { let r = #/unterminated\n"),
+    ]
+    for label, content in unterminated_cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "Sources"
+            src.mkdir()
+            (src / "Bad.swift").write_text(content, encoding="utf-8")
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                rc = main(["--root", str(root), "--check"])
+            assert_eq(f"(i) unterminated {label} exit non-zero", rc != 0, True)
+            assert_eq(
+                f"(i) unterminated {label} names file",
+                "Bad.swift" in buf.getvalue(),
+                True,
+            )
+
     if failures:
         for msg in failures:
             print(f"SELF-TEST FAIL: {msg}", file=sys.stderr)
         return 1
 
-    print("SELF-TEST PASS: all 5 cases (a)-(e) verified")
+    print("SELF-TEST PASS: all 9 cases (a)-(i) verified")
     return 0
 
 
@@ -853,13 +1117,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--report",
         action="store_true",
-        help="Print summary table, largest SCCs, top-10 greedy cuts, and per-file nonisolated(unsafe) counts",
+        help=(
+            "Print summary table, largest SCCs, top-10 greedy cuts, and per-file "
+            "nonisolated(unsafe) counts (exits 0 on a ceiling breach unless --check is also given)"
+        ),
     )
     parser.add_argument(
         "--json",
         action="store_true",
         dest="as_json",
-        help="Print machine-readable JSON output",
+        help=(
+            "Print machine-readable JSON output "
+            "(exits 0 on a ceiling breach unless --check is also given)"
+        ),
     )
     parser.add_argument(
         "--self-test",
