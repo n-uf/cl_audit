@@ -423,6 +423,36 @@ do {
         put(file, kept)
     }
     check(seen, "one bit of a manifest, 40 times: never read, and nothing is cleared away while it is so")
+    // mutations JSONDecoder silently accepts must still fail canonical raw-byte verification
+    let rawManifest = String(decoding: kept, as: UTF8.self)
+    func replaceInCreatedAt(_ from: Character, _ to: Character) -> Data? {
+        guard let start = rawManifest.range(of: "\"createdAt\":\"")?.upperBound,
+              let end = rawManifest[start...].firstIndex(of: "\""),
+              let hit = rawManifest[start..<end].firstIndex(of: from) else { return nil }
+        var copy = rawManifest
+        copy.replaceSubrange(hit...hit, with: String(to))
+        return Data(copy.utf8)
+    }
+    let decoderAccepted: [(String, Data?)] = [
+        ("ISO-8601 'T'->'t'", replaceInCreatedAt("T", "t")),
+        ("ISO-8601 'Z'->'z'", replaceInCreatedAt("Z", "z")),
+        ("trailing whitespace", kept + Data(" ".utf8)),
+        ("extra unknown JSON key", rawManifest.hasSuffix("}") ? Data((String(rawManifest.dropLast()) + ",\"extra\":1}").utf8) : nil),
+    ]
+    var strict = true
+    for (label, mutated) in decoderAccepted {
+        guard let mutated, mutated != kept else {
+            strict = hold(false, "could not construct manifest mutation: \(label)") && strict
+            continue
+        }
+        put(file, mutated)
+        strict = hold(damaged(thrown { _ = try s.load("ann", id) }), "\(label): manifest was read") && strict
+        strict = hold(s.list().unreadable.count == 1, "\(label): manifest not reported unreadable") && strict
+        strict = hold(damaged(thrown { try s.gc() }) && blobsThere(s) == blobs, "\(label): gc cleared blobs beside unreadable manifest") && strict
+        put(file, kept)
+        strict = hold((try? s.load("ann", id)) != nil, "\(label): load did not recover after restore") && strict
+    }
+    check(strict, "manifest raw-byte mutations accepted by JSONDecoder (ISO-8601 case, trailing whitespace, extra key) are rejected and block gc")
     let sick = try! BackupRetention.sweep(s, profiles: ["ann"], policy: .init(mode: .auto, budgetBytes: 0), now: now)
     check(sick.deleted.isEmpty && (try? s.load("ann", id)) != nil, "whole again, it reads again")
 
