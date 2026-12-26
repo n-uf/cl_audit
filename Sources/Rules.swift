@@ -396,14 +396,22 @@ final class AgentRules {
         if let p = DockManager.place(of: app) { defaults.set(p, forKey: "dockPlace.\(e.id)") }
         agentLog.log("agent: \(e.id, privacy: .public): quitting, unpinning and removing its Dock icon app")
         quitQuietly(e) {
-            DockManager.unpin(app) { [weak self] in
-                self?.removing.remove(e.id)
-                guard let now = Store.loadChecked()?.first(where: { $0.id == e.id }), !now.runs.dockIcon else { return }
-                AccountRemoval.removeDockApp(id: e.id, app: app)
-                self?.tiles.forget(e.id); self?.copyBuilds[e.id] = nil
-                agentLog.log("agent: \(e.id, privacy: .public): Dock icon app removed")
-            }
+            DockManager.unpin(app) { [weak self] in self?.takeAway(e, app) }
         }
+    }
+
+    /// Its app itself, once it is out of the Dock. While another process changes the Dock icon apps it stays, and is tried again: nothing
+    /// else takes it away later.
+    private func takeAway(_ e: AccountEntry, _ app: URL) {
+        guard let now = Store.loadChecked()?.first(where: { $0.id == e.id }), !now.runs.dockIcon else { removing.remove(e.id); return }
+        guard AccountRemoval.removeDockApp(id: e.id, app: app) else {
+            agentLog.error("agent: \(e.id, privacy: .public): its Dock icon app couldn't be removed yet, trying again in 30 s")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.takeAway(e, app) }
+            return
+        }
+        removing.remove(e.id)
+        tiles.forget(e.id); copyBuilds[e.id] = nil
+        agentLog.log("agent: \(e.id, privacy: .public): Dock icon app removed")
     }
 
     /// Where each pinned Dock icon is, so one that goes (Usage in the Dock off, or dragged out) comes back there.

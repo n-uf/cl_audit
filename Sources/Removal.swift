@@ -36,9 +36,11 @@ enum AccountRemoval {
          "Saved Application State/\(b).savedState", "WebKit/\(b)", "Application Support/\(b)"].map { library.appendingPathComponent($0) }
     }
 
-    /// The files macOS keeps for a Dock icon app's bundle id (its preferences, also from cfprefsd's memory).
+    /// The files macOS keeps for a Dock icon app's bundle id (its preferences, also from cfprefsd's memory), and the fingerprint
+    /// cl_audit keeps of the app: for whoever takes an app away for good (purgeApp, the clean-up, Uninstall).
     static func purgeFiles(_ id: String) {
         let fm = FileManager.default
+        Installer.removeFingerprint(for: id)
         Installer.run("/usr/bin/defaults", ["delete", "\(Installer.managerID).\(id)"])
         for u in leftovers(id) where fm.fileExists(atPath: u.path) { try? fm.removeItem(at: u) }
     }
@@ -46,9 +48,21 @@ enum AccountRemoval {
     /// Usage in the Dock off: the profile's Dock icon app goes, with what macOS keeps for it (a login item from older
     /// versions, preferences, caches, saved state, its Launch Services record). Its settings, saved usage and the
     /// agent's alert marks and Dock place stay, so turning it back on brings it back as it was. The agent takes it
-    /// out of the Dock first (DockManager.unpin).
-    static func removeDockApp(id: String, app: URL) {
+    /// out of the Dock first (DockManager.unpin). False: another process is changing the Dock icon apps, and nothing was removed.
+    @discardableResult
+    static func removeDockApp(id: String, app: URL) -> Bool {
+        // (no app, no lock: only a fingerprint can be left, and the lock would make the data folder)
+        guard FileManager.default.fileExists(atPath: app.path) else { Installer.removeFingerprint(for: id); return true }
+        guard let lock = try? Installer.lockBundles() else { return false }
+        defer { lock.release() }
+        removeDockAppLocked(id: id, app: app)
+        return true
+    }
+
+    /// The same for whoever holds the lock already (Installer.sync).
+    static func removeDockAppLocked(id: String, app: URL) {
         let fm = FileManager.default
+        Installer.removeFingerprint(for: id)
         guard fm.fileExists(atPath: app.path) else { return }
         // only a copy made of this build's icon host knows --forget-login-item (an older one would just start)
         if let this = LegacyCleanup.thisApp, Installer.info(app)?["UsageBuild"] as? String == Installer.iconStamp(this) {
@@ -62,10 +76,15 @@ enum AccountRemoval {
         DockTile.forget(id)
     }
 
-    /// Ids that still have files in ~/Library but no account (left by older versions); cleaned on each sync.
+    /// Ids that still have files in ~/Library, or a fingerprint, but no account (left by older versions, or by an app deleted by hand);
+    /// cleaned on each sync.
     static func orphanIDs(keeping ids: Set<String>) -> [String] {
         let prefix = "\(Installer.managerID)."
         var found = Set<String>()
+        for n in (try? FileManager.default.contentsOfDirectory(atPath: Installer.fingerprintsFolder.path)) ?? [] where n.hasSuffix(".json") {
+            let id = String(n.dropLast(5))
+            if !id.isEmpty, !id.contains("."), !ids.contains(id) { found.insert(id) }
+        }
         for sub in ["Caches", "HTTPStorages", "Preferences", "Saved Application State", "WebKit", "Application Support"] {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: library.appendingPathComponent(sub).path)) ?? []
             for var n in names {
