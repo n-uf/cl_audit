@@ -138,7 +138,7 @@ if args.count >= 4, args[1] == "--post-alert" {
     let center = UNUserNotificationCenter.current()
     let done = DispatchSemaphore(value: 0)
     var code: Int32 = 1
-    // ... [SWITCH_KEY]: "Switch account…" and "Later", answered by cl_audit's window (SwitchView.swift); the categories are
+    // ... [SWITCH_KEY]: "Switch account…" and "Later", answered by cl_audit's window (IconApp.swift); the categories are
     // registered, and macOS has them, before the alert is added
     let switchKey = args.count > 6 && !args[6].isEmpty ? args[6] : nil
     let category = switchKey.map { _ in SwitchAlert.register(center: center) }

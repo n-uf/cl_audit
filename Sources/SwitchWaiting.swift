@@ -8,7 +8,7 @@
 // switch's key). A wait that is over in a moment never alerts: it must be seen on two looks in a row (or last 4 s).
 //
 // The settings app posts it itself (it holds the SwitchRunner, and it is cl_audit, so macOS lists the alert under cl_audit)
-// and answers its buttons (SwitchView.swift). It goes when the step moves on, the switch ends, or the page comes to the
+// and answers its buttons (IconApp.swift). It goes when the step moves on, the switch ends, or the page comes to the
 // front, and none outlives cl_audit (cleared at launch and at quit). Alerts reach the lock screen: the words never name
 // an account, by its address or any part of it.
 

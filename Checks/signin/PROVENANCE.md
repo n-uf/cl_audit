@@ -56,7 +56,7 @@ Only the calls moved; no expectation changed:
 - SignInWatch takes ClaudeAuth's `RecordStamp` (date, size, file) instead of a dictionary of attributes: the same sizes, as
   `RecordStamp(size:)`.
 - The one lock is `Flows.takeLock()` (was `SwitchEngine.Lock.take()`), a switch's receipt is read through its store
-  (`SwitchEngine.store.load`), and a process's program is `Processes.executable(of:)` (was `SwitchMarker.executable`), as in
+  (`SwitchLedger.store.load`), and a process's program is `Processes.executable(of:)` (was `SwitchMarker.executable`), as in
   `backup`.
 - `FolderRules.seatSharers` (was `seatOwner`) answers every other profile that has the account, each with whether it is a
   standby account: the profile's id is `.profile.id` (shared seats: a note, never a refusal).
@@ -104,7 +104,7 @@ half of two tray checks whose `cardTrays` half stays. 341 checks run as ported.
 | stage C (rebuilt): the card's preselected tray and its selection rule (`cardBest`, `TrayPick`) | standby accounts left the card, with its pick logic (26.11.32) | – (the menu's own pick stays) | signin: "menu: the best is the first with room"; signin: "a standby account with neither a sign-in nor an address can't be switched to, and is never the best" |
 | stage D: Add account's pop-up and a new account's states | signing in in a folder of its own (`~/.claude-ultra-4`, numbered when taken), `StandbyLook`, `SignInAttempts` | never create a second or hidden Claude Code folder; refuse another profile's account; never fill in another account's address | accounts: "a switch makes no folder"; surfaces: "only New profile, first run and the default profile's offer sign in with creating: […]"; accounts: "never another profile's account, never the one in use"; surfaces: "Settings' Sign in in a clash, no seat: the plain sign-in, no address, never Other's u3" |
 | stage D (rebuilt): `adding` and its refusals | Add account is gone (26.11.17) | refuse another profile's account | accounts: "an address typed that is another profile's standby account: refused, plainly"; accounts: "Finish: another profile's standby account (by its ids, or remembered by its address) isn't linked; a free one is" |
-| stage B2 and its three reviews (multi-folder world) | their world: sessions moved between account folders, and the "Undo this switch" button's words (the switch's Undo, `SwitchEngine.undo`, and its unfinished state, `SwitchEngine.unfinished`, are still in the app and checked live here: §11, stage F) | – | rebuilt in this suite on a world made by Back up now (stage B2 and its reviews, rebuilt) |
+| stage B2 and its three reviews (multi-folder world) | their world: sessions moved between account folders, and the "Undo this switch" button's words (the switch's Undo, `SwitchEngine.undo`, and its unfinished state, `SwitchLedger.unfinished`, are still in the app and checked live here: §11, stage F) | – | rebuilt in this suite on a world made by Back up now (stage B2 and its reviews, rebuilt) |
 
 The four rules the hub named, and where each is checked:
 - never fill in another account's address: surfaces, the two sign-in checks above ("…pat's address filled in, never mo's",

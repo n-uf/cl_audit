@@ -29,8 +29,8 @@
 //   back is a switch the other way.
 //
 // Shared with the other writers of the window's files (Restore, Import, the default-profile move, re-pointing a moved
-// session): the scope folders, `placed`, `writeNew` and the window marks; the lock is Flows.takeLock, the receipts' store
-// and the create-only writes are SafeFiles'.
+// session): the scope folders, `placed`, `writeNew` and the receipts' store live on SwitchLedger, the window marks live
+// on SwitchMarker, the lock is Flows.takeLock, and the create-only writes are SafeFiles'.
 //
 // Adapted from claude-transplant, Copyright (c) 2026 Vitaliy Hayda, under the MIT License:
 //   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
