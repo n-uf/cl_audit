@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SignInWindow.sweepAtStart()                    // Terminal's kept profiles of earlier sign-in windows (cl_audit's own folder only)
         NSWindow.allowsAutomaticWindowTabbing = false   // Settings and Dashboard are separate windows
         // what the widget reads; made for the first time (after an update), the widgets on the desktop are drawn again from it
-        if PublicSummaries.start() { WidgetCenter.shared.reloadAllTimelines() }
+        if PublicSummariesWriter.start() { WidgetCenter.shared.reloadAllTimelines() }
         AppIconPrefs.shared.apply()                    // the chosen app icon (Settings ▸ General ▸ App icon)
         MainMenu.install()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(showSettingsWindow),

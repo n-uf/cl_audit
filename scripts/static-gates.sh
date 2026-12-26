@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The checks that only read the repository: no compiler, nothing of macOS, so any machine with bash, git, awk and python3 runs
 # them (nuf.yaml's Linux runner, CI, a Mac). None of them uses the network.
-#   scripts/static-gates.sh [ui|leaks|launcher|package|net|ci]...     (none named: all)
+#   scripts/static-gates.sh [ui|leaks|launcher|package|net|ci|dag]...     (none named: all)
 #
 #   ui        scripts/ui-guard.sh: no view type and no SwiftUI file in Sources/, and no list of allowed ones. It judges the tree
 #             alone, never main's, so a clone of one commit is enough
@@ -14,6 +14,7 @@
 #             a request with its token: such a request goes through Sources/DirectTransport.swift
 #   ci        every suite of `Checks/run.sh all` is in the CI workflow, but the one that needs a person's screen (surfaces),
 #             and its static job runs this script
+#   dag       scripts/dag-ratchet.py --self-test and --check: Sources/ file/type SCC sizes and nonisolated(unsafe) count stay within ceilings
 # Exit 1 when any of them is red.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -63,10 +64,12 @@ sys.exit(1 if bad else 0)
 EOF
 }
 
-[ $# -gt 0 ] || set -- ui leaks launcher package net ci
+gate_dag() { python3 -I -B scripts/dag-ratchet.py --self-test && python3 -I -B scripts/dag-ratchet.py --check; }
+
+[ $# -gt 0 ] || set -- ui leaks launcher package net ci dag
 red=0
 for g in "$@"; do
-  case "$g" in ui|leaks|launcher|package|net|ci) ;; *) echo "unknown gate: $g (ui, leaks, launcher, package, net, ci)" >&2; exit 64 ;; esac
+  case "$g" in ui|leaks|launcher|package|net|ci|dag) ;; *) echo "unknown gate: $g (ui, leaks, launcher, package, net, ci, dag)" >&2; exit 64 ;; esac
   echo "=== $g"
   "gate_$g"; st=$?
   echo "=== $g exit $st"

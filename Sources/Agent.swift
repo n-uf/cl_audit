@@ -260,7 +260,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         SwitchEngine.settled = { ClaudeWindow.afterSwitch($0, activate: false) }
         DispatchQueue.global(qos: .utility).async {
             Store.tightenStatus()              // records from before they were owner only
-            PublicSummaries.start()            // what the widget reads
+            PublicSummariesWriter.start()            // what the widget reads
         }
         pausedUntil = Self.crashBackoff(defaults)
         beat()
@@ -488,7 +488,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// refreshes, draws or alerts about goes by its readers and their order, so a disabled profile is in none of it.
     func reload() {
         guard let list = Store.loadChecked() else { return }
-        PublicSummaries.sync()               // (whoever saved the file did it too: this makes up for one that couldn't)
+        PublicSummariesWriter.sync()               // (whoever saved the file did it too: this makes up for one that couldn't)
         let active = ActiveProfiles.enabled(list)
         signInWatch?.watch(active)
         let plan = ActiveProfiles.readers(list, reading: Set(readers.keys), resting: resting)

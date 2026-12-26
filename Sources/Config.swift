@@ -788,7 +788,7 @@ enum Store {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(ConfigFile(accounts: after, unread: file.unread)).write(to: configURL, options: .atomic)
-        PublicSummaries.sync()                                 // (the widget's side of it, there before anyone is told)
+        PublicSummariesWriter.sync()                                 // (the widget's side of it, there before anyone is told)
         announce()
         return after
     }
@@ -963,7 +963,7 @@ enum Store {
             SafeFiles.replace(statusFolder.appendingPathComponent("\(id).prev").path, with: bytes)
         }
         SafeFiles.replace(statusFolder.appendingPathComponent("\(id).json").path, with: data)
-        PublicSummaries.sync()
+        PublicSummariesWriter.sync()
         announceStatus(id)
         return data
     }
@@ -992,7 +992,7 @@ enum Store {
         try? FileManager.default.removeItem(at: statusFolder.appendingPathComponent("\(id).prev"))
         try? FileManager.default.removeItem(at: statusFolder.appendingPathComponent("\(id).json"))
         release(id)
-        PublicSummaries.sync()
+        PublicSummariesWriter.sync()
     }
 
     /// A short id for a new account, unique among `taken`.

@@ -17,7 +17,8 @@ checks:
     - { name: package, run: [bash, scripts/static-gates.sh, package], timeout: 1m, proving: true }
     - { name: ci, run: [bash, scripts/static-gates.sh, ci], timeout: 1m, proving: true }
     - { name: net, run: [bash, scripts/static-gates.sh, net], timeout: 1m, proving: true }
-  full: [ui, leaks, launcher, package, ci, net]
+    - { name: dag, run: [bash, scripts/static-gates.sh, dag], timeout: 1m, proving: true }
+  full: [ui, leaks, launcher, package, ci, net, dag]
   mac-build:
     - { name: mac-vendor-fetch, run: [bash, scripts/vendor.sh, --check], timeout: 1m, proving: false }
     - { name: mac-build-app, run: [bash, build.sh, --no-install], timeout: 17m, proving: true }

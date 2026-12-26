@@ -264,16 +264,16 @@ final class CapacityWidgetWriter {
         if blur() { Self.removeFile(in: folder) }
     }
 
-    /// The bytes in the file's place whole, readable by the owner only (PublicSummaries.write). An earlier version's file goes then.
+    /// The bytes in the file's place whole, readable by the owner only (PublicSummariesWriter.write). An earlier version's file goes then.
     static func write(_ data: Data, folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try PublicSummaries.write(data, as: fileName, base: folder)
+        try PublicSummariesWriter.write(data, as: fileName, base: folder)
         removeEarlier(in: folder)
     }
 
     /// The file removed, and an earlier version's (nothing to do when neither is there).
     static func removeFile(in folder: URL) {
-        PublicSummaries.remove(fileName, base: folder)
+        PublicSummariesWriter.remove(fileName, base: folder)
         removeEarlier(in: folder)
     }
 

@@ -243,7 +243,7 @@ func opRecordDecode(_ i: [String: Any]) -> Any {
 
 /// What a reader that draws the headline may show of the file now: the record as it is now (a limit past its reset has no number; an
 /// expired or absent sign-in, or no plan, shows none), then the headline's answer for the profile's read interval. The widget goes by the
-/// same rule in two halves, and is held to it here: cl_audit's summary of the record, made without a clock (PublicSummaries.surface), and
+/// same rule in two halves, and is held to it here: cl_audit's summary of the record, made without a clock (PublicSummariesWriter.surface), and
 /// the widget's reading of that summary at a moment (Widget/WidgetViews.swift, AgentFiles.profile).
 func opRecordShown(_ i: [String: Any]) -> Any {
     guard let data = body(i, "file"), let decoded = StatusCodec.decode(data) else { return NSNull() }
@@ -253,7 +253,7 @@ func opRecordShown(_ i: [String: Any]) -> Any {
     let answer = raw.headline(now: now, ages: ages)
     let s = raw.shown(answer, now: now)
     var profile = AccountEntry(id: "main", name: "Main", label: "MAIN", configDir: "~/.claude"); profile.pollMinutes = pollMinutes(i)
-    let w = AgentFiles.profile(PublicSummaries.surface(profile, record: decoded), now: now), fable = s.scoped?.first { $0.name == "Fable" }
+    let w = AgentFiles.profile(PublicSummariesWriter.surface(profile, record: decoded), now: now), fable = s.scoped?.first { $0.name == "Fable" }
     check(w.five == s.fiveHour && w.fiveResets == s.fiveHourResets && w.week == s.weekly && w.weekResets == s.weeklyResets && w.fable == fable?.percent
           && w.fableResets == fable?.resets, "record.shown: the widget's numbers aren't the rule's (\(describe(recordJSON(s))))")
     check(w.updated == s.updatedAt && w.plan == s.plan && w.noFive == (s.noFiveHour ?? false) && w.ended == s.noPlan, "record.shown: the widget's plan, shape or time isn't the rule's")
