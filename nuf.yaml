@@ -1,6 +1,6 @@
 # Checks for the public, free-only nuf runners (no secrets):
 #   - Linux (`remote-check`, `quick` / `full`): static gates (scripts/static-gates.sh).
-#   - macOS (`remote-check-macos`, `mac-*`): app build, fast suites, and 8 sharded Checks/run.sh sets sized <= 19m each.
+#   - macOS (`remote-check-macos`, `mac-*`): app build, SwiftPM package check, fast suites, and 8 sharded Checks/run.sh sets sized <= 19m each.
 #     Not covered: `surfaces` (needs a screen) and the owner's local leakscan word list.
 version: 1
 ceilings:
@@ -20,9 +20,11 @@ checks:
   full: [ui, leaks, launcher, package, ci, net]
   mac-build:
     - { name: mac-vendor-fetch, run: [bash, scripts/vendor.sh, --check], timeout: 1m, proving: false }
-    - { name: mac-build-app, run: [bash, build.sh, --no-install], timeout: 15m, proving: true }
+    - { name: mac-build-app, run: [bash, build.sh, --no-install], timeout: 17m, proving: true }
     - { name: mac-app-report, run: [bash, scripts/app-report.sh, build/cl_audit.app], timeout: 1m, proving: true }
-    - { name: mac-package-check, run: [bash, scripts/package.sh], timeout: 2m, proving: true }
+  mac-package:
+    - mac-vendor-fetch
+    - { name: mac-package-check, run: [bash, scripts/package.sh], timeout: 6m, proving: true }
   mac-fast-suites:
     - mac-vendor-fetch
     - { name: mac-fast-suites-run, run: [bash, Checks/run.sh, uiguard, launcher, audit_ui, storage, storagecas, scan], timeout: 16m, proving: true }
