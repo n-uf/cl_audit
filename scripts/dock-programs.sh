@@ -11,7 +11,7 @@
 # the Swift 5 mode with the rest of its own.
 tile_sources=(DockTile/TileView.swift Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
   Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
-  Sources/StatusRecord.swift Sources/StatusFace.swift Sources/ClaudeStatus.swift)
+  Sources/StatusRecord.swift Sources/StatusFace.swift Sources/ClaudeStatus.swift Sources/AuditIPC.swift)
 host_sources=(Sources/IconHostNotes.swift Sources/ManagerOpen.swift Sources/TrashWatch.swift)
 dock_strip=(-Xlinker -dead_strip -Xlinker -dead_strip_dylibs)
 

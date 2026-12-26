@@ -4,7 +4,8 @@ import ProfileCore
 // The Dock tile plug-in's shared parts (DockTile/Plugin.swift is the plug-in): its name in an app, the class name each
 // profile's copy registers, and its heartbeat and log in the agent's folder (docktile/<id>.beat, docktile/<id>.log).
 // The heartbeat is the file the plug-in writes each time the Dock draws a profile's tile through it.
-// The plug-in and the Dock icon host compile this file on their own (scripts/dock-programs.sh): Foundation, ProfileCore and AppPlaces only.
+// The plug-in and the Dock icon host compile this file on their own (scripts/dock-programs.sh): Foundation, ProfileCore, AppPlaces and the
+// agent's lease (AuditIPC.swift) only. The plug-in opens no socket: it looks at the lease and posts notices.
 
 enum DockTile {
     /// The plug-in bundle in cl_audit.app's PlugIns (unused there: cl_audit.app names no Dock tile plug-in) and in each
@@ -68,13 +69,17 @@ extension DockTile {
     /// The Dock tile plug-in's menu asks the agent (DockTileMenu.object).
     static let menuNote = NoticeNames.app("docktile-menu")
 
-    /// The agent's mark says it runs and listens: written within three of its beats (a few seconds' clock step allowed),
-    /// not paused after crashes (it hears nothing then). A capped read: the plug-in asks it in the Dock's process, where it
-    /// can't look at other processes.
+    /// The agent runs and listens: it holds its lease (AuditAgentLease), which goes the moment it ends, and its mark doesn't say it is
+    /// paused after crashes (it hears nothing then). With no lease file, an agent from before the lease: its mark was written within
+    /// three of its beats (a few seconds' clock step allowed). A look at a lock and a capped read, nothing written: the plug-in asks it
+    /// in the Dock's process, where it can't look at other processes.
     static func agentRuns(now: Date = Date()) -> Bool {
-        guard let data = SafeRead.whole(AppPlaces.agentMarkURL.path, max: SafeRead.recordMax) else { return false }
+        let held = AuditAgentLease.state(at: AuditIPCPath.defaultLease())
+        if held == false { return false }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
-        guard let m = try? dec.decode(MarkBeat.self, from: data) else { return false }
+        let mark = SafeRead.whole(AppPlaces.agentMarkURL.path, max: SafeRead.recordMax).flatMap { try? dec.decode(MarkBeat.self, from: $0) }
+        if held == true { return mark?.pausedUntil.map { $0 <= now } ?? true }
+        guard let m = mark else { return false }
         let age = now.timeIntervalSince(m.beat)
         // (5: SurfaceSnapshot.clockSkew, as far ahead as any observation may be. The number, not its name: naming it would link the snapshot and all
         // it is made of into the Dock tile plug-in. Checks/docktile holds the two together)
@@ -84,6 +89,19 @@ extension DockTile {
     /// The two fields of the agent's mark (AgentMark, Agent.swift) this asks, by AgentMark's own names: when it last beat, and
     /// until when it waits after crashes. Checks/docktile writes an AgentMark and reads it back through this.
     private struct MarkBeat: Decodable { var beat: Date; var pausedUntil: Date? }
+}
+
+extension AuditIPCPath {
+    /// The agent's lease file, beside its mark.
+    static func defaultLease() -> URL { AppPlaces.folder.appendingPathComponent("agent.lease") }
+}
+
+extension AuditAgentLease {
+    /// Whether an agent holds the lease at `url`; nil: there is no lease file (only an agent from before the lease has run, or none).
+    static func state(at url: URL) -> Bool? {
+        if isHeld(at: url) { return true }
+        return FileManager.default.fileExists(atPath: url.path) ? false : nil
+    }
 }
 
 // (the heartbeat's reading, TileTracker and the bridges from AccountEntry: DockTileApps.swift)

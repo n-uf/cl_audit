@@ -2104,7 +2104,8 @@ One program in three roles: **cl_audit** (the window: dashboard, settings, launc
   reads it only when that changed), drops the old account's numbers and alert marks at once and reads the new
   sign-in, so there's no red "Wrong account" waiting for Refresh now. What it sees goes to
   `~/Library/Application Support/usage-n-uf/status/<profile>.json` (no secrets), and it writes an "alive"
-  mark (`agent.json`) every 30 s, so cl_audit can tell "nothing is reading" from "Anthropic didn't answer".
+  mark (`agent.json`) every 30 s, so cl_audit can tell "nothing is reading" from "Anthropic didn't answer". While it
+  runs it also holds a lock on `agent.lease` beside it, so the Dock icons know at once when it has ended.
   The Dock icons and the window only read these files.
 - **Which login:** Claude Code names its Keychain item after the settings folder. The default
   `~/.claude` uses `Claude Code-credentials`; a `CLAUDE_CONFIG_DIR` folder uses

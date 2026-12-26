@@ -50,7 +50,7 @@ func beside(_ mine: [String]) -> [String] {
 // What draws a Dock tile (tile_sources, scripts/dock-programs.sh), and what the host has besides (host_sources)
 let tile = ["DockTile/TileView.swift", "Sources/PluginProfile.swift", "Sources/DockTile.swift", "Sources/DockMenu.swift", "Sources/ClQuick.swift",
             "Sources/SafeRead.swift", "Sources/Painter.swift", "Sources/IconDesigns.swift", "Sources/StatusStyles.swift", "Sources/TileCountdown.swift",
-            "Sources/StatusRecord.swift", "Sources/StatusFace.swift", "Sources/ClaudeStatus.swift"]
+            "Sources/StatusRecord.swift", "Sources/StatusFace.swift", "Sources/ClaudeStatus.swift", "Sources/AuditIPC.swift"]
 let host = ["Sources/IconHostNotes.swift", "Sources/ManagerOpen.swift", "Sources/TrashWatch.swift"]
 let plugIn = ["DockTile/Plugin.swift", "SwiftPM/DockTile"], iconApp = ["IconHost"] + tile + host
 let widgetFiles = ["Widget/CapacityWidgetFeed.swift", "Widget/Widget.swift", "Widget/WidgetViews.swift", "SwiftPM/cl_audit_widget"]

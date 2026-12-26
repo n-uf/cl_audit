@@ -158,13 +158,12 @@ import ServiceManagement
         return false
     }
 
-    /// The agent shows and opens what the click is for. With none running, cl_audit is opened: it starts the agent.
+    /// The agent shows and opens what the click is for, and says so. With no such word in time, cl_audit is opened: it starts the agent.
     private func ask(_ what: IconAsk) {
-        guard DockTile.agentRuns() else { ManagerOpen.dashboard(); return }
         // the click made this the app in front, so only it can hand over, and before the agent hears of it: to every app the agent may
         // answer with (it knows of a pending sign-in or a switch, this program doesn't). The agent then opens it in this one's place
         Handover.yield(to: what.leadsTo(opensClaude: profile.windowFollowsDock))
-        post(DockTile.iconNote, what.object(id))
+        DockTile.tellAgent(what.command(id)) { ManagerOpen.dashboard() }
     }
 
     private func post(_ name: Notification.Name, _ object: String) {
@@ -189,12 +188,20 @@ import ServiceManagement
         DockTileMenu.menu(rows, light: TileColor.lamp(profile.ownColor).color, target: self, action: #selector(picked(_:)))
     }
 
-    /// A row of the menu: Quick chat and Refresh now as their notices, the rest to the agent, as the Dock tile's.
+    /// A row of the menu for the agent. With no word from it in time, the row's notice (the Dock tile's own way, which an agent that is only
+    /// busy still hears), or cl_audit when none runs.
+    private func ask(_ act: DockTileMenu.Act, orPost name: Notification.Name, _ object: String) {
+        DockTile.tellAgent(.dockTileMenu(profileID: id, action: act.rawValue)) { [weak self] in
+            if DockTile.agentRuns() { self?.post(name, object) } else { ManagerOpen.dashboard() }
+        }
+    }
+
+    /// A row of the menu: the agent does it, but for what needs none.
     @objc func picked(_ sender: NSMenuItem) {
         guard let (act, target) = DockTileMenu.parse(sender.representedObject), DockTileMenu.profile(act, target) == id else { return }
         switch act {
-        case .quickChat: post(AppPlaces.quickChatOpen, id)
-        case .refresh: post(AppPlaces.refreshAll, id)
+        case .quickChat: ask(act, orPost: AppPlaces.quickChatOpen, id)
+        case .refresh: ask(act, orPost: AppPlaces.refreshAll, id)
         case .quitKeep: quitQuietly()
         // (these two need no agent)
         case .settings: ManagerOpen.settings(account: id)
@@ -202,7 +209,7 @@ import ServiceManagement
         default:
             // (before the agent hears of it, as for a click)
             Handover.yield(to: IconAsk.menuLeadsTo(act))
-            post(DockTile.menuNote, DockTileMenu.object(act, target))
+            ask(act, orPost: DockTile.menuNote, DockTileMenu.object(act, target))
         }
     }
 
