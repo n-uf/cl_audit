@@ -288,6 +288,9 @@ final class BackupCAS {
             throw CASError.damaged("the manifest of \(id)")
         }
         try Self.check(m)
+        // Require canonical raw-byte identity: JSONDecoder silently accepts equivalent encodings
+        // (e.g. ISO-8601 case flips, extra whitespace, or unknown keys) that would otherwise pass check(_:).
+        guard (try? Self.encoded(m)) == data else { throw CASError.damaged("the manifest of \(id)") }
         return m
     }
 
