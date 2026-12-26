@@ -298,7 +298,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // Quick chat from the menu of a Dock icon whose app isn't running (its plug-in asks, object: the profile id); its app asks by
         // a command (answer)
         observers.append(DistributedNotificationCenter.default().addObserver(forName: ClQuick.openNote, object: nil, queue: .main) { [weak self] note in
-            if let id = note.object as? String { self?.quickChat(id) }
+            guard let self, !self.away, let id = note.object as? String else { return }
+            self.quickChat(id)
         })
         // The Capacity widget's file (usage-n-uf/public-summaries/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
         // the capacity or billing choices change (looked at every beat) and, at once, when Show emails changes: the file never holds an address
@@ -453,7 +454,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             quickChat: { self.quickChat($0) },
             refresh: { id in
                 guard self.readers[id] != nil else { return false }
-                DispatchQueue.main.async { [weak self] in self?.refresh(id) }
+                DispatchQueue.main.async { self.refresh(id) }
                 return true
             },
             menu: { act, id in
@@ -571,8 +572,11 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// This program is in a Trash (or its file is gone, once it was seen there) and no cl_audit stands in Applications.
     private var gone: Bool { (Uninstall.currentExecutablePath().map(Uninstall.inTrash) ?? away) && !TrashWatch.installed() }
 
-    private func waitForTrash() {
+    /// Away from here on. The lease is given back, so that no Dock icon's menu offers what would not be done (DockTile.agentRuns); the socket
+    /// goes on answering, "away". (Not private: Checks/docktile asks it.)
+    func waitForTrash() {
         agentLog.log("agent: cl_audit is in the Trash; waiting to see whether it comes back")
+        defer { lease?.release(); lease = nil }
         trash.begin { [weak self] answer in
             guard let self else { return }
             guard answer == .ask else { self.backFromTrash(); return }
@@ -585,7 +589,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
 
     private func backFromTrash() {
         agentLog.log("agent: cl_audit is back in its place; reading again")
-        tick()
+        tick()                               // (takes the lease again first, listen, unless cl_audit is gone once more)
     }
 
     private func askAboutTrash() {

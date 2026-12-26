@@ -587,7 +587,32 @@ do {
         check(!DockTile.agentRuns() && Agent.isAlive(Agent.readMark()) && waits, "an agent paused after crashes holds no lease: cl_audit still says it is paused, not stopped")
         try? fm.removeItem(at: lease)
         mark(Date())
-        check(DockTile.agentRuns() && Agent.isAlive(Agent.readMark()), "no lease file again: the mark alone counts, as before")
+        check(AuditAgentLease.state(at: lease) == nil && DockTile.agentRuns() && Agent.isAlive(Agent.readMark()), "no lease file again: the mark alone counts, as before")
+        check(!fm.fileExists(atPath: lease.path), "…and looking for it made none")
+        // anything else in its place, the mark still fresh: refused, never taken for "no lease file"
+        func refuses(_ what: String, _ make: () throws -> Void) {
+            do { try make() } catch { check(false, "\(what): couldn't be made (\(error))"); return }
+            let state = AuditAgentLease.state(at: lease)
+            check(state == false && !DockTile.agentRuns(), "\(what) in the lease's place, with a fresh mark: not running (\(String(describing: state)))")
+            check((try? fm.removeItem(at: lease)) != nil, "\(what): was there until the end")
+        }
+        let elsewhere = URL(fileURLWithPath: "\(home)/elsewhere/agent.lease"), other = try! AuditAgentLease.acquire(at: elsewhere)
+        check(AuditAgentLease.state(at: elsewhere) == true, "a lease held elsewhere")
+        refuses("a link to a held lease") { try fm.createSymbolicLink(at: lease, withDestinationURL: elsewhere) }
+        refuses("a link that leads nowhere") { try fm.createSymbolicLink(atPath: lease.path, withDestinationPath: "\(home)/elsewhere/none") }
+        refuses("a folder") { try fm.createDirectory(at: lease, withIntermediateDirectories: false) }
+        refuses("a pipe") { if mkfifo(lease.path, 0o600) != 0 { throw AuditIPCError.system("mkfifo", errno) } }
+        refuses("a file nobody holds") { try Data().write(to: lease) }
+        // …and the folder it is in: none is no lease file, a link to one or one that others write in is refused
+        func beside(_ folder: String) -> Bool? { AuditAgentLease.state(at: URL(fileURLWithPath: "\(home)/\(folder)/agent.lease")) }
+        check(beside("no-folder") == nil && !fm.fileExists(atPath: "\(home)/no-folder"), "no folder: no lease file, and none is made")
+        try! fm.createSymbolicLink(atPath: "\(home)/linked", withDestinationPath: "\(home)/elsewhere")
+        try! fm.createSymbolicLink(atPath: "\(home)/linked-nowhere", withDestinationPath: "\(home)/no-folder")
+        check(beside("linked") == false && beside("linked-nowhere") == false, "a folder that is a link, to a held lease's or to nothing: refused")
+        check(chmod("\(home)/elsewhere", 0o777) == 0 && beside("elsewhere") == false, "a folder others may write in: refused, though the lease in it is held")
+        other.release()
+        for f in ["linked", "linked-nowhere", "elsewhere"] { try? fm.removeItem(atPath: "\(home)/\(f)") }
+        check(AuditAgentLease.state(at: lease) == nil && DockTile.agentRuns(), "all of it gone: the mark counts again")
     }
     check(DockTileMenu.parse(DockTileMenu.object(.openWindow, "dt1")).map { "\($0.0.rawValue) \($0.1)" } == "openWindow dt1"
           && DockTileMenu.parse(DockTileMenu.object(.settings, "a:b")).map { $0.1 } == "a:b"
@@ -1022,6 +1047,58 @@ do {
         _ = spin(0.3) { false }
         check(tooLate == .acked(AuditIPCReply(ok: false, reason: "too late")) && did.isEmpty, "a click whose asker has gone on already is dropped (\(tooLate), \(did))")
         late.stopListening()
+        // what the asker makes of each answer: it goes on alone with none, or with a refusal that says nothing of the command; any other
+        // refusal is the last word, so that nothing opens cl_audit (from the Trash, say). Answered by a stand-in, through the app's own call
+        func goesOn(_ reason: String?) -> Int {
+            let place = folder + "/r/a.sock"
+            let server = AuditIPCServer(socketPath: place) { _ in AuditIPCReply(ok: reason == nil, reason: reason) }
+            do { try server.start() } catch { check(false, "a stand-in for the agent: \(error)"); return -1 }
+            defer { server.stop() }
+            let said = send(.ping, to: place)
+            check(said == .acked(AuditIPCReply(ok: reason == nil, reason: reason)), "the stand-in says \(reason ?? "yes") (\(said))")
+            alone.times = 0
+            DockTile.tellAgent(IconAsk.click.command("hand"), by: AuditIPCClient(socketPath: place, timeout: 5)) { alone.times += 1 }
+            _ = spin(0.5) { false }
+            return alone.times
+        }
+        for last in ["away", "unknown profile", "unknown action", "unsupported in agent", "malformed command"] {
+            let times = goesOn(last)
+            check(times == 0, "refused with \"\(last)\": the app does nothing more (\(times))")
+        }
+        for passing in ["too late", "leaving", "unsupported schema"] {
+            let times = goesOn(passing)
+            check(times == 1, "refused with \"\(passing)\": the app goes on alone, once (\(times))")
+        }
+        check(goesOn(nil) == 0, "done by the agent: the app does nothing more")
+        let none: [AuditIPCClient.FallbackReason] = [.noSocket, .refused, .timedOut, .peerMismatch, .ioError, .badReply]
+        check(none.allSatisfy { DockTile.goesOn(after: .fallbackNeeded($0)) }, "no answer, whatever the reason: it goes on alone")
+        check(!DockTile.goesOn(after: .acked(AuditIPCReply(ok: false))), "a refusal with no reason is the last word too")
+        alone.times = 0
+        DockTile.tellAgent(IconAsk.click.command("hand"), by: AuditIPCClient(socketPath: folder + "/none/a.sock")) { alone.times += 1 }
+        _ = spin { alone.times > 0 }
+        check(alone.times == 1, "nobody at the socket: the app goes on alone, once (\(alone.times))")
+        // cl_audit in the Trash: the agent gives its lease back and still answers, so that the tile offers nothing of the agent's
+        let own = AuditIPCPath.defaultLease()
+        let binned = AgentDelegate(leaseURL: own, socketPath: socket, patience: 5)
+        binned.dockPanels = panels
+        binned.listen()
+        Agent.writeMark(AgentMark(pid: getpid(), started: Date(), beat: Date(), version: "check", build: "check", path: "/check"))
+        check(DockTile.agentRuns() && binned.answer(.ping).ok, "an agent that listens: running")
+        // (this program is in no Trash, so the wait ends by itself at its first look, in the run loop: until then nothing here turns it)
+        binned.waitForTrash()
+        check(AuditAgentLease.state(at: own) == false && !DockTile.agentRuns(), "cl_audit in the Trash: the lease is given back, and the tile's agent doesn't run, though the mark is fresh")
+        did = []
+        let refused = [IconAsk.click.command("hand"), .dockTileMenu(profileID: "hand", action: "quickChat")].map(binned.answer)
+        check(refused == Array(repeating: AuditIPCReply(ok: false, reason: "away"), count: 2) && did.isEmpty, "…and what it is asked is refused (\(refused), \(did))")
+        binned.tick()
+        check(AuditAgentLease.state(at: own) == false, "…its next look takes no lease while it waits")
+        let still = send(.ping, to: socket)
+        check(still == .acked(AuditIPCReply(ok: true)), "…while its socket goes on answering (\(still))")
+        check(spin { binned.answer(IconAsk.click.command("nobody")).reason != "away" }, "it isn't in the Trash after all: the wait ends")
+        binned.listen()
+        check(DockTile.agentRuns(), "…and the lease is taken again as it listens again (its next look: tick)")
+        binned.stopListening()
+        try? fm.removeItem(at: own)
     }
     rules = nil
     rulesDefaults.removePersistentDomain(forName: rulesDomain)

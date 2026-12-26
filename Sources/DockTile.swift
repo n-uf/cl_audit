@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ProfileCore
 
@@ -69,10 +70,10 @@ extension DockTile {
     /// The Dock tile plug-in's menu asks the agent (DockTileMenu.object).
     static let menuNote = NoticeNames.app("docktile-menu")
 
-    /// The agent runs and listens: it holds its lease (AuditAgentLease), which goes the moment it ends, and its mark doesn't say it is
-    /// paused after crashes (it hears nothing then). With no lease file, an agent from before the lease: its mark was written within
-    /// three of its beats (a few seconds' clock step allowed). A look at a lock and a capped read, nothing written: the plug-in asks it
-    /// in the Dock's process, where it can't look at other processes.
+    /// The agent runs and listens: it holds its lease (AuditAgentLease), which goes the moment it ends and while cl_audit is in the Trash,
+    /// and its mark doesn't say it is paused after crashes (it hears nothing then). With no lease file, an agent from before the lease: its
+    /// mark was written within three of its beats (a few seconds' clock step allowed). A look at a lock and a capped read, nothing written:
+    /// the plug-in asks it in the Dock's process, where it can't look at other processes.
     static func agentRuns(now: Date = Date()) -> Bool {
         let held = AuditAgentLease.state(at: AuditIPCPath.defaultLease())
         if held == false { return false }
@@ -98,9 +99,30 @@ extension AuditIPCPath {
 
 extension AuditAgentLease {
     /// Whether an agent holds the lease at `url`; nil: there is no lease file (only an agent from before the lease has run, or none).
+    /// One look, at one open file: no socket, nothing written, no link followed. Whatever is there and isn't a lease file of this user's in
+    /// a folder of this user's (a link, one that leads nowhere too) is false, never nil: it doesn't bring the mark back in.
     static func state(at url: URL) -> Bool? {
-        if isHeld(at: url) { return true }
-        return FileManager.default.fileExists(atPath: url.path) ? false : nil
+        guard url.isFileURL, let path = try? AuditIPCPath(url.path) else { return nil }
+        let folder: AuditIPCDirectory
+        do { folder = try AuditIPCDirectory(path: path.directory, access: .existing) }
+        catch AuditIPCError.system(_, Darwin.ENOENT) { return nil }
+        catch { return false }
+        // (the folder stays open until the file is, and its closing says nothing over the reason)
+        let (fd, why) = withExtendedLifetime(folder) {
+            let fd = Darwin.openat(folder.fd, path.name, Darwin.O_RDONLY | Darwin.O_NOFOLLOW | Darwin.O_CLOEXEC | Darwin.O_NONBLOCK)
+            return (fd, fd < 0 ? Darwin.errno : 0)
+        }
+        guard fd >= 0 else { return why == Darwin.ENOENT ? nil : false }
+        defer { _ = Darwin.close(fd) }
+        var st = Darwin.stat()
+        guard Darwin.fstat(fd, &st) == 0, st.st_mode & Darwin.S_IFMT == Darwin.S_IFREG, st.st_uid == Darwin.geteuid() else { return false }
+        // (a shared lock: only the agent's own, which is exclusive, refuses it, never another tile that looks at the same moment. The one call
+        // without its module's name: `Darwin.flock` is the struct of that name, and Swift has no way to say the function's)
+        if flock(fd, Darwin.LOCK_SH | Darwin.LOCK_NB) == 0 {
+            _ = flock(fd, Darwin.LOCK_UN)
+            return false
+        }
+        return Darwin.errno == Darwin.EWOULDBLOCK
     }
 }
 

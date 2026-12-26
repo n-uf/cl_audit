@@ -14,9 +14,10 @@ import AppLifecycle
     private static let asked = "trashOfferFor"
 
     /// cl_audit stands in neither Applications folder, its agent isn't running, and the copy the agent last ran from (one kept
-    /// elsewhere) isn't there either.
+    /// elsewhere) isn't there either. An agent that waits with cl_audit in the Trash holds no lease but answers a ping: the question is its own.
     private nonisolated static func managerGone() -> Bool {
         guard !TrashWatch.installed(), !DockTile.agentRuns() else { return false }
+        if case .acked = AuditIPCClient().send(.ping) { return false }
         struct Mark: Decodable { var path: String }
         guard let data = SafeRead.whole(AppPlaces.agentMarkURL.path, max: SafeRead.recordMax), let mark = try? JSONDecoder().decode(Mark.self, from: data),
               let app = mark.path.components(separatedBy: "/Contents/").first, !app.contains("/.Trash/"), !app.contains("/.Trashes/") else { return true }
