@@ -1,5 +1,5 @@
 // Standalone checks for Sources/AuditIPC.swift: the lease, the wire format, the server and the client.
-// Foundation + Darwin only, no fixtures. Works in short folders under /tmp (a socket's path has 103 bytes at most) and removes
+// Foundation + Darwin only, no fixtures. Works in short folders under TMPDIR (or /tmp when unset; a socket's path has 103 bytes at most) and removes
 // them. It runs itself again as a child, to have a lease holder and a server that can be killed.
 
 import Darwin
@@ -96,13 +96,12 @@ enum AuditIPCCheckMain {
             ("servers racing to start", testStartRace),
             ("one server started and stopped at once", testStartStopRace),
         ]
-        for (name, body) in sections {
-            var template = Array("/tmp/aipc.XXXXXX".utf8CString)
-            guard mkdtemp(&template) != nil else {
+        let base = tempBase()
+        for (index, (name, body)) in sections.enumerated() {
+            guard let folder = makeSectionFolder(under: base, index: index) else {
                 check(false, "\(name): no temporary folder")
                 continue
             }
-            let folder = String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
             do { try body(folder) } catch { check(false, "\(name): unexpected error \(error)") }
             try? FileManager.default.removeItem(atPath: folder)
             check(lstatOf(folder) == nil, "\(name): its folder is removed")
@@ -113,6 +112,26 @@ enum AuditIPCCheckMain {
     }
 
     // MARK: Helpers
+
+    static func tempBase() -> String {
+        if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
+            var trimmed = env
+            while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return "/tmp"
+    }
+
+    /// Keeps per-section folders short so nested socket paths fit `sun_path`'s 103-byte limit even under a ~78-byte `TMPDIR`.
+    static func makeSectionFolder(under base: String, index: Int) -> String? {
+        if base.utf8.count <= 60 {
+            var template = Array("\(base)/aipc.XXXXXX".utf8CString)
+            guard mkdtemp(&template) != nil else { return nil }
+            return String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        }
+        let candidate = "\(base)/i\(String(index, radix: 36))"
+        return mkdir(candidate, 0o700) == 0 ? candidate : nil
+    }
 
     /// Lives until it is killed, or until its input ends with the program that started it.
     static func child(_ mode: String, _ path: String) {

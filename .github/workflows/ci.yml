@@ -62,7 +62,7 @@ jobs:
       - name: Checks/run.sh (no compile of the app)
         if: ${{ !cancelled() }}
         env:
-          suites: uiguard launcher audit_ui storage storagecas toolprofiles scan
+          suites: uiguard launcher audit_ui storage storagecas toolprofiles auditipc auditstore dockbatcher iconhostintegrity toolcollector scan
         run: Checks/run.sh $suites
 
   suites:

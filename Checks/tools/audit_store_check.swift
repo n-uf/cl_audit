@@ -1,4 +1,4 @@
-// Standalone checks of Sources/AuditStore.swift, on throwaway folders in /tmp only. Foundation and Darwin, nothing else of the app:
+// Standalone checks of Sources/AuditStore.swift, on throwaway folders in TMPDIR (or /tmp when unset) only. Foundation and Darwin, nothing else of the app:
 //   swiftc -swift-version 6 -target arm64-apple-macos13.0 Sources/AuditStore.swift Checks/tools/audit_store_check.swift -o <out> && <out>
 // Exit 1 when anything fails. Called again with "hold-lock <file>", it is the other process that holds a lock.
 
@@ -38,8 +38,16 @@ enum AuditStoreCheck {
 
     static func main() async {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "hold-lock" { holdLock(CommandLine.arguments[2]) }
-        var template = Array("/tmp/cl-audit-store-check.XXXXXX".utf8CString)
-        guard mkdtemp(&template) != nil else { fputs("no folder in /tmp\n", stderr); exit(2) }
+        let tempBase: String = {
+            if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
+                var trimmed = env
+                while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+                if !trimmed.isEmpty { return trimmed }
+            }
+            return "/tmp"
+        }()
+        var template = Array("\(tempBase)/cl-audit-store-check.XXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { fputs("no folder in \(tempBase)\n", stderr); exit(2) }
         let root = URL(fileURLWithPath: String(decoding: template.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self), isDirectory: true)
 
         let suites: [(String, (URL) async throws -> Void)] = [

@@ -1,5 +1,5 @@
 // Standalone checks for Sources/DockBatcher.swift: Foundation and Darwin alone, a made-up Dock, lock files in a folder of its own under
-// /tmp (removed at the end). The real Dock is never read, written or restarted.
+// TMPDIR (or /tmp when unset, removed at the end). The real Dock is never read, written or restarted.
 //
 //   swiftc -swift-version 6 -target arm64-apple-macos13.0 Sources/DockBatcher.swift Checks/tools/dock_batcher_check.swift -o CHECK && CHECK
 //   CHECK --seed N          the random batches of another seed (every failure of one prints its seed)
@@ -99,8 +99,16 @@ enum DockBatcherCheck {
         if args.count == 3, args[1] == "--hold-lock" { holdLock(args[2]) }
         let seed = args.count == 3 && args[1] == "--seed" ? UInt64(args[2]) ?? 0 : 20_261_225
 
-        var name = Array("/tmp/cl-audit-dock-batcher-check.XXXXXX".utf8CString)
-        guard mkdtemp(&name) != nil else { fputs("no folder under /tmp (error \(errno))\n", stderr); exit(2) }
+        let tempBase: String = {
+            if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
+                var trimmed = env
+                while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+                if !trimmed.isEmpty { return trimmed }
+            }
+            return "/tmp"
+        }()
+        var name = Array("\(tempBase)/cl-audit-dock-batcher-check.XXXXXX".utf8CString)
+        guard mkdtemp(&name) != nil else { fputs("no folder under \(tempBase) (error \(errno))\n", stderr); exit(2) }
         folder = URL(fileURLWithPath: name.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }, isDirectory: true)
 
         paths()
@@ -123,7 +131,7 @@ enum DockBatcherCheck {
         await oneAtATime()
 
         try? FileManager.default.removeItem(at: folder)
-        check(!FileManager.default.fileExists(atPath: folder.path), "the folder under /tmp is gone")
+        check(!FileManager.default.fileExists(atPath: folder.path), "the temporary folder is gone")
         print("dock_batcher_check: \(passed) passed, \(failed) failed (seed \(seed))")
         exit(failed == 0 ? 0 : 1)
     }

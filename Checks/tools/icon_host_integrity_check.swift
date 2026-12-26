@@ -1,5 +1,5 @@
 // Standalone checks for Sources/IconHostIntegrity.swift: the bundle fingerprint, the bundle lock and the atomic swap.
-// Foundation + Darwin + CryptoKit only. Everything happens in one throwaway folder under /tmp, removed at the end:
+// Foundation + Darwin + CryptoKit only. Everything happens in one throwaway folder under TMPDIR (or /tmp when unset), removed at the end:
 //   swiftc -swift-version 6 -target arm64-apple-macos13.0 Sources/IconHostIntegrity.swift Checks/tools/icon_host_integrity_check.swift \
 //     -o /tmp/icon_host_integrity_check && /tmp/icon_host_integrity_check
 
@@ -26,7 +26,15 @@ enum IconHostIntegrityCheckMain {
     }
 
     static func main() async {
-        var template = Array("/tmp/icon-host-integrity-check.XXXXXX".utf8CString)
+        let tempBase: String = {
+            if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
+                var trimmed = env
+                while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+                if !trimmed.isEmpty { return trimmed }
+            }
+            return "/tmp"
+        }()
+        var template = Array("\(tempBase)/icon-host-integrity-check.XXXXXX".utf8CString)
         guard let folder = mkdtemp(&template) else { fputs("no temporary folder\n", stderr); exit(2) }
         root = URL(fileURLWithPath: String(cString: folder), isDirectory: true)
 
