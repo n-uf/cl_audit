@@ -19,8 +19,9 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings tightened after Cut #1 (SwitchLedger extraction,
-# AppDelegate notification conformance move, and OSAllocatedUnfairLock cache).
+# Ratchet ceilings measured after extracting SwitchLedger from SwitchEngine,
+# moving AppDelegate's notification conformance to IconApp, and guarding the
+# receipt cache with OSAllocatedUnfairLock.
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
 CEILING_FILE_SCC = 89

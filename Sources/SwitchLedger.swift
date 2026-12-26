@@ -2,6 +2,17 @@
 // SwitchEngine, SessionTransfer, SessionsBackup, SessionsRestore, SessionsExport, SessionsRepoint, SessionsSide,
 // DefaultProfile, Flows, Reader, ClaudeWindow, Removal and Launcher. Pure leaf: no dependency on SwitchEngine, Store,
 // Config, backup/restore runners or UI models.
+//
+// Adapted from claude-transplant, Copyright (c) 2026 Vitaliy Hayda, under the MIT License:
+//   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+//   documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+//   rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+//   permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright
+//   notice and this permission notice shall be included in all copies or substantial portions of the Software.
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+//   WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+//   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+//   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import CryptoKit
 import Foundation
@@ -182,7 +193,7 @@ enum SwitchLedger {
             var out: [ReceiptStore<SwitchReceipt>.Ordered] = []
             for id in ids {
                 var st = stat()
-                guard lstat(s.url(id).path, &st) == 0 else { cache[id] = nil; continue }
+                guard Darwin.lstat(s.url(id).path, &st) == 0 else { cache[id] = nil; continue }
                 if let c = cache[id], c.ino == st.st_ino, c.size == st.st_size,
                    c.mtime.tv_sec == st.st_mtimespec.tv_sec, c.mtime.tv_nsec == st.st_mtimespec.tv_nsec {
                     if let r = c.receipt { out.append(r) }
@@ -207,7 +218,7 @@ enum SwitchLedger {
         let path = root.appendingPathComponent(id).appendingPathComponent("reopened").path
         let fd = Darwin.open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
-        close(fd)
+        Darwin.close(fd)
         return true
     }
 
