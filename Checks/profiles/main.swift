@@ -52,7 +52,7 @@ func disk(_ top: String) -> [String: String] {
     for p in (try? fm.subpathsOfDirectory(atPath: top)) ?? [] {
         var st = stat()
         guard lstat(top + "/" + p, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { continue }
-        out[p] = "\(SwitchEngine.sha(fm.contents(atPath: top + "/" + p) ?? Data())) \(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
+        out[p] = "\(SwitchLedger.sha(fm.contents(atPath: top + "/" + p) ?? Data())) \(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec)"
     }
     return out
 }

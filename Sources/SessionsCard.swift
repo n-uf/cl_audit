@@ -54,7 +54,7 @@ final class SessionsCardState: ObservableObject {
             return (list, SessionsCard.targets(list.map(\.m), for: e), Retention.read(codeDir: e.configDir))
         }.value
         backups = list; targets = tg; retention = d; keepProblem = d.problem
-        let unfinished = await Task.detached(priority: .utility) { SwitchEngine.unfinished(profile: e.id) }.value
+        let unfinished = await Task.detached(priority: .utility) { SwitchLedger.unfinished(profile: e.id) }.value
         oldSwitch = unfinished.first { !SessionsCard.oldSwitchDismissed($0.id) }
         let k = await Task.detached(priority: .utility) { SessionsBackup.kept(src) }.value
         SessionsBackup.KeptCache.set(e.id, k)
@@ -264,7 +264,7 @@ extension SessionsCard {
         let seats = [e.seat] + e.standby.map(\.seat)
         let emails = [e.seat?.email] + e.standby.map { $0.seat?.email ?? $0.email }
         for m in list {
-            guard case .beforeSwitch(let rid) = m.kind, let r = SwitchEngine.store.load(rid),
+            guard case .beforeSwitch(let rid) = m.kind, let r = SwitchLedger.store.load(rid),
                   let i = seats.firstIndex(where: { r.to.same($0) }), let email = emails[i] else { continue }
             out[m.id] = email
         }

@@ -287,7 +287,7 @@ enum DefaultProfile {
         for (name, paths) in old {
             guard let there = usual[name]?.first, let mine = paths.first else { continue }
             let a = FileManager.default.contents(atPath: mine), b = FileManager.default.contents(atPath: there)
-            if let a, let b, SessionsRestore.sameJSON(a, b) || SwitchEngine.sha(a) == SwitchEngine.sha(b) { p.same += 1 } else { p.clash += 1 }
+            if let a, let b, SessionsRestore.sameJSON(a, b) || SwitchLedger.sha(a) == SwitchLedger.sha(b) { p.same += 1 } else { p.clash += 1 }
         }
         let fm = FileManager.default
         for s in ClaudeFiles.sessionScopes(dataDir: expand(oldDataDir)) { p.tasks += TaskRegistry.tasks(in: s.path).count }

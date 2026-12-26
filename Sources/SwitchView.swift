@@ -9,37 +9,6 @@ import Combine
 import ProfileCore
 import UserNotifications
 
-/// The alert's Switch button (Reader.swift posts it, main.swift's --post-alert gives it its button), answered here in
-/// cl_audit's own window: the Switch page. A tap on the alert itself only brings cl_audit forward, as before.
-extension AppDelegate: UNUserNotificationCenterDelegate {
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler done: @escaping () -> Void) {
-        defer { done() }
-        guard let key = response.notification.request.content.userInfo[SwitchAlert.keyField] as? String else { return }
-        if SwitchAlert.isQuiet(response.actionIdentifier) {
-            // Cancel switch on "the switch is waiting for you": the runner's own cancel, only while Claude Code's sign-in waits
-            // (a cl_audit started just for this button has no switch to cancel and quits again below)
-            if response.actionIdentifier == SwitchAlert.cancelSwitch {
-                DispatchQueue.main.async { if self.launched { self.manager.cancelWaitingSwitch(key) } }
-            }
-            // started just for this button: show nothing, quit. (A Later within 5 s of opening cl_audit yourself quits it
-            // too, but only while none of its windows is on screen yet.)
-            DispatchQueue.main.async { if Date().timeIntervalSince(self.launchedAt) < 5 { self.quietLaunch = true; self.quitIfQuiet() } }
-            return
-        }
-        guard SwitchAlert.opensPage(action: response.actionIdentifier, category: response.notification.request.content.categoryIdentifier) else { return }
-        DispatchQueue.main.async {
-            if self.launched { self.manager.closePalette(); self.manager.showSwitch(key) } else { self.pendingSwitch = key }
-        }
-    }
-
-    /// cl_audit at the front: its alerts still show.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        done([.banner, .list, .sound])
-    }
-}
-
 /// An alert with a Switch account… button: one category for every alert (its words name no account), and the target
 /// rides along in the alert's userInfo.
 enum SwitchAlert {

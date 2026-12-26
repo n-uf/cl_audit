@@ -50,7 +50,8 @@ enum Launcher {
         }
         // a switch moved its sessions and closed the window, and isn't settled yet (Undo, the sign-in, Leave it as it is): the
         // Claude app must not run on sessions that aren't linked; asked for by a click, cl_audit shows that switch's page
-        if let r = SwitchEngine.keepsClosed(account) {
+        let windowKey = dataDirKey(of: account)
+        if let r = SwitchLedger.keepsClosed(matchingDataDir: { FolderKey.canonical($0) == windowKey }) {
             if activate { Installer.openSwitch(AccountEntry.switchKey(r.profile, r.standby), inPlaceOf: front) }
             return
         }

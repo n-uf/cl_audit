@@ -283,7 +283,7 @@ enum SessionsBackup {
     }
 
     private static func skipped(_ name: String) -> Bool {
-        isSignIn(name) || name == ".DS_Store" || (name.hasPrefix(".") && name.hasSuffix(".tmp"))   // SwitchEngine.writeNew's temp files
+        isSignIn(name) || name == ".DS_Store" || (name.hasPrefix(".") && name.hasSuffix(".tmp"))   // SwitchLedger.writeNew's temp files
     }
 
     static func folder(profile: String, place: URL) -> URL { place.appendingPathComponent(profile) }
@@ -525,7 +525,7 @@ enum SessionsBackup {
             // (env values blanked, then every other string value the Export page's key scan matches)
             if let d = SafeFiles.readPlain(sf.src, max: Setup.maxSettingsBytes), let blank = Setup.secretsBlanked(d) {
                 try put(blank.data, "setup/settings.json", in: partial, dirFor)
-                items.append(Item(role: .setup, original: sf.original, path: sf.rel, bytes: Int64(blank.data.count), sha: SwitchEngine.sha(blank.data), exec: false))
+                items.append(Item(role: .setup, original: sf.original, path: sf.rel, bytes: Int64(blank.data.count), sha: SwitchLedger.sha(blank.data), exec: false))
                 envBlanked = true
                 secretBlanked = blank.keys.isEmpty ? nil : blank.keys
                 secretHooksDropped = blank.hooks.isEmpty ? nil : blank.hooks
@@ -624,9 +624,9 @@ enum SessionsBackup {
                 items.append(Item(role: .record, original: Store.configURL.path, path: "records/profile.json", bytes: Int64(data.count), part: "accounts[id=\(e.id)]"))
             }
         }
-        if let r = receipt, let data = try? SwitchEngine.store.encoded(r) {
+        if let r = receipt, let data = try? SwitchLedger.store.encoded(r) {
             try put(data, "records/receipt.json", in: partial, dirFor)
-            items.append(Item(role: .record, original: SwitchEngine.store.url(r.id).path,
+            items.append(Item(role: .record, original: SwitchLedger.store.url(r.id).path,
                               path: "records/receipt.json", bytes: Int64(data.count)))
         }
 
@@ -1036,7 +1036,7 @@ enum SessionsBackup {
         guard validProfile(profile) else { return [] }
         let here = FolderKey.canonical(place.path)
         var refs: [(id: String, place: String)] = []
-        for r in SwitchEngine.receipts(profile: profile) { if let b = r.backup, let p = r.backupPlace { refs.append((b, p)) } }
+        for r in SwitchLedger.receipts(profile: profile) { if let b = r.backup, let p = r.backupPlace { refs.append((b, p)) } }
         for r in SessionsRestore.headers() where r.profile == profile { refs.append((r.backup, r.backupPlace)) }
         var seen = Set<String>(), out: [(manifest: Manifest, place: String)] = []
         for ref in refs where FolderKey.canonical(ref.place) != here {
@@ -1068,10 +1068,10 @@ enum SessionsBackup {
     private static func keeps(profile: String, place: URL) -> (ids: Set<String>, receipts: Set<String>) {
         var ids = Set<String>(), unreadable = Set<String>()
         let here = FolderKey.canonical(place.path)
-        for n in names(SwitchEngine.root.path) where !n.hasPrefix(".") && n.hasSuffix("-\(profile)") {
-            let file = SwitchEngine.store.url(n).path
+        for n in names(SwitchLedger.root.path) where !n.hasPrefix(".") && n.hasSuffix("-\(profile)") {
+            let file = SwitchLedger.store.url(n).path
             guard mode(file) != nil else { continue }
-            guard let r = SwitchEngine.store.load(n) else { unreadable.insert(n); continue }
+            guard let r = SwitchLedger.store.load(n) else { unreadable.insert(n); continue }
             if r.profile == profile, r.unfinished, let b = r.backup, r.backupPlace.map({ FolderKey.canonical($0) == here }) ?? true { ids.insert(b) }
         }
         // a restore that stopped half way finishes from its backup

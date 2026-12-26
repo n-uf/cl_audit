@@ -1046,7 +1046,7 @@ do {
     // through the runner's own fail sites, with real files
     let wdF = expand("~/Library/Application Support/Claude-fail")
     try? fm.removeItem(atPath: wdF)
-    let srcF = SwitchEngine.scopeDir(wdF, SeatID(u1)), dstF = SwitchEngine.scopeDir(wdF, SeatID(u2))
+    let srcF = SwitchLedger.scopeDir(wdF, SeatID(u1)), dstF = SwitchLedger.scopeDir(wdF, SeatID(u2))
     var ef = profile("ff", "~/.claude-ff", u1); ef.claudeWindow = true; ef.desktop = .separate; ef.desktopDataDir = wdF
     ef.standby = [StandbyAccount(email: u2.email!, seat: u2, id: "f2")]
     try? fm.createDirectory(atPath: expand("~/.claude-ff"), withIntermediateDirectories: true)
@@ -1071,7 +1071,7 @@ do {
     settle(failedPhase)
     try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dstF)
     check(failedPhase() && rf.failedStep == .signIn && rf.receipt?.finished != nil && rf.receipt?.steps.isEmpty == true
-          && SwitchEngine.unfinished(profile: "ff").isEmpty
+          && SwitchLedger.unfinished(profile: "ff").isEmpty
           && rf.moveNote?.contains("scheduled tasks stay where they were") == true
           && fm.contents(atPath: "\(srcF)/scheduled-tasks.json") == Data(srcTasks.utf8) && !fm.fileExists(atPath: "\(dstF)/scheduled-tasks.json"),
           "the new account's task file can't be written: the old account's tasks put back as they were, said, nothing to undo: \(rf.phase) \(rf.moveNote ?? "-")")
@@ -1359,24 +1359,24 @@ do {
         }
         appLogin = AppSignIn.Login(account: ann.account, org: ann.organization, state: .known, source: "log", at: t0)
         // the agent never links a finish line's receipt before its move finished (a stop keeps Undo); once finished it may
-        var fr = SwitchReceipt(id: SwitchEngine.receiptID(t0, e5.id), profile: e5.id, standby: AccountEntry.codeStandbyID, dataDir: wd,
+        var fr = SwitchReceipt(id: SwitchLedger.receiptID(t0, e5.id), profile: e5.id, standby: AccountEntry.codeStandbyID, dataDir: wd,
                                from: SeatID(ann), to: SeatID(ben), started: t0)
         fr.finishLine = true
         // one session placed (a receipt with no step is no move: not unfinished)
         var placed = SwitchReceipt.Step(kind: .entry, path: wd + "/placed.json", sha: "x", parked: wd + "/parked.json", original: wd + "/orig.json")
         placed.done = true
         fr.steps = [placed]
-        try! SwitchEngine.store.save(fr)
-        check(SwitchEngine.store.load(fr.id)?.unfinished == true && SwitchRunner.halfDoneFinishLine(fr),
+        try! SwitchLedger.store.save(fr)
+        check(SwitchLedger.store.load(fr.id)?.unfinished == true && SwitchRunner.halfDoneFinishLine(fr),
               "05 followed: the half-done finish line's receipt is unfinished (Try again then says Undo or Leave it, no sign-in)")
         let linkedEarly = SwitchEngine.linkReached([e5], signedIn: { _ in ben })
-        check(linkedEarly.isEmpty && SwitchEngine.store.load(fr.id)?.linked == nil,
+        check(linkedEarly.isEmpty && SwitchLedger.store.load(fr.id)?.linked == nil,
               "05 followed: a finish line's receipt mid-move (not finished) is never linked by the folder being on ben")
         fr.finished = t0
-        try! SwitchEngine.store.save(fr)
+        try! SwitchLedger.store.save(fr)
         let linkedLate = SwitchEngine.linkReached([e5], signedIn: { _ in ben })
         check(linkedLate == [fr.id], "05 followed: once its move finished, it is linked")
-        try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(fr.id))
+        try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(fr.id))
         Store.removeStatus(e5.id)
     }
 
@@ -1557,7 +1557,7 @@ do {
     let rc = mc.runner(of: "cns")
     var pending: ConsentRequest? = ConsentRequest(flow: "Account switching") { rc.start(cp.standby[0]) }
     pending = nil
-    check(rc.phase == .ready && rc.goal == nil && SwitchEngine.receipts(profile: "cns").isEmpty && lines().isEmpty,
+    check(rc.phase == .ready && rc.goal == nil && SwitchLedger.receipts(profile: "cns").isEmpty && lines().isEmpty,
           "the switch, Cancel: nothing started, no receipt, no line")
     pending = ConsentRequest(flow: "Account switching") { rc.start(cp.standby[0]) }
     pending?.proceed(understood: true)
@@ -1742,7 +1742,7 @@ do {
 
     // the split as a switch waiting for the Claude app (the hub's ruling): the newest switch went from pat to mo (Claude
     // Code's account now), it is linked or still open, and the app is still on pat: the switched line, no key
-    var toMo = SwitchReceipt(id: SwitchEngine.receiptID(now, "spl"), profile: "spl", standby: "km", dataDir: "/x", from: SeatID(pat), to: SeatID(mo), started: now)
+    var toMo = SwitchReceipt(id: SwitchLedger.receiptID(now, "spl"), profile: "spl", standby: "km", dataDir: "/x", from: SeatID(pat), to: SeatID(mo), started: now)
     toMo.steps = [SwitchReceipt.Step(kind: .entry, path: "/x/a", sha: nil, parked: nil, original: nil, done: true)]
     var linkedToMo = toMo; linkedToMo.linked = now
     func splitWith(app: AppSignIn.Login, newest: SwitchReceipt?, names: [String: String] = [:]) -> SplitUsage? {
@@ -3135,7 +3135,7 @@ do {
     check(anon.notice?.key == UsageNotice.Key.none && anon.notice?.heading == SplitUsage.windowLine
           && anon.notice?.link == SettingsLink.split("csp") && anon.row.show.loginAddress == nil && anon.terminalInRow,
           "the split with the app's account known by its id only: the same amber line and link, no key, Terminal in the keys row")
-    var toMo = SwitchReceipt(id: SwitchEngine.receiptID(now, "csp"), profile: "csp", standby: "km", dataDir: "/x", from: SeatID(pat), to: SeatID(mo), started: now)
+    var toMo = SwitchReceipt(id: SwitchLedger.receiptID(now, "csp"), profile: "csp", standby: "km", dataDir: "/x", from: SeatID(pat), to: SeatID(mo), started: now)
     toMo.steps = [SwitchReceipt.Step(kind: .entry, path: "/x/a", sha: nil, parked: nil, original: nil, done: true)]
     toMo.linked = now
     let waiting = card(splitRec(app: appPat, newest: toMo), s, "split, a switch waiting")
@@ -3623,7 +3623,7 @@ do {
     rr.preview(.waiting, goal: nil, planned: p, left: SwitchRunner.leftBehind(p), old: p.from.email)
     rr.cancel()
     check(rr.phase == .ready && cardLeft() == will, "Cancel while waiting, the plan moved nothing: Will stay with")
-    var receipt = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "sw"), profile: "sw", standby: "k2", dataDir: "/x", from: SeatID(u1), to: SeatID(u2), started: Date())
+    var receipt = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "sw"), profile: "sw", standby: "k2", dataDir: "/x", from: SeatID(u1), to: SeatID(u2), started: Date())
     receipt.steps = []
     rr.preview(.waiting, goal: nil, planned: p, receipt: receipt, left: SwitchRunner.leftBehind(p), old: p.from.email)
     check(cardLeft() == left, "after a move: Left with: \(cardLeft() ?? "nil")")
@@ -3681,7 +3681,7 @@ do {
     check(same.email == h2.email && !same.differs && same.fromApp, "mine: the app's id against a seat with its ids in another case, the app's organisation not known: that seat")
     let noAddr = AccountResolver.resolve(sw, among: [sw], app: appH2, code: otherID, loginEmail: nil, names: [:], now: t0)
     check(noAddr.differs, "differs, no address to compare: by the ids, another id is another account (never the address)")
-    var toH2 = SwitchReceipt(id: SwitchEngine.receiptID(t0, "hsw"), profile: "hsw", standby: "k2", dataDir: "/x",
+    var toH2 = SwitchReceipt(id: SwitchLedger.receiptID(t0, "hsw"), profile: "hsw", standby: "k2", dataDir: "/x",
                              from: SeatID(account: h1.account.uppercased(), organization: h1.organization!.uppercased()), to: SeatID(h2), started: t0)
     toH2.linked = t0
     let waits = AccountResolver.resolve(sw, among: [sw], app: appH1, code: h2, loginEmail: h2.email, names: [:], newestSwitch: toH2, now: t0)
@@ -4675,7 +4675,7 @@ MainActor.assumeIsolated {
         // F3: what is thrown holds no folder under claude-code-sessions and no id (the account's and the organisation's are the folder names)
         let gone = expand("~/cl-audit-s5/claude-code-sessions/\(uuid(91))/\(uuid(191))/never-made")
         var thrown = ""
-        do { try SwitchEngine.writeNew(gone + "/local_x.json", Data("{}".utf8)) } catch { thrown = "\(error)" }
+        do { try SwitchLedger.writeNew(gone + "/local_x.json", Data("{}".utf8)) } catch { thrown = "\(error)" }
         var swapped = ""
         if case .failed(let why) = TaskRegistry.swap(Data("[]".utf8), at: gone + "/scheduled-tasks.json", expected: nil) { swapped = why }
         check(thrown == "couldn't write in the account's sessions folder" && swapped == "couldn't write in the account's sessions folder"

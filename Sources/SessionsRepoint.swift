@@ -668,12 +668,12 @@ enum SessionsRepoint {
         // 3. the entries (the window closed, asked again before each)
         for e in entryPlans {
             guard windowClosed() else { throw RepointError("\(label): the Claude window opened; its entry wasn't changed. Undo takes back what was written for it.") }
-            let name = SwitchEngine.sha(e.old).prefix(16) + "-entry.json"
+            let name = SwitchLedger.sha(e.old).prefix(16) + "-entry.json"
             let savedPath = dir(r.id).appendingPathComponent("saved").appendingPathComponent(String(name))
             try writeSaved(e.old, to: savedPath)
-            r.steps.append(Step(kind: .entry, session: s.id, path: e.path, sha: SwitchEngine.sha(e.new), saved: String(name))); try store.save(r)
+            r.steps.append(Step(kind: .entry, session: s.id, path: e.path, sha: SwitchLedger.sha(e.new), saved: String(name))); try store.save(r)
             let i = r.steps.count - 1
-            try replace(e.path, expected: SwitchEngine.sha(e.old), with: e.new, tag: tag)
+            try replace(e.path, expected: SwitchLedger.sha(e.old), with: e.new, tag: tag)
             r.steps[i].done = true
             done.entries += 1
             for k in e.dropped where !done.dropped.contains(k) { done.dropped.append(k) }

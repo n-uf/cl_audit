@@ -605,7 +605,7 @@ MainActor.assumeIsolated {
     }
     func setProfiles(_ root: URL, _ ex: inout ExportManifest, _ d: Data) throws {
         try d.write(to: root.appendingPathComponent("cl_audit.json"))
-        ex.profiles = ExportManifest.AppFile(path: "cl_audit.json", bytes: Int64(d.count), sha: SwitchEngine.sha(d))
+        ex.profiles = ExportManifest.AppFile(path: "cl_audit.json", bytes: Int64(d.count), sha: SwitchLedger.sha(d))
     }
     check(doctored("m-ok") { _, _, _ in } == "OPENED", "(an untouched copy of the move file opens)")
     // the sign-in rule under transcripts/ is the files' rule: a FILE named like a sign-in still refuses the whole file, also inside a

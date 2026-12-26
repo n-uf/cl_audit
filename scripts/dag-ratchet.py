@@ -19,12 +19,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings measured on baseline commit e8602f6.
+# Ratchet ceilings tightened after Cut #1 (SwitchLedger extraction,
+# AppDelegate notification conformance move, and OSAllocatedUnfairLock cache).
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
-CEILING_FILE_SCC = 92
-CEILING_TYPE_SCC = 85
-CEILING_NONISOLATED_UNSAFE = 122
+CEILING_FILE_SCC = 89
+CEILING_TYPE_SCC = 61
+CEILING_NONISOLATED_UNSAFE = 121
 
 TYPE_DECL_KEYWORDS = frozenset(
     {"struct", "enum", "class", "actor", "protocol", "typealias"}

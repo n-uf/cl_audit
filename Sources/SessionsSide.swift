@@ -142,7 +142,7 @@ enum SideFiles {
     static func validSha(_ s: String) -> Bool { s.count == 64 && s.allSatisfy { "0123456789abcdef".contains($0) } }
     static func validFile(_ s: String, dir: String) -> Bool { s.range(of: #"^side/\#(dir)/[0-9]{1,6}$"#, options: .regularExpression) != nil }
     /// The paste-cache name Claude Code gives a text: the first 16 hex characters of its SHA-256.
-    static func pasteHash(_ d: Data) -> String { String(SwitchEngine.sha(d).prefix(16)) }
+    static func pasteHash(_ d: Data) -> String { String(SwitchLedger.sha(d).prefix(16)) }
 
     /// A Rewind backup's mode, as cl_audit writes it: the owner's bits and read for others, never setuid, setgid or sticky.
     /// (A mode outside 0…0o7777, from a crafted side.json, is 0600: never converted as it is, which would trap.)
@@ -308,7 +308,7 @@ enum SideFiles {
                 guard (try? data.write(to: url, options: .withoutOverwriting)) != nil else { leftOut("A side file couldn't be written into the file; it was left out."); return nil }
                 chmod(url.path, 0o600)
             }
-            return Item(name: name, file: file, bytes: Int64(data.count), sha: SwitchEngine.sha(data))
+            return Item(name: name, file: file, bytes: Int64(data.count), sha: SwitchLedger.sha(data))
         }
         /// A big file carried (a Rewind backup): cloned or copied into the image, checked after.
         func putFile(_ name: String, _ src: String, bytes: Int64, mode: Int) -> Item? {

@@ -287,7 +287,7 @@ extension SessionsRestore {
         }
         if nowWindow.hasTasks.contains(where: { $0.sameIgnoringCase(scope) }) {
             tp.status = .here
-            let mine = TaskRegistry.ids(in: SwitchEngine.scopeDir(t.dataDir, scope))
+            let mine = TaskRegistry.ids(in: SwitchLedger.scopeDir(t.dataDir, scope))
             let lacking = all.filter { !mine.contains($0.id) }.map(\.name)
             tp.lacking = Array(lacking.prefix(listCap)); tp.moreLacking = max(0, lacking.count - listCap)
             return []
@@ -344,7 +344,7 @@ extension SessionsRestore {
             guard let g = groups[dest] else { continue }
             if nowWindow.hasTasks.contains(where: { $0.sameIgnoringCase(dest) }) {
                 here += 1
-                let mine = TaskRegistry.ids(in: SwitchEngine.scopeDir(t.dataDir, dest))
+                let mine = TaskRegistry.ids(in: SwitchLedger.scopeDir(t.dataDir, dest))
                 for task in g.tasks {
                     guard let id = task["id"] as? String else { continue }
                     if !mine.contains(id) { lacking.append(names[id] ?? id) }

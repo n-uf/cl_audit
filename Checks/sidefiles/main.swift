@@ -571,11 +571,11 @@ MainActor.assumeIsolated {
         change(&j)
         let d = try JSONSerialization.data(withJSONObject: j)
         try d.write(to: url)
-        ex.side = ExportManifest.AppFile(path: "side.json", bytes: Int64(d.count), sha: SwitchEngine.sha(d))
+        ex.side = ExportManifest.AppFile(path: "side.json", bytes: Int64(d.count), sha: SwitchLedger.sha(d))
     }
     let untouched = doctored("ok") { _, _ in }
     check(untouched == "OPENED", "(an untouched copy opens): \(untouched.prefix(160))")
-    let notOne = doctored("side-not-json") { root, ex in try Data("[]".utf8).write(to: root.appendingPathComponent("side.json")); ex.side?.bytes = 2; ex.side?.sha = SwitchEngine.sha(Data("[]".utf8)) }
+    let notOne = doctored("side-not-json") { root, ex in try Data("[]".utf8).write(to: root.appendingPathComponent("side.json")); ex.side?.bytes = 2; ex.side?.sha = SwitchLedger.sha(Data("[]".utf8)) }
     check(notOne.contains("side.json") && notOne.contains("refused"), "hostile image: side.json that isn't one refuses the file: \(notOne.prefix(100))")
     let traversal = doctored("side-slug") { root, ex in
         try setSide(root, &ex) { j in

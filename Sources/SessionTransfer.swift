@@ -8,7 +8,7 @@
 // the source shaped like one (not an id, a link, a pipe) is not listed, so it stays where it is, never moved; `odd` counts
 // them, for the caller to say. A running Claude
 // Code's sessions are held where they are (Processes, failing closed: when it can't be told, nothing moves). Every write is
-// create-only (SwitchEngine.writeNew, SafeFiles' CreateOnly), checked back, and only then is the original parked (never
+// create-only (SwitchLedger.writeNew, SafeFiles' CreateOnly), checked back, and only then is the original parked (never
 // deleted); a step is written down before it acts and marked done after. The tasks go through TaskRegistry (compare-and-swap,
 // a differing twin refused); a session of tasks that can't move is held with them.
 //
@@ -46,8 +46,8 @@ enum SessionTransfer {
         var from: SeatID
         var to: SeatID
 
-        var sourceDir: String { SwitchEngine.scopeDir(dataDir, from) }
-        var targetDir: String { SwitchEngine.scopeDir(dataDir, to) }
+        var sourceDir: String { SwitchLedger.scopeDir(dataDir, from) }
+        var targetDir: String { SwitchLedger.scopeDir(dataDir, to) }
     }
 
     /// What a transfer would do with the source's entries and tasks.
@@ -237,13 +237,13 @@ enum SessionTransfer {
         // bounded and never blocking, like every read of the window's files (SafeRead)
         func readEntry(_ path: String) -> Data? { SafeRead.whole(path, max: SafeRead.entryMax) }
         guard let original = readEntry(src) else { throw SwitchError.failed("\(name) can't be read as a session entry") }
-        let data = try SwitchEngine.placed(original)
+        let data = try SwitchLedger.placed(original)
         let park = parked.appendingPathComponent(name).path
-        r.steps.append(TransferStep(kind: .entry, path: dst, sha: SwitchEngine.sha(data), parked: park, original: src))
+        r.steps.append(TransferStep(kind: .entry, path: dst, sha: SwitchLedger.sha(data), parked: park, original: src))
         let i = r.steps.count - 1
         try save(r)                                                  // what it will do, before anything is written
         do {
-            try SwitchEngine.writeNew(dst, data)
+            try SwitchLedger.writeNew(dst, data)
         } catch {
             r.steps.remove(at: i); try save(r); throw error         // nothing placed
         }
@@ -253,7 +253,7 @@ enum SessionTransfer {
             guard readEntry(src) == original else { throw SwitchError.failed("the original changed during the switch") }
             try fm.moveItem(atPath: src, toPath: park)
         } catch {
-            if readEntry(dst).map(SwitchEngine.sha) == SwitchEngine.sha(data), (try? fm.removeItem(atPath: dst)) != nil {
+            if readEntry(dst).map(SwitchLedger.sha) == SwitchLedger.sha(data), (try? fm.removeItem(atPath: dst)) != nil {
                 r.steps.remove(at: i)                          // the copy taken away: as if never placed
             } else if fm.fileExists(atPath: dst) && fm.fileExists(atPath: src) {
                 r.problems.append("\(name) is in both accounts: its copy couldn't be taken away. Undo takes it away.")
@@ -307,7 +307,7 @@ enum SessionTransfer {
                     }
                 }
                 let data = try TaskRegistry.encode(json)
-                r.steps.append(TransferStep(kind: .tasks, path: file, sha: SwitchEngine.sha(data), parked: existed ? backup : nil, existed: existed))
+                r.steps.append(TransferStep(kind: .tasks, path: file, sha: SwitchLedger.sha(data), parked: existed ? backup : nil, existed: existed))
                 writes.append((file, data, was, r.steps.count - 1))
             }
         } catch {
@@ -383,7 +383,7 @@ enum SessionTransfer {
         guard let line = try? JSONSerialization.data(withJSONObject: pointer, options: [.sortedKeys]) else { return }
         // a transcript that doesn't end its last line gets one first, in the same write
         let bytes = (endsWithNewline(transcript, size: size) ? Data() : Data("\n".utf8)) + line + Data("\n".utf8)
-        r.steps.append(TransferStep(kind: .pointer, path: transcript, sha: SwitchEngine.sha(bytes), parked: nil, original: nil,
+        r.steps.append(TransferStep(kind: .pointer, path: transcript, sha: SwitchLedger.sha(bytes), parked: nil, original: nil,
                                     offset: size, bytes: bytes.base64EncodedString(), dev: UInt64(st.st_dev), ino: UInt64(st.st_ino)))
         let i = r.steps.count - 1
         do { try save(r) } catch {                                   // not written down: not written
@@ -462,7 +462,7 @@ enum SessionTransfer {
         let name = (step.path as NSString).lastPathComponent
         switch step.kind {
         case .entry:
-            let now = (try? Data(contentsOf: URL(fileURLWithPath: step.path))).map(SwitchEngine.sha)
+            let now = (try? Data(contentsOf: URL(fileURLWithPath: step.path))).map(SwitchLedger.sha)
             if now == step.sha {                                       // only what this transfer placed, unchanged
                 do { try fm.removeItem(atPath: step.path) }
                 catch { r.problems.append("\(name) couldn't be taken away; its original stays parked"); return name }
@@ -480,10 +480,10 @@ enum SessionTransfer {
             guard case .success(let nowBytes) = TaskRegistry.current(step.path) else {
                 r.problems.append("\(name) changed since; left as it is"); return name
             }
-            let now = nowBytes.map(SwitchEngine.sha)
+            let now = nowBytes.map(SwitchLedger.sha)
             // (the backup read as a plain file: never through a link)
             let backupBytes = step.parked.flatMap { SafeFiles.readPlain($0, max: TaskRegistry.max) }
-            let before = backupBytes.map(SwitchEngine.sha)
+            let before = backupBytes.map(SwitchLedger.sha)
             if now == before || (now == nil && !step.existed) { return nil }    // never written (a stop before it)
             // a write that was refused (the file had changed) or put back has nothing to undo, whatever the file holds
             // now; any other step not marked done (a crash) is undone only while it still holds this transfer's bytes

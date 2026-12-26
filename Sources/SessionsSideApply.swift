@@ -482,7 +482,7 @@ extension SideFiles {
             guard let f = folder else {
                 var w = Waiting(session: s.id, title: s.title, from: SessionsRepoint.projectFolder(of: s.cwd), historyLines: s.historyLines, trust: trusts, mcp: kinds.mcp,
                                 why: "its folder isn't on this Mac yet")
-                if hasHistory, let h = s.history, let d = SafeFiles.readPlain(stashPath(b, h), max: Int(maxHistoryBytes)), SwitchEngine.sha(d) == h.sha {
+                if hasHistory, let h = s.history, let d = SafeFiles.readPlain(stashPath(b, h), max: Int(maxHistoryBytes)), SwitchLedger.sha(d) == h.sha {
                     let name = "waiting-\(s.id).jsonl"
                     try writeSaved(d, id: r.id, name: name)
                     w.history = name
@@ -491,7 +491,7 @@ extension SideFiles {
                 try store.save(r)
                 continue
             }
-            if hasHistory, let h = s.history, let d = SafeFiles.readPlain(stashPath(b, h), max: Int(maxHistoryBytes)), SwitchEngine.sha(d) == h.sha {
+            if hasHistory, let h = s.history, let d = SafeFiles.readPlain(stashPath(b, h), max: Int(maxHistoryBytes)), SwitchLedger.sha(d) == h.sha {
                 let got = historyLines(d, session: s.id, project: projectMap(f))
                 if got.dropped > 0 { r.problems.append("\(label): \(got.dropped) prompt history \(got.dropped == 1 ? "line wasn't one of its own, or couldn't be read, and was" : "lines weren't its own, or couldn't be read, and were") left out.") }
                 lines += got.lines.map { (s.id, $0) }
@@ -576,7 +576,7 @@ extension SideFiles {
                     var body = Data()
                     for l in fresh { body += l; body.append(0x0A) }
                     try writeSaved(body, id: r.id, name: name)
-                    var s = Step(kind: .lines, session: session, path: path, sha: SwitchEngine.sha(body), saved: name, count: fresh.count)
+                    var s = Step(kind: .lines, session: session, path: path, sha: SwitchLedger.sha(body), saved: name, count: fresh.count)
                     s.pick = pick
                     r.steps.append(s); stepAt = r.steps.count - 1
                     try store.save(r)

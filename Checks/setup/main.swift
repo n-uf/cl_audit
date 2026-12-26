@@ -43,13 +43,13 @@ func files(_ dir: String) -> [String] {   // relative paths of regular files
 func names(_ dir: String) -> [String] { (try? fm.contentsOfDirectory(atPath: dir)) ?? [] }
 /// Every file's path and bytes under a folder, as one string: "unchanged" means equal.
 func tree(_ dir: String) -> String {
-    files(dir).map { r in "\(r)=\(SwitchEngine.sha(fm.contents(atPath: dir + "/" + r) ?? Data()))" }.joined(separator: "\n")
+    files(dir).map { r in "\(r)=\(SwitchLedger.sha(fm.contents(atPath: dir + "/" + r) ?? Data()))" }.joined(separator: "\n")
 }
 func eSh(_ exe: String, _ args: [String], stdin: Data? = nil) -> (status: Int32, out: String, err: String) {
     guard let r = Tool.run(exe, args, stdin: stdin) else { return (-1, "", "no start") }
     return (r.status, r.out, r.err)
 }
-func resetRestores() { try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root) }
+func resetRestores() { try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root) }
 func mode(_ path: String) -> Int { var s = stat(); lstat(path, &s); return Int(s.st_mode & 0o7777) }
 let ghKey = "gh\("")p_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000"
 
@@ -701,7 +701,7 @@ MainActor.assumeIsolated {
         let data = Data("#!/bin/sh\n".utf8)
         try fm.createDirectory(at: p.appendingPathComponent("setup/bin"), withIntermediateDirectories: true)
         try data.write(to: p.appendingPathComponent("setup/bin/unused.sh"))
-        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/bin/unused.sh", path: "setup/bin/unused.sh", bytes: Int64(data.count), sha: SwitchEngine.sha(data), exec: true))
+        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/bin/unused.sh", path: "setup/bin/unused.sh", bytes: Int64(data.count), sha: SwitchLedger.sha(data), exec: true))
     }
     check(unnamed.contains("no hook in settings.json points to"), "hostile (image): a script no hook names is refused whole: \(unnamed.prefix(90))")
     let okImage = doctored("e2-okimage") { _, _ in }
@@ -712,19 +712,19 @@ MainActor.assumeIsolated {
         m.items.removeAll { $0.role == .setup && Setup.unit(of: String($0.path.dropFirst(6))).kind == .script }
         let sdata = Data(settings.utf8)
         try sdata.write(to: p.appendingPathComponent("setup/settings.json"))
-        if let i = m.items.firstIndex(where: { $0.path == "setup/settings.json" }) { m.items[i].bytes = Int64(sdata.count); m.items[i].sha = SwitchEngine.sha(sdata) }
+        if let i = m.items.firstIndex(where: { $0.path == "setup/settings.json" }) { m.items[i].bytes = Int64(sdata.count); m.items[i].sha = SwitchLedger.sha(sdata) }
         let data = Data("#!/bin/sh\n".utf8)
         let path = "setup/" + script.rel
         try fm.createDirectory(at: p.appendingPathComponent((path as NSString).deletingLastPathComponent), withIntermediateDirectories: true)
         try data.write(to: p.appendingPathComponent(path))
-        m.items.append(SessionsBackup.Item(role: .setup, original: path, path: path, bytes: Int64(data.count), sha: SwitchEngine.sha(data), exec: script.exec))
+        m.items.append(SessionsBackup.Item(role: .setup, original: path, path: path, bytes: Int64(data.count), sha: SwitchLedger.sha(data), exec: script.exec))
     }
     // two units of one skill under different case in one image: on this disk they are one folder, the manifest's two paths can't both be there
     let twoCase = doctored("e2-two-case-skills") { m, p in
         let data = Data("second\n".utf8)
         try fm.createDirectory(at: p.appendingPathComponent("setup/skills/ALPHA"), withIntermediateDirectories: true)
         try data.write(to: p.appendingPathComponent("setup/skills/ALPHA/extra.md"))
-        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/skills/ALPHA/extra.md", path: "setup/skills/ALPHA/extra.md", bytes: Int64(data.count), sha: SwitchEngine.sha(data)))
+        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/skills/ALPHA/extra.md", path: "setup/skills/ALPHA/extra.md", bytes: Int64(data.count), sha: SwitchLedger.sha(data)))
     }
     check(twoCase != "OPENED", "hostile (image): a skill named twice under different case in one image is refused, never merged into one: \(twoCase.prefix(90))")
     let notACommand = doctored("e2-note-only") { m, p in try rewriteSettings(&m, p, settings: #"{"model":"x","note":"bin/run"}"#, script: ("bin/run", true)) }
@@ -745,7 +745,7 @@ MainActor.assumeIsolated {
         m.items.removeAll { $0.role == .setup && Setup.unit(of: String($0.path.dropFirst(6))).kind == .script }
         let sdata = Data((#"{"model":"x","pad":""# + String(repeating: "a", count: (8 << 20) + 1024) + #""}"#).utf8)
         try sdata.write(to: p.appendingPathComponent("setup/settings.json"))
-        if let i = m.items.firstIndex(where: { $0.path == "setup/settings.json" }) { m.items[i].bytes = Int64(sdata.count); m.items[i].sha = SwitchEngine.sha(sdata) }
+        if let i = m.items.firstIndex(where: { $0.path == "setup/settings.json" }) { m.items[i].bytes = Int64(sdata.count); m.items[i].sha = SwitchLedger.sha(sdata) }
     }
     check(hugeSettings.contains("over 8 MB"), "hostile (image): a settings.json over 8 MB is refused whole, not read: \(hugeSettings.prefix(90))")
     // the closure of includes and the paths a command names, directly

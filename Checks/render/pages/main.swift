@@ -428,7 +428,7 @@ func fixPatch(_ m: SessionsBackup.Manifest, seconds: Double) {   // made-up dura
 
 /// An old switch's receipt (26.11.13 and earlier wrote them; cl_audit only reads them now), written here as that version did.
 func saveReceipt(_ r: SwitchReceipt) {
-    let dir = SwitchEngine.root.appendingPathComponent(r.id)
+    let dir = SwitchLedger.root.appendingPathComponent(r.id)
     try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
     try! enc.encode(r).write(to: dir.appendingPathComponent("receipt.json"))
@@ -2086,8 +2086,8 @@ struct AtlasMenu: View {
     /// tasks in the window's folder under ann, no switch made yet, ann's week at 40%.
     func base() {
         r.reset()
-        for p in [wdA, expand(codeA), expand(codeW), backups.path, SwitchEngine.root.path] { try? fm.removeItem(atPath: p) }
-        let src = SwitchEngine.scopeDir(wdA, SeatID(ann))
+        for p in [wdA, expand(codeA), expand(codeW), backups.path, SwitchLedger.root.path] { try? fm.removeItem(atPath: p) }
+        let src = SwitchLedger.scopeDir(wdA, SeatID(ann))
         try! fm.createDirectory(atPath: src, withIntermediateDirectories: true)
         for i in 0..<6 { fm.createFile(atPath: "\(src)/local_\(uuid(80 + i)).json", contents: Data(#"{"isArchived":false}"#.utf8)) }
         fm.createFile(atPath: "\(src)/scheduled-tasks.json", contents: Data(#"{"scheduledTasks":[{"id":"t1"},{"id":"t2"}]}"#.utf8))
@@ -2110,7 +2110,7 @@ struct AtlasMenu: View {
         var asked = 0
         do { try SwitchEngine.run(p, windowClosed: { asked += 1; return closedFor.map { asked <= $0 } ?? true }, backups: backups) }
         catch { print("atlas: the move stopped: \(error)") }
-        return SwitchEngine.receipts(profile: "main").first
+        return SwitchLedger.receipts(profile: "main").first
     }
 
     // ---- the surfaces, each as the app builds it from the state as it stands
@@ -2198,7 +2198,7 @@ struct AtlasMenu: View {
     signNew(codeA, ben)
     noteFolder()
     read(ben.email!, week: 12, resetsIn: 4 * 86400)
-    r.preview(.reached, goal: goal, target: benStandby, planned: p4, receipt: moved.flatMap { SwitchEngine.store.load($0.id) }, seen: ben)
+    r.preview(.reached, goal: goal, target: benStandby, planned: p4, receipt: moved.flatMap { SwitchLedger.store.load($0.id) }, seen: ben)
     draw("05", page: true)
     // 06 the Claude app signed in to ben too: ben in use, ann on standby
     appOn(ben)
@@ -2211,7 +2211,7 @@ struct AtlasMenu: View {
     signNew(codeA, dan)
     noteFolder()
     read(dan.email!, week: 55, resetsIn: 5 * 86400)
-    r.preview(.other(dan.email!), goal: goal, target: benStandby, planned: p7, receipt: moved7.flatMap { SwitchEngine.store.load($0.id) }, seen: dan)
+    r.preview(.other(dan.email!), goal: goal, target: benStandby, planned: p7, receipt: moved7.flatMap { SwitchLedger.store.load($0.id) }, seen: dan)
     draw("07", page: true)
     // 08 timed out: the sessions moved, no sign-in in 10 minutes (the folder still on ann)
     base()
@@ -2459,7 +2459,7 @@ if ProcessInfo.processInfo.environment["ATLAS_SWITCH"] != nil {
     }
     // the split as a switch waiting for the Claude app: the newest switch went from pat to mo (linked), the app still on
     // pat: the switched line, no key
-    var moved = SwitchReceipt(id: SwitchEngine.receiptID(now, "main"), profile: "main", standby: "km", dataDir: "/x",
+    var moved = SwitchReceipt(id: SwitchLedger.receiptID(now, "main"), profile: "main", standby: "km", dataDir: "/x",
                               from: SeatID(pat), to: SeatID(mo), started: now.addingTimeInterval(-600))
     moved.steps = [SwitchReceipt.Step(kind: .entry, path: "/x/a", sha: nil, parked: nil, original: nil, done: true)]
     moved.linked = now.addingTimeInterval(-300)
@@ -3727,7 +3727,7 @@ if ProcessInfo.processInfo.environment["SHOW3A_ONLY"] != nil {
     }
     let appPat = AppSignIn.Login(account: pat.account, org: pat.organization, state: .known, source: "log", at: now)
     let appAnon = AppSignIn.Login(account: uuid(76), org: uuid(176), state: .known, source: "log", at: now)
-    var toMo = SwitchReceipt(id: SwitchEngine.receiptID(now, "c3s"), profile: "c3s", standby: "km", dataDir: "/x", from: SeatID(pat), to: SeatID(mo), started: now)
+    var toMo = SwitchReceipt(id: SwitchLedger.receiptID(now, "c3s"), profile: "c3s", standby: "km", dataDir: "/x", from: SeatID(pat), to: SeatID(mo), started: now)
     toMo.steps = [SwitchReceipt.Step(kind: .entry, path: "/x/a", sha: nil, parked: nil, original: nil, done: true)]
     toMo.linked = now
     let cases: [(String, AccountEntry, StatusRecord?)] = [
@@ -4051,7 +4051,7 @@ MainActor.assumeIsolated {
               failedAt: .closing)
     page(main, k2, "ol2-switch-failed-left")
     // after a switch that moved: its note says what was left (the receipt exists, so the page shows it)
-    var leftMoved = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "main"), profile: "main", standby: "k2", dataDir: wd, from: SeatID(u1), to: SeatID(u2), started: Date())
+    var leftMoved = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "main"), profile: "main", standby: "k2", dataDir: wd, from: SeatID(u1), to: SeatID(u2), started: Date())
     leftMoved.steps = (leftPlan?.move ?? []).map { SwitchReceipt.Step(kind: .entry, path: $0, sha: nil, parked: nil, original: nil, done: true) }
     r.preview(.waiting, goal: goal, target: k2, planned: leftPlan, receipt: leftMoved, note: leftPlan.flatMap(SwitchRunner.stayWords),
               left: leftPlan.flatMap(SwitchRunner.leftBehind), seen: u1)
@@ -4061,7 +4061,7 @@ MainActor.assumeIsolated {
     if ProcessInfo.processInfo.environment["LEFT_ONLY"] != nil { print("done"); exit(0) }
     // the move: what it plans (the window's sessions under ultra-1), then the receipt it leaves (for Undo)
     let swPlan: SwitchPlan? = { if case .success(let p) = SwitchEngine.plan(main, standby: k2, owned: []) { return p }; return nil }()
-    var moved = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "main"), profile: "main", standby: "k2", dataDir: wd, from: SeatID(u1), to: SeatID(u2), started: Date())
+    var moved = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "main"), profile: "main", standby: "k2", dataDir: wd, from: SeatID(u1), to: SeatID(u2), started: Date())
     moved.steps = (swPlan?.move ?? []).map { SwitchReceipt.Step(kind: .entry, path: $0, sha: nil, parked: nil, original: nil, done: true) }
     r.preview(.closing, goal: goal, target: k2, planned: swPlan)
     page(main, k2, "o10-switch-closing")
@@ -4262,7 +4262,7 @@ MainActor.assumeIsolated {
     // stopped part way: 12 of the sessions already placed under ultra-2 (real files), the rest not: the tile and What
     // changed give that count, as the app does
     var stoppedPart = moved; stoppedPart.finished = nil
-    let dstR = SwitchEngine.scopeDir(wd, SeatID(u2))
+    let dstR = SwitchLedger.scopeDir(wd, SeatID(u2))
     stoppedPart.steps = (swPlan?.move ?? []).prefix(12).map { n in
         let p = (dstR as NSString).appendingPathComponent(n)
         try? fm.createDirectory(atPath: dstR, withIntermediateDirectories: true)
@@ -4330,7 +4330,7 @@ MainActor.assumeIsolated {
     // a backup a receipt names in another place is listed in the Sessions card with where it is
     let placeOld = URL(fileURLWithPath: expand("~/Old/backups"))
     let mOther = try! SessionsBackup.make(src, kind: .manual, window: false, transcripts: false, place: placeOld, now: b2Now.addingTimeInterval(-3 * 86400))
-    var rOther = SwitchReceipt(id: SwitchEngine.receiptID(b2Now.addingTimeInterval(-3 * 86400), "main"), profile: "main", standby: "k3", dataDir: wd,
+    var rOther = SwitchReceipt(id: SwitchLedger.receiptID(b2Now.addingTimeInterval(-3 * 86400), "main"), profile: "main", standby: "k3", dataDir: wd,
                                from: SeatID(u1), to: SeatID(u3), started: b2Now.addingTimeInterval(-3 * 86400))
     rOther.backup = mOther.id; rOther.backupPlace = placeOld.path; rOther.linked = b2Now.addingTimeInterval(-3 * 86400 + 600)
     saveReceipt(rOther)
@@ -4338,13 +4338,13 @@ MainActor.assumeIsolated {
         snapshot(framed(SessionsCard(entry: after, model: model), f, 460), "6j-sessions-other-place-\(f.rawValue)-w460", 492)
     }
     // an old switch that stopped half way: the Sessions card says what it left where, once
-    var stopped = rc; stopped.id = SwitchEngine.receiptID(b2Now.addingTimeInterval(-5 * 86400), "main"); stopped.started = b2Now.addingTimeInterval(-5 * 86400)
+    var stopped = rc; stopped.id = SwitchLedger.receiptID(b2Now.addingTimeInterval(-5 * 86400), "main"); stopped.started = b2Now.addingTimeInterval(-5 * 86400)
     stopped.steps = (0..<7).map { _ in SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: "/p", original: "/o", done: true) }
     saveReceipt(stopped)
     for f in [Face.std, .silver] {
         snapshot(framed(SessionsCard(entry: after, model: model), f, 460), "6l-sessions-old-switch-\(f.rawValue)-w460", 492)
     }
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(stopped.id))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(stopped.id))
 
     // ================================================================ stage E: Export and Import
     // Sample data only: made-up profiles "Main" (what is exported), "Work" (the file imported) and "Main" again as the target,

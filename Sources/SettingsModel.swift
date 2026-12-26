@@ -244,7 +244,7 @@ final class SettingsModel: ObservableObject {
                                             loginEmail: s?.readingOwner, loginAccount: s?.readingAccount,
                                             loginOrganization: s?.readingOrganization, readingVerified: false, names: AccountList.names(),
                                             recordTooLarge: Account.recordTooLarge(configDir: e.configDir),
-                                            newestSwitch: SwitchEngine.receipts(profile: e.id).first)
+                                            newestSwitch: SwitchLedger.receipts(profile: e.id).first)
             if var old = s?.resolved { old.at = r.at; if old == r { continue } }
             r.at = Date()
             Store.hold(e.id, r, file: stamp, lifetime: Store.heldLifetime(e))
@@ -264,7 +264,7 @@ final class SettingsModel: ObservableObject {
                                         loginEmail: s?.readingOwner, loginAccount: s?.readingAccount,
                                         loginOrganization: s?.readingOrganization, readingVerified: false, names: AccountList.names(),
                                         recordTooLarge: Account.recordTooLarge(configDir: e.configDir),
-                                        newestSwitch: SwitchEngine.receipts(profile: e.id).first)
+                                        newestSwitch: SwitchLedger.receipts(profile: e.id).first)
         r.at = Date()
         Store.hold(id, r, file: stamp, lifetime: Store.heldLifetime(e))
         tick += 1
@@ -679,7 +679,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var newestSwitches: [String: SwitchReceipt] = [:]
     /// Reads it off the main thread (as the Sessions card reads them).
     @MainActor func loadNewestSwitch(_ id: String) async {
-        let found = await Task.detached(priority: .utility) { SwitchEngine.receipts(profile: id).first }.value
+        let found = await Task.detached(priority: .utility) { SwitchLedger.receipts(profile: id).first }.value
         guard !Task.isCancelled, found != newestSwitches[id] else { return }
         newestSwitches[id] = found
     }

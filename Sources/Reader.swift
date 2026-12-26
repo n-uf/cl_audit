@@ -1350,7 +1350,7 @@ final class UsageReader {
                                        loginOrganizationName: shared == nil ? readingAccount?.organizationName : nil,
                                        readingVerified: verified && shared == nil, process: standingWord(look),
                                        names: AccountList.names(), recordTooLarge: Account.recordTooLarge(configDir: me.configDir),
-                                       newestSwitch: SwitchEngine.receipts(profile: me.id).first)
+                                       newestSwitch: SwitchLedger.receipts(profile: me.id).first)
     }
 
     // MARK: Claude Code's own word (the short ask)
