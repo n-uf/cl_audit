@@ -544,6 +544,9 @@ do {
           && !all(m).contains { $0.title.contains("@") },
           "the profile row disabled, Dashboard asking for its act, no address anywhere in the Dock menu")
     // the agent's mark (a capped read): written within three beats counts as running; none, old or in the future: not
+    // (no lease file yet, as with an agent from before the lease: the mark alone says it)
+    let lease = AuditIPCPath.defaultLease()
+    check(lease.path.hasPrefix(home + "/") && AuditAgentLease.state(at: lease) == nil, "the agent's lease is in this suite's home, and none was ever taken")
     try? fm.removeItem(at: Agent.markURL)
     check(!DockTile.agentRuns(), "no agent mark: not running")
     func mark(_ beat: Date) { Agent.writeMark(AgentMark(pid: getpid(), started: beat, beat: beat, version: "check", build: "check", path: "/check")) }
@@ -561,6 +564,31 @@ do {
     paused.pausedUntil = Date().addingTimeInterval(300)
     Agent.writeMark(paused)
     check(!DockTile.agentRuns(), "a fresh mark of an agent paused after crashes: not listening, so not running")
+    // the agent's lease (AuditAgentLease): it says at once that the agent runs, and that it has ended, whatever the mark's age
+    do {
+        try? fm.removeItem(at: Agent.markURL)
+        let taken = try! AuditAgentLease.acquire(at: lease)
+        check(DockTile.agentRuns() && !fm.fileExists(atPath: Agent.markURL.path), "the lease held, with no mark at all: running, and nothing is written")
+        mark(Date().addingTimeInterval(-200))
+        let old = fm.contents(atPath: Agent.markURL.path)
+        check(DockTile.agentRuns() && Agent.isAlive(Agent.readMark()), "the lease held, the mark 200 s old: running, for the tile and for cl_audit")
+        check(fm.contents(atPath: Agent.markURL.path) == old && (fm.contents(atPath: lease.path) ?? Data([1])).isEmpty, "…with no heartbeat written: the mark as it was, the lease empty")
+        Agent.writeMark(paused)
+        check(!DockTile.agentRuns(), "the lease held, but the mark says paused: not running")
+        mark(Date())
+        check(DockTile.agentRuns() && Agent.isAlive(Agent.readMark()), "a fresh mark beside it: running")
+        let asked = Date()
+        taken.release()
+        let runs = DockTile.agentRuns(), alive = Agent.isAlive(Agent.readMark()), took = Date().timeIntervalSince(asked)
+        check(!runs && !alive && took < 1, "the lease given back, the mark still fresh: not running at once, no 90 s wait (\(took) s)")
+        check(AuditAgentLease.state(at: lease) == false && Agent.health() == .stopped, "…the file stays, held by nobody, and cl_audit says stopped")
+        Agent.writeMark(paused)
+        var waits = false; if case .paused = Agent.health() { waits = true }
+        check(!DockTile.agentRuns() && Agent.isAlive(Agent.readMark()) && waits, "an agent paused after crashes holds no lease: cl_audit still says it is paused, not stopped")
+        try? fm.removeItem(at: lease)
+        mark(Date())
+        check(DockTile.agentRuns() && Agent.isAlive(Agent.readMark()), "no lease file again: the mark alone counts, as before")
+    }
     check(DockTileMenu.parse(DockTileMenu.object(.openWindow, "dt1")).map { "\($0.0.rawValue) \($0.1)" } == "openWindow dt1"
           && DockTileMenu.parse(DockTileMenu.object(.settings, "a:b")).map { $0.1 } == "a:b"
           && DockTileMenu.parse("nonsense:dt1") == nil && DockTileMenu.parse("openWindow:") == nil && DockTileMenu.parse(nil) == nil,
@@ -587,6 +615,20 @@ check(menu.out.contains("tags unique"), "each item of the menu, the submenu's to
 check(menu.out.contains("plain titles"), "the Dock draws the menu itself: plain titles, no item views")
 check(menu.out.contains("menu kept") && menu.out.contains("menu replaced"),
       "the menu given to the Dock is the one the plug-in keeps, alive after the call (a click comes later), until the next ask")
+// …and in its sandbox it sees the agent's lease: held by this program, its mark long old, then given back, its mark fresh
+do {
+    func mark(_ beat: Date) { Agent.writeMark(AgentMark(pid: getpid(), started: beat, beat: beat, version: "check", build: "check", path: "/check")) }
+    let lease = AuditIPCPath.defaultLease(), taken = try! AuditAgentLease.acquire(at: lease)
+    mark(Date().addingTimeInterval(-200))
+    let held = child("menu")
+    check(clean(held, "menu") && held.out.contains("Refresh now"), "the plug-in's menu while the lease is held: its actions, whatever the mark's age (got \(held.out))")
+    taken.release()
+    mark(Date())
+    let ended = child("menu")
+    check(clean(ended, "menu") && ended.out.contains("cl_audit's agent isn't running") && !ended.out.contains("Refresh now"),
+          "…and once it is given back, the menu says so, though the mark is fresh (got \(ended.out))")
+    try? fm.removeItem(at: lease)
+}
 
 // 5. an update: the copy is now another build, so the old code leaves and the Dock loads the new one; not mid-install
 plugInfo(build: "b1")
@@ -727,6 +769,76 @@ do {
     }
 }
 
+// the Dock icon apps' commands to the agent (AuditIPCServer, AuditIPCClient): each arrives, does its one thing and is answered, by the agent's
+// own rule (AgentDelegate.reply) with stand-ins for the work; and with nobody to answer the asker knows within its 150 ms
+/// A new short folder (a socket's path holds 103 bytes, fewer than this checkout's may have), gone afterwards.
+func inShortFolder(_ body: (String) -> Void) {
+    var template = Array("/tmp/cl_audit-checks.XXXXXX".utf8CString)
+    guard mkdtemp(&template) != nil else { check(false, "a short folder for the sockets"); return }
+    let folder = String(decoding: template.dropLast().map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    body(folder)
+    try? fm.removeItem(atPath: folder)
+}
+/// One command sent off the main thread, as the Dock icon app does, while this one goes on answering.
+func send(_ command: AuditIPCCommand, to socket: String, timeout: TimeInterval = 5) -> AuditIPCClient.SendOutcome {
+    var outcome: AuditIPCClient.SendOutcome?
+    DispatchQueue.global(qos: .userInitiated).async {
+        let said = AuditIPCClient(socketPath: socket, timeout: timeout).send(command)
+        DispatchQueue.main.async { outcome = said }
+    }
+    let end = Date().addingTimeInterval(timeout + 5)
+    while outcome == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    return outcome ?? .fallbackNeeded(.timedOut)
+}
+inShortFolder { folder in
+    let socket = folder + "/s/a.sock"
+    var done: [String] = [], away = false
+    func one(_ what: String, _ id: String) -> Bool { guard id == "work" else { return false }; done.append(what); return true }
+    let doing = AgentDelegate.Doing(away: { away }, panel: { one("panel \($0.rawValue)", $1) }, quickChat: { one("quick chat", $0) },
+                                    refresh: { one("refresh", $0) }, menu: { one("menu \($0.rawValue)", $1) })
+    let server = AuditIPCServer(socketPath: socket) { command in await MainActor.run { AgentDelegate.reply(to: command, doing) } }
+    try! server.start()
+    func menu(_ action: String, _ id: String = "work") -> AuditIPCCommand { .dockTileMenu(profileID: id, action: action) }
+    let ok = AuditIPCClient.SendOutcome.acked(AuditIPCReply(ok: true))
+    func no(_ why: String) -> AuditIPCClient.SendOutcome { .acked(AuditIPCReply(ok: false, reason: why)) }
+    check(IconAsk.click.command("work") == .dockIcon(profileID: "work") && IconAsk.details.command("work") == menu("icon:details")
+          && IconAsk.hold.command("work") == menu("icon:hold"), "a click, a double-click and a long press as commands")
+    let answered: [(AuditIPCCommand, AuditIPCClient.SendOutcome, [String])] = [
+        (.ping, ok, []), (.dockIcon(profileID: "work"), ok, ["panel click"]), (menu("icon:click"), ok, ["panel click"]),
+        (menu("icon:details"), ok, ["panel details"]), (menu("icon:hold"), ok, ["panel hold"]), (menu("quickChat"), ok, ["quick chat"]),
+        (menu("refresh"), ok, ["refresh"]), (menu("openWindow"), ok, ["menu openWindow"]), (menu("quitWindow"), ok, ["menu quitWindow"]),
+        (menu("dashboard"), ok, ["menu dashboard"]), (menu("settings"), ok, ["menu settings"]),
+        (.dockIcon(profileID: "gone"), no("unknown profile"), []), (menu("refresh", "gone"), no("unknown profile"), []),
+        (menu("icon:quit"), no("unknown action"), []), (menu("quitKeep"), no("unknown action"), []), (menu("switchTo"), no("unknown action"), []),
+        (menu("nonsense"), no("unknown action"), []), (.openDashboard, no("unsupported in agent"), []),
+        (.openSettings(profileID: "work", section: nil), no("unsupported in agent"), []), (.openSwitch(key: "work~s1"), no("unsupported in agent"), [])]
+    for (command, want, does) in answered {
+        done = []
+        let got = send(command, to: socket)
+        check(got == want && done == does, "\(command): \(want), doing \(does) (got \(got), \(done))")
+    }
+    away = true; done = []
+    let gone = [send(.dockIcon(profileID: "work"), to: socket), send(menu("refresh"), to: socket)], alive = send(.ping, to: socket)
+    check(gone == [no("away"), no("away")] && done.isEmpty && alive == ok, "cl_audit in the Trash: every ask is refused, a ping is not (\(gone), \(alive))")
+
+    // nobody there: no socket, a server that has stopped, one that doesn't answer
+    func timed(_ socket: String) -> (AuditIPCClient.SendOutcome, TimeInterval) {
+        let start = Date(), client = AuditIPCClient(socketPath: socket)
+        return (client.send(.dockIcon(profileID: "work")), Date().timeIntervalSince(start))
+    }
+    let none = timed(folder + "/none/a.sock")
+    check(none.0 == .fallbackNeeded(.noSocket) && none.1 <= 0.15, "no socket: the asker goes on at once (\(none))")
+    server.stop()
+    let stopped = timed(socket)
+    check(stopped.0 == .fallbackNeeded(.noSocket) && stopped.1 <= 0.15, "a server that has stopped: the same (\(stopped))")
+    let mute = AuditIPCServer(socketPath: socket) { _ in try? await Task.sleep(nanoseconds: 1_000_000_000); return AuditIPCReply(ok: true) }
+    try! mute.start()
+    let waited = timed(socket)
+    // (150 ms is the client's own limit; the rest is for a busy machine to come back from its wait)
+    check(AuditIPCClient.defaultTimeout == 0.15 && waited.0 == .fallbackNeeded(.timedOut) && waited.1 >= 0.14 && waited.1 < 0.5, "one that doesn't answer: after 150 ms (\(waited))")
+    mute.stop()
+}
+
 // a click on a Dock icon: its app (IconHost) is in front and hands over, and the agent opens what the click is for in that app's place.
 // The agent's own answer to the notice, with stand-ins for every app: nothing is opened, started, brought forward or shown
 do {
@@ -856,6 +968,61 @@ do {
     rules?.update([e, deaf])
     let unfollowed = starts(window: false)
     check(unfollowed == ["hand over", "tell"], "Open Claude turned off meanwhile: the rules open nothing (\(unfollowed))")
+
+    // the agent asked by command, as its Dock icon apps do (IconHost): it holds its lease and answers while it listens, and the work follows.
+    // At places of this check's own: the default socket is this Mac's agent's, whatever the home
+    inShortFolder { folder in
+        let leaseURL = URL(fileURLWithPath: folder + "/agent.lease"), socket = folder + "/s/a.sock"
+        let agent = AgentDelegate(leaseURL: leaseURL, socketPath: socket, patience: 5)
+        agent.dockPanels = panels
+        agent.listen()
+        check(AuditAgentLease.state(at: leaseURL) == true, "the agent listens: it holds its lease")
+        check(send(.ping, to: socket) == .acked(AuditIPCReply(ok: true)), "…and answers a ping")
+        did = []
+        let unknown = [send(IconAsk.click.command("nobody"), to: socket), send(.dockTileMenu(profileID: "hand", action: "refresh"), to: socket),
+                       send(.dockTileMenu(profileID: "hand", action: "quickChat"), to: socket), send(.dockTileMenu(profileID: "hand", action: "openWindow"), to: socket)]
+        _ = spin(0.3) { false }
+        check(unknown == Array(repeating: .acked(AuditIPCReply(ok: false, reason: "unknown profile")), count: 4) && did.isEmpty,
+              "a profile it has no icon, reader or rules for: refused, and nothing done (\(unknown), \(did))")
+        // the click itself, through the app's own call: the panels' answer, and no going on without the agent
+        Processes.claudeAppsSeam = { [me] }
+        // (how often the app went on without the agent; only touched on the main thread)
+        final class Alone: @unchecked Sendable { var times = 0 }
+        let alone = Alone()
+        did = []; DockTile.tellAgent(IconAsk.click.command("hand"), by: AuditIPCClient(socketPath: socket, timeout: 5)) { alone.times += 1 }
+        _ = spin { !did.isEmpty }
+        _ = spin(0.3) { false }
+        check(did == ["Claude window for own"] && alone.times == 0, "a click as a command: the panels answer it, once, and the app goes no other way (\(did), \(alone.times))")
+        // a menu row of the rules'
+        Processes.claudeAppsSeam = { [] }
+        agent.rules = rules
+        did = []
+        let row = send(.dockTileMenu(profileID: "hand", action: "openWindow"), to: socket)
+        _ = spin { !did.isEmpty }
+        check(row == .acked(AuditIPCReply(ok: true)) && did == ["start the window"], "Open Claude window as a command: the rules open it (\(row), \(did))")
+        agent.rules = nil
+        // what was taken away is made again at the next look
+        try? fm.removeItem(atPath: socket); try? fm.removeItem(at: leaseURL)
+        agent.listen()
+        check(AuditAgentLease.state(at: leaseURL) == true && send(.ping, to: socket) == .acked(AuditIPCReply(ok: true)), "its lease file and its socket gone: both made again")
+        // it leaves: both go at once, and a click goes the other way at once
+        agent.stopListening()
+        check(AuditAgentLease.state(at: leaseURL) == false && !fm.fileExists(atPath: socket), "the agent stops listening: its lease is given back and its socket is gone")
+        did = []; alone.times = 0
+        let left = Date()
+        DockTile.tellAgent(IconAsk.click.command("hand"), by: AuditIPCClient(socketPath: socket)) { alone.times += 1 }
+        _ = spin { alone.times > 0 }
+        check(alone.times == 1 && did.isEmpty && Date().timeIntervalSince(left) < 1, "…and a click goes on without it, once, with no wait (\(Date().timeIntervalSince(left)) s)")
+        // an asker that has gone on by the time the agent gets to it: not done as well
+        let late = AgentDelegate(leaseURL: leaseURL, socketPath: socket, patience: 0)
+        late.dockPanels = panels
+        late.listen()
+        did = []
+        let tooLate = send(IconAsk.click.command("hand"), to: socket)
+        _ = spin(0.3) { false }
+        check(tooLate == .acked(AuditIPCReply(ok: false, reason: "too late")) && did.isEmpty, "a click whose asker has gone on already is dropped (\(tooLate), \(did))")
+        late.stopListening()
+    }
     rules = nil
     rulesDefaults.removePersistentDomain(forName: rulesDomain)
     FolderGuard.launchSeam = { _, _ in false }

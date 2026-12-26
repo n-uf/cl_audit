@@ -20,6 +20,16 @@ enum IconAsk: String, CaseIterable {
         return id.isEmpty ? nil : (ask, id)
     }
 
+    /// The same ask as a command to the agent (DockTile.tellAgent): a click by its own name, the others as "icon:<ask>".
+    func command(_ id: String) -> AuditIPCCommand {
+        self == .click ? .dockIcon(profileID: id) : .dockTileMenu(profileID: id, action: Self.actionPrefix + rawValue)
+    }
+    private static let actionPrefix = "icon:"
+    /// The ask a command's action names; nil: it names none.
+    static func action(_ action: String) -> IconAsk? {
+        action.hasPrefix(actionPrefix) ? IconAsk(rawValue: String(action.dropFirst(actionPrefix.count))) : nil
+    }
+
     /// Every app the agent may bring forward for this ask, by bundle identifier: cl_audit (the sign-in the icon's profile waits for, the
     /// switch that keeps its window closed), the agent (its panel, an alert), and Claude after a click that opens it. The Dock icon app
     /// hands over to all of them, as it can't tell which it will be.
@@ -49,7 +59,17 @@ enum IconAsk: String, CaseIterable {
 }
 
 extension DockTile {
-    /// A Dock icon app tells the agent what its icon was asked.
+    /// A Dock icon app asks the agent (AgentDelegate.answer), off the main thread, and goes on with `otherwise` on it unless the agent said
+    /// that it does it: at once when no agent listens, and after AuditIPCClient.defaultTimeout at the latest when one doesn't answer.
+    static func tellAgent(_ command: AuditIPCCommand, by client: AuditIPCClient = AuditIPCClient(timeout: AuditIPCClient.defaultTimeout),
+                          otherwise: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            if case .acked(let reply) = client.send(command), reply.ok { return }
+            DispatchQueue.main.async { otherwise() }
+        }
+    }
+
+    /// What an earlier build's Dock icon app tells the agent its icon was asked (this build's: IconAsk.command).
     static let iconNote = NoticeNames.app("dock-icon")
     /// Posted by a Dock icon app you started (object: its profile id) once it is in front and has handed over (IconAsk.started): the
     /// agent opens the window then, never at the app's launch, when it may not have handed over yet.

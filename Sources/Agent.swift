@@ -4,8 +4,10 @@
 // It reads the usage for every enabled profile (one UsageReader each, Reader.swift, on the profile's own interval), checks the
 // account, renews the sign-in and sends every alert, as "cl_audit". It saves what it sees to status/<id>.json, which
 // the Dock icons and the cl_audit window only read, and writes an "alive" mark, usage-n-uf/agent.json, every 30 s,
-// so the window can tell "nothing is reading" from "Anthropic didn't answer". Nothing that quits a Dock icon or a
-// Claude window stops it; launchd starts it at login and again after a crash.
+// so the window can tell "nothing is reading" from "Anthropic didn't answer". While it runs and listens it holds a lease
+// (AuditAgentLease, usage-n-uf/agent.lease), which goes the moment it ends, and answers the Dock icon apps on a socket
+// (AuditIPCServer). Nothing that quits a Dock icon or a Claude window stops it; launchd starts it at login and again after
+// a crash.
 
 import AddressPrivacy
 import AppKit
@@ -81,10 +83,12 @@ enum Agent {
         try? data.write(to: markURL, options: .atomic)
     }
 
-    /// The mark is fresh (at most three beats old) and its process still runs.
+    /// The mark's process still runs, and is the agent: it holds the lease. Where that can't say it, by the mark being fresh (at most three
+    /// beats old): an agent paused after crashes, which is up with no lease, and one from before the lease (no lease file).
     static func isAlive(_ m: AgentMark?) -> Bool {
-        guard let m else { return false }
-        return Date().timeIntervalSince(m.beat) < beatSeconds * 3 && kill(m.pid, 0) == 0
+        guard let m, kill(m.pid, 0) == 0 else { return false }
+        if m.pausedUntil == nil, let held = AuditAgentLease.state(at: AuditIPCPath.defaultLease()) { return held }
+        return Date().timeIntervalSince(m.beat) < beatSeconds * 3
     }
 
     // MARK: cl_audit's side
@@ -213,7 +217,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private var nextOtherProducts = Date.distantPast
     private var signInWatch: SignInFiles?
     private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBarItems.swift)
-    private var dockPanels: DockIconPanels?             // the Dock icons' panels, asked for by their apps (DockIconPanel.swift)
+    var dockPanels: DockIconPanels?                     // the Dock icons' panels, asked for by their apps (DockIconPanel.swift)
     private var capacityWidget: CapacityWidgetWriter?   // the Capacity widget's file (CapacityWidgetWriter.swift)
     private lazy var claudeUpdates = ClaudeUpdateWatch(defaults: defaults)   // reopens windows an update closed
     private var observers: [NSObjectProtocol] = []
@@ -223,14 +227,31 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
                                                                  reason: "cl_audit reads Claude usage for every profile")
 
-    /// launchd (and a logout) ends the agent with SIGTERM, which skips applicationWillTerminate: the percent log is written
-    /// out first, then the process leaves. (The agent has no other SIGTERM handling.)
+    /// launchd (and a logout) ends the agent with SIGTERM, which skips applicationWillTerminate: it stops listening and the percent
+    /// log is written out first, then the process leaves. (The agent has no other SIGTERM handling.)
     private var termSource: DispatchSourceSignal?
+
+    /// Where it says that it runs and where it is asked, and how long the asker waits for its word; a check hands in its own.
+    private let leaseURL: URL, socketPath: String?, patience: TimeInterval
+    private var lease: AuditAgentLease?
+    private var server: AuditIPCServer?
+    /// What last kept it from holding the lease or listening, so that one trouble is logged once and not at every tick.
+    private var listenTrouble: String?
+    /// The mark as last written (beat).
+    private var marked: AgentMark?
+
+    init(leaseURL: URL = AuditIPCPath.defaultLease(), socketPath: String? = AuditIPCPath.defaultSocket(),
+         patience: TimeInterval = AuditIPCClient.defaultTimeout) {
+        self.leaseURL = leaseURL
+        self.socketPath = socketPath
+        self.patience = patience
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        term.setEventHandler { LimitHistory.flush(); exit(0) }
+        term.setEventHandler { [weak self] in self?.stopListening(); LimitHistory.flush(); exit(0) }
         term.resume()
         termSource = term
         NSApp.setActivationPolicy(.prohibited)
@@ -254,6 +275,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
 
     private func begin() {
         pausedUntil = nil
+        listen()                             // (never while paused: the lease says that it answers. What is asked now is answered after this)
         let dn = DistributedNotificationCenter.default()
         observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.reload() })
         observers.append(dn.addObserver(forName: Installer.refreshAllNote, object: nil, queue: .main) { [weak self] note in
@@ -273,12 +295,10 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // what cl_audit's own quick chat left behind: once, the empty folders go to the Trash (OldQuickChats)
         let entries = Store.load(), defaults = self.defaults
         DispatchQueue.global(qos: .utility).async { OldQuickChats.tidyOnce(entries, defaults: defaults) }
-        // Quick chat from a Dock icon's menu (its app or plug-in asks, object: the profile id): cl_quick on that profile's
-        // folder (ClQuick)
+        // Quick chat from the menu of a Dock icon whose app isn't running (its plug-in asks, object: the profile id); its app asks by
+        // a command (answer)
         observers.append(DistributedNotificationCenter.default().addObserver(forName: ClQuick.openNote, object: nil, queue: .main) { [weak self] note in
-            // only for a profile the agent reads (a note from anywhere else opens nothing)
-            guard let id = note.object as? String, let e = self?.readers[id]?.entry else { return }
-            ClQuick.open(configDir: e.configDir)
+            if let id = note.object as? String { self?.quickChat(id) }
         })
         // The Capacity widget's file (usage-n-uf/public-summaries/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
         // the capacity or billing choices change (looked at every beat) and, at once, when Show emails changes: the file never holds an address
@@ -357,6 +377,100 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
         })
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Cleanup.runSoon("every 6 hours") }
+    }
+
+    // MARK: listening (the lease and the socket)
+
+    /// Holds the lease and answers on the socket; called again at every tick, for what was taken away meanwhile (macOS clears old files out
+    /// of the temporary folder) or was another agent's still. Neither is needed for anything it reads: what fails is logged, once.
+    func listen() {
+        var trouble: [String] = []
+        if let held = lease, !AuditAgentLease.isHeld(at: leaseURL) { held.release(); lease = nil }     // (its file is gone)
+        if lease == nil {
+            do { lease = try AuditAgentLease.acquire(at: leaseURL) } catch { trouble.append("lease: \(error)") }
+        }
+        let patience = self.patience
+        let answering = server ?? AuditIPCServer(socketPath: socketPath) { [weak self] command in
+            let wait = AuditIPCDeadline(after: patience)
+            return await MainActor.run { [weak self] in
+                // (whoever asked has gone on without an answer by now: done too, it would be done twice)
+                guard !wait.expired else { return AuditIPCReply(ok: false, reason: "too late") }
+                return self?.answer(command) ?? AuditIPCReply(ok: false, reason: "leaving")
+            }
+        }
+        server = answering
+        do { try answering.start() } catch { trouble.append("socket: \(error)") }
+        let said = trouble.isEmpty ? nil : trouble.joined(separator: ", ")
+        if let said, said != listenTrouble { agentLog.error("agent: \(said, privacy: .public)") }
+        listenTrouble = said
+    }
+
+    /// Before it leaves: the socket goes and the lease is given back.
+    func stopListening() {
+        server?.stop(); server = nil
+        lease?.release(); lease = nil
+    }
+
+    /// What does a command's work; a check hands in its own. Each says whether it will be done, and does it after that.
+    struct Doing {
+        /// Nothing is shown, opened or read now (cl_audit is in the Trash).
+        var away: () -> Bool
+        var panel: (IconAsk, String) -> Bool
+        var quickChat: (String) -> Bool
+        var refresh: (String) -> Bool
+        /// A row of the Dock menu that the rules do (Rules.swift).
+        var menu: (DockTileMenu.Act, String) -> Bool
+    }
+
+    /// Whether a command is done, and by what.
+    static func reply(to command: AuditIPCCommand, _ doing: Doing) -> AuditIPCReply {
+        func refused(_ why: String) -> AuditIPCReply { AuditIPCReply(ok: false, reason: why) }
+        func done(_ ok: Bool) -> AuditIPCReply { ok ? AuditIPCReply(ok: true) : refused("unknown profile") }
+        if command == .ping { return AuditIPCReply(ok: true) }
+        guard !doing.away() else { return refused("away") }
+        switch command {
+        case .ping: return AuditIPCReply(ok: true)
+        case .dockIcon(let id): return done(doing.panel(.click, id))
+        case .dockTileMenu(let id, let action):
+            if let ask = IconAsk.action(action) { return done(doing.panel(ask, id)) }
+            switch DockTileMenu.Act(rawValue: action) {
+            case .quickChat: return done(doing.quickChat(id))
+            case .refresh: return done(doing.refresh(id))
+            case let act? where [.openWindow, .quitWindow, .dashboard, .settings].contains(act): return done(doing.menu(act, id))
+            // (Quit and keep is the icon's app's own; a Dock menu has no account rows)
+            default: return refused("unknown action")
+            }
+        // cl_audit's own windows: whoever wants one opens it there (ManagerOpen), agent or none
+        case .openDashboard, .openSettings, .openSwitch: return refused("unsupported in agent")
+        }
+    }
+
+    /// A command from a Dock icon app (IconHost), on the main thread.
+    func answer(_ command: AuditIPCCommand) -> AuditIPCReply {
+        Self.reply(to: command, Doing(
+            away: { self.away },
+            panel: { self.dockPanels?.handle($0, $1) ?? false },
+            quickChat: { self.quickChat($0) },
+            refresh: { id in
+                guard self.readers[id] != nil else { return false }
+                DispatchQueue.main.async { [weak self] in self?.refresh(id) }
+                return true
+            },
+            menu: { act, id in
+                guard self.rules != nil, DockIconPanels.withIcon(id) != nil else { return false }
+                // (the rules hear the Dock tile's menu by this notice, and its app's the same way)
+                DistributedNotificationCenter.default().postNotificationName(DockTile.menuNote, object: DockTileMenu.object(act, id), userInfo: nil,
+                                                                             deliverImmediately: true)
+                return true
+            }))
+    }
+
+    /// cl_quick on a profile's folder (ClQuick): only for a profile the agent reads (an ask for any other opens nothing).
+    @discardableResult
+    private func quickChat(_ id: String) -> Bool {
+        guard let e = readers[id]?.entry else { return false }
+        DispatchQueue.main.async { ClQuick.open(configDir: e.configDir) }
+        return true
     }
 
     /// The profiles the menu bar draws: the ones with a reader. Each as the record says it (the reader decided it as it saved), through
@@ -484,6 +598,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
 
     /// No timer, no reader and no watch from now on: what they would write lies in the folder that goes to the Trash next.
     private func stopEverything() {
+        stopListening()
         [timer, signInTimer, discoverTimer, cleanupTimer].forEach { $0?.invalidate() }
         cleanupWork?.cancel()
         observers.forEach { DistributedNotificationCenter.default().removeObserver($0); NotificationCenter.default.removeObserver($0) }
@@ -497,6 +612,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         guard !away else { return }
         // (a new copy beside the one in the Trash is no reason to wait: `gone` says no then)
         if let p = Uninstall.currentExecutablePath(), Uninstall.inTrash(p), gone { waitForTrash(); return }
+        if server != nil { listen() }        // (only once it has begun, and not after stopEverything)
         for id in order { readers[id]?.tick() }
         if Date() >= nextOtherProducts {
             nextOtherProducts = Date().addingTimeInterval(OtherProducts.every)
@@ -536,19 +652,27 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// while you answer; a question from this helper could be dismissed by an update restarting it).
     private func askForAlerts(_ list: [AccountEntry]) {}
 
+    /// Writes the mark: every 30 s, as its readers are told (docs/contract/usage-file.md), and at once when what it says changed. Asked
+    /// again in between with nothing new to say, it writes nothing.
     func beat() {
         let info = Bundle.main.infoDictionary
         let polls = order.compactMap { readers[$0]?.entry.pollMinutes }.map { max($0, 1) }
-        Agent.writeMark(AgentMark(pid: getpid(), started: started, beat: Date(),
-                                  version: info?["CFBundleShortVersionString"] as? String ?? "?", build: myBuild,
-                                  path: Bundle.main.bundlePath,
-                                  profiles: pausedUntil == nil ? order.count : 0,
-                                  failing: order.filter { readers[$0]?.failing == true },
-                                  pollRange: polls.isEmpty ? nil : [polls.min()!, polls.max()!],
-                                  pausedUntil: pausedUntil,
-                                  actions: rules?.actions,
-                                  stamp: myStamp,
-                                  menuBar: menuBar?.shown))
+        let mark = AgentMark(pid: getpid(), started: started, beat: Date(),
+                             version: info?["CFBundleShortVersionString"] as? String ?? "?", build: myBuild,
+                             path: Bundle.main.bundlePath,
+                             profiles: pausedUntil == nil ? order.count : 0,
+                             failing: order.filter { readers[$0]?.failing == true },
+                             pollRange: polls.isEmpty ? nil : [polls.min()!, polls.max()!],
+                             pausedUntil: pausedUntil,
+                             actions: rules?.actions,
+                             stamp: myStamp,
+                             menuBar: menuBar?.shown)
+        if var last = marked, case let age = mark.beat.timeIntervalSince(last.beat), age >= 0, age < Agent.beatSeconds / 2 {
+            last.beat = mark.beat
+            if last == mark { return }
+        }
+        marked = mark
+        Agent.writeMark(mark)
     }
 
     // MARK: crashing again and again
@@ -572,6 +696,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ note: Notification) {
+        stopListening()
         LimitHistory.flush()                     // the percent log's last write goes to disk before the process does
         agentLog.log("agent \(self.myBuild, privacy: .public) quitting, pid \(getpid())")
     }

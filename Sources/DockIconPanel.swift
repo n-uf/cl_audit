@@ -1,7 +1,7 @@
 // DockIconPanel: what a click on a profile's Dock icon shows and does. The Dock icon app itself (IconHost/, the AuditIconHost program) only
 // draws the tile and hears the click: it holds no view of the app's, no program runner and no sign-in code. It tells the agent
-// (DockTile.iconNote, IconAsk), which shows the usage panel or the details panel next to the pointer, and opens Claude, as the profile's
-// settings say. No view here: the panels are Details.swift's.
+// (IconAsk.command; an earlier build's app by DockTile.iconNote), which shows the usage panel or the details panel next to the pointer, and
+// opens Claude, as the profile's settings say. No view here: the panels are Details.swift's.
 
 import AddressPrivacy
 import AppKit
@@ -101,15 +101,17 @@ final class DockIconPanels {
     private(set) var shown: DockIconPanel?
     private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
+    private let away: () -> Bool
     private let iconApp: (AccountEntry) -> NSRunningApplication?
 
     /// `away`: nothing is shown or opened now (cl_audit is in the Trash). `iconApp`: a profile's Dock icon app while it runs.
     init(away: @escaping () -> Bool, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = Installer.iconApp) {
+        self.away = away
         self.iconApp = iconApp
         let center = DistributedNotificationCenter.default()
         observers.append(center.addObserver(forName: DockTile.iconNote, object: nil, queue: .main) { [weak self] note in
-            guard !away(), let (ask, id) = IconAsk.parse(note.object) else { return }
-            self?.answer(ask, id)
+            guard let (ask, id) = IconAsk.parse(note.object) else { return }
+            self?.handle(ask, id)
         })
         observers.append(center.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] note in
             guard let shown = self?.shown, note.object as? String == shown.entry.id else { return }
@@ -139,9 +141,21 @@ final class DockIconPanels {
         observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
     }
 
-    /// Only for a profile with a Dock icon (a note from anywhere else shows nothing).
-    private func answer(_ ask: IconAsk, _ id: String) {
-        guard let e = Store.loadChecked()?.first(where: { $0.id == id }), e.runs.dockIcon else { return }
+    /// What a Dock icon was asked, by its app's command (AgentDelegate.answer) or by its notice (DockTile.iconNote). True: it is shown right
+    /// after this returns, not within it, as the icon's app waits only for the word that it will be. False: nothing is, as the agent is
+    /// away or no profile of that id has a Dock icon.
+    @discardableResult
+    func handle(_ ask: IconAsk, _ id: String) -> Bool {
+        guard !away(), let e = Self.withIcon(id) else { return false }
+        DispatchQueue.main.async { [weak self] in self?.answer(ask, e) }
+        return true
+    }
+
+    /// The profile of that id, when it has a Dock icon (an ask for any other shows nothing).
+    static func withIcon(_ id: String) -> AccountEntry? { Store.loadChecked()?.first { $0.id == id && $0.runs.dockIcon } }
+
+    private func answer(_ ask: IconAsk, _ e: AccountEntry) {
+        let id = e.id
         // (the agent has no Dock icon either way; one that may not be active can't show a panel that takes the keyboard)
         if NSApp.activationPolicy() == .prohibited { NSApp.setActivationPolicy(.accessory) }
         if shown?.entry.id != id { details.endPeek(); if details.isShown { details.close() } }
