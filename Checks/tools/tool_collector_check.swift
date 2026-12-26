@@ -9,6 +9,9 @@ private actor AsyncGate {
     private var opened = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
+    var isOpen: Bool { opened }
+
+    /// Ignores cancellation on purpose: a runner blocked here is a hung one.
     func wait() async {
         if opened { return }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -45,6 +48,33 @@ private actor ConcurrencyRecorder {
     }
 }
 
+/// A clock the test moves by hand.
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) { current = start }
+
+    var now: Date { lock.withLock { current } }
+
+    func advance(_ seconds: TimeInterval) { lock.withLock { current = current.addingTimeInterval(seconds) } }
+}
+
+/// The outcome the next run returns, set by the test, with a count of the runs.
+private actor OutcomeScript {
+    private var next: ToolCollectionOutcome
+    private(set) var runs = 0
+
+    init(_ first: ToolCollectionOutcome) { next = first }
+
+    func set(_ outcome: ToolCollectionOutcome) { next = outcome }
+
+    func run() -> ToolCollectionOutcome {
+        runs += 1
+        return next
+    }
+}
+
 @main
 @MainActor
 enum ToolCollectorCheck {
@@ -60,14 +90,42 @@ enum ToolCollectorCheck {
         }
     }
 
+    /// `/private/tmp`, the real folder: `/tmp` is a symlink, which the code under test refuses.
+    static func newTempDirURL() -> URL {
+        URL(fileURLWithPath: "/private/tmp/cl-audit-tool-collector-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// Makes a folder that is the owner's alone whatever the umask is.
+    static func makeDir(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        guard Darwin.chmod(url.path, 0o700) == 0 else { throw POSIXError(.EPERM) }
+    }
+
+    static func makeFile(_ url: URL, _ text: String, mode: mode_t = 0o600) throws {
+        try Data(text.utf8).write(to: url)
+        guard Darwin.chmod(url.path, mode) == 0 else { throw POSIXError(.EPERM) }
+    }
+
+    /// A folder `probeCodexFolder` detects.
+    static func makeCodexHome(_ url: URL) throws {
+        try makeDir(url)
+        try makeDir(url.appendingPathComponent("sessions", isDirectory: true))
+        try makeFile(url.appendingPathComponent("auth.json"), "{\"token\":\"synthetic\"}\n")
+    }
+
+    /// Waits for a condition the code under test must reach; fails the check if it never does.
+    static func until(_ what: String, line: Int = #line, _ condition: () async -> Bool) async {
+        for _ in 0..<20_000 {
+            if await condition() { return }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        check(false, "never happened: \(what)", line: line)
+    }
+
     static func withTempDir(_ body: (URL) throws -> Void) {
-        let dir = URL(fileURLWithPath: "/tmp/cl-audit-tool-collector-\(UUID().uuidString)", isDirectory: true)
+        let dir = newTempDirURL()
         do {
-            try FileManager.default.createDirectory(
-                at: dir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
+            try makeDir(dir)
             defer { cleanupDir(dir) }
             try body(dir)
         } catch {
@@ -76,13 +134,9 @@ enum ToolCollectorCheck {
     }
 
     static func withTempDirAsync(_ body: (URL) async throws -> Void) async {
-        let dir = URL(fileURLWithPath: "/tmp/cl-audit-tool-collector-\(UUID().uuidString)", isDirectory: true)
+        let dir = newTempDirURL()
         do {
-            try FileManager.default.createDirectory(
-                at: dir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
+            try makeDir(dir)
             defer { cleanupDir(dir) }
             try await body(dir)
         } catch {
@@ -107,16 +161,34 @@ enum ToolCollectorCheck {
     }
 
     static func main() async {
+        // A deadlock in the collector would hang the check: end it as a failure instead.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 180) {
+            fputs("FAIL: the checks hang (180 s)\n", stderr)
+            Darwin.exit(2)
+        }
+
         testLexicalPathNormalization()
+        testDirectorySecurity()
         testCollectionGate()
         testCollectionSchedule()
+        testAttemptTimestamp()
         testMigrationPlanner()
+        testMigrationFileState()
+        testManualProfileValidation()
         await testProfileCollectorGateAndSerialization()
         await testProfileCollectorSeatKeyPreservesConcurrentEdits()
         await testProfileCollectorCloseDrainZeroPostCloseWrites()
         await testProfileCollectorCollectDue()
+        await testProfileCollectorReloadsQueuedProfiles()
+        await testProfileCollectorRunnerTimeout()
+        await testProfileCollectorCloseWithHungRunner()
+        await testProfileCollectorCancellation()
+        await testProfileCollectorHandoffCloseRace()
+        await testProfileCollectorAttemptScheduling()
         testAlertEvaluator()
+        testAlertWindows()
         testTerminalLaunch()
+        testTerminalScript()
 
         print("tool_collector_check: \(passed) passed, \(failed) failed")
         if failed > 0 { Darwin.exit(1) }
@@ -134,6 +206,149 @@ enum ToolCollectorCheck {
         check(ToolLexicalPath.normalize("relative/codex") == nil, "relative path rejected")
         check(ToolLexicalPath.normalize("") == nil, "empty path rejected")
         check(ToolLexicalPath.normalize("/tmp/bad\0path") == nil, "embedded NUL byte rejected")
+    }
+
+    // MARK: 0b. ToolDirectorySecurity, and the three paths that rely on it
+
+    /// Opens and closes `path`; the error it was refused with, or `nil`.
+    static func directoryError(_ path: String, expectedUID: uid_t = Darwin.geteuid()) -> ToolDirectorySecurityError? {
+        do {
+            _ = Darwin.close(try ToolDirectorySecurity.openVerifiedOwnedDirectory(at: path, expectedUID: expectedUID).fd)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    static func launchError(_ path: String, expectedUID: uid_t = Darwin.geteuid()) -> ToolTerminalLaunchError? {
+        do {
+            _ = try ToolTerminalLaunch.build(provider: .codex, codexHome: path, expectedUID: expectedUID)
+            return nil
+        } catch {
+            return error as? ToolTerminalLaunchError
+        }
+    }
+
+    /// The number the next opened descriptor gets: unchanged when nothing leaked.
+    static func nextDescriptor() -> Int32 {
+        let fd = Darwin.open("/dev/null", O_RDONLY | O_CLOEXEC)
+        _ = Darwin.close(fd)
+        return fd
+    }
+
+    static func testDirectorySecurity() {
+        withTempDir { dir in
+            let home = dir.appendingPathComponent("home", isDirectory: true)
+            try makeCodexHome(home)
+            let agyBin = dir.appendingPathComponent("agy")
+            try makeFile(agyBin, "#!/bin/sh\nexit 0\n", mode: 0o755)
+            let uid = Darwin.geteuid()
+            let firstFree = nextDescriptor()
+
+            /// `path` is refused with `error` by the helper and by all three of its users.
+            @MainActor func checkRefused(
+                _ path: String, _ error: ToolDirectorySecurityError, expectedUID: uid_t = Darwin.geteuid(), _ what: String, line: Int = #line
+            ) {
+                check(directoryError(path, expectedUID: expectedUID) == error, "\(what): helper refuses", line: line)
+                check(ToolMigrationPlanner.probeCodexFolder(at: path, expectedUID: expectedUID) == CodexFolderProbe(error),
+                      "\(what): Codex probe refuses", line: line)
+                check(ToolMigrationPlanner.probeAntigravityInstall(folder: path, binaryCandidates: [agyBin.path], expectedUID: expectedUID) == nil,
+                      "\(what): Antigravity probe refuses", line: line)
+                check(launchError(path, expectedUID: expectedUID) == ToolTerminalLaunchError(error, path: path),
+                      "\(what): Terminal launch refuses", line: line)
+            }
+
+            // Accepted, and the descriptor is the folder the path names
+            let opened = try ToolDirectorySecurity.openVerifiedOwnedDirectory(at: home.path + "//./")
+            var byPath = Darwin.stat(), byFD = Darwin.stat()
+            check(Darwin.lstat(home.path, &byPath) == 0 && Darwin.fstat(opened.fd, &byFD) == 0, "stat the opened folder")
+            check(opened.normalizedPath == home.path, "helper returns the normalized path")
+            check(opened.stat.st_dev == byPath.st_dev && opened.stat.st_ino == byPath.st_ino, "returned stat has the path's device and inode")
+            check(byFD.st_dev == byPath.st_dev && byFD.st_ino == byPath.st_ino, "descriptor has the path's device and inode")
+            check(ToolMigrationPlanner.probeCodexFolder(at: home.path) == .detected(folder: home.path), "Codex probe accepts the fixture")
+            check(ToolMigrationPlanner.probeAntigravityInstall(folder: home.path, binaryCandidates: [agyBin.path])?.folder == home.path,
+                  "Antigravity probe accepts the fixture")
+            check(launchError(home.path) == nil, "Terminal launch accepts the fixture")
+
+            // The folder swapped for a link after it was opened: the descriptor stays on the old one, the path is refused
+            let moved = dir.appendingPathComponent("moved", isDirectory: true)
+            try FileManager.default.moveItem(at: home, to: moved)
+            try FileManager.default.createSymbolicLink(at: home, withDestinationURL: moved)
+            check(Darwin.fstat(opened.fd, &byFD) == 0 && byFD.st_ino == byPath.st_ino, "descriptor outlives a swapped path")
+            checkRefused(home.path, .symlinkRejected(home.path), "folder swapped for a symlink")
+            checkRefused(home.path + "/", .symlinkRejected(home.path), "symlink with a trailing slash")
+            _ = Darwin.close(opened.fd)
+            try FileManager.default.removeItem(at: home)
+            try FileManager.default.moveItem(at: moved, to: home)
+
+            // A symlink anywhere above the folder
+            check(home.path.hasPrefix("/private/tmp/"), "fixture is under the real temporary folder")
+            checkRefused(String(home.path.dropFirst("/private".count)), .symlinkRejected("/tmp"), "/tmp is a symlink")
+            let linkParent = dir.appendingPathComponent("link_parent")
+            let realParent = dir.appendingPathComponent("real_parent", isDirectory: true)
+            try makeDir(realParent)
+            try makeCodexHome(realParent.appendingPathComponent("child", isDirectory: true))
+            try FileManager.default.createSymbolicLink(at: linkParent, withDestinationURL: realParent)
+            check(directoryError(realParent.path + "/child") == nil, "the same folder by its real path is accepted")
+            checkRefused(linkParent.path + "/child", .symlinkRejected(linkParent.path), "symlinked parent")
+
+            // Someone else's folder
+            checkRefused(home.path, .ownershipMismatch(expectedUID: uid + 1, actualUID: uid), expectedUID: uid + 1, "another user's folder")
+            if uid != 0 {
+                checkRefused("/Users", .ownershipMismatch(expectedUID: uid, actualUID: 0), "root's folder on the data volume")
+                checkRefused("/", .ownershipMismatch(expectedUID: uid, actualUID: 0), "the root folder")
+            }
+
+            // Writable by others
+            for mode: mode_t in [0o720, 0o702] {
+                check(Darwin.chmod(home.path, mode) == 0, "chmod \(String(mode, radix: 8))")
+                checkRefused(home.path, .insecurePermissions(path: home.path, mode: mode), "mode \(String(mode, radix: 8))")
+            }
+            check(Darwin.chmod(home.path, 0o755) == 0 && directoryError(home.path) == nil, "readable by others is fine")
+            check(Darwin.chmod(home.path, 0o700) == 0, "restore 0700")
+
+            // Missing, not a folder, and bad paths
+            checkRefused(home.path + "/none", .notFound, "missing folder")
+            checkRefused(home.path + "/auth.json", .notDirectory(home.path + "/auth.json"), "a file")
+            checkRefused(home.path + "/auth.json/x", .notDirectory(home.path + "/auth.json"), "a file as a parent")
+            for bad in ["", "relative", home.path + "/../home", home.path + "\0"] {
+                checkRefused(bad, .invalidPath, "bad path")
+            }
+
+            // What the Codex probe checks inside the folder
+            let sessions = home.appendingPathComponent("sessions").path, auth = home.appendingPathComponent("auth.json").path
+            for mode: mode_t in [0o720, 0o702] {
+                check(Darwin.chmod(sessions, mode) == 0, "chmod sessions")
+                check(ToolMigrationPlanner.probeCodexFolder(at: home.path) == .insecurePermissions(path: sessions, mode: mode),
+                      "sessions of mode \(String(mode, radix: 8)) refused")
+            }
+            check(Darwin.chmod(sessions, 0o700) == 0, "restore sessions")
+            for mode: mode_t in [0o620, 0o602] {
+                check(Darwin.chmod(auth, mode) == 0, "chmod auth.json")
+                check(ToolMigrationPlanner.probeCodexFolder(at: home.path) == .insecurePermissions(path: auth, mode: mode),
+                      "auth.json of mode \(String(mode, radix: 8)) refused")
+            }
+            check(Darwin.chmod(auth, 0o600) == 0, "restore auth.json")
+
+            // The agy binary: ours or root's, and nobody else's to write
+            check(ToolMigrationPlanner.probeExecutableBinary(at: agyBin.path) == agyBin.path, "own binary accepted")
+            check(ToolMigrationPlanner.probeExecutableBinary(at: "/bin/ls") == "/bin/ls", "root's binary accepted")
+            if uid != 0 {
+                check(ToolMigrationPlanner.probeExecutableBinary(at: agyBin.path, expectedUID: uid + 1) == nil, "another user's binary refused")
+            }
+            let agyLink = dir.appendingPathComponent("agy-link")
+            try FileManager.default.createSymbolicLink(at: agyLink, withDestinationURL: agyBin)
+            check(ToolMigrationPlanner.probeExecutableBinary(at: agyLink.path) == agyLink.path, "a link to a trusted binary accepted")
+            for mode: mode_t in [0o775, 0o757, 0o600] {
+                check(Darwin.chmod(agyBin.path, mode) == 0, "chmod agy")
+                check(ToolMigrationPlanner.probeExecutableBinary(at: agyBin.path) == nil, "agy of mode \(String(mode, radix: 8)) refused")
+                check(ToolMigrationPlanner.probeExecutableBinary(at: agyLink.path) == nil, "a link to it refused too")
+                check(ToolMigrationPlanner.probeAntigravityInstall(folder: home.path, binaryCandidates: [agyBin.path]) == nil,
+                      "Antigravity probe refuses agy of mode \(String(mode, radix: 8))")
+            }
+
+            check(nextDescriptor() == firstFree, "no descriptor leaked, refused or accepted")
+        }
     }
 
     // MARK: 1. ToolCollectionGate
@@ -232,36 +447,36 @@ enum ToolCollectorCheck {
         check(sched.pollInterval(for: agyFloor) == 300, "Antigravity floor enforces 5 min = 300 s")
         check(sched.pollInterval(for: agyMax) == 3600, "Antigravity max enforces 60 min = 3600 s")
 
-        // Nil lastCollectedAt -> immediately due
-        check(sched.isDue(profile: codexDefault, lastCollectedAt: nil, now: now), "nil lastCollectedAt is due")
-        check(sched.nextDueDate(for: codexDefault, lastCollectedAt: nil, now: now) == now, "nil lastCollectedAt nextDueDate == now")
+        // Nil lastAttemptAt -> immediately due
+        check(sched.isDue(profile: codexDefault, lastAttemptAt: nil, now: now), "nil lastAttemptAt is due")
+        check(sched.nextDueDate(for: codexDefault, lastAttemptAt: nil, now: now) == now, "nil lastAttemptAt nextDueDate == now")
 
         // Exact due boundary
         let exactDue = now.addingTimeInterval(-300)
         let justBeforeDue = now.addingTimeInterval(-299.999)
-        check(sched.isDue(profile: codexDefault, lastCollectedAt: exactDue, now: now), "exact boundary isDue == true")
-        check(!sched.isDue(profile: codexDefault, lastCollectedAt: justBeforeDue, now: now), "1 ms before boundary isDue == false")
-        check(sched.nextDueDate(for: codexDefault, lastCollectedAt: exactDue, now: now) == now, "exact boundary nextDueDate == now")
-        check(sched.nextDueDate(for: codexDefault, lastCollectedAt: justBeforeDue, now: now) == justBeforeDue.addingTimeInterval(300),
-              "before boundary nextDueDate == lastCollectedAt + interval")
+        check(sched.isDue(profile: codexDefault, lastAttemptAt: exactDue, now: now), "exact boundary isDue == true")
+        check(!sched.isDue(profile: codexDefault, lastAttemptAt: justBeforeDue, now: now), "1 ms before boundary isDue == false")
+        check(sched.nextDueDate(for: codexDefault, lastAttemptAt: exactDue, now: now) == now, "exact boundary nextDueDate == now")
+        check(sched.nextDueDate(for: codexDefault, lastAttemptAt: justBeforeDue, now: now) == justBeforeDue.addingTimeInterval(300),
+              "before boundary nextDueDate == lastAttemptAt + interval")
 
         // 5 s future clock-skew tolerance
         let withinSkew = now.addingTimeInterval(5.0)
         let beyondSkew = now.addingTimeInterval(5.001)
-        check(!sched.isDue(profile: codexDefault, lastCollectedAt: withinSkew, now: now), "+5.0 s future timestamp within skew -> not due")
-        check(sched.nextDueDate(for: codexDefault, lastCollectedAt: withinSkew, now: now) == withinSkew.addingTimeInterval(300),
-              "+5.0 s future timestamp schedules from lastCollectedAt + interval")
-        check(sched.isDue(profile: codexDefault, lastCollectedAt: beyondSkew, now: now), "+5.001 s future timestamp beyond skew -> due (self-heal)")
-        check(sched.nextDueDate(for: codexDefault, lastCollectedAt: beyondSkew, now: now) == now, "+5.001 s beyond skew nextDueDate == now")
+        check(!sched.isDue(profile: codexDefault, lastAttemptAt: withinSkew, now: now), "+5.0 s future timestamp within skew -> not due")
+        check(sched.nextDueDate(for: codexDefault, lastAttemptAt: withinSkew, now: now) == withinSkew.addingTimeInterval(300),
+              "+5.0 s future timestamp schedules from lastAttemptAt + interval")
+        check(sched.isDue(profile: codexDefault, lastAttemptAt: beyondSkew, now: now), "+5.001 s future timestamp beyond skew -> due (self-heal)")
+        check(sched.nextDueDate(for: codexDefault, lastAttemptAt: beyondSkew, now: now) == now, "+5.001 s beyond skew nextDueDate == now")
 
         // Gated profiles are never due and skipped by nextDueDate
         let gatedDisabled = ToolProfileEntry(id: "s-disabled", provider: .codex, name: "Off", label: "OFF", enabled: false)
         let gatedUnconsented = ToolProfileEntry(id: "s-agy-unconsented", provider: .antigravity, name: "AGY", label: "AGY", enabled: true, probeConsent: false)
         let gatedUnsupported = ToolProfileEntry(id: "s-future", provider: .unsupported("future-ai"), name: "Future", label: "FUT", enabled: true, probeConsent: true)
 
-        check(!sched.isDue(profile: gatedDisabled, lastCollectedAt: nil, now: now), "disabled profile is never due")
-        check(!sched.isDue(profile: gatedUnconsented, lastCollectedAt: nil, now: now), "unconsented Antigravity is never due")
-        check(!sched.isDue(profile: gatedUnsupported, lastCollectedAt: nil, now: now), "unsupported profile is never due")
+        check(!sched.isDue(profile: gatedDisabled, lastAttemptAt: nil, now: now), "disabled profile is never due")
+        check(!sched.isDue(profile: gatedUnconsented, lastAttemptAt: nil, now: now), "unconsented Antigravity is never due")
+        check(!sched.isDue(profile: gatedUnsupported, lastAttemptAt: nil, now: now), "unsupported profile is never due")
         check(sched.nextDueDate(for: [gatedDisabled, gatedUnconsented, gatedUnsupported], statuses: [:], now: now) == nil,
               "nextDueDate returns nil when all profiles are gated")
 
@@ -277,6 +492,36 @@ enum ToolCollectorCheck {
             now: now
         )
         check(coalesced == now.addingTimeInterval(100), "coalesced nextDueDate skips gated profiles and picks earliest (+100 s)")
+
+        // An old reading tried just now is not due: the attempt counts, not the reading
+        let oldReading = ToolStatusRecord(
+            profileID: codexDefault.id, provider: .codex, state: "ok", updatedAt: now.addingTimeInterval(-3 * 3600),
+            extraFields: [ToolAttemptTimestamp.fieldName: .string(ToolAttemptTimestamp.encode(now))]
+        )
+        check(sched.dueProfiles(from: [codexDefault], statuses: [codexDefault.id: oldReading], now: now).isEmpty,
+              "dueProfiles goes by lastAttemptAt")
+        check(sched.nextDueDate(for: [codexDefault], statuses: [codexDefault.id: oldReading], now: now) == now.addingTimeInterval(300),
+              "nextDueDate goes by lastAttemptAt")
+        check(sched.dueProfiles(from: [codexDefault, agyDefault, gatedDisabled], statuses: [:], now: now) == [codexDefault, agyDefault],
+              "profiles never tried are due, gated ones not")
+    }
+
+    static func testAttemptTimestamp() {
+        let time = Date(timeIntervalSince1970: 1_750_000_000.25)
+        let text = ToolAttemptTimestamp.encode(time)
+        check(text == "2025-06-15T15:06:40.250Z", "attempt time is ISO-8601 with fractional seconds: \(text)")
+        check(ToolAttemptTimestamp.decode(text) == time, "attempt time round-trips")
+        check(ToolAttemptTimestamp.decode("2025-06-15T15:06:40Z") == Date(timeIntervalSince1970: 1_750_000_000), "whole seconds are read too")
+        check(ToolAttemptTimestamp.decode("yesterday") == nil, "nonsense is no time")
+
+        var record = ToolStatusRecord(profileID: "t", provider: .codex, state: "ok", updatedAt: time)
+        check(ToolAttemptTimestamp.lastAttempt(in: record) == time, "a record without the field falls back to updatedAt")
+        record.extraFields[ToolAttemptTimestamp.fieldName] = .string(ToolAttemptTimestamp.encode(time.addingTimeInterval(60)))
+        check(ToolAttemptTimestamp.lastAttempt(in: record) == time.addingTimeInterval(60), "the field wins over updatedAt")
+        for bad: ToolJSONValue in [.string("yesterday"), .int(5), .null] {
+            record.extraFields[ToolAttemptTimestamp.fieldName] = bad
+            check(ToolAttemptTimestamp.lastAttempt(in: record) == nil, "a malformed field never falls back to updatedAt")
+        }
     }
 
     // MARK: 3. ToolMigrationPlanner
@@ -286,14 +531,12 @@ enum ToolCollectorCheck {
             let codexDir = dir.appendingPathComponent("codex-home", isDirectory: true)
             let sessionsDir = codexDir.appendingPathComponent("sessions", isDirectory: true)
             let authFile = codexDir.appendingPathComponent("auth.json", isDirectory: false)
-            try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
-            try Data("{\"token\":\"synthetic\"}\n".utf8).write(to: authFile)
+            try makeCodexHome(codexDir)
 
             let agyDir = dir.appendingPathComponent("agy-home", isDirectory: true)
-            try FileManager.default.createDirectory(at: agyDir, withIntermediateDirectories: true)
+            try makeDir(agyDir)
             let agyBin = dir.appendingPathComponent("agy", isDirectory: false)
-            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: agyBin)
-            check(Darwin.chmod(agyBin.path, 0o755) == 0, "chmod 755 mock agy binary")
+            try makeFile(agyBin, "#!/bin/sh\nexit 0\n", mode: 0o755)
 
             // 3a. chmod 000 auth.json still detects cleanly (proves stat-only, never opens/reads auth.json)
             check(Darwin.chmod(authFile.path, 0o000) == 0, "chmod 000 auth.json")
@@ -311,12 +554,12 @@ enum ToolCollectorCheck {
             }
 
             let badSessionsRoot = dir.appendingPathComponent("codex-bad-sessions", isDirectory: true)
-            try FileManager.default.createDirectory(at: badSessionsRoot, withIntermediateDirectories: true)
+            try makeDir(badSessionsRoot)
             try FileManager.default.createSymbolicLink(
                 at: badSessionsRoot.appendingPathComponent("sessions"),
                 withDestinationURL: sessionsDir
             )
-            try Data("{}".utf8).write(to: badSessionsRoot.appendingPathComponent("auth.json"))
+            try makeFile(badSessionsRoot.appendingPathComponent("auth.json"), "{}")
             if case .symlinkRejected = ToolMigrationPlanner.probeCodexFolder(at: badSessionsRoot.path) {
                 check(true, "probeCodexFolder rejects symlink sessions directory")
             } else {
@@ -324,7 +567,8 @@ enum ToolCollectorCheck {
             }
 
             let badAuthRoot = dir.appendingPathComponent("codex-bad-auth", isDirectory: true)
-            try FileManager.default.createDirectory(at: badAuthRoot.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+            try makeDir(badAuthRoot)
+            try makeDir(badAuthRoot.appendingPathComponent("sessions"))
             try FileManager.default.createSymbolicLink(
                 at: badAuthRoot.appendingPathComponent("auth.json"),
                 withDestinationURL: authFile
@@ -340,7 +584,7 @@ enum ToolCollectorCheck {
 
             // 3c. Legacy Antigravity "shown" -> probeConsent: true + Codex seeded
             let shownPlan = ToolMigrationPlanner.plan(ToolMigrationInput(
-                existingDocument: nil,
+                fileState: .missing,
                 codexFolder: codexDir.path,
                 antigravityFolder: agyDir.path,
                 antigravityBinaryCandidates: [agyBin.path],
@@ -364,7 +608,7 @@ enum ToolCollectorCheck {
 
             // 3d. Legacy Antigravity "hidden" -> omitted & recorded in dismissedDefaults
             let hiddenPlan = ToolMigrationPlanner.plan(ToolMigrationInput(
-                existingDocument: nil,
+                fileState: .missing,
                 codexFolder: codexDir.path,
                 antigravityFolder: agyDir.path,
                 antigravityBinaryCandidates: [agyBin.path],
@@ -379,7 +623,7 @@ enum ToolCollectorCheck {
 
             // 3e. Legacy Antigravity nil (folder + agyPath present) -> probeConsent: false
             let nilPlan = ToolMigrationPlanner.plan(ToolMigrationInput(
-                existingDocument: nil,
+                fileState: .missing,
                 codexFolder: codexDir.path,
                 antigravityFolder: agyDir.path,
                 antigravityBinaryCandidates: [agyBin.path],
@@ -396,7 +640,7 @@ enum ToolCollectorCheck {
 
             // 3f. dismissedDefaults prevents Codex and Antigravity seeding
             let dismissedPlan = ToolMigrationPlanner.plan(ToolMigrationInput(
-                existingDocument: nil,
+                fileState: .missing,
                 codexFolder: codexDir.path,
                 antigravityFolder: agyDir.path,
                 antigravityBinaryCandidates: [agyBin.path],
@@ -409,16 +653,16 @@ enum ToolCollectorCheck {
                 check(false, "dismissedPlan should return .create")
             }
 
-            // 3g. Idempotent when existingDocument != nil
+            // 3g. Idempotent when tools.json is present
             let existing = ToolProfilesDocument(profiles: [], dismissedDefaults: ["codex"])
             let rerun = ToolMigrationPlanner.plan(ToolMigrationInput(
-                existingDocument: existing,
+                fileState: .present(existing),
                 codexFolder: codexDir.path,
                 antigravityFolder: agyDir.path,
                 antigravityBinaryCandidates: [agyBin.path],
                 legacyAntigravityPreference: "shown"
             ))
-            check(rerun == .alreadyMigrated, "non-nil existingDocument returns .alreadyMigrated with zero changes")
+            check(rerun == .alreadyMigrated, "a present tools.json returns .alreadyMigrated with zero changes")
 
             // 3h. Accent auto-pick & wrap-around
             let smallPalette = ["orange", "blue", "teal"]
@@ -476,6 +720,103 @@ enum ToolCollectorCheck {
         }
     }
 
+    static func testMigrationFileState() {
+        withTempDir { dir in
+            let codexDir = dir.appendingPathComponent("codex-home", isDirectory: true)
+            try makeCodexHome(codexDir)
+            let base = dir.appendingPathComponent("store", isDirectory: true)
+            let store = ToolProfilesStore(baseFolder: base)
+
+            func plan() -> ToolMigrationPlan {
+                ToolMigrationPlanner.plan(ToolMigrationInput(
+                    fileState: ToolMigrationPlanner.inspectStoreFileState(at: store),
+                    codexFolder: codexDir.path
+                ))
+            }
+            @MainActor func checkUnreadable(_ what: String, line: Int = #line) {
+                if case .unreadable = ToolMigrationPlanner.inspectStoreFileState(at: store) {
+                    check(true, what)
+                } else {
+                    check(false, "\(what): expected .unreadable", line: line)
+                }
+                if case .unreadableExistingFile(let reason) = plan() {
+                    check(!reason.isEmpty, "\(what): the plan says why", line: line)
+                } else {
+                    check(false, "\(what): expected .unreadableExistingFile, never .create", line: line)
+                }
+            }
+
+            // Missing: no folder yet, and a folder without the file
+            check(ToolMigrationPlanner.inspectStoreFileState(at: store) == .missing, "no folder: missing")
+            try makeDir(base)
+            check(ToolMigrationPlanner.inspectStoreFileState(at: store) == .missing, "no file: missing")
+            guard case .create(let doc) = plan() else {
+                check(false, "a missing file is created")
+                return
+            }
+            check(doc.profiles.map(\.provider) == [.codex], "the created document seeds Codex")
+
+            // Present, also when it lists nothing
+            try store.save(ToolProfilesDocument())
+            check(ToolMigrationPlanner.inspectStoreFileState(at: store) == .present(ToolProfilesDocument()), "an empty document is present")
+            check(plan() == .alreadyMigrated, "a present file is never migrated again")
+
+            // Unreadable: corrupt, empty, no permission, a symlink (dangling too), a folder
+            try makeFile(store.toolsURL, "{ \"profiles\": [")
+            checkUnreadable("corrupt tools.json")
+            check(try String(contentsOf: store.toolsURL, encoding: .utf8) == "{ \"profiles\": [", "the corrupt file is left as it was")
+            try makeFile(store.toolsURL, "")
+            checkUnreadable("empty tools.json")
+            if Darwin.geteuid() != 0 {
+                try makeFile(store.toolsURL, "{}", mode: 0o000)
+                checkUnreadable("tools.json without read permission")
+            }
+            try FileManager.default.removeItem(at: store.toolsURL)
+            let elsewhere = dir.appendingPathComponent("elsewhere.json")
+            try FileManager.default.createSymbolicLink(at: store.toolsURL, withDestinationURL: elsewhere)
+            checkUnreadable("dangling symlink at tools.json")
+            try makeFile(elsewhere, "{}")
+            checkUnreadable("symlink at tools.json")
+            try FileManager.default.removeItem(at: store.toolsURL)
+            try makeDir(store.toolsURL)
+            checkUnreadable("folder at tools.json")
+
+            // The store's folder a symlink: the file only looks missing
+            try FileManager.default.removeItem(at: base)
+            try FileManager.default.createSymbolicLink(at: base, withDestinationURL: dir.appendingPathComponent("nowhere"))
+            checkUnreadable("dangling symlink at the store's folder")
+        }
+    }
+
+    static func testManualProfileValidation() {
+        let taken = ToolProfileEntry(id: "tool-taken", provider: .codex, name: "Taken", label: "TKN", folder: "/opt/mock/taken")
+
+        func error(id: String = "tool-new", folder: String = "/opt/mock/new", agyPath: String? = nil) -> ManualProfileValidationError? {
+            do {
+                _ = try ToolMigrationPlanner.makeManualProfile(
+                    id: id, provider: .antigravity, name: "New", label: "NEW", folder: folder, agyPath: agyPath, existingProfiles: [taken]
+                )
+                return nil
+            } catch {
+                return error as? ManualProfileValidationError
+            }
+        }
+
+        check(error() == nil, "a valid manual profile is made")
+        for bad in ["", "../escape", "a/b", ".hidden", "with space", "ünï", String(repeating: "x", count: 129)] {
+            check(error(id: bad) == .invalidID(bad), "invalid ID refused: '\(bad.prefix(20))'")
+        }
+        check(error(id: "tool-taken") == .duplicateID("tool-taken"), "duplicate ID refused, whatever the provider and folder")
+        check(error(id: "Tool-Taken") == .duplicateID("Tool-Taken"), "an ID that differs only in case refused")
+        for bad in ["", "agy", "/opt/mock/../agy", "/opt/mock/agy\0"] {
+            check(error(agyPath: bad) == .invalidAgyPath(bad), "invalid agyPath refused, not dropped")
+        }
+        let made = try? ToolMigrationPlanner.makeManualProfile(
+            id: "tool-new", provider: .antigravity, name: "New", label: "NEW", folder: "/opt/mock/new", agyPath: "/opt/mock//bin/./agy"
+        )
+        check(made?.agyPath == "/opt/mock/bin/agy", "a valid agyPath is normalized")
+    }
+
     // MARK: 4. actor ToolProfileCollector
 
     static func testProfileCollectorGateAndSerialization() async {
@@ -483,11 +824,13 @@ enum ToolCollectorCheck {
             let store = ToolProfilesStore(baseFolder: dir)
             let p1 = ToolProfileEntry(id: "tool-c1", provider: .codex, name: "Codex 1", label: "C1", folder: "/opt/mock/c1")
             let p2 = ToolProfileEntry(id: "tool-c2", provider: .codex, name: "Codex 2", label: "C2", folder: "/opt/mock/c2")
+            let p3 = ToolProfileEntry(id: "tool-c3", provider: .codex, name: "Codex 3", label: "C3", folder: "/opt/mock/c3")
+            let p4 = ToolProfileEntry(id: "tool-c4", provider: .codex, name: "Codex 4", label: "C4", folder: "/opt/mock/c4")
             let pDisabled = ToolProfileEntry(id: "tool-off", provider: .codex, name: "Off", label: "OFF", enabled: false)
             let pUnconsented = ToolProfileEntry(id: "tool-agy-no", provider: .antigravity, name: "AGY", label: "AGY", enabled: true, probeConsent: false)
             let pUnsupported = ToolProfileEntry(id: "tool-fut", provider: .unsupported("future-ai"), name: "Future", label: "FUT", enabled: true, probeConsent: true)
 
-            try store.save(ToolProfilesDocument(profiles: [p1, p2, pDisabled, pUnconsented, pUnsupported]))
+            try store.save(ToolProfilesDocument(profiles: [p1, p2, p3, p4, pDisabled, pUnconsented, pUnsupported]))
 
             let recorder = ConcurrencyRecorder()
             let fixedNow = Date(timeIntervalSince1970: 1_750_001_000)
@@ -518,8 +861,8 @@ enum ToolCollectorCheck {
             // Concurrent serialization: fire 4 overlapping collect calls; maxObserved must be 1
             async let a = collector.collect(profile: p1)
             async let b = collector.collect(profile: p2)
-            async let c = collector.collect(profile: p1)
-            async let d = collector.collect(profile: p2)
+            async let c = collector.collect(profile: p3)
+            async let d = collector.collect(profileID: p4.id)
             let results = await [a, b, c, d]
 
             for res in results {
@@ -530,7 +873,7 @@ enum ToolCollectorCheck {
                 }
             }
             check(await recorder.maxObserved == 1, "actor ToolProfileCollector strictly serialized concurrent runs (maxObserved == 1)")
-            check(await recorder.invocationOrder.count == 4, "all 4 eligible runs executed")
+            check(await recorder.invocationOrder.sorted() == [p1.id, p2.id, p3.id, p4.id], "all 4 eligible runs executed")
 
             let statusURL = try store.statusURL(for: p1.id)
             check(posixMode(at: statusURL.path) == 0o600, "collected tool-status file has strict 0600 permissions")
@@ -628,8 +971,11 @@ enum ToolCollectorCheck {
             let allowRunnerFinish = AsyncGate()
             let recorder = ConcurrencyRecorder()
 
+            // (a grace far longer than the test: close() can only return because the runner did)
             let collector = ToolProfileCollector(
                 store: store,
+                runnerTimeout: 3600,
+                cancellationGrace: 3600,
                 clock: { Date(timeIntervalSince1970: 1_750_004_000) },
                 runner: { profile in
                     await recorder.enter(profile.id)
@@ -648,8 +994,7 @@ enum ToolCollectorCheck {
             await runnerEntered.wait()
 
             let queuedTask = Task { await collector.collect(profile: p2) }
-            // Give queuedTask a moment to enter actor and queue behind p1
-            try? await Task.sleep(nanoseconds: 15_000_000)
+            await until("p2 queues behind p1") { await collector.queuedCount == 1 }
 
             let closeCompleted = AsyncGate()
             let closeTask = Task {
@@ -657,16 +1002,16 @@ enum ToolCollectorCheck {
                 await closeCompleted.open()
             }
 
-            // While runner is still blocked, close() must still be waiting (draining)
-            try? await Task.sleep(nanoseconds: 20_000_000)
-            check(await collector.isClosed == true, "collector marks closed immediately")
+            // close() turns the queue away at once, but itself waits for the runner, which is still blocked
+            await until("close() begins") { await collector.isClosed }
+            let r2 = await queuedTask.value
+            check(!(await closeCompleted.isOpen), "close() waits while the runner is in flight")
 
             // Release the in-flight runner and wait for close() to return
             await allowRunnerFinish.open()
             await closeTask.value
 
             let r1 = await inFlightTask.value
-            let r2 = await queuedTask.value
 
             check(r1 == .skippedClosed(profileID: p1.id), "in-flight collect aborts before writing when closed")
             check(r2 == .skippedClosed(profileID: p2.id), "queued collect skipped when closed")
@@ -725,7 +1070,513 @@ enum ToolCollectorCheck {
         }
     }
 
+    static let okLimits = [ToolLimitWindow(group: "all", kind: .fiveHour, usedPercent: 40, active: true)]
+
+    /// Whatever changed in tools.json while a call waited for its turn counts when the turn comes.
+    static func testProfileCollectorReloadsQueuedProfiles() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let blocker = ToolProfileEntry(id: "tool-first", provider: .codex, name: "First", label: "1ST")
+            let revoked = ToolProfileEntry(id: "tool-revoked", provider: .antigravity, name: "AGY", label: "AGY", folder: "/opt/mock/agy", probeConsent: true)
+            let disabled = ToolProfileEntry(id: "tool-disabled", provider: .codex, name: "Off", label: "OFF")
+            let removed = ToolProfileEntry(id: "tool-removed", provider: .codex, name: "Gone", label: "GON")
+            let moved = ToolProfileEntry(id: "tool-moved", provider: .antigravity, name: "Moved", label: "MOV", folder: "/opt/mock/old",
+                                         agyPath: "/opt/mock/old/agy", probeConsent: true)
+            let slower = ToolProfileEntry(id: "tool-slower", provider: .codex, name: "Slower", label: "SLO", pollMinutes: 1)
+            let now = Date(timeIntervalSince1970: 1_750_006_000)
+            try store.save(ToolProfilesDocument(profiles: [blocker, revoked, disabled, removed, moved, slower]))
+            try store.saveStatus(ToolStatusRecord(profileID: slower.id, provider: .codex, state: "ok", updatedAt: now.addingTimeInterval(-120)))
+
+            let entered = AsyncGate(), release = AsyncGate()
+            let recorder = ConcurrencyRecorder()
+            let collector = ToolProfileCollector(
+                store: store,
+                clock: { now },
+                runner: { profile in
+                    await recorder.enter("\(profile.id) \(profile.folder) \(profile.agyPath ?? "-")")
+                    if profile.id == "tool-first" {
+                        await entered.open()
+                        await release.wait()
+                    }
+                    await recorder.leave()
+                    return .ok(limits: [])
+                }
+            )
+
+            let first = Task { await collector.collect(profile: blocker) }
+            await entered.wait()
+            var queued: [Task<ToolCollectionResult, Never>] = []
+            for profile in [revoked, disabled, removed, moved, slower] {
+                queued.append(Task { await collector.collect(profile: profile) })
+                await until("\(profile.id) queues") { await collector.queuedCount == queued.count }
+            }
+
+            try store.edit { doc in
+                for i in doc.profiles.indices {
+                    switch doc.profiles[i].id {
+                    case revoked.id: doc.profiles[i].probeConsent = false
+                    case disabled.id: doc.profiles[i].enabled = false
+                    case moved.id:
+                        doc.profiles[i].folder = "/opt/mock/new"
+                        doc.profiles[i].agyPath = "/opt/mock/new/agy"
+                    case slower.id: doc.profiles[i].pollMinutes = 60
+                    default: break
+                    }
+                }
+            }
+            try store.removeProfile(id: removed.id)
+            await release.open()
+
+            if case .collected = await first.value { check(true, "first") } else { check(false, "the profile in flight is collected") }
+            check(await queued[0].value == .denied(profileID: revoked.id, reason: .missingProbeConsent), "consent revoked while queued: denied")
+            check(await queued[1].value == .denied(profileID: disabled.id, reason: .disabled), "disabled while queued: denied")
+            check(await queued[2].value == .profileRemoved(profileID: removed.id), "removed while queued: profileRemoved")
+            if case .collected = await queued[3].value { check(true, "moved") } else { check(false, "a moved profile is collected") }
+            check(await queued[4].value == .notDue(profileID: slower.id, nextDueDate: now.addingTimeInterval(3480)),
+                  "a longer interval set while queued counts")
+            check(await recorder.invocationOrder == ["tool-first  -", "tool-moved /opt/mock/new /opt/mock/new/agy"],
+                  "only allowed profiles ran, with the folder and agyPath of the reloaded profile")
+        }
+    }
+
+    static func testProfileCollectorRunnerTimeout() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let hung = ToolProfileEntry(id: "tool-hung", provider: .codex, name: "Hung", label: "HNG")
+            let next = ToolProfileEntry(id: "tool-next", provider: .codex, name: "Next", label: "NXT")
+            let now = Date(timeIntervalSince1970: 1_750_007_000)
+            try store.save(ToolProfilesDocument(profiles: [hung, next]))
+            let goodTime = now.addingTimeInterval(-7200)
+            try store.saveStatus(ToolStatusRecord(profileID: hung.id, provider: .codex, state: "ok", updatedAt: goodTime, limits: okLimits, creditsRemaining: 7))
+
+            let release = AsyncGate(), sawCancellation = AsyncGate(), lateReturn = AsyncGate()
+            let collector = ToolProfileCollector(
+                store: store,
+                runnerTimeout: 0.05,
+                clock: { now },
+                runner: { profile in
+                    guard profile.id == "tool-hung" else { return .ok(limits: []) }
+                    await release.wait()
+                    if Task.isCancelled { await sawCancellation.open() }
+                    await lateReturn.open()
+                    return .ok(limits: [], seatKey: "local-too-late")
+                }
+            )
+
+            let results = await collector.collectDue()
+            check(results.first == .timedOut(profileID: hung.id), "a hung runner times out")
+            if case .collected? = results.last { check(true, "next") } else { check(false, "the next profile is collected after a timeout") }
+            check(!(await lateReturn.isOpen), "the hung runner is still hanging then")
+
+            let status = try store.loadStatus(for: hung.id)
+            check(status?.state == "error" && status?.problem == "Timed out after 0.05 s", "the timeout is recorded as a failure")
+            check(status?.limits == okLimits && status?.creditsRemaining == 7 && status?.updatedAt == goodTime, "the last good reading stays")
+            check(status.flatMap { ToolAttemptTimestamp.lastAttempt(in: $0) } == now, "the timeout counts as an attempt")
+            check(await collector.collect(profile: hung) == .notDue(profileID: hung.id, nextDueDate: now.addingTimeInterval(300)),
+                  "a timed out profile waits for its interval")
+
+            // What the runner returns after its deadline goes nowhere
+            await release.open()
+            await lateReturn.wait()
+            check(await sawCancellation.isOpen, "the late runner had been cancelled")
+            await collector.close()
+            check(try store.loadStatus(for: hung.id) == status, "a late outcome isn't written")
+            check(try store.load().profiles[0].cachedSeatKey == nil, "nor is a late seat key")
+        }
+    }
+
+    static func testProfileCollectorCloseWithHungRunner() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let profile = ToolProfileEntry(id: "tool-hung", provider: .codex, name: "Hung", label: "HNG")
+            try store.save(ToolProfilesDocument(profiles: [profile]))
+
+            // One that heeds its cancellation: close() needs neither its hour of sleep nor the grace
+            let sleeping = AsyncGate()
+            let polite = ToolProfileCollector(store: store, runnerTimeout: 3600, cancellationGrace: 3600, runner: { _ in
+                await sleeping.open()
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+                return .ok(limits: [], seatKey: "local-closed")
+            })
+            let politeTask = Task { await polite.collect(profile: profile) }
+            await sleeping.wait()
+            await polite.close()
+            check(await politeTask.value == .skippedClosed(profileID: profile.id), "close() cancels the runner")
+            await polite.close()
+            check(await polite.isClosed, "close() twice is fine")
+
+            // One that ignores it: close() leaves it behind after the grace
+            let hanging = AsyncGate(), release = AsyncGate(), finished = AsyncGate()
+            let stubborn = ToolProfileCollector(store: store, runnerTimeout: 3600, cancellationGrace: 0.05, runner: { _ in
+                await hanging.open()
+                await release.wait()
+                await finished.open()
+                return .ok(limits: [], seatKey: "local-closed")
+            })
+            let stubbornTask = Task { await stubborn.collect(profile: profile) }
+            await hanging.wait()
+            await stubborn.close()
+            check(!(await finished.isOpen), "close() returns although the runner still hangs")
+            check(await stubbornTask.value == .skippedClosed(profileID: profile.id), "the call ends too")
+            await release.open()
+            await finished.wait()
+            _ = await stubborn.isClosed // (the late runner's report has had its turn on the actor, or finds nothing)
+            check(try store.loadStatus(for: profile.id) == nil, "nothing written by either")
+            check(try store.load().profiles[0].cachedSeatKey == nil, "no seat key written by either")
+        }
+    }
+
+    static func testProfileCollectorCancellation() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let p1 = ToolProfileEntry(id: "tool-1", provider: .codex, name: "One", label: "1")
+            let p2 = ToolProfileEntry(id: "tool-2", provider: .codex, name: "Two", label: "2")
+            let p3 = ToolProfileEntry(id: "tool-3", provider: .codex, name: "Three", label: "3")
+            try store.save(ToolProfilesDocument(profiles: [p1, p2, p3]))
+
+            let entered = AsyncGate(), release = AsyncGate(), sleeping = AsyncGate()
+            let recorder = ConcurrencyRecorder()
+            let collector = ToolProfileCollector(store: store, runnerTimeout: 3600, cancellationGrace: 3600, runner: { profile in
+                await recorder.enter(profile.id)
+                if profile.id == "tool-1" {
+                    await entered.open()
+                    await release.wait()
+                } else if profile.id == "tool-3" {
+                    await sleeping.open()
+                    try? await Task.sleep(nanoseconds: 3_600_000_000_000)
+                }
+                await recorder.leave()
+                return .ok(limits: [])
+            })
+
+            // Cancelled in the queue: ends at once, while p1 still runs
+            let first = Task { await collector.collect(profile: p1) }
+            await entered.wait()
+            let queued = Task { await collector.collect(profile: p2) }
+            await until("p2 queues") { await collector.queuedCount == 1 }
+            queued.cancel()
+            check(await queued.value == .cancelled(profileID: p2.id), "a cancelled waiter returns .cancelled")
+            check(await collector.queuedCount == 0, "and leaves the queue")
+            check(await recorder.active == 1, "while the profile before it still runs")
+
+            // Cancelled before it asked
+            let asked = AsyncGate()
+            let early = Task {
+                await asked.wait()
+                return await collector.collect(profile: p2)
+            }
+            early.cancel()
+            await asked.open()
+            check(await early.value == .cancelled(profileID: p2.id), "a call from a cancelled task doesn't queue")
+
+            await release.open()
+            if case .collected = await first.value { check(true, "p1") } else { check(false, "p1 is not affected") }
+
+            // Cancelled in flight: the runner is cancelled, nothing is written, the turn is given back
+            let running = Task { await collector.collect(profile: p3) }
+            await sleeping.wait()
+            running.cancel()
+            check(await running.value == .cancelled(profileID: p3.id), "a call cancelled in flight returns .cancelled")
+            check(try store.loadStatus(for: p3.id) == nil, "and writes nothing")
+            check(await recorder.invocationOrder == [p1.id, p3.id], "the runner never saw the cancelled waiter")
+            if case .collected = await collector.collect(profile: p2) { check(true, "p2") } else { check(false, "the turn is free again") }
+        }
+    }
+
+    /// Every file under `dir` with its contents.
+    static func contents(of dir: URL) -> [String: Data] {
+        var files: [String: Data] = [:]
+        for case let path as String in FileManager.default.enumerator(atPath: dir.path) ?? .init() {
+            if let data = FileManager.default.contents(atPath: dir.appendingPathComponent(path).path) { files[path] = data }
+        }
+        return files
+    }
+
+    /// p1 ends and hands its turn to p2 while close() (and, every third time, a cancellation of p2) comes in. Whoever is
+    /// first, close() returns, and nothing starts or is written after it.
+    static func testProfileCollectorHandoffCloseRace() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let p1 = ToolProfileEntry(id: "tool-1", provider: .codex, name: "One", label: "1")
+            let p2 = ToolProfileEntry(id: "tool-2", provider: .codex, name: "Two", label: "2")
+            try store.save(ToolProfilesDocument(profiles: [p1, p2]))
+            let clock = TestClock(Date(timeIntervalSince1970: 1_750_008_000))
+
+            for round in 0..<90 {
+                clock.advance(3600)
+                let entered = AsyncGate(), release = AsyncGate()
+                let recorder = ConcurrencyRecorder()
+                let collector = ToolProfileCollector(store: store, cancellationGrace: 3600, clock: { clock.now }, runner: { profile in
+                    await recorder.enter(profile.id)
+                    if profile.id == "tool-1" {
+                        await entered.open()
+                        await release.wait()
+                    }
+                    await recorder.leave()
+                    return .ok(limits: [], seatKey: "local-\(round)")
+                })
+                let first = Task { await collector.collect(profile: p1) }
+                await entered.wait()
+                let second = Task { await collector.collect(profile: p2) }
+                await until("p2 queues") { await collector.queuedCount == 1 }
+
+                let releasing = Task.detached { await release.open() }
+                if round % 3 == 0 { second.cancel() }
+                // (the store writes of p1 take a few ms: a later close() meets the handoff, an early one the runner)
+                if round % 2 == 0 { try? await Task.sleep(nanoseconds: UInt64(round) * 200_000) }
+                await collector.close()
+
+                let runs = await recorder.invocationOrder
+                let files = contents(of: dir)
+                await releasing.value
+                let r1 = await first.value, r2 = await second.value
+                check(await recorder.invocationOrder == runs, "round \(round): no runner starts after close()")
+                check(contents(of: dir) == files, "round \(round): nothing written after close()")
+                for (result, id) in [(r1, p1.id), (r2, p2.id)] {
+                    switch result {
+                    case .collected(let record): check(record.profileID == id, "round \(round): collected before close()")
+                    case .skippedClosed(id), .cancelled(id): check(true, "turned away")
+                    default: check(false, "round \(round): unexpected \(result)")
+                    }
+                }
+                check(await recorder.maxObserved == 1, "round \(round): never two at once")
+            }
+        }
+    }
+
+    static func testProfileCollectorAttemptScheduling() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let profile = ToolProfileEntry(id: "tool-cdx", provider: .codex, name: "Codex", label: "CDX", pollMinutes: 5)
+            try store.save(ToolProfilesDocument(profiles: [profile]))
+            let start = Date(timeIntervalSince1970: 1_750_009_000)
+            let clock = TestClock(start)
+            let observed = start.addingTimeInterval(-3 * 3600)
+            let script = OutcomeScript(.ok(limits: okLimits, creditsRemaining: 12.5, creditsCurrency: "USD", seatKey: "local-seat", collectedAt: observed))
+            func newCollector(gap: TimeInterval = 10) -> ToolProfileCollector {
+                ToolProfileCollector(store: store, minForcedGap: gap, clock: { clock.now }, runner: { _ in await script.run() })
+            }
+            @MainActor func record(_ result: ToolCollectionResult, line: Int = #line) -> ToolStatusRecord? {
+                if case .collected(let record) = result { return record }
+                check(false, "expected .collected, got \(result)", line: line)
+                return nil
+            }
+            let collector = newCollector()
+
+            // A reading 3 h old: its own time is kept, and the next run is an interval from the attempt
+            let old = record(await collector.collect(profile: profile))
+            check(old?.updatedAt == observed, "updatedAt is when the reading was observed")
+            check(old.flatMap { ToolAttemptTimestamp.lastAttempt(in: $0) } == start, "lastAttemptAt is when it was tried")
+            check(try await collector.nextDueDate() == start.addingTimeInterval(300), "next due an interval after the attempt")
+            check(await collector.collect(profile: profile) == .notDue(profileID: profile.id, nextDueDate: start.addingTimeInterval(300)),
+                  "an old reading doesn't make the profile due at once (force is off by default)")
+            check(await collector.collect(profileID: profile.id) == .notDue(profileID: profile.id, nextDueDate: start.addingTimeInterval(300)),
+                  "nor when named by its ID")
+            check(try await newCollector().nextDueDate() == start.addingTimeInterval(300), "a new collector reads it from the status file")
+            check(await script.runs == 1, "one run so far")
+
+            // A failure changes the state only
+            clock.advance(300)
+            await script.set(ToolCollectionOutcome(state: "error", limits: [], problem: "offline", collectedAt: clock.now))
+            let failed = record(await collector.collect(profile: profile))
+            check(failed?.state == "error" && failed?.problem == "offline", "the failure is recorded")
+            check(failed?.limits == okLimits && failed?.creditsRemaining == 12.5 && failed?.creditsCurrency == "USD", "limits and credits stay")
+            check(failed?.updatedAt == observed, "and the time they were observed")
+            check(failed?.cachedSeatKey == "local-seat", "and the seat key")
+            check(try await collector.nextDueDate() == start.addingTimeInterval(600), "a failure counts as an attempt")
+            check(try store.loadStatus(for: profile.id) == failed, "the file holds the same")
+
+            // force skips the interval, not the gap
+            clock.advance(9)
+            check(await collector.collect(profile: profile, force: true) == .notDue(profileID: profile.id, nextDueDate: start.addingTimeInterval(310)),
+                  "forced 9 s after an attempt: refused")
+            check(await newCollector().collect(profile: profile, force: true) == .notDue(profileID: profile.id, nextDueDate: start.addingTimeInterval(310)),
+                  "by a new collector too")
+            clock.advance(1)
+            await script.set(.failure(problem: "signed out", seatKey: " local-other "))
+            let forced = record(await collector.collect(profile: profile, force: true))
+            check(forced?.cachedSeatKey == "local-other" && forced?.limits == okLimits, "forced 10 s after: runs, and a new seat key replaces the old")
+            check(try store.load().profiles[0].cachedSeatKey == "local-other", "in tools.json too")
+            check(await collector.collect(profile: profile) == .notDue(profileID: profile.id, nextDueDate: start.addingTimeInterval(610)),
+                  "unforced still waits for the interval")
+            await script.set(.ok(limits: []))
+            let recovered = record(await newCollector(gap: -5).collect(profile: profile, force: true))
+            check(recovered?.limits == [] && recovered?.problem == nil && recovered?.updatedAt == clock.now, "a success replaces it all; a gap below 0 is none")
+
+            // A status that can't be written doesn't make the collector spin
+            try FileManager.default.removeItem(at: store.statusDirectoryURL)
+            try makeFile(store.statusDirectoryURL, "in the way")
+            clock.advance(600)
+            let runs = await script.runs
+            if case .storeFailed = await collector.collect(profile: profile) { check(true, "store") } else { check(false, "expected .storeFailed") }
+            check(await collector.collect(profile: profile) == .notDue(profileID: profile.id, nextDueDate: clock.now.addingTimeInterval(300)),
+                  "the collector remembers the attempt itself")
+            check(await script.runs == runs + 1, "one run, not two")
+
+            // The clock set back beyond the skew: due again instead of stalling
+            clock.advance(-86_400)
+            if case .notDue = await collector.collect(profile: profile) { check(false, "a future attempt must not stall the profile") }
+            check(await script.runs == runs + 2, "it ran")
+        }
+    }
+
     // MARK: 5. ToolAlertEvaluator
+
+    /// Evaluates a reading taken this moment, before any of the test's windows reset.
+    static func evaluateFresh(
+        profile: ToolProfileEntry,
+        windows: [ToolLimitWindow],
+        config: ToolAlertConfig,
+        priorState: ToolAlertState = ToolAlertState()
+    ) -> ToolAlertEvaluation {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        return ToolAlertEvaluator.evaluate(
+            profile: profile, windows: windows, observedAt: now, now: now, config: config, priorState: priorState
+        )
+    }
+
+    static func armed(_ state: ToolAlertState) -> Set<ToolAlertSlotKey> {
+        Set(state.slots.filter(\.value.isArmed).keys)
+    }
+
+    /// One slot followed over time: `step` feeds a reading and gives the alerts it caused.
+    struct AlertRun {
+        var now = Date(timeIntervalSince1970: 1_750_000_000)
+        var state = ToolAlertState()
+        var config = ToolAlertConfig()
+
+        static let profile = ToolProfileEntry(id: "alert-cdx", provider: .codex, name: "Codex", label: "CDX", notify: true)
+
+        mutating func step(
+            _ used: Double, active: Bool = true, resetsAt: Date?, age: TimeInterval? = 0, line: Int = #line
+        ) -> [ToolAlertKind] {
+            let result = ToolAlertEvaluator.evaluate(
+                profile: Self.profile,
+                windows: [ToolLimitWindow(group: "all", kind: .fiveHour, usedPercent: used, resetsAt: resetsAt, active: active)],
+                observedAt: age.map { now.addingTimeInterval(-$0) },
+                now: now,
+                config: config,
+                priorState: state
+            )
+            state = result.nextState
+            return result.events.map(\.kind)
+        }
+    }
+
+    static func testAlertWindows() {
+        let reset = Date(timeIntervalSince1970: 1_750_010_000)
+        let nextReset = reset.addingTimeInterval(5 * 3600)
+
+        let clamped = ToolAlertConfig(hysteresisMargin: 80, resetJitterTolerance: -1, maxReadingAge: 0, maxClockSkew: -1)
+        check(clamped.hysteresisMargin == 50 && clamped.resetJitterTolerance == 0 && clamped.maxReadingAge == 1800 && clamped.maxClockSkew == 0,
+              "config values are kept in range")
+        let standard = ToolAlertConfig()
+        check(standard.hysteresisMargin == 5 && standard.resetJitterTolerance == 600 && standard.maxReadingAge == 1800 && standard.maxClockSkew == 5,
+              "config defaults")
+
+        // Wavering at the threshold
+        var run = AlertRun()
+        check(run.step(90, resetsAt: reset) == [.thresholdCrossed], "90 crosses")
+        check(run.step(89.9, resetsAt: reset).isEmpty, "89.9 is no recovery")
+        check(run.step(90, resetsAt: reset).isEmpty, "90 again is no second alert")
+        check(run.step(85.1, resetsAt: reset).isEmpty, "85.1 is within the margin")
+
+        // The same window recovers once, and never alerts again
+        check(run.step(85, resetsAt: reset) == [.recovered], "85 = 90 - 5 recovers")
+        check(run.step(96, resetsAt: reset).isEmpty, "re-rise in the same window is quiet")
+        check(run.step(10, resetsAt: reset).isEmpty, "and so is falling again")
+
+        // The next window alerts anew
+        check(run.step(95, resetsAt: nextReset) == [.thresholdCrossed], "a new window alerts after a recovery")
+
+        // `active` going on and off
+        run = AlertRun()
+        check(run.step(95, active: false, resetsAt: reset).isEmpty, "inactive at 95 doesn't alert")
+        check(run.step(95, resetsAt: reset) == [.thresholdCrossed], "active at 95 does")
+        check(run.step(95, active: false, resetsAt: reset).isEmpty, "inactive at 95 is no recovery")
+        check(run.step(95, resetsAt: reset).isEmpty, "active again is no second alert")
+        check(run.step(20, active: false, resetsAt: reset).isEmpty, "inactive in the same window never recovers")
+        check(run.step(20, resetsAt: reset) == [.recovered], "active at 20 does")
+
+        // Reset jitter: both ways within 10 minutes the same window, beyond it another
+        run = AlertRun()
+        check(run.step(95, resetsAt: reset) == [.thresholdCrossed], "first alert")
+        for wobble in [0.4, -600.0, 600.0] {
+            check(run.step(95, resetsAt: reset.addingTimeInterval(wobble)).isEmpty, "a reset \(wobble) s off is the same window")
+        }
+        check(run.step(95, resetsAt: reset.addingTimeInterval(601)) == [.thresholdCrossed], "601 s off is another window")
+
+        // A new window that starts over the threshold alerts although the slot is still armed
+        run = AlertRun()
+        check(run.step(95, resetsAt: reset) == [.thresholdCrossed], "first window")
+        run.now = reset.addingTimeInterval(60)
+        check(run.step(95, resetsAt: nextReset) == [.thresholdCrossed], "the new window starts at 95: one new alert")
+        check(run.step(97, resetsAt: nextReset).isEmpty, "and only one")
+
+        // A new window below the threshold recovers, without the margin, and leaves no mark
+        run.now = nextReset.addingTimeInterval(60)
+        let third = nextReset.addingTimeInterval(5 * 3600)
+        check(run.step(89, resetsAt: third) == [.recovered], "a new window at 89 recovers")
+        check(run.state.slots.isEmpty, "the old window's mark is cleared")
+        check(run.step(90, resetsAt: third) == [.thresholdCrossed], "the new window can still alert")
+
+        // Expired: the reading is about a window that is over
+        run = AlertRun()
+        check(run.step(95, resetsAt: reset) == [.thresholdCrossed], "alert before the reset")
+        run.now = reset
+        var before = run.state
+        check(run.step(95, resetsAt: reset).isEmpty && run.state == before, "at the reset time: no alert, state unchanged")
+        check(run.step(5, resetsAt: reset.addingTimeInterval(-7200)).isEmpty && run.state == before, "past reset at 5: no recovery either")
+        run = AlertRun()
+        check(run.step(99, resetsAt: run.now).isEmpty && run.state == ToolAlertState(), "an expired window never alerts")
+
+        // An expired reading doesn't hide a current one of the same slot
+        let mixed = ToolAlertEvaluator.evaluate(
+            profile: AlertRun.profile,
+            windows: [
+                ToolLimitWindow(group: "all", kind: .fiveHour, usedPercent: 99, resetsAt: run.now.addingTimeInterval(-1)),
+                ToolLimitWindow(group: "all", kind: .fiveHour, usedPercent: 91, resetsAt: reset),
+            ],
+            observedAt: run.now, now: run.now
+        )
+        check(mixed.events.map(\.usedPercent) == [91], "the current window of the slot is the one that counts")
+
+        // Stale, from the future, or of unknown time: nothing is said and nothing changes
+        run = AlertRun()
+        for age: TimeInterval? in [1800, 7200, -5.001, nil] {
+            check(run.step(95, resetsAt: reset, age: age).isEmpty && run.state == ToolAlertState(), "reading of age \(String(describing: age)) doesn't alert")
+        }
+        check(run.step(95, resetsAt: reset, age: 1799.9) == [.thresholdCrossed], "just under 30 min does")
+        before = run.state
+        check(run.step(5, resetsAt: reset, age: 1800).isEmpty && run.state == before, "a stale reading doesn't recover")
+        check(run.step(5, resetsAt: reset, age: -5) == [.recovered], "5 s ahead is within the clock skew")
+        let stale = ToolAlertEvaluator.evaluate(
+            profile: AlertRun.profile,
+            windows: [ToolLimitWindow(group: "all", kind: .fiveHour, usedPercent: 95, resetsAt: reset)],
+            observedAt: nil, now: run.now
+        )
+        check(stale.compactLimits.fiveHour?.usedPercent == 95 && stale.visibleGroups == ["all"], "a stale reading is still projected")
+
+        // No reset time: one alert a UTC day
+        run = AlertRun()
+        run.now = Date(timeIntervalSince1970: 86_400 * 20_000 + 3600)
+        check(run.step(95, resetsAt: nil) == [.thresholdCrossed], "without a reset time it alerts")
+        run.now += 80_000
+        check(run.step(96, resetsAt: nil).isEmpty, "once a day")
+        check(run.step(50, resetsAt: nil) == [.recovered], "recovers the same day")
+        check(run.step(96, resetsAt: nil).isEmpty, "and stays quiet that day")
+        run.now += 3600
+        check(run.step(96, resetsAt: nil) == [.thresholdCrossed], "the next day alerts again")
+
+        // A reset time reported only now and then doesn't alert each time
+        run = AlertRun()
+        check(run.step(95, resetsAt: reset) == [.thresholdCrossed], "with a reset time")
+        check(run.step(95, resetsAt: nil).isEmpty && run.step(95, resetsAt: reset).isEmpty, "without, and with it again: the same window")
+
+        // The state survives being saved
+        let data = (try? JSONEncoder().encode(run.state)) ?? Data()
+        check((try? JSONDecoder().decode(ToolAlertState.self, from: data)) == run.state, "alert state round-trips through JSON")
+    }
 
     static func testAlertEvaluator() {
         let t1 = Date(timeIntervalSince1970: 1_750_010_000)
@@ -753,7 +1604,7 @@ enum ToolCollectorCheck {
         let cfg = ToolAlertConfig(notifyPercent: 90, notifyBack: true)
 
         // 5a. Multi-group independent threshold crossing + worst-visible compact projection
-        let eval1 = ToolAlertEvaluator.evaluate(profile: agy, windows: baseWindows, config: cfg, priorState: ToolAlertState())
+        let eval1 = evaluateFresh(profile: agy, windows: baseWindows, config: cfg, priorState: ToolAlertState())
         check(eval1.events.count == 2, "two independent groups cross threshold simultaneously")
         check(eval1.events[0].groupID == "group:gemini" && eval1.events[0].groupLabel == "Gemini" && eval1.events[0].windowKind == .fiveHour && eval1.events[0].kind == .thresholdCrossed,
               "first event tagged with group:gemini / Gemini / fiveHour / thresholdCrossed")
@@ -765,7 +1616,7 @@ enum ToolCollectorCheck {
               "worst-visible compact weekly selects 96% claude-gpt")
 
         // 5b. No duplicate alert while remaining above threshold
-        let eval2 = ToolAlertEvaluator.evaluate(profile: agy, windows: baseWindows, config: cfg, priorState: eval1.nextState)
+        let eval2 = evaluateFresh(profile: agy, windows: baseWindows, config: cfg, priorState: eval1.nextState)
         check(eval2.events.isEmpty, "no duplicate alert while still armed above threshold")
 
         // 5c. Independent recovery for gemini 5h while claude-gpt weekly stays armed
@@ -775,30 +1626,30 @@ enum ToolCollectorCheck {
             ToolLimitWindow(group: "group:claude-gpt", kind: .fiveHour, usedPercent: 60, resetsAt: t1, active: true),
             ToolLimitWindow(group: "group:claude-gpt", kind: .weekly, usedPercent: 96, resetsAt: t2, active: true),
         ]
-        let eval3 = ToolAlertEvaluator.evaluate(profile: agy, windows: recoveryWindows, config: cfg, priorState: eval2.nextState)
+        let eval3 = evaluateFresh(profile: agy, windows: recoveryWindows, config: cfg, priorState: eval2.nextState)
         check(eval3.events.count == 1, "only recovered slot emits recovery event")
         check(eval3.events.first?.groupID == "group:gemini" && eval3.events.first?.windowKind == .fiveHour && eval3.events.first?.kind == .recovered,
               "recovery event tagged with group:gemini / fiveHour / recovered")
-        check(eval3.nextState.armedSlots == [ToolAlertSlotKey(profileID: agy.id, groupID: "group:claude-gpt", windowKind: .weekly)],
+        check(armed(eval3.nextState) == [ToolAlertSlotKey(profileID: agy.id, groupID: "group:claude-gpt", windowKind: .weekly)],
               "claude-gpt weekly remains armed while gemini 5h disarmed")
 
         // 5d. notifyBack == false suppresses recovery event while still disarming slot
         let noBackCfg = ToolAlertConfig(notifyPercent: 90, notifyBack: false)
-        let evalNoBack = ToolAlertEvaluator.evaluate(profile: agy, windows: recoveryWindows, config: noBackCfg, priorState: eval2.nextState)
+        let evalNoBack = evaluateFresh(profile: agy, windows: recoveryWindows, config: noBackCfg, priorState: eval2.nextState)
         check(evalNoBack.events.isEmpty, "notifyBack == false emits 0 recovery events")
-        check(evalNoBack.nextState.armedSlots == [ToolAlertSlotKey(profileID: agy.id, groupID: "group:claude-gpt", windowKind: .weekly)],
-              "notifyBack == false still disarms recovered slot so future crossing re-alerts")
+        check(armed(evalNoBack.nextState) == [ToolAlertSlotKey(profileID: agy.id, groupID: "group:claude-gpt", windowKind: .weekly)],
+              "notifyBack == false still disarms recovered slot")
 
         // 5e. Hidden group excluded from alerts & compact projection; pinned group projection
         var pinnedAgy = agy
         pinnedAgy.compactProjection = .pinnedGroup("group:gemini")
-        let evalPinned = ToolAlertEvaluator.evaluate(profile: pinnedAgy, windows: baseWindows, config: cfg)
+        let evalPinned = evaluateFresh(profile: pinnedAgy, windows: baseWindows, config: cfg)
         check(evalPinned.compactLimits.fiveHour?.group == "group:gemini" && evalPinned.compactLimits.weekly?.group == "group:gemini",
               "pinnedGroup projection restricts both slots to group:gemini")
 
         var hideOneAgy = agy
         hideOneAgy.hiddenGroups = ["group:claude-gpt"]
-        let evalHideOne = ToolAlertEvaluator.evaluate(profile: hideOneAgy, windows: baseWindows, config: cfg)
+        let evalHideOne = evaluateFresh(profile: hideOneAgy, windows: baseWindows, config: cfg)
         check(evalHideOne.visibleGroups == ["group:gemini"], "hiding claude-gpt leaves gemini visible")
         check(evalHideOne.events.count == 1 && evalHideOne.events[0].groupID == "group:gemini", "hidden group emits 0 alerts")
         check(evalHideOne.compactLimits.weekly?.group == "group:gemini" && evalHideOne.compactLimits.weekly?.usedPercent == 45,
@@ -807,7 +1658,7 @@ enum ToolCollectorCheck {
         // 5f. All-hidden fail-safe guard retains ALL groups
         var hideAllAgy = agy
         hideAllAgy.hiddenGroups = ["group:gemini", "group:claude-gpt"]
-        let evalHideAll = ToolAlertEvaluator.evaluate(profile: hideAllAgy, windows: baseWindows, config: cfg)
+        let evalHideAll = evaluateFresh(profile: hideAllAgy, windows: baseWindows, config: cfg)
         check(evalHideAll.effectiveHiddenGroups.isEmpty, "all-hidden fail-safe resets effectiveHiddenGroups to empty")
         check(evalHideAll.visibleGroups == ["group:gemini", "group:claude-gpt"], "all-hidden fail-safe retains all groups")
         check(evalHideAll.events.count == 2, "all-hidden fail-safe evaluates both retained groups")
@@ -816,13 +1667,13 @@ enum ToolCollectorCheck {
         // 5g. !notify and !enabled produce 0 alerts and preserve priorState
         var silentAgy = agy
         silentAgy.notify = false
-        let evalSilent = ToolAlertEvaluator.evaluate(profile: silentAgy, windows: baseWindows, config: cfg, priorState: eval1.nextState)
+        let evalSilent = evaluateFresh(profile: silentAgy, windows: baseWindows, config: cfg, priorState: eval1.nextState)
         check(evalSilent.events.isEmpty, "!notify emits 0 alerts")
         check(evalSilent.nextState == eval1.nextState, "!notify preserves priorState")
 
         var disabledAgy = agy
         disabledAgy.enabled = false
-        let evalDisabled = ToolAlertEvaluator.evaluate(profile: disabledAgy, windows: baseWindows, config: cfg, priorState: eval1.nextState)
+        let evalDisabled = evaluateFresh(profile: disabledAgy, windows: baseWindows, config: cfg, priorState: eval1.nextState)
         check(evalDisabled.events.isEmpty, "!enabled emits 0 alerts")
         check(evalDisabled.nextState == eval1.nextState, "!enabled preserves priorState")
     }
@@ -832,9 +1683,9 @@ enum ToolCollectorCheck {
     static func testTerminalLaunch() {
         withTempDir { dir in
             let validCodexDir = dir.appendingPathComponent("codex-home", isDirectory: true)
-            try FileManager.default.createDirectory(at: validCodexDir, withIntermediateDirectories: true)
+            try makeDir(validCodexDir)
 
-            // 6a. Valid Codex directory with trailing slash & dot normalizes cleanly and sets CODEX_HOME env
+            // 6a. Valid Codex directory with trailing slash & dot normalizes cleanly and is exported by the script
             let profile = ToolProfileEntry(
                 id: "term-cdx",
                 provider: .codex,
@@ -843,25 +1694,38 @@ enum ToolCollectorCheck {
                 folder: validCodexDir.path + "/./"
             )
             do {
-                let launch = try ToolTerminalLaunch.build(for: profile)
+                let launch = try ToolTerminalLaunch.build(for: profile, scriptDirectory: dir.path + "/")
                 check(launch.executablePath == "/usr/bin/open", "executablePath is /usr/bin/open (no shell)")
-                check(launch.arguments == ["-a", "Terminal", validCodexDir.path], "arguments use explicit argv array")
-                check(launch.environment == ["CODEX_HOME": validCodexDir.path], "environment passes CODEX_HOME explicitly")
+                check(launch.arguments == ["-a", "Terminal", launch.scriptPath], "arguments open the script in Terminal")
+                check(launch.scriptPath.hasPrefix(dir.path + "/cl-audit-codex-") && launch.scriptPath.hasSuffix(".command"),
+                      "the script is a .command file in the given folder")
                 check(launch.validatedCodexHome == validCodexDir.path, "validatedCodexHome is lexically normalized")
+                check(launch.scriptLines == [
+                    "#!/bin/zsh -l",
+                    "cd ~",
+                    "export CODEX_HOME='\(validCodexDir.path)'",
+                    "[ -d \"$CODEX_HOME\" ] && [ ! -L \"$CODEX_HOME\" ] && [ -O \"$CODEX_HOME\" ] || { echo 'Codex folder is unavailable; nothing started.'; exit 1; }",
+                    "exec codex",
+                ], "the script, line by line")
+                check(launch.scriptContent == launch.scriptLines.joined(separator: "\n") + "\n", "scriptContent is the lines")
+                check(!FileManager.default.fileExists(atPath: launch.scriptPath), "build writes nothing")
+                check(try ToolTerminalLaunch.build(for: profile, scriptDirectory: dir.path) == launch, "building is deterministic")
+                check(try ToolTerminalLaunch.build(provider: .codex, codexHome: dir.path, scriptDirectory: dir.path).scriptPath != launch.scriptPath,
+                      "another folder has another script")
             } catch {
                 check(false, "valid Codex Terminal launch should succeed, got \(error)")
             }
 
-            // 6b. Zero shell interpolation even with shell metacharacters in directory name
+            // 6b. Shell metacharacters in the directory name stay in single quotes, and off the command line
             let metacharDir = dir.appendingPathComponent("codex; echo $(id) `uname`", isDirectory: true)
-            try FileManager.default.createDirectory(at: metacharDir, withIntermediateDirectories: true)
+            try makeDir(metacharDir)
             do {
-                let launch = try ToolTerminalLaunch.build(provider: .codex, codexHome: metacharDir.path)
+                let launch = try ToolTerminalLaunch.build(provider: .codex, codexHome: metacharDir.path, scriptDirectory: dir.path)
                 check(!launch.executablePath.hasSuffix("sh") && !launch.executablePath.contains("osascript"),
                       "never invokes a shell or osascript")
                 check(!launch.arguments.contains("-c"), "never passes shell -c flag")
-                check(launch.arguments.last == metacharDir.path, "metacharacter dir passed verbatim as single argv element")
-                check(launch.environment["CODEX_HOME"] == metacharDir.path, "metacharacter dir passed verbatim via CODEX_HOME env")
+                check(!launch.arguments.contains { $0.contains("$(id)") }, "the folder's name is in no argument")
+                check(launch.scriptLines[2] == "export CODEX_HOME='\(metacharDir.path)'", "metacharacters are single-quoted in the script")
             } catch {
                 check(false, "metacharacter directory launch failed: \(error)")
             }
@@ -946,6 +1810,141 @@ enum ToolCollectorCheck {
                     check(false, "expected ownershipMismatch for /usr, got \(error)")
                 }
             }
+        }
+    }
+
+    /// Runs `script` as Terminal would, but without the user's own shell startup files.
+    static func runScript(_ script: String) throws -> (status: Int32, output: String) {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-f", script]
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    static func testTerminalScript() {
+        withTempDir { dir in
+            let scripts = dir.appendingPathComponent("scripts", isDirectory: true)
+            try makeDir(scripts)
+
+            // Quoting. (a quote that a combining mark follows is one character with it, but still ends a shell word)
+            check(ToolTerminalLaunch.shellQuote("a'b") == "'a'\\''b'", "a quote is escaped")
+            check(ToolTerminalLaunch.shellQuote("'\u{301}").utf8.elementsEqual("''\\''\u{301}'".utf8), "also before a combining mark")
+
+            // The real shell gives every folder name back as it is, to a codex whose own path needs quoting too
+            let fakeCodex = dir.appendingPathComponent("the codex's $HOME")
+            try makeFile(fakeCodex, "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\"\n", mode: 0o755)
+            for name in ["plain", "it's", "'", "$HOME", "$(id)", "`id`", "a; exit 7", "\"q\" \\ *", "'\u{301}; exit 7; '", "caf\u{e9}"] {
+                let home = dir.appendingPathComponent("homes", isDirectory: true).path + "/" + name
+                try makeDir(URL(fileURLWithPath: home, isDirectory: true))
+                check(Darwin.chmod(dir.path + "/homes", 0o700) == 0, "chmod homes")
+                let profile = ToolProfileEntry(id: "t", provider: .codex, name: "T", label: "T", folder: home)
+                let launch = try ToolTerminalLaunch.prepareAndWrite(for: profile, codexExecutable: fakeCodex.path, scriptDirectory: scripts.path)
+                check(launch.scriptLines.count == 5, "a folder's name adds no line: \(name)")
+                check(launch.scriptLines.last == "exec '\(dir.path)/the codex'\\''s $HOME'", "the given codex is run, quoted")
+                let result = try runScript(launch.scriptPath)
+                check(result.status == 0 && result.output.utf8.elementsEqual(launch.validatedCodexHome.utf8), "the script exports the folder verbatim: \(name)")
+            }
+
+            // What the script checks itself, when it runs later
+            let home = dir.appendingPathComponent("home", isDirectory: true)
+            try makeDir(home)
+            let profile = ToolProfileEntry(id: "t", provider: .codex, name: "T", label: "T", folder: home.path)
+            let launch = try ToolTerminalLaunch.prepareAndWrite(for: profile, codexExecutable: fakeCodex.path, scriptDirectory: scripts.path)
+            let moved = dir.appendingPathComponent("moved", isDirectory: true)
+            try FileManager.default.moveItem(at: home, to: moved)
+            var late = try runScript(launch.scriptPath)
+            check(late.status == 1 && late.output == "Codex folder is unavailable; nothing started.\n", "folder gone: nothing starts")
+            try FileManager.default.createSymbolicLink(at: home, withDestinationURL: moved)
+            late = try runScript(launch.scriptPath)
+            check(late.status == 1 && late.output == "Codex folder is unavailable; nothing started.\n", "folder now a symlink: nothing starts")
+            try FileManager.default.removeItem(at: home)
+            try FileManager.default.moveItem(at: moved, to: home)
+
+            // Control bytes, in any of the paths
+            for byte in ["\n", "\r", "\t", "\0", "\u{1b}", "\u{7f}", "\r\n"] {
+                for bad in [home.path + byte, dir.path + "/a\(byte)b"] {
+                    check(launchError(bad) == .invalidPath(bad), "control byte in the folder refused")
+                    for (codex, folder) in [(bad, scripts.path), (fakeCodex.path, bad)] {
+                        do {
+                            _ = try ToolTerminalLaunch.build(for: profile, codexExecutable: codex, scriptDirectory: folder)
+                            check(false, "control byte should be refused")
+                        } catch {
+                            check(error as? ToolTerminalLaunchError == .invalidPath(bad), "control byte in the codex or script path refused")
+                        }
+                    }
+                }
+            }
+            // A codex that isn't there, or that others can write to
+            let shared = dir.appendingPathComponent("shared-codex")
+            try makeFile(shared, "#!/bin/sh\n", mode: 0o775)
+            for bad in ["codex", dir.path + "/none", shared.path, dir.path] {
+                do {
+                    _ = try ToolTerminalLaunch.build(for: profile, codexExecutable: bad, scriptDirectory: scripts.path)
+                    check(false, "codex at \(bad) should be refused")
+                } catch {
+                    check(error as? ToolTerminalLaunchError == .invalidPath(bad), "untrusted codex refused")
+                }
+            }
+
+            // The file: owner only whatever the umask, and nothing else left in the folder
+            let plain = try ToolTerminalLaunch.build(for: profile, scriptDirectory: scripts.path)
+            for mask: mode_t in [0o277, 0] {
+                let oldMask = Darwin.umask(mask)
+                defer { _ = Darwin.umask(oldMask) }
+                try ToolTerminalLaunch.writeScript(plain)
+                check(posixMode(at: plain.scriptPath) == 0o700, "the script is 0700 with umask \(String(mask, radix: 8))")
+            }
+            check(try String(contentsOfFile: plain.scriptPath, encoding: .utf8) == plain.scriptContent, "and holds the content")
+            check(try FileManager.default.contentsOfDirectory(atPath: scripts.path).allSatisfy { $0.hasSuffix(".command") }, "no temporary file stays")
+
+            // A symlink planted at the script's path is replaced, never written through
+            let victim = dir.appendingPathComponent("victim")
+            try makeFile(victim, "precious", mode: 0o644)
+            try FileManager.default.removeItem(atPath: plain.scriptPath)
+            try FileManager.default.createSymbolicLink(atPath: plain.scriptPath, withDestinationPath: victim.path)
+            try ToolTerminalLaunch.writeScript(plain)
+            var st = Darwin.stat()
+            check(Darwin.lstat(plain.scriptPath, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && (st.st_mode & 0o777) == 0o700,
+                  "the symlink became the script")
+            check(try String(contentsOf: victim, encoding: .utf8) == "precious" && posixMode(at: victim.path) == 0o644, "its target is untouched")
+
+            // A failure leaves no temporary file: a folder in the script's place can't be replaced
+            try FileManager.default.removeItem(atPath: plain.scriptPath)
+            try makeDir(URL(fileURLWithPath: plain.scriptPath, isDirectory: true))
+            let before = try FileManager.default.contentsOfDirectory(atPath: scripts.path).sorted()
+            do {
+                try ToolTerminalLaunch.writeScript(plain)
+                check(false, "writing over a folder should fail")
+            } catch {
+                check(error as? ToolTerminalLaunchError == .ioError(EISDIR), "writing over a folder fails: \(error)")
+            }
+            check(try FileManager.default.contentsOfDirectory(atPath: scripts.path).sorted() == before, "and cleans up")
+
+            // The script's folder is held to the same rules as any other
+            func writeError(_ folder: String, expectedUID: uid_t = Darwin.geteuid()) -> ToolTerminalLaunchError? {
+                do {
+                    try ToolTerminalLaunch.writeScript(try ToolTerminalLaunch.build(for: profile, scriptDirectory: folder), expectedUID: expectedUID)
+                    return nil
+                } catch {
+                    return error as? ToolTerminalLaunchError
+                }
+            }
+            let uid = Darwin.geteuid()
+            let link = dir.appendingPathComponent("scripts-link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: scripts)
+            check(writeError(link.path) == .symlinkRejected(link.path), "symlinked script folder refused")
+            check(writeError(dir.path + "/none") == .directoryNotFound(dir.path + "/none"), "missing script folder refused")
+            check(writeError(scripts.path, expectedUID: uid + 1) == .ownershipMismatch(expectedUID: uid + 1, actualUID: uid), "another user's script folder refused")
+            check(Darwin.chmod(scripts.path, 0o702) == 0, "chmod scripts")
+            check(writeError(scripts.path) == .insecurePermissions(path: scripts.path, mode: 0o702), "world-writable script folder refused")
+            check(Darwin.chmod(scripts.path, 0o700) == 0, "restore scripts")
+
+            // The default folder has no symlink in its path
+            check(!ToolTerminalLaunch.defaultScriptDirectory().hasPrefix("/var/"), "the default script folder is a real path")
         }
     }
 }
