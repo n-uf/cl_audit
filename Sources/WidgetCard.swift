@@ -13,7 +13,7 @@ final class WidgetPrefs: ObservableObject {
     @Published private(set) var look: WidgetLook
 
     private init() {
-        PublicSummaries.migrateLook()          // (a look saved by an earlier version, before the first one saved here would hide it)
+        PublicSummariesWriter.migrateLook()          // (a look saved by an earlier version, before the first one saved here would hide it)
         look = WidgetLook.load()
     }
 

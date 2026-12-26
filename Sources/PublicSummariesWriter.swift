@@ -9,12 +9,14 @@
 // uninstall a late call makes nothing; a look or the Capacity frames being saved make it). The folders are never links: one in their place
 // is refused, and the widget then has nothing to show. What is in them is reached through their open descriptors, never by a path again.
 
+import AddressPrivacy
+import audit_ui
 import CryptoKit
 import Foundation
 import ProfileCore
 import SafeFS
 
-extension PublicSummaries {
+enum PublicSummariesWriter {
     // MARK: a profile's key
 
     /// The key of the profile with `profileID`, always the same: "p-" and the first 32 hex digits of the id's SHA-256. (Here and not beside
@@ -31,9 +33,10 @@ extension PublicSummaries {
     /// What may be shown of profile `e`, by the rules the widget always went by: the headline's (Headline), with no numbers in the split, as
     /// the widget names no account. No clock is asked, the headline's neither (it judges the record as at its own reading): the answers
     /// that age are the reader's.
-    static func surface(_ e: AccountEntry, record: StatusRecord?) -> Surface {
+    static func surface(_ e: AccountEntry, record: StatusRecord?) -> PublicSummaries.Surface {
         // (a name that is an address stays out whatever Show emails says: the file never holds one)
-        var out = Surface(id: surfaceKey(for: e.id), name: String(CapacityWidgetBuilder.said(e.name, blur: true).prefix(200)), accent: e.accent?.rawValue ?? "orange",
+        let name = e.name.contains("@") || AddressRule.hides(e.name) ? AddressText.hidden : e.name
+        var out = PublicSummaries.Surface(id: surfaceKey(for: e.id), name: String(name.prefix(200)), accent: e.accent?.rawValue ?? "orange",
                           pollMinutes: e.pollMinutes, showFable: e.showFable)
         guard let r = record else { return out }
         let answer = r.headline(now: r.updatedAt ?? .distantPast, ages: StatusAges.of(pollMinutes: e.pollMinutes))
@@ -61,10 +64,10 @@ extension PublicSummaries {
     /// A process starts: the look taken over from where it was before, and the summaries made up to date. True: there were none before.
     @discardableResult
     static func start() -> Bool {
-        let base = Store.folder, had = index(in: folder(in: base)) != nil
+        let base = Store.folder, had = PublicSummaries.index(in: PublicSummaries.folder(in: base)) != nil
         migrateLook(base: base)
         sync()
-        return !had && index(in: folder(in: base)) != nil
+        return !had && PublicSummaries.index(in: PublicSummaries.folder(in: base)) != nil
     }
 
     /// The summaries as the profiles file and the records are now: one for each enabled profile, then the index, then the files of every
@@ -73,28 +76,28 @@ extension PublicSummaries {
         let base = Store.folder
         guard isFolder(base.path) else { return }
         do {
-            let lock = try FileLock(base.appendingPathComponent("\(folderName).lock"), wait: lockWait, every: 0.01)
+            let lock = try FileLock(base.appendingPathComponent("\(PublicSummaries.folderName).lock"), wait: lockWait, every: 0.01)
             defer { lock.release() }
             guard let list = Store.exists ? Store.loadRaw() : [] else {
                 agentLog.error("the widget's summaries: the profiles file can't be read, so they stay as they are")
                 return
             }
-            let summaries = try made(folder(in: base).path)
+            let summaries = try made(PublicSummaries.folder(in: base).path)
             summaries.sweepTemporaries()
-            let surfaces = try made(surfacesName, in: summaries)
+            let surfaces = try made(PublicSummaries.surfacesName, in: summaries)
             var order: [String] = []
-            for e in ActiveProfiles.enabled(list).prefix(maxProfiles) {
+            for e in ActiveProfiles.enabled(list).prefix(PublicSummaries.maxProfiles) {
                 let key = surfaceKey(for: e.id)
                 guard !order.contains(key) else { continue }
-                guard validID(e.id), let name = surfaceName(key) else { agentLog.error("the widget's summaries: a profile's id can't name a record, left out"); continue }
+                guard validID(e.id), let name = PublicSummaries.surfaceName(key) else { agentLog.error("the widget's summaries: a profile's id can't name a record, left out"); continue }
                 let record = SafeFiles.readPlain(AppPlaces.statusURL(e.id).path, max: SafeRead.recordMax).flatMap(StatusCodec.decode)
                 do {
                     try put(encoded(surface(e, record: record)), as: name, in: surfaces)
                     order.append(key)
                 } catch { agentLog.error("the widget's summary \(key, privacy: .public) wasn't written: \(PlainWords.why(error), privacy: .public)") }
             }
-            try put(encoded(Index(allDisabled: ActiveProfiles.allDisabled(list), order: order)), as: indexName, in: surfaces)
-            prune(surfaces, keeping: order.compactMap(surfaceName) + [indexName])
+            try put(encoded(PublicSummaries.Index(allDisabled: ActiveProfiles.allDisabled(list), order: order)), as: PublicSummaries.indexName, in: surfaces)
+            prune(surfaces, keeping: order.compactMap(PublicSummaries.surfaceName) + [PublicSummaries.indexName])
         } catch {
             agentLog.error("the widget's summaries weren't written: \(PlainWords.why(error), privacy: .public)")
         }
@@ -110,12 +113,12 @@ extension PublicSummaries {
     // MARK: files
 
     /// `data` as the file `name` of public-summaries/ in `base`: whole, 0600, over whatever had the name (a link is replaced, never followed).
-    static func write(_ data: Data, as name: String, base: URL) throws { try made(folder(in: base).path).replace(name, data) }
+    static func write(_ data: Data, as name: String, base: URL) throws { try made(PublicSummaries.folder(in: base).path).replace(name, data) }
 
     /// The plain file `name` of public-summaries/ in `base` removed. Nothing is done when the folder is a link or isn't there, when the name
     /// isn't one of a file in it, or when a link or a folder has the name (neither was written here, and the widget reads neither).
     static func remove(_ name: String, base: URL) {
-        guard let summaries = try? Folder(folder(in: base).path) else { return }
+        guard let summaries = try? Folder(PublicSummaries.folder(in: base).path) else { return }
         removeFile(name, in: summaries)
     }
 
@@ -194,11 +197,11 @@ extension PublicSummaries {
     /// is (an older cl_audit put back finds it); a link there, or something that is no look, is left alone.
     static func migrateLook(base: URL = Store.folder) {
         var st = stat()
-        guard lstat(folder(in: base).appendingPathComponent(lookName).path, &st) != 0, errno == ENOENT,
-              let old = SafeFiles.readPlain(base.appendingPathComponent(lookName).path, max: maxLook),
+        guard lstat(PublicSummaries.folder(in: base).appendingPathComponent(PublicSummaries.lookName).path, &st) != 0, errno == ENOENT,
+              let old = SafeFiles.readPlain(base.appendingPathComponent(PublicSummaries.lookName).path, max: PublicSummaries.maxLook),
               let look = try? JSONDecoder().decode(WidgetLook.self, from: old) else { return }
         // (made only while the name is free: a look saved meanwhile wins)
-        do { try made(folder(in: base).path).create(lookName, encoded(look)) }
+        do { try made(PublicSummaries.folder(in: base).path).create(PublicSummaries.lookName, encoded(look)) }
         catch { agentLog.error("the widget's look wasn't taken over: \(PlainWords.why(error), privacy: .public)") }
     }
 }
@@ -208,6 +211,6 @@ extension WidgetLook {
     func save(base: URL = Store.folder) throws {
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        try PublicSummaries.write(enc.encode(self), as: PublicSummaries.lookName, base: base)
+        try PublicSummariesWriter.write(enc.encode(self), as: PublicSummaries.lookName, base: base)
     }
 }

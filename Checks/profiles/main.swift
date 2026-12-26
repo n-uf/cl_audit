@@ -450,7 +450,7 @@ do {
         // the widget reads its summaries by itself
         // (handed the throwaway folder: by itself it looks in the real home, as its own is its sandbox's)
         let summaries = PublicSummaries.folder(in: Store.folder)
-        check(AgentFiles.load(from: summaries).map(\.id) == on.map(PublicSummaries.surfaceKey) && AgentFiles.allDisabled(in: summaries) == none, "\(what): the widget")
+        check(AgentFiles.load(from: summaries).map(\.id) == on.map(PublicSummariesWriter.surfaceKey) && AgentFiles.allDisabled(in: summaries) == none, "\(what): the widget")
         // capacity: totals of the enabled ones, the widget's message, the menu bar's item
         let inputs = Capacity.inputs(list, record: { _ in nil }, history: { _ in [] })
         let cap = Capacity.model(inputs, now: Date(), calendar: utc), whole = Capacity.model(inputs, now: Date(), calendar: utc, all: true)
