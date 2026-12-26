@@ -1057,8 +1057,9 @@ enum Installer {
     /// Dock icon apps installed (here or in an old location): provably cl_audit's, by a bundle id under
     /// local.usage-n-uf. and the profile id in their Info.plist.
     static func installed() -> [(url: URL, id: String)] {
-        let urls = ([appsFolder] + oldAppsFolders).flatMap {
-            (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
+        // (each path is its folder's as given and a name in it, as appURL makes them, so the two compare as they are)
+        let urls = ([appsFolder] + oldAppsFolders).flatMap { folder in
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map { folder.appendingPathComponent($0) }
         }
         return urls.compactMap { u in
             guard u.pathExtension == "app", let i = info(u), let id = i["UsageAccountID"] as? String,
@@ -1100,14 +1101,21 @@ enum Installer {
     }
 
     /// The fingerprint kept for it; nil: none, or one that can't be read as itself (a link, another file kind, not a fingerprint).
-    static func storedFingerprint(for id: String) -> IconHostIntegrity.Fingerprint? {
+    static func storedFingerprint(for id: String) -> IconHostIntegrity.BundleFingerprint? {
         guard let url = fingerprintURL(for: id),
               let data = try? Folder(fingerprintsFolder.path).read(url.lastPathComponent, max: 4096) else { return nil }
-        return try? JSONDecoder().decode(IconHostIntegrity.Fingerprint.self, from: data)
+        return try? JSONDecoder().decode(IconHostIntegrity.BundleFingerprint.self, from: data)
+    }
+
+    /// Whether the app at `app` still is the one cl_audit made for the profile, by the fingerprint kept for it (none: no). Only then may its
+    /// program be run, or the app be signed anew. A link in the place of the app or of a part of it: no.
+    static func isAsMade(_ app: URL, id: String) -> Bool {
+        guard let expected = storedFingerprint(for: id) else { return false }
+        return !IconHostIntegrity.needsInstall(installed: app, executableName: iconProgram, expected: expected)
     }
 
     /// Written whole or not at all, the owner's only; a link in the file's place is replaced, one in the folder's place refused.
-    private static func store(_ fingerprint: IconHostIntegrity.Fingerprint, for id: String) throws {
+    private static func store(_ fingerprint: IconHostIntegrity.BundleFingerprint, for id: String) throws {
         guard let url = fingerprintURL(for: id) else { throw CocoaError(.fileWriteInvalidFileName) }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(fingerprint)
@@ -1147,9 +1155,14 @@ enum Installer {
 
     private static func syncLocked(_ accounts: [AccountEntry], source: URL, restyled: inout [URL]) -> [String] {
         var log: [String] = []
-        let wanted = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, appURL($0).standardizedFileURL) })
-        for (url, id) in installed() where wanted[id] != url.standardizedFileURL {
+        // (compared as written, no link followed)
+        let wanted = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, appURL($0)) })
+        for (url, id) in installed() where wanted[id]?.path != url.path {
             if let to = wanted[id], let e = accounts.first(where: { $0.id == id }) {
+                guard hasPlainName(e) else {
+                    log.append("couldn't rename \(url.deletingPathExtension().lastPathComponent): the new name can't be an app's")
+                    continue
+                }
                 // (a link where it should go is never written through nor taken away: the app stays under its old name)
                 if fileKind(to) == S_IFLNK {
                     log.append("couldn't rename \(url.deletingPathExtension().lastPathComponent): a link is in the new name's place")
@@ -1227,8 +1240,7 @@ enum Installer {
         guard i["UsageBuild"] as? String == iconStamp(source) else { return true }
         // What the copy says of itself isn't enough: its program and Info.plist must be the ones it was made with. A copy from before
         // fingerprints were kept has none, and is made again once.
-        guard let expected = storedFingerprint(for: e.id) else { return true }
-        return IconHostIntegrity.needsInstall(installed: dst, executableName: iconProgram, expected: expected)
+        return !isAsMade(dst, id: e.id)
     }
 
     /// A short fingerprint of an app's program (the agent's mark says it: Agent.swift).
@@ -1260,8 +1272,7 @@ enum Installer {
     private static func moveLocked(_ from: URL, to: URL, for e: AccountEntry) -> Bool {
         let fm = FileManager.default
         // Only an app that still is what cl_audit made: a new signature and fingerprint would pass a changed one off as cl_audit's
-        guard let made = storedFingerprint(for: e.id),
-              !IconHostIntegrity.needsInstall(installed: from, executableName: iconProgram, expected: made) else { return false }
+        guard isAsMade(from, id: e.id) else { return false }
         if let kind = fileKind(to) {
             // something already at the new name: only a copy of this same profile, or a broken one, may be replaced; never a link
             guard kind == S_IFDIR, info(to).map({ $0["UsageAccountID"] as? String == e.id }) ?? true else { return false }
@@ -1288,8 +1299,20 @@ enum Installer {
     /// What is at `url` itself, a link not followed; nil: nothing is.
     private static func fileKind(_ url: URL) -> mode_t? {
         var st = stat()
-        return lstat(url.path, &st) == 0 ? st.st_mode & S_IFMT : nil
+        return Darwin.lstat(url.path, &st) == 0 ? st.st_mode & S_IFMT : nil
     }
+
+    static func isLink(_ url: URL) -> Bool { fileKind(url) == S_IFLNK }
+
+    /// Nothing at all is at `url`, not even a link that leads nowhere. What can't be looked at counts as something.
+    static func isAbsent(_ url: URL) -> Bool {
+        var st = stat()
+        return Darwin.lstat(url.path, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)
+    }
+
+    /// Whether the profile's name can be an app's: one name in a folder, as AccountEntry.problem asks of it. The profiles file can be edited
+    /// by hand. (By its bytes: as characters, a "/" with a combining mark after it is no "/".)
+    private static func hasPlainName(_ e: AccountEntry) -> Bool { !e.name.utf8.contains { $0 == UInt8(ascii: "/") || $0 == 0 } }
 
     /// What a Dock icon app's Info.plist keeps of cl_audit's: not its address (cl-audit://, which the Capacity widget's click uses: a copy that
     /// claimed it too could be the app macOS opens the address with), nor what only cl_audit asks macOS for.
@@ -1313,7 +1336,7 @@ enum Installer {
 
     private static func installLocked(_ e: AccountEntry, at dst: URL, source: URL) throws {
         let fm = FileManager.default, folder = dst.deletingLastPathComponent()
-        guard fingerprintURL(for: e.id) != nil else { throw CocoaError(.fileWriteInvalidFileName) }
+        guard fingerprintURL(for: e.id) != nil, hasPlainName(e) else { throw CocoaError(.fileWriteInvalidFileName) }
         guard let plist = NSMutableDictionary(contentsOf: source.appendingPathComponent("Contents/Info.plist")) else { throw CocoaError(.fileReadCorruptFile) }
         guard fm.fileExists(atPath: iconHost(in: source).path) else { throw CocoaError(.fileNoSuchFile) }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1488,15 +1511,17 @@ enum Installer {
     static func stop(_ url: URL) {
         let apps = running(url)
         guard !apps.isEmpty else { return }
+        // (off the main thread the run loop has nothing to wait for and returns at once: the wait would spin)
+        func pause(_ seconds: TimeInterval) {
+            if Thread.isMainThread { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) } else { Thread.sleep(forTimeInterval: seconds) }
+        }
         if let id = info(url)?["UsageAccountID"] as? String {
             DistributedNotificationCenter.default().postNotificationName(quietQuitNote, object: id, userInfo: nil, deliverImmediately: true)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            pause(0.3)
         }
         apps.forEach { $0.terminate() }
         let deadline = Date().addingTimeInterval(3)
-        while apps.contains(where: { !$0.isTerminated }) && Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
+        while apps.contains(where: { !$0.isTerminated }) && Date() < deadline { pause(0.1) }
         apps.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
     }
 

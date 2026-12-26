@@ -74,8 +74,8 @@ private enum Descriptors {
 // MARK: - Fingerprint
 
 enum IconHostIntegrity {
-    /// What a bundle is made of, as lowercase hex SHA-256.
-    struct Fingerprint: Equatable, Codable, Sendable {
+    /// What a bundle is made of, as lowercase hex SHA-256. (Not `Fingerprint`: that is an export's, SessionsExport.swift.)
+    struct BundleFingerprint: Equatable, Codable, Sendable {
         /// Of the program's bytes.
         let executableSHA256: String
         /// Of the Info.plist's content in one fixed form (`plistSHA256(of:)`).
@@ -113,19 +113,19 @@ enum IconHostIntegrity {
     static let maxPlistBytes = 256 * 1024
 
     /// Whether `installed` has to be made again: it is missing, can't be read without following a link, is too large, or isn't `expected`.
-    static func needsInstall(installed: URL, executableName: String, expected: Fingerprint) -> Bool {
+    static func needsInstall(installed: URL, executableName: String, expected: BundleFingerprint) -> Bool {
         guard let found = try? fingerprint(of: installed, executableName: executableName) else { return true }
         return found != expected
     }
 
-    static func fingerprint(of bundle: URL, executableName: String) throws -> Fingerprint {
+    static func fingerprint(of bundle: URL, executableName: String) throws -> BundleFingerprint {
         let fd = try openBundle(bundle)
         defer { close(fd) }
         return try fingerprint(ofDirectory: fd, executableName: executableName)
     }
 
     /// The same for a bundle whose folder is open already (it stays the caller's to close).
-    fileprivate static func fingerprint(ofDirectory bundle: Int32, executableName: String) throws -> Fingerprint {
+    fileprivate static func fingerprint(ofDirectory bundle: Int32, executableName: String) throws -> BundleFingerprint {
         guard BundlePlace.isComponent(executableName) else { throw ReadError.invalidExecutableName }
         let contents = try openDirectory("Contents", in: bundle, part: "Contents")
         defer { close(contents) }
@@ -136,7 +136,7 @@ enum IconHostIntegrity {
         try readFile(executableName, in: programs, part: "the program", limit: maxExecutableBytes) { program.update(bufferPointer: $0) }
         var plist: [UInt8] = []
         try readFile("Info.plist", in: contents, part: "Contents/Info.plist", limit: maxPlistBytes) { plist.append(contentsOf: $0) }
-        return Fingerprint(executableSHA256: hex(program.finalize()), plistSHA256: try plistSHA256(of: plist))
+        return BundleFingerprint(executableSHA256: hex(program.finalize()), plistSHA256: try plistSHA256(of: plist))
     }
 
     /// The bundle's own folder. The folders above it may be reached through links (/tmp is one); the bundle itself may not be one.
@@ -473,7 +473,7 @@ enum AtomicBundleSwap {
         withStaged staged: URL,
         lockURL: URL,
         executableName: String,
-        expected: IconHostIntegrity.Fingerprint,
+        expected: IconHostIntegrity.BundleFingerprint,
         timeout: TimeInterval = BundleSwapLock.defaultTimeout,
         verify: ((URL) throws -> Bool)? = nil
     ) throws -> Outcome {
@@ -537,7 +537,7 @@ enum AtomicBundleSwap {
 
     private static func check(
         _ staged: URL, at place: BundlePlace, is id: FileIdentity?, executableName: String,
-        expected: IconHostIntegrity.Fingerprint, verify: ((URL) throws -> Bool)?
+        expected: IconHostIntegrity.BundleFingerprint, verify: ((URL) throws -> Bool)?
     ) throws {
         do {
             let fd = try IconHostIntegrity.openBundle(staged)

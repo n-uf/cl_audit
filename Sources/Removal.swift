@@ -8,6 +8,19 @@ import AppKit
 import audit_ui
 import Combine
 
+/// What came of taking a Dock icon app away.
+enum DockAppRemovalOutcome: Sendable {
+    /// It is gone, or was already.
+    case removed
+    /// The profile wants it again: it was left as it is.
+    case wanted
+    /// Another process was changing the Dock icon apps for the whole wait: worth another try.
+    case busy
+    /// The lock can't be taken (a link or another kind of file in its place, no permission), or the app can't be deleted: another try
+    /// won't help.
+    case failed
+}
+
 enum AccountRemoval {
     static let library = URL(fileURLWithPath: expand("~/Library"))
 
@@ -48,32 +61,44 @@ enum AccountRemoval {
     /// Usage in the Dock off: the profile's Dock icon app goes, with what macOS keeps for it (a login item from older
     /// versions, preferences, caches, saved state, its Launch Services record). Its settings, saved usage and the
     /// agent's alert marks and Dock place stay, so turning it back on brings it back as it was. The agent takes it
-    /// out of the Dock first (DockManager.unpin). False: another process is changing the Dock icon apps, and nothing was removed.
+    /// out of the Dock first (DockManager.unpin). False: the app may still be there (removeDockAppOutcome says why).
     @discardableResult
-    static func removeDockApp(id: String, app: URL) -> Bool {
-        // (no app, no lock: only a fingerprint can be left, and the lock would make the data folder)
-        guard FileManager.default.fileExists(atPath: app.path) else { Installer.removeFingerprint(for: id); return true }
-        guard let lock = try? Installer.lockBundles() else { return false }
+    static func removeDockApp(id: String, app: URL) -> Bool { removeDockAppOutcome(id: id, app: app) == .removed }
+
+    /// The same, with what came of it. Waits for the lock (Installer.bundleLockWait): call it off the main thread where that matters.
+    /// `wanted` is asked once the lock is held: true, and nothing is removed.
+    static func removeDockAppOutcome(id: String, app: URL, unless wanted: () -> Bool = { false }) -> DockAppRemovalOutcome {
+        // (neither an app nor its fingerprint, no lock: it would make the data folder again after an uninstall)
+        if Installer.isAbsent(app), Installer.fingerprintURL(for: id).map(Installer.isAbsent) ?? true { return .removed }
+        let lock: BundleSwapLock
+        do { lock = try Installer.lockBundles() }
+        catch BundleSwapError.lockTimeout { return .busy }
+        catch { return .failed }
         defer { lock.release() }
-        removeDockAppLocked(id: id, app: app)
-        return true
+        guard !wanted() else { return .wanted }
+        return removeDockAppLocked(id: id, app: app) ? .removed : .failed
     }
 
-    /// The same for whoever holds the lock already (Installer.sync).
-    static func removeDockAppLocked(id: String, app: URL) {
+    /// The same for whoever holds the lock already (Installer.sync). A link in the app's place goes, never what it leads to. False: the
+    /// app couldn't be deleted.
+    @discardableResult
+    static func removeDockAppLocked(id: String, app: URL) -> Bool {
         let fm = FileManager.default
-        Installer.removeFingerprint(for: id)
-        guard fm.fileExists(atPath: app.path) else { return }
-        // only a copy made of this build's icon host knows --forget-login-item (an older one would just start)
-        if let this = LegacyCleanup.thisApp, Installer.info(app)?["UsageBuild"] as? String == Installer.iconStamp(this) {
+        defer { Installer.removeFingerprint(for: id) }          // (last: it says whether the app may be run)
+        guard !Installer.isAbsent(app) else { return true }
+        // only a copy made of this build's icon host knows --forget-login-item (an older one would just start), and only one that still is
+        // what cl_audit made is run at all
+        if Installer.isAsMade(app, id: id), let this = LegacyCleanup.thisApp, Installer.info(app)?["UsageBuild"] as? String == Installer.iconStamp(this) {
             Installer.run(app.appendingPathComponent("Contents/MacOS/\(Installer.iconProgram)").path, ["--forget-login-item"])
         }
-        Installer.stop(app)
-        try? fm.removeItem(at: app)
+        // (behind a link is another app, not this one: it isn't stopped)
+        if !Installer.isLink(app) { Installer.stop(app) }
+        try? fm.removeItem(atPath: app.path)
         Installer.run(lsregister, ["-u", app.path])
         Installer.run("/usr/bin/defaults", ["delete", "\(Installer.managerID).\(id)"])
         for u in leftovers(id) where fm.fileExists(atPath: u.path) { try? fm.removeItem(at: u) }
         DockTile.forget(id)
+        return Installer.isAbsent(app)
     }
 
     /// Ids that still have files in ~/Library, or a fingerprint, but no account (left by older versions, or by an app deleted by hand);
@@ -306,13 +331,15 @@ enum LegacyCleanup {
 
     /// The login item each Dock icon copy registered for itself. macOS lets only an app remove its own, so each copy's
     /// program does it (--forget-login-item); only copies of this build know how, so older ones wait for cl_audit to
-    /// update them. Once per copy.
+    /// update them. So does one that isn't as cl_audit made it, or has no fingerprint (an earlier version's): none of these is run, and
+    /// each sync makes them again. Once per copy.
     static func forgetLoginItems(defaults: UserDefaults) {
         guard let app = agentParentApp() else { return }
         let stamp = Installer.iconStamp(app)
         for (url, id) in Installer.installed() {
             let key = "loginItemForgotten.\(id)"
-            guard Installer.info(url)?["UsageBuild"] as? String == stamp, defaults.string(forKey: key) == nil else { continue }
+            guard Installer.info(url)?["UsageBuild"] as? String == stamp, defaults.string(forKey: key) == nil,
+                  Installer.isAsMade(url, id: id) else { continue }
             let ok = Installer.run(url.appendingPathComponent("Contents/MacOS/\(Installer.iconProgram)").path, ["--forget-login-item"]) == 0
             if ok { defaults.set(stamp, forKey: key) }
             agentLog.log("agent: \(id, privacy: .public): old login item \(ok ? "removed" : "not removed", privacy: .public)")

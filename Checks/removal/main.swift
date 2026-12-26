@@ -724,6 +724,249 @@ do {
     put(Installer.fingerprintsFolder.path + "/stray.json", "{}")
     check(sync([]).sorted() == ["cleaned up stray", "removed cl_audit Renamed"] && prints().isEmpty && names().isEmpty, "no profile left: no app, no fingerprint, nor one whose app was gone already")
     check((try? BundleSwapLock.acquire(at: Installer.bundleLockURL, timeout: 0)) != nil, "and the lock is free")
+
+    // 10k. its program is run to forget its login item only while it is as cl_audit made it. The program here is a script that says it ran;
+    // a cl_audit.app without the plug-in has the stamp "unknown", as this check's own folder does, so the app counts as this build's
+    let ran = home + "/ran"
+    let scripted = makeSource("Scripted")
+    try! fm.removeItem(at: Installer.iconHost(in: scripted)); try! fm.removeItem(at: scripted.appendingPathComponent("Contents/PlugIns"))
+    put(Installer.iconHost(in: scripted).path, "#!/bin/sh\necho \"$@\" >> '\(ran)'\n")
+    try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: Installer.iconHost(in: scripted).path)
+    func made() -> Bool {
+        try? fm.removeItem(atPath: ran)
+        return installs(e, at: app, from: scripted) == nil && Installer.isAsMade(app, id: e.id) && there(printFile.path)
+            && Installer.info(app)?["UsageBuild"] as? String == LegacyCleanup.thisApp.map(Installer.iconStamp)
+    }
+    func gone() -> Bool { Installer.isAbsent(app) && Installer.isAbsent(printFile) }
+    check(made() && AccountRemoval.removeDockApp(id: e.id, app: app) && gone(), "a good app is removed, with its fingerprint")
+    check((try? String(contentsOfFile: ran, encoding: .utf8)) == "--forget-login-item\n", "…after its program ran once, to forget its login item")
+    check(made(), "made again")
+    try! Data("#!/bin/sh\necho changed >> '\(ran)'\n".utf8).write(to: program(app))
+    check(AccountRemoval.removeDockApp(id: e.id, app: app) && gone() && !there(ran), "a changed program is never run; the app and its fingerprint go all the same")
+    check(made(), "made again")
+    let behind = link(app)
+    let behindWas = snapshot(behind)
+    check(AccountRemoval.removeDockApp(id: e.id, app: app) && gone() && !there(ran), "nor is one behind a link in the app's place: the link and the fingerprint go")
+    check(!behindWas.isEmpty && snapshot(behind) == behindWas, "…and what the link led to stays")
+    check(made(), "made again")
+    try! fm.removeItem(at: printFile)
+    check(AccountRemoval.removeDockApp(id: e.id, app: app) && gone() && !there(ran), "nor one without a fingerprint")
+    try! fm.createSymbolicLink(atPath: app.path, withDestinationPath: elsewhere.path + "/nowhere")
+    check(AccountRemoval.removeDockApp(id: e.id, app: app) && gone(), "a link that leads nowhere goes too")
+    // (by its text: the agent's own app is needed to run it)
+    let removalText = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/Removal.swift"), encoding: .utf8)) ?? ""
+    let forgets = removalText.range(of: "static func forgetLoginItems(").map { removalText[$0.upperBound...] } ?? ""
+    if let asks = forgets.range(of: "Installer.isAsMade(url, id: id)"), let runs = forgets.range(of: "[\"--forget-login-item\"]") {
+        check(asks.lowerBound < runs.lowerBound, "the agent's own round asks the same before it runs one")
+    } else { check(false, "the agent's own round asks the same before it runs one") }
+
+    // 10l. what came of a removal
+    check(made(), "made again")
+    let good = snapshot(app)
+    func outcome() -> DockAppRemovalOutcome { AccountRemoval.removeDockAppOutcome(id: e.id, app: app) }
+    func leftAlone(_ what: String) { check(snapshot(app) == good && there(printFile.path) && !there(ran), "\(what): the app and its fingerprint are untouched, and nothing was run") }
+    func hold() -> Int32 {
+        let fd = Darwin.open(Installer.bundleLockURL.path, O_RDWR | O_CREAT, 0o600)
+        check(fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0, "another one holds the lock")
+        return fd
+    }
+    func letGo(_ fd: Int32) { flock(fd, LOCK_UN); close(fd) }
+    var held = hold()
+    check(outcome() == .busy, "the lock held for the whole wait: busy"); leftAlone("busy")
+    letGo(held)
+    Installer.bundleLockURL = Store.folder.appendingPathComponent("linked.lock")
+    check(Installer.isLink(Installer.bundleLockURL) && outcome() == .failed, "a link in the lock's place: failed, not busy"); leftAlone("a link")
+    Installer.bundleLockURL = Store.folder.appendingPathComponent("folder.lock")
+    try! fm.createDirectory(at: Installer.bundleLockURL, withIntermediateDirectories: true)
+    check(outcome() == .failed, "a folder in its place: the same"); leftAlone("a folder")
+    Installer.bundleLockURL = realLock.0
+    check(AccountRemoval.removeDockAppOutcome(id: e.id, app: app, unless: { true }) == .wanted, "wanted again by the time the lock is held: left alone"); leftAlone("wanted")
+    try! fm.removeItem(at: app)
+    held = hold()
+    check(outcome() == .busy && there(printFile.path), "a fingerprint left without its app goes only under the lock")
+    letGo(held)
+    check(outcome() == .removed && gone(), "…and then does")
+    held = hold()
+    check(outcome() == .removed, "neither there: removed, without the lock")
+    letGo(held)
+
+    // 10m. names no app can have, and an Applications folder reached through a link
+    for bad in ["../out", "a/b", "a/\u{301}b", "a\0b"] {
+        let odd = AccountEntry(id: "odd", name: bad, label: "ODD", configDir: "~/.claude-odd")
+        check(installs(odd, at: Installer.appURL(odd), from: source) != nil && names().isEmpty && !there(Installer.fingerprintURL(for: "odd")!.path), "no app is made for the name \(bad.debugDescription), nor a folder")
+    }
+    check(sync([e]) == ["installed cl_audit Wired"], "one of a good name is")
+    var slashed = e; slashed.name = "a/b"
+    let whole2 = snapshot(app)
+    check(sync([slashed]).first?.hasPrefix("couldn't rename cl_audit Wired") == true && snapshot(app) == whole2 && names() == ["cl_audit Wired.app"], "a name with a / given to it later: the app stays under its old one")
+    let way = URL(fileURLWithPath: home + "/LinkedApps")
+    try! fm.createSymbolicLink(at: way, withDestinationURL: apps)
+    Installer.appsFolder = way
+    check(sync([e]).isEmpty && snapshot(app) == whole2, "the folder reached through a link: the app there is the profile's, and nothing is moved or made again")
+    Installer.appsFolder = apps
+    check(sync([]) == ["removed cl_audit Wired"] && names().isEmpty, "all gone")
+}
+
+// MARK: 11. Usage in the Dock off: the agent takes the app away (AgentRules)
+/// Stands in for the removal itself: notes each call, and answers as told (the last answer again and again).
+final class Taker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [(id: String, path: String, main: Bool)] = [], answers: [DockAppRemovalOutcome]
+    /// Holds the first call until it is signalled.
+    let first: DispatchSemaphore?
+    init(_ answers: [DockAppRemovalOutcome], holdingFirst: Bool = false) { self.answers = answers; first = holdingFirst ? DispatchSemaphore(value: 0) : nil }
+    var calls: [(id: String, path: String, main: Bool)] { lock.lock(); defer { lock.unlock() }; return seen }
+    func take(_ id: String, _ app: URL) -> DockAppRemovalOutcome {
+        lock.lock()
+        seen.append((id, app.path, Thread.isMainThread))
+        let n = seen.count, answer = answers.count > 1 ? answers.removeFirst() : answers[0]
+        lock.unlock()
+        if n == 1 { first?.wait() }
+        return answer
+    }
+}
+do {
+    let realApps = Installer.appsFolder, realWait = Installer.bundleLockWait, realRead = DockManager.readPins
+    let realDock = (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline)
+    let realClaude = Processes.claudeAppsSeam
+    let domain = "cl_audit-checks-rules-\(getpid())", d = UserDefaults(suiteName: domain)!
+    defer {
+        Installer.appsFolder = realApps; Installer.bundleLockWait = realWait; DockManager.readPins = realRead
+        (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline) = realDock
+        Processes.claudeAppsSeam = realClaude
+        d.removePersistentDomain(forName: domain)
+    }
+    let apps = URL(fileURLWithPath: home + "/RuledApps")
+    Installer.appsFolder = apps
+    Processes.claudeAppsSeam = { [] }
+    DockWriter.lockURL = Store.folder.appendingPathComponent("dock-check.lock"); DockWriter.lockWait = 0.2; DockWriter.inline = true
+    var dock = DockWriter.Lists(pinned: [], recent: [])
+    DockWriter.backend = DockWriter.Backend(read: { dock }, write: { dock = $0 }, restart: {})
+    DockManager.readPins = { dock.pinned }
+    // (this login session seen already: the rules start no Dock icon as at a login)
+    d.set(AgentRules.consoleLoginTime()?.timeIntervalSince1970 ?? 0, forKey: "loginSession")
+
+    let id = "ruled", on = AccountEntry(id: id, name: "Ruled", label: "RULED", configDir: "~/.claude-ruled")
+    var off = on; off.iconHidden = true
+    let other = AccountEntry(id: "other", name: "Other", label: "OTHER", configDir: "~/.claude-other")
+    let app = Installer.appURL(on)
+    check(on.runs.dockIcon && !off.runs.dockIcon, "the profile's switch, on and off")
+    func save(_ list: [AccountEntry]) {
+        put(Store.configURL.path, #"{"accounts":["# + list.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) }.joined(separator: ",") + "]}")
+    }
+    func spin(_ seconds: Double = 5, until done: () -> Bool = { false }) {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+    /// Its app installed and pinned, its switch as `list` has it, and the agent told.
+    func say(_ rules: AgentRules, _ list: [AccountEntry]) {
+        if list.contains(where: { $0.id == id && $0.runs.dockIcon }) { dock.pinned = [DockManager.tile(app)] }
+        save(list); rules.update(list)
+    }
+    func start(_ taker: Taker, retry: TimeInterval) -> AgentRules {
+        try? fm.removeItem(at: apps)
+        put(app.path + "/Contents/keep.txt")
+        try! (["CFBundleIdentifier": "\(Installer.managerID).\(id)", "UsageAccountID": id] as NSDictionary).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        dock.pinned = [DockManager.tile(app)]
+        save([on, other])
+        let rules = AgentRules(defaults: d, removeDockApp: { taker.take($0, $1) }, takeAwayRetry: retry)
+        check(rules.removing.isEmpty && taker.calls.isEmpty, "on and in the Dock: nothing is taken away")
+        return rules
+    }
+
+    // 11a. off, on and off again before the next try
+    do {
+        let taker = Taker([.busy]), rules = start(taker, retry: 60)
+        say(rules, [off, other]); spin { rules.takeAwayWork[id] != nil }
+        let waiting = rules.takeAwayWork[id]
+        check(taker.calls.count == 1 && waiting != nil && rules.removing == [id], "off while another one changes the apps: another try waits")
+        check(taker.calls.allSatisfy { $0.id == id && $0.path == app.path && !$0.main }, "…and none runs on the main thread")
+        say(rules, [on, other])
+        check(waiting?.isCancelled == true && rules.takeAwayWork.isEmpty && rules.removing.isEmpty, "on again: the try is called off, and nothing is being removed")
+        say(rules, [off, other]); spin { taker.calls.count == 2 }
+        check(taker.calls.count == 2 && rules.removing == [id], "off again at once: a removal of its own, not dropped")
+    }
+    // 11b. on and off again while a try still runs: what that one says no longer counts
+    do {
+        let taker = Taker([.failed, .busy], holdingFirst: true), rules = start(taker, retry: 60)
+        say(rules, [off, other]); spin { taker.calls.count == 1 }
+        say(rules, [on, other])
+        check(rules.removing.isEmpty, "on again while it runs: nothing is being removed")
+        say(rules, [off, other]); spin { rules.takeAwayWork[id] != nil }
+        let second = rules.takeAwayWork[id]
+        taker.first?.signal(); spin(0.3)
+        check(taker.calls.count == 2 && second != nil && second?.isCancelled == false && rules.takeAwayWork[id] === second && rules.removing == [id],
+              "the first one's late answer changes nothing of the second's")
+    }
+    // 11c. it went just as it was turned on again: pinned once cl_audit has made it again
+    do {
+        let taker = Taker([.removed], holdingFirst: true), rules = start(taker, retry: 60)
+        say(rules, [off, other]); spin { taker.calls.count == 1 }
+        say(rules, [on, other])
+        dock.pinned = []
+        taker.first?.signal(); spin { !dock.pinned.isEmpty }
+        check(dock.pinned.compactMap(DockManager.path) == [DockManager.key(app)] && rules.removing.isEmpty, "gone just as it was turned on: it gets its pin again")
+    }
+    // 11d. no other try where none helps, and an end to them where one might
+    do {
+        let taker = Taker([.failed]), rules = start(taker, retry: 0.02)
+        say(rules, [off, other]); spin { taker.calls.count == 1 && rules.removing.isEmpty }
+        spin(0.3)
+        check(taker.calls.count == 1 && rules.removing.isEmpty && rules.takeAwayWork.isEmpty, "no lock to be had: one try, and it is over")
+        rules.tick(); spin(0.2)
+        check(taker.calls.count == 1, "…nor does the next look start it over")
+        say(rules, [on, other]); say(rules, [off, other]); spin { taker.calls.count == 2 }
+        check(taker.calls.count == 2, "…but its switch does")
+    }
+    do {
+        let taker = Taker([.busy]), rules = start(taker, retry: 0.02)
+        say(rules, [off, other]); spin { taker.calls.count >= AgentRules.maxTakeAwayAttempts && rules.removing.isEmpty }
+        spin(0.3)
+        check(AgentRules.maxTakeAwayAttempts == 5 && taker.calls.count == 5 && rules.removing.isEmpty && rules.takeAwayWork.isEmpty, "always busy: five tries, then it is over (\(taker.calls.count))")
+        rules.tick(); spin(0.2)
+        check(taker.calls.count == 5, "…and the next look doesn't start them over")
+    }
+    // 11e. renamed between two tries
+    do {
+        let taker = Taker([.busy, .removed]), rules = start(taker, retry: 0.3)
+        say(rules, [off, other]); spin { taker.calls.count == 1 }
+        var renamed = off; renamed.name = "Ruled anew"
+        say(rules, [renamed, other]); spin { taker.calls.count == 2 && rules.removing.isEmpty }
+        check(taker.calls.map(\.path) == [app.path, Installer.appURL(renamed).path] && rules.removing.isEmpty, "a new name between two tries: the next takes the app of that name (\(taker.calls.map(\.path)))")
+    }
+    // 11f. the profile gone between two tries
+    do {
+        let taker = Taker([.busy]), rules = start(taker, retry: 0.2)
+        say(rules, [off, other]); spin { rules.takeAwayWork[id] != nil }
+        let waiting = rules.takeAwayWork[id]
+        say(rules, [other])
+        check(waiting?.isCancelled == true && rules.removing.isEmpty && rules.takeAwayWork.isEmpty, "the profile is gone: its next try is called off")
+        spin(0.5)
+        check(taker.calls.count == 1, "…and none comes")
+    }
+    // 11g. the removal itself, the lock held at first
+    do {
+        _ = start(Taker([.busy]), retry: 60)
+        let rules = AgentRules(defaults: d, takeAwayRetry: 0.2)
+        Installer.bundleLockWait = 0.5
+        let holder = Darwin.open(Installer.bundleLockURL.path, O_RDWR | O_CREAT, 0o600)
+        check(holder >= 0 && flock(holder, LOCK_EX | LOCK_NB) == 0, "another one holds the lock")
+        let from = Date()
+        say(rules, [off, other])
+        let took = Date().timeIntervalSince(from)
+        check(took < 0.4, "the main thread doesn't wait for it (\(took))")
+        spin { rules.takeAwayWork[id] != nil }
+        check(rules.takeAwayWork[id] != nil && there(app.path), "the app is still there, and another try waits")
+        flock(holder, LOCK_UN); close(holder)
+        spin { rules.removing.isEmpty }
+        check(!there(app.path) && rules.removing.isEmpty && rules.takeAwayWork.isEmpty, "the lock free: it is gone")
+        put(app.path + "/Contents/keep.txt")
+        save([on, other])
+        check(AgentRules.removeUnlessWanted(id, app) == .wanted && there(app.path), "on in the profiles file by then: it stays")
+        put(Store.configURL.path, "{ not json")
+        check(AgentRules.removeUnlessWanted(id, app) == .wanted && there(app.path), "nor is it taken away on a file that can't be read")
+    }
 }
 
 print(failed == 0 ? "removal: \(passed) checks passed" : "removal: \(failed) FAILED, \(passed) passed")
