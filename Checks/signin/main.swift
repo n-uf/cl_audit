@@ -680,7 +680,7 @@ MainActor.assumeIsolated {
     let code = home + "/.claude-engine-test"
     let a = Seat(account: UUID().uuidString.lowercased(), organization: UUID().uuidString.lowercased(), email: "u1@example.com")
     let b = Seat(account: UUID().uuidString.lowercased(), organization: UUID().uuidString.lowercased(), email: "u2@example.com")
-    let src = SwitchEngine.scopeDir(wd, SeatID(a)), dst = SwitchEngine.scopeDir(wd, SeatID(b))
+    let src = SwitchLedger.scopeDir(wd, SeatID(a)), dst = SwitchLedger.scopeDir(wd, SeatID(b))
     try? fm.createDirectory(atPath: src, withIntermediateDirectories: true)
     try? fm.createDirectory(atPath: dst, withIntermediateDirectories: true)
     let (i1, i2, i3, i4) = (sid(1), sid(2), sid(3), sid(4))
@@ -736,8 +736,8 @@ MainActor.assumeIsolated {
 
     // placed: the old account's keys off; nothing of it: the bytes as they were
     let plain = Data(#"{"sessionId":"local_x","title":"t","n":1.50}"#.utf8)
-    check((try? SwitchEngine.placed(plain)) == plain, "an entry with nothing of the old account's is kept byte for byte")
-    let cleaned = try! JSONSerialization.jsonObject(with: SwitchEngine.placed(Data(#"{"error":"e","title":"t"}"#.utf8))) as! [String: Any]
+    check((try? SwitchLedger.placed(plain)) == plain, "an entry with nothing of the old account's is kept byte for byte")
+    let cleaned = try! JSONSerialization.jsonObject(with: SwitchLedger.placed(Data(#"{"error":"e","title":"t"}"#.utf8))) as! [String: Any]
     check(cleaned["error"] == nil && cleaned["bridgeSessionIds"] == nil && cleaned["title"] as? String == "t", "error keys off; no Remote Control ids added where there were none")
 
     // the window open: nothing moves
@@ -747,7 +747,7 @@ MainActor.assumeIsolated {
     let placed = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "\(dst)/local_\(i1).json"))) as! [String: Any]
     check(placed["error"] == nil && (placed["bridgeSessionIds"] as? [String]) == [] && placed["title"] as? String == "t" && placed["sessionId"] as? String == "local_\(i1)",
           "an entry placed: same id and title, the old account's error and Remote Control ids gone")
-    check(!fm.fileExists(atPath: "\(src)/local_\(i1).json") && fm.fileExists(atPath: SwitchEngine.root.appendingPathComponent("\(r.id)/parked/local_\(i1).json").path),
+    check(!fm.fileExists(atPath: "\(src)/local_\(i1).json") && fm.fileExists(atPath: SwitchLedger.root.appendingPathComponent("\(r.id)/parked/local_\(i1).json").path),
           "the original is parked in cl_audit's folder, not deleted")
     check(r.steps.allSatisfy(\.done) && r.steps.filter { $0.kind == .entry }.allSatisfy { $0.sha?.count == 64 }, "every step written down and done; full SHA-256")
     check(fm.fileExists(atPath: "\(src)/local_\(i3).json") && fm.fileExists(atPath: "\(src)/local_\(i4).json"), "already there and deleted there: left where they were")
@@ -758,12 +758,12 @@ MainActor.assumeIsolated {
     check(t1 == t1Before + "\n" + pointerLine + "\n", "an old Remote Control pointer: Claude Code's empty one appended, after a newline it lacked")
     check(r.steps.first { $0.kind == .pointer }.map { $0.offset == UInt64(t1Before.utf8.count) && $0.done } ?? false, "the pointer step knows where its bytes went")
     check(try! String(contentsOfFile: t2Path) == t2Before, "an empty pointer: the transcript untouched")
-    let receiptText = try! String(contentsOf: SwitchEngine.root.appendingPathComponent("\(r.id)/receipt.json"))
+    let receiptText = try! String(contentsOf: SwitchLedger.root.appendingPathComponent("\(r.id)/receipt.json"))
     check(!receiptText.contains("@") && !receiptText.contains("email"), "the receipt names accounts by id only")
-    check(SwitchEngine.store.load(r.id)?.finished != nil && SwitchEngine.receipts(profile: "eng").first?.id == r.id && SwitchEngine.unfinished(profile: "eng").count == 1,
+    check(SwitchLedger.store.load(r.id)?.finished != nil && SwitchLedger.receipts(profile: "eng").first?.id == r.id && SwitchLedger.unfinished(profile: "eng").count == 1,
           "the receipt is saved; moved and not linked: unfinished")
     check(r.sidebar == nil && r.backup != nil, "the receipt names its backup; no sidebar is noted (claude-transplant doesn't carry it)")
-    check((try? SwitchEngine.writeNew("\(dst)/local_\(i1).json", Data("x".utf8))) == nil, "a write never goes over an existing file")
+    check((try? SwitchLedger.writeNew("\(dst)/local_\(i1).json", Data("x".utf8))) == nil, "a write never goes over an existing file")
 
     // one switch at a time, and none while claude-transplant holds its lock (a flock)
     let held = try! Flows.takeLock()
@@ -784,7 +784,7 @@ MainActor.assumeIsolated {
           "Undo: the originals are back, the placed copies gone, the target's own untouched")
     check(fm.contents(atPath: "\(src)/scheduled-tasks.json") == tasksSrc && fm.contents(atPath: "\(dst)/scheduled-tasks.json") == tasksDst, "Undo: both task files as before")
     check(try! String(contentsOfFile: t1Path) == t1Before, "Undo: the pointer line comes off, the transcript as it was")
-    check(SwitchEngine.unfinished(profile: "eng").isEmpty, "undone: nothing unfinished")
+    check(SwitchLedger.unfinished(profile: "eng").isEmpty, "undone: nothing unfinished")
 
     // a stop half way: the window opens after the tasks and the first session (the tasks go first); Undo from the receipt
     // puts it all back, the tasks' steps (written before the entries') included
@@ -794,20 +794,20 @@ MainActor.assumeIsolated {
     // the window opens while the backup is made (closed on the first call, open on the second): no receipt, no backup, nothing moved
     do {
         var asked = 0
-        let receiptsBefore = SwitchEngine.receipts(profile: "eng").count
+        let receiptsBefore = SwitchLedger.receipts(profile: "eng").count
         let treeBefore = (try? fm.contentsOfDirectory(atPath: src))?.sorted() ?? []
         let backupsBefore = SessionsBackup.list(profile: "eng").count
         check((try? SwitchEngine.run(plan, windowClosed: { asked += 1; return asked < 2 })) == nil, "the window opening during the backup stops the switch")
-        check(SwitchEngine.receipts(profile: "eng").count == receiptsBefore && SessionsBackup.list(profile: "eng").count == backupsBefore
+        check(SwitchLedger.receipts(profile: "eng").count == receiptsBefore && SessionsBackup.list(profile: "eng").count == backupsBefore
               && ((try? fm.contentsOfDirectory(atPath: src))?.sorted() ?? []) == treeBefore, "...no receipt, no backup, nothing moved")
     }
-    let stopped = SwitchEngine.unfinished(profile: "eng").first
+    let stopped = SwitchLedger.unfinished(profile: "eng").first
     check(stopped?.moved == 1 && stopped?.finished == nil
           && stopped.map { r in r.steps.firstIndex { $0.kind == .tasks }.map { t in r.steps.firstIndex { $0.kind == .entry }.map { t < $0 } ?? false } ?? false } == true
           && stopped?.steps.contains { $0.kind == .tasks && !$0.done } == false && fm.contents(atPath: "\(src)/scheduled-tasks.json") != tasksSrc,
           "stopped: its receipt is unfinished with the tasks moved first and one session")
     _ = try? SwitchEngine.undo(stopped?.id ?? "", windowClosed: { true })
-    check(fm.fileExists(atPath: "\(src)/local_\(i1).json") && !fm.fileExists(atPath: "\(dst)/local_\(i1).json") && SwitchEngine.unfinished(profile: "eng").isEmpty,
+    check(fm.fileExists(atPath: "\(src)/local_\(i1).json") && !fm.fileExists(atPath: "\(dst)/local_\(i1).json") && SwitchLedger.unfinished(profile: "eng").isEmpty,
           "Undo after the stop: the sessions are back")
     check(fm.contents(atPath: "\(src)/scheduled-tasks.json") == tasksSrc && fm.contents(atPath: "\(dst)/scheduled-tasks.json") == tasksDst,
           "Undo after the stop: both task files as before (tasks undone ahead of the entries)")
@@ -825,7 +825,7 @@ MainActor.assumeIsolated {
     // linked: Claude Code on u2, the way back is a switch (Undo refused)
     let r4 = try! SwitchEngine.run(plan, windowClosed: { true })
     SwitchEngine.markLinked(r4.id)
-    check(SwitchEngine.store.load(r4.id)?.linked != nil && (try? SwitchEngine.undo(r4.id, windowClosed: { true })) == nil && SwitchEngine.unfinished(profile: "eng").isEmpty,
+    check(SwitchLedger.store.load(r4.id)?.linked != nil && (try? SwitchEngine.undo(r4.id, windowClosed: { true })) == nil && SwitchLedger.unfinished(profile: "eng").isEmpty,
           "linked: never undone, not unfinished")
     // the profile after (the kept-folder bookkeeping): retired with the kept folders
     #if RETIRED_ONEFOLDER
@@ -892,7 +892,7 @@ MainActor.assumeIsolated {
     // scheduled tasks move also when no session does
     let a2 = Seat(account: UUID().uuidString.lowercased(), organization: UUID().uuidString.lowercased(), email: "u1@example.com")
     let b2 = Seat(account: UUID().uuidString.lowercased(), organization: UUID().uuidString.lowercased(), email: "u2@example.com")
-    let src2 = SwitchEngine.scopeDir(wd, SeatID(a2)), dst2 = SwitchEngine.scopeDir(wd, SeatID(b2))
+    let src2 = SwitchLedger.scopeDir(wd, SeatID(a2)), dst2 = SwitchLedger.scopeDir(wd, SeatID(b2))
     try? fm.createDirectory(atPath: src2, withIntermediateDirectories: true)
     fm.createFile(atPath: "\(src2)/scheduled-tasks.json", contents: Data(#"{"scheduledTasks":[{"id":"only"}]}"#.utf8))
     var e2 = e; e2.id = "eng2"; e2.seat = a2
@@ -936,14 +936,14 @@ MainActor.assumeIsolated {
 
     // a write never goes over a file; an entry from another account loses that account's error keys and Remote Control ids
     let dir = home + "/marks-write"; try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    try? SwitchEngine.writeNew(dir + "/a.json", Data("1".utf8))
-    check((try? SwitchEngine.writeNew(dir + "/a.json", Data("2".utf8))) == nil && fm.contents(atPath: dir + "/a.json") == Data("1".utf8), "writeNew never goes over an existing file")
+    try? SwitchLedger.writeNew(dir + "/a.json", Data("1".utf8))
+    check((try? SwitchLedger.writeNew(dir + "/a.json", Data("2".utf8))) == nil && fm.contents(atPath: dir + "/a.json") == Data("1".utf8), "writeNew never goes over an existing file")
     let raw = Data(#"{"sessionId":"x","error":"e","errorAt":1,"bridgeSessionIds":["b"]}"#.utf8)
-    let placed = (try? SwitchEngine.placed(raw)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    let placed = (try? SwitchLedger.placed(raw)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     check(placed?["error"] == nil && placed?["errorAt"] == nil && (placed?["bridgeSessionIds"] as? [Any])?.isEmpty == true && placed?["sessionId"] as? String == "x",
           "placed: the old account's error keys go and its Remote Control ids are cleared, the rest stays")
     let plain = Data(#"{"sessionId":"y"}"#.utf8)
-    check((try? SwitchEngine.placed(plain)) == plain, "an entry with neither is kept byte for byte")
+    check((try? SwitchLedger.placed(plain)) == plain, "an entry with neither is kept byte for byte")
 
     // a run holding the window keeps it closed; another run of it is refused; stale marks hold nothing
     let win = Launcher.dataDirKey(of: Account(e))
@@ -956,7 +956,7 @@ MainActor.assumeIsolated {
     check(!SwitchMarker.blocks(Account(e)), "released by its own name: the window may open")
     let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
     let me = Processes.executable(of: getpid()) ?? ""
-    try! fm.createDirectory(at: SwitchEngine.root, withIntermediateDirectories: true)
+    try! fm.createDirectory(at: SwitchLedger.root, withIntermediateDirectories: true)
     try! enc.encode(SwitchMarker.Mark(pid: 99_999_9, exe: me, profile: "mk", standby: "restore-aaaa", started: Date())).write(to: SwitchMarker.url(win))
     check(!SwitchMarker.blocks(Account(e)) && SwitchMarker.claim(win, profile: "mk", standby: "repoint-bbbb"), "a mark left by a cl_audit that's gone holds nothing")
     SwitchMarker.release(win)
@@ -1261,7 +1261,7 @@ MainActor.assumeIsolated {
     let wd = home + "/Library/Application Support/Claude-back-test"
     let a = Seat(account: sid(301), organization: sid(302), email: "ultra-1@example.com")
     let b = Seat(account: sid(303), organization: sid(304), email: "ultra-2@example.com")
-    let onB = SwitchEngine.scopeDir(wd, SeatID(b))
+    let onB = SwitchLedger.scopeDir(wd, SeatID(b))
     try? fm.createDirectory(atPath: onB, withIntermediateDirectories: true)
     for n in [311, 312, 313] { fm.createFile(atPath: "\(onB)/local_\(sid(n)).json", contents: Data(#"{"title":"t"}"#.utf8)) }   // 313 started on ultra-2
     var m = AccountEntry(id: "bk2", name: "Main", label: "M", configDir: home + "/.claude-bk2"); m.seat = b
@@ -1269,7 +1269,7 @@ MainActor.assumeIsolated {
     let back1 = StandbyAccount(email: "ultra-1@example.com", seat: a, configDir: nil, id: "s1")
     m.standby = [back1]
     if case .success(let p) = SwitchEngine.plan(m, standby: back1), let r = try? SwitchEngine.run(p, windowClosed: { true }) {
-        let onA = SwitchEngine.scopeDir(wd, SeatID(a))
+        let onA = SwitchLedger.scopeDir(wd, SeatID(a))
         check(p.move.count == 3 && [311, 312, 313].allSatisfy { fm.fileExists(atPath: "\(onA)/local_\(sid($0)).json") } && r.moved == 3,
               "switch back: every session goes back, the one started on the second account too")
     } else { check(false, "switch back plan") }
@@ -1904,7 +1904,7 @@ do {
 do {
     SettingsModel.followsDock = false
     SessionsRestore.runningSessions = { [] }
-    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root)
+    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root)
     func u(_ n: Int) -> String { "00000000-0000-4000-8000-" + String(format: "%012d", n) }
     func put(_ path: String, _ text: String) {
         try? fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -1968,9 +1968,9 @@ do {
     check(m.restoreRunner(key) !== rr && m.restoreRunner(key).phase == .ready, "an undone restore starts over when asked for again")
 
     // an old switch (26.11.13) that stopped half way no longer holds a restore back (the one-folder model)
-    var half = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "bb"), profile: "bb", standby: "s2", dataDir: wd, from: SeatID(sa), to: SeatID(sb), started: Date())
+    var half = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "bb"), profile: "bb", standby: "s2", dataDir: wd, from: SeatID(sa), to: SeatID(sb), started: Date())
     half.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
-    let hdir = SwitchEngine.root.appendingPathComponent(half.id)
+    let hdir = SwitchLedger.root.appendingPathComponent(half.id)
     try! fm.createDirectory(at: hdir, withIntermediateDirectories: true)
     let henc = JSONEncoder(); henc.dateEncodingStrategy = .iso8601
     try! henc.encode(half).write(to: hdir.appendingPathComponent("receipt.json"))
@@ -2018,7 +2018,7 @@ do {
 do {
     SettingsModel.followsDock = false
     SessionsRestore.runningSessions = { [] }
-    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root)
+    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root)
     func u(_ n: Int) -> String { "00000000-0000-4000-8000-" + String(format: "%012d", n) }
     func put(_ path: String, _ text: String) {
         try? fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -2426,7 +2426,7 @@ do {
 do {
     SettingsModel.followsDock = false
     SessionsRestore.runningSessions = { [] }
-    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root)
+    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root)
     func settle2(_ done: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(20)
         while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -2505,7 +2505,7 @@ do {
 do {
     SettingsModel.followsDock = false
     SessionsRestore.runningSessions = { [] }
-    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root)
+    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root)
     func settle3(_ done: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(20)
         while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -2572,7 +2572,7 @@ do {
 do {
     SettingsModel.followsDock = false
     SessionsRestore.runningSessions = { [] }
-    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root)
+    try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root)
     func settleE(line: Int = #line, _ done: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(40)
         while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -2590,7 +2590,7 @@ do {
         var out: [String] = []
         for case let r as String in e {
             var isDir: ObjCBool = false
-            if fm.fileExists(atPath: dir + "/" + r, isDirectory: &isDir), !isDir.boolValue { out.append("\(r)=\(SwitchEngine.sha(fm.contents(atPath: dir + "/" + r) ?? Data()))") }
+            if fm.fileExists(atPath: dir + "/" + r, isDirectory: &isDir), !isDir.boolValue { out.append("\(r)=\(SwitchLedger.sha(fm.contents(atPath: dir + "/" + r) ?? Data()))") }
         }
         return out.sorted().joined(separator: "\n")
     }
@@ -2783,7 +2783,7 @@ MainActor.assumeIsolated {
     let code = home + "/.claude-safety", other = home + "/.claude-safety-other"
     let a = Seat(account: sid(901), organization: sid(902), email: "u1@example.com")
     let b = Seat(account: sid(903), organization: sid(904), email: "u2@example.com")
-    let src = SwitchEngine.scopeDir(wd, SeatID(a)), dst = SwitchEngine.scopeDir(wd, SeatID(b))
+    let src = SwitchLedger.scopeDir(wd, SeatID(a)), dst = SwitchLedger.scopeDir(wd, SeatID(b))
     for d in [src, dst, code + "/projects/-p", other] { try? fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
     writeClaudeJSON(code, a); writeClaudeJSON(other, b)
     fm.createFile(atPath: code + "/.credentials.json", contents: Data(#"{"claudeAiOauth":{"accessToken":"sample-a"}}"#.utf8))

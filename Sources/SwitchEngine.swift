@@ -43,7 +43,6 @@
 //   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-import CryptoKit
 import Foundation
 import ProfileCore
 
@@ -71,144 +70,15 @@ struct SwitchPlan: Equatable {
     var finishLine = false
     var entry: AccountEntry? = nil      // cl_audit's record of the profile, for the backup
 
-    var sourceDir: String { SwitchEngine.scopeDir(dataDir, SeatID(from)) }
-    var targetDir: String { SwitchEngine.scopeDir(dataDir, SeatID(to)) }
+    var sourceDir: String { SwitchLedger.scopeDir(dataDir, SeatID(from)) }
+    var targetDir: String { SwitchLedger.scopeDir(dataDir, SeatID(to)) }
     /// The two accounts' folders the sessions move between (SessionTransfer).
     var scopes: SessionTransfer.Scopes { SessionTransfer.Scopes(dataDir: dataDir, codeDir: codeDir, from: SeatID(from), to: SeatID(to)) }
     /// Anything to move at all (otherwise the switch only signs in again).
     var moves: Bool { !move.isEmpty || tasks > 0 }
 }
 
-// (SeatID, an account and organisation by their ids only, is ProfileCore's: Core/Identity.swift)
-
-/// The record of one switch, in cl_audit's folder (switches/<id>/receipt.json), saved before and after every step.
-struct SwitchReceipt: StoredReceipt, Equatable {
-    var id: String
-    var profile: String
-    var standby: String
-    var dataDir: String
-    var from: SeatID
-    var to: SeatID
-    var started: Date
-    var finished: Date?                 // every step done
-    var linked: Date?                   // the profile worked on the new account: from then on, the way back was a switch
-    var undone: Date?
-    var steps: [Step] = []
-    var problems: [String] = []
-    /// The moved sessions' groups and pins on the old account, noted before the move (SwitchSidebar.swift).
-    var sidebar: SidebarPlan?
-    /// The backup made right before anything moved (SessionsBackup.swift), by its id; the backup names this switch too.
-    /// nil: none (the sessions weren't moved, or the receipt is from before backups).
-    var backup: String?
-    /// The folder that backup is in (General ▸ Backups at the time): a later change of that folder doesn't lose it.
-    var backupPlace: String?
-    /// The receipt of the switch this one switched back ("Undo this switch", 26.11.13 and earlier).
-    var undoes: String?
-    /// The entries a running Claude Code owned, left where they were ("local_<id>.json").
-    var held: [String]?
-    /// Undo ran but left these as they were (outside the switch's places, changed since, or couldn't be taken away): only
-    /// partly undone, and still open for another Undo.
-    var left: [String]?
-    var partlyUndone: Date?
-    /// How many scheduled tasks the tasks' step moved (written down with the step; nil for older receipts).
-    var tasksMoved: Int?
-    /// How many names shaped like an entry, but not one, were left in place (SessionTransfer.odd; nil: none, or older).
-    var leftInPlace: Int?
-    /// The switch closed the profile's Claude window for its move (nil: it was closed already, or an older receipt). It stays
-    /// closed while the moved sessions aren't linked, and opens again once the switch is settled (SwitchEngine.settled).
-    var closedWindow: Bool?
-    /// A finish line (SwitchPlan.finishLine): the folder was on `to` before the move, so the folder being on it says nothing
-    /// about the move; linkReached never links one that hasn't finished (a stop keeps Undo), the run's own end links it.
-    var finishLine: Bool?
-
-    /// What this switch still has moved now: its placed session entries still where it put them, unchanged, and its
-    /// scheduled tasks while the new account's task file is still as it wrote it. (Undo takes them back; after a partial
-    /// Undo, only what's left counts.)
-    func stillMoved() -> (sessions: Int, tasks: Int) {
-        let fm = FileManager.default
-        let sessions = steps.filter { $0.kind == .entry && $0.done && fm.fileExists(atPath: $0.path) }.count
-        // each task file still as this switch wrote it: the tasks are out of the old account (and, once the second is
-        // written, in the new one); a stop between the two leaves them in neither, which Undo puts back too
-        let asWritten = steps.contains { $0.kind == .tasks && $0.done && SafeRead.whole($0.path).map(SwitchEngine.sha) == $0.sha }
-        return (sessions, asWritten ? (tasksMoved ?? 1) : 0)
-    }
-
-    /// Something was moved, and the switch was neither linked nor undone: Undo still applies.
-    var unfinished: Bool { undone == nil && linked == nil && leftAsIs == nil && !steps.isEmpty }
-    /// Linked within the last day (nil: not linked): how long a switch's finish line lasts (AccountSettings.switchTarget,
-    /// the resolver's split). A link dated ahead of `now` (the clock was set back) counts only within five minutes of it,
-    /// so it never keeps the finish line until the clock catches up.
-    func linkedLately(now: Date) -> Bool? { linked.map { (-300 ... 24 * 3600).contains(now.timeIntervalSince($0)) } }
-    /// "Leave it as it is": the person closed it as it stands (Undo no longer applies; nothing is moved).
-    var leftAsIs: Date?
-    var moved: Int { steps.filter { $0.kind == .entry && $0.done }.count }
-
-    struct Step: Codable, Equatable {
-        enum Kind: String, Codable { case entry, tasks, pointer }
-        var kind: Kind
-        var path: String                // entry: where it's placed; tasks: the task file; pointer: the transcript
-        var sha: String?                // SHA-256 of what this step leaves there (pointer: of the bytes appended)
-        var parked: String?             // entry: where its original goes; tasks: the backup of the file before
-        var original: String?           // entry: where the original was
-        var existed = true              // tasks: the file was there before
-        var offset: UInt64? = nil       // pointer: where the appended bytes start (nil once unknown)
-        var bytes: String? = nil        // pointer: the appended bytes, base64
-        var dev: UInt64? = nil          // pointer: the transcript's identity
-        var ino: UInt64? = nil
-        var done = false                // written down before acting, marked done after
-        var refused: Bool? = nil        // tasks: the write was refused (the file had changed) or put back: nothing to undo
-    }
-}
-
-enum SwitchError: Error, Equatable, CustomStringConvertible {
-    case notReady(String), busy(String), windowOpen, failed(String)
-    /// The backup before the move couldn't be made (or the window opened while it was): nothing moved.
-    case backup(String)
-    var description: String {
-        switch self {
-        case .notReady(let s), .busy(let s), .failed(let s), .backup(let s): return s
-        case .windowOpen: return "The profile's Claude window opened during the switch; stopped. Undo puts back what moved."
-        }
-    }
-}
-
 enum SwitchEngine {
-    /// The window's folder of sessions for one account and organisation.
-    static func scopeDir(_ dataDir: String, _ s: SeatID) -> String {
-        (expand(dataDir) as NSString).appendingPathComponent("claude-code-sessions/\(s.account)/\(s.organization)")
-    }
-
-    /// Where the old switches' receipts are, and the window marks and the lock.
-    static var root: URL { Store.folder.appendingPathComponent("switches") }
-
-    // MARK: a session entry in another account's folder
-
-    /// The old account's error keys go; its Remote Control ids are cleared. An entry with neither is kept byte for byte.
-    static let accountErrorKeys = ["error", "errorAt", "priorErrorMark"]
-
-    static func placed(_ original: Data) throws -> Data {
-        guard var j = try JSONSerialization.jsonObject(with: original) as? [String: Any] else { throw SwitchError.failed("not a session entry") }
-        let errors = accountErrorKeys.filter { j[$0] != nil }
-        let bridges = (j["bridgeSessionIds"] as? [Any]).map { !$0.isEmpty } ?? false
-        guard !errors.isEmpty || bridges else { return original }
-        for k in errors { j.removeValue(forKey: k) }
-        if bridges { j["bridgeSessionIds"] = [String]() }
-        return try JSONSerialization.data(withJSONObject: j, options: [.withoutEscapingSlashes])
-    }
-
-    /// A new file, never over an existing one: written to a private temp file beside it, then linked into place (CreateOnly).
-    static func writeNew(_ path: String, _ data: Data) throws {
-        let dir = (path as NSString).deletingLastPathComponent, leaf = (path as NSString).lastPathComponent
-        let tmp = (dir as NSString).appendingPathComponent(".\(leaf).\(UUID().uuidString).tmp")
-        switch CreateOnly.write(data, as: path, temp: tmp, sync: false) {
-        case .created: return
-        case .exists: throw SwitchError.failed("\(leaf) is already there")
-        // (never the folder's path: it holds the account's and the organisation's ids, which nothing shown may name)
-        case .notMade, .notWhole: throw SwitchError.failed("couldn't write in the account's sessions folder")
-        case .failed: throw SwitchError.failed("couldn't place \(leaf)")
-        }
-    }
-
     // MARK: scheduled tasks
 
     // (the task file's one owner is TaskRegistry: reading, the twin rule, the joined files and the compare-and-swap writes)
@@ -277,7 +147,7 @@ enum SwitchEngine {
         if let why = Flows.blocker(profile: p.profile, for: .switching) { throw SwitchError.notReady(why) }
         // a link put in since the plan is refused all the same
         if let why = linkProblem(p) { throw SwitchError.notReady(why) }
-        var r = SwitchReceipt(id: receiptID(now, p.profile), profile: p.profile, standby: p.standby, dataDir: p.dataDir,
+        var r = SwitchReceipt(id: SwitchLedger.receiptID(now, p.profile), profile: p.profile, standby: p.standby, dataDir: p.dataDir,
                               from: SeatID(p.from), to: SeatID(p.to), started: now)
         r.held = p.held.isEmpty ? nil : p.held
         r.leftInPlace = p.odd.isEmpty ? nil : p.odd.count
@@ -302,11 +172,11 @@ enum SwitchEngine {
         }
         // old backups age out once this one is made, also when the switch stops
         defer { if p.moves { SessionsBackup.prune(profile: p.profile, place: place) } }
-        let dir = root.appendingPathComponent(r.id)
+        let dir = SwitchLedger.root.appendingPathComponent(r.id)
         do {
             try FileManager.default.createDirectory(at: dir.appendingPathComponent("parked"), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            try store.save(r)
+            try SwitchLedger.store.save(r)
         } catch {
             // no receipt: nothing names the backup, and nothing moved
             if let id = r.backup { SessionsBackup.discard(profile: p.profile, id: id, place: place) }
@@ -318,11 +188,11 @@ enum SwitchEngine {
             try moveAll(p, &r, dir: dir, windowClosed: windowClosed)
         } catch {
             r.problems.append(PlainWords.why(error))
-            try? store.save(r)
+            try? SwitchLedger.store.save(r)
             throw error
         }
         r.finished = Date()
-        try store.save(r)
+        try SwitchLedger.store.save(r)
         return r
     }
 
@@ -330,7 +200,7 @@ enum SwitchEngine {
     private static func moveAll(_ p: SwitchPlan, _ r: inout SwitchReceipt, dir: URL, windowClosed: () -> Bool) throws {
         guard p.moves else { return }
         try SessionTransfer.move(p.scopes, entries: p.move, tasks: p.tasks, record: &r, work: dir, windowClosed: windowClosed,
-                                 save: { try store.save($0) })
+                                 save: { try SwitchLedger.store.save($0) })
     }
 
     /// Why a transcript may be being written, or nil (SessionTransfer.busy).
@@ -353,7 +223,7 @@ enum SwitchEngine {
         let lock = try Flows.takeLock()
         defer { lock.release() }
         guard windowClosed() else { throw SwitchError.notReady("Quit the profile's Claude window first, then Undo.") }
-        guard var r = store.load(id) else { throw SwitchError.failed("No receipt for that switch.") }
+        guard var r = SwitchLedger.store.load(id) else { throw SwitchError.failed("No receipt for that switch.") }
         guard r.undone == nil else { return r }
         guard r.linked == nil else { throw SwitchError.notReady("That switch finished; the way back is a switch the other way.") }
         // receipt.json is a file on disk: every path it names must be one of this switch's own places, or it's left alone
@@ -366,7 +236,7 @@ enum SwitchEngine {
             // the window must stay closed for every step, as for the switch itself
             guard windowClosed() else {
                 r.problems.append("The profile's Claude window opened during Undo; stopped. Undo again once it's closed.")
-                try? store.save(r)
+                try? SwitchLedger.store.save(r)
                 throw SwitchError.windowOpen
             }
             if let why = places.outside(step) { r.problems.append("\(name): \(why); left as it is"); left.append(name); continue }
@@ -375,15 +245,15 @@ enum SwitchEngine {
         }
         // anything parked that the steps don't name (a stop between parking and saving): back where it came from
         if places.scopesOK {
-            try SessionTransfer.returnParked(parkedDir: root.appendingPathComponent("\(r.id)/parked").path, source: scopeDir(r.dataDir, r.from),
-                                             record: &r, windowClosed: windowClosed, save: { try store.save($0) })
+            try SessionTransfer.returnParked(parkedDir: SwitchLedger.root.appendingPathComponent("\(r.id)/parked").path, source: SwitchLedger.scopeDir(r.dataDir, r.from),
+                                             record: &r, windowClosed: windowClosed, save: { try SwitchLedger.store.save($0) })
         }
         if left.isEmpty {
             r.undone = Date(); r.left = nil; r.partlyUndone = nil
         } else {
             r.left = left; r.partlyUndone = Date()           // not undone: it stays open (unfinished) for another Undo
         }
-        try store.save(r)
+        try SwitchLedger.store.save(r)
         return r
     }
 
@@ -391,22 +261,11 @@ enum SwitchEngine {
     /// profile's Claude window again here when the switch closed it (ClaudeWindow.afterSwitch). Nothing by default (the checks).
     nonisolated(unsafe) static var settled: (SwitchReceipt) -> Void = { _ in }
 
-    /// The first process to open a settled switch's window again (the app or the agent, both told): true once per switch, by
-    /// a file made create-only in the switch's own folder (taken away with it).
-    static func claimReopen(_ id: String) -> Bool {
-        guard !id.isEmpty, !id.contains("/"), id != "..", id != "." else { return false }
-        let path = root.appendingPathComponent(id).appendingPathComponent("reopened").path
-        let fd = Darwin.open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return false }
-        close(fd)
-        return true
-    }
-
     /// The unsettled switch that closed this window, if any: it moved sessions that aren't linked yet, so the Claude app must
     /// not run on them; the window stays closed until the switch is settled (Launcher.openClaude asks this).
     static func keepsClosed(_ account: Account) -> SwitchReceipt? {
         let key = Launcher.dataDirKey(of: account)
-        return receipts().first { $0.unfinished && $0.closedWindow == true && FolderKey.canonical($0.dataDir) == key }
+        return SwitchLedger.keepsClosed { FolderKey.canonical($0) == key }
     }
 
     /// The places a switch's Undo may touch, from what cl_audit knows rather than from receipt.json alone: the two
@@ -453,7 +312,7 @@ enum SwitchEngine {
     }
 
     static func undoPlaces(_ r: SwitchReceipt) -> UndoPlaces {
-        let own = root.appendingPathComponent(r.id).path
+        let own = SwitchLedger.root.appendingPathComponent(r.id).path
         let e = (Store.loadChecked() ?? Store.load()).first { $0.id == r.profile }
         let projects = e.map { (expand($0.configDir) as NSString).appendingPathComponent("projects") }
         // the receipt's data folder must be one the profile's window uses (its own, or the usual app's)
@@ -463,7 +322,7 @@ enum SwitchEngine {
         guard ids, dirs.contains((expand(r.dataDir) as NSString).standardizingPath) else {
             return UndoPlaces(from: nil, to: nil, own: own, projects: projects)
         }
-        var places = UndoPlaces(from: scopeDir(r.dataDir, r.from), to: scopeDir(r.dataDir, r.to), own: own, projects: projects)
+        var places = UndoPlaces(from: SwitchLedger.scopeDir(r.dataDir, r.from), to: SwitchLedger.scopeDir(r.dataDir, r.to), own: own, projects: projects)
         // a scope folder (or a part above it) that is a link: none of it is touched
         let sessions = (expand(r.dataDir) as NSString).appendingPathComponent("claude-code-sessions")
         for s in [r.from, r.to] {
@@ -480,7 +339,7 @@ enum SwitchEngine {
     /// window during Undo, and another run on it is refused.
     @discardableResult
     static func undoHolding(_ id: String, account: Account, windowClosed: () -> Bool) throws -> SwitchReceipt {
-        let window = Launcher.dataDirKey(of: account), profile = store.load(id)?.profile ?? "", name = "undo-\(id)"
+        let window = Launcher.dataDirKey(of: account), profile = SwitchLedger.store.load(id)?.profile ?? "", name = "undo-\(id)"
         guard SwitchMarker.claim(window, profile: profile, standby: name) else {
             throw SwitchError.busy("Another run on the profile's Claude window is under way (a restore, an import or a switch).")
         }
@@ -491,65 +350,7 @@ enum SwitchEngine {
         return r
     }
 
-    // MARK: receipts
-
-    /// "20261105-153012-a3f9-main": when, a short random part (two runs in one second never share a folder), whose. Restore
-    /// receipts are named the same way.
-    static func receiptID(_ d: Date, _ profile: String) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"
-        return "\(f.string(from: d))-\(UUID().uuidString.prefix(4).lowercased())-\(profile)"
-    }
-
-    /// The switches' receipts: switches/<id>/receipt.json (the folder also holds the window marks and the lock).
-    static var store: ReceiptStore<SwitchReceipt> { ReceiptStore(root: root, layout: .folders(file: "receipt.json")) }
-
-    /// A profile's switches, newest first.
-    static func receipts(profile: String) -> [SwitchReceipt] {
-        cachedList { $0.hasSuffix("-\(profile)") }.filter { $0.profile == profile }
-    }
-
-    /// Every profile's switches, newest first.
-    static func receipts() -> [SwitchReceipt] {
-        cachedList { !$0.hasPrefix(".") && !$0.hasSuffix(".json") }
-    }
-
-    /// A receipt file as last read: its inode, size and modification time (a save replaces the file whole, so any change
-    /// shows here), and what it decoded to.
-    private struct Cached { let ino: UInt64; let size: Int64; let mtime: timespec; let receipt: ReceiptStore<SwitchReceipt>.Ordered? }
-    private static let cacheLock = NSLock()
-    nonisolated(unsafe) private static var cache: [String: Cached] = [:]
-    #if CL_AUDIT_TESTING
-    /// A check's seam: the receipt ids the cache holds now. Only a test build (compiled with -D CL_AUDIT_TESTING) has it.
-    static var cachedIDs: Set<String> { cacheLock.lock(); defer { cacheLock.unlock() }; return Set(cache.keys) }
-    #endif
-
-    /// The store's receipts `include` takes, newest first, each decoded again only when its file changed: the agent's and
-    /// the pages' ticks ask every few seconds, and most of the time nothing has. An id `include` takes that is no longer
-    /// there leaves the cache, on a profile's read as on the whole list's.
-    private static func cachedList(_ include: @escaping (String) -> Bool) -> [SwitchReceipt] {
-        let s = store
-        let ids = s.ids(include)
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        cache = cache.filter { ids.contains($0.key) || !include($0.key) }
-        var out: [ReceiptStore<SwitchReceipt>.Ordered] = []
-        for id in ids {
-            var st = stat()
-            guard lstat(s.url(id).path, &st) == 0 else { cache[id] = nil; continue }
-            if let c = cache[id], c.ino == st.st_ino, c.size == st.st_size,
-               c.mtime.tv_sec == st.st_mtimespec.tv_sec, c.mtime.tv_nsec == st.st_mtimespec.tv_nsec {
-                if let r = c.receipt { out.append(r) }
-                continue
-            }
-            let r = s.loadOrdered(id)
-            cache[id] = Cached(ino: st.st_ino, size: st.st_size, mtime: st.st_mtimespec, receipt: r)
-            if let r { out.append(r) }
-        }
-        // (the store's own order: two switches started in one second in the order they were made)
-        return out.sorted(by: ReceiptStore<SwitchReceipt>.newestFirst).map(\.receipt)
-    }
-
-    /// A profile's switches that moved something and were neither linked nor undone, newest first.
-    static func unfinished(profile: String) -> [SwitchReceipt] { receipts(profile: profile).filter(\.unfinished) }
+    // MARK: settling
 
     /// Claude Code signed in as the new account: the profile works on it, and the way back is a switch.
     /// Every unfinished switch whose profile reached the account it went for, by the profile's record or by what its
@@ -558,7 +359,7 @@ enum SwitchEngine {
     /// holds up the next switch. Called with the profiles' noting (FolderRules.noteAccounts). The ids linked.
     @discardableResult
     static func linkReached(_ accounts: [AccountEntry], signedIn: (String) -> Seat? = Account.signedInSeat, now: Date = Date()) -> [String] {
-        let open = receipts().filter(\.unfinished)
+        let open = SwitchLedger.receipts().filter(\.unfinished)
         guard !open.isEmpty else { return [] }
         func reached(_ want: SeatID, _ s: Seat?) -> Bool { want.sameIgnoringCase(s) }      // (case doesn't count here, as before)
         var linked: [String] = []
@@ -579,9 +380,9 @@ enum SwitchEngine {
     static func leaveAsIs(_ id: String, now: Date = Date()) throws -> String {
         let lock = try Flows.takeLock()
         defer { lock.release() }
-        guard var r = store.load(id), r.unfinished else { return "" }
+        guard var r = SwitchLedger.store.load(id), r.unfinished else { return "" }
         r.leftAsIs = now
-        try store.save(r)
+        try SwitchLedger.store.save(r)
         settled(r)
         // after a partial Undo only what it left where the switch put it counts (the rest is back already); the backup is
         // not named: it may age out (the backups' keep rules), so nothing is promised about it
@@ -593,13 +394,8 @@ enum SwitchEngine {
     }
 
     static func markLinked(_ id: String, now: Date = Date()) {
-        guard var r = store.load(id), r.linked == nil, r.undone == nil, r.leftAsIs == nil else { return }
-        r.linked = now
-        guard (try? store.save(r)) != nil else { return }
-        settled(r)
+        if let r = SwitchLedger.markLinked(id, now: now) { settled(r) }
     }
-
-    static func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
 
     // (one writer at a time: cl_audit's lock and claude-transplant's, Flows.takeLock)
 }
@@ -613,7 +409,7 @@ enum SwitchEngine {
 enum SwitchMarker {
     struct Mark: Codable, Equatable { var pid: Int32; var exe: String; var profile: String; var standby: String; var started: Date }
 
-    static func url(_ window: String) -> URL { SwitchEngine.root.appendingPathComponent("active-\(Account.sha8(window)).json") }
+    static func url(_ window: String) -> URL { SwitchLedger.root.appendingPathComponent("active-\(Account.sha8(window)).json") }
 
     private static func read(_ file: URL) -> Mark? {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
@@ -632,13 +428,13 @@ enum SwitchMarker {
 
     /// Every mark whose cl_audit still runs, on any window.
     static func all() -> [Mark] {
-        ((try? FileManager.default.contentsOfDirectory(at: SwitchEngine.root, includingPropertiesForKeys: nil)) ?? [])
+        ((try? FileManager.default.contentsOfDirectory(at: SwitchLedger.root, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("active-") && $0.pathExtension == "json" }.compactMap(read).filter(live)
     }
 
     /// Takes away every mark whose cl_audit is gone (at cl_audit's start).
     static func sweep() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: SwitchEngine.root, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(at: SwitchLedger.root, includingPropertiesForKeys: nil)) ?? []
         for f in files where f.lastPathComponent.hasPrefix("active-") && f.pathExtension == "json" {
             if read(f).map(live) != true { try? FileManager.default.removeItem(at: f) }
         }
@@ -649,7 +445,7 @@ enum SwitchMarker {
         if let m = current(window), m.pid != getpid() || m.profile != profile || m.standby != standby { return false }
         guard let exe = Processes.executable(of: getpid()) else { return false }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? FileManager.default.createDirectory(at: SwitchEngine.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.createDirectory(at: SwitchLedger.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard let d = try? enc.encode(Mark(pid: getpid(), exe: exe, profile: profile, standby: standby, started: Date())) else { return false }
         return (try? d.write(to: url(window), options: .atomic)) != nil
     }

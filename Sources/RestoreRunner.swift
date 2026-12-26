@@ -610,7 +610,7 @@ final class RestoreRunner: ObservableObject {
 
     /// For each switch's backup, the account that switch went to: "ultra-2" (the receipt names it by id only).
     static func targetWord(_ m: SessionsBackup.Manifest?, for e: AccountEntry) -> String? {
-        guard let m, case .beforeSwitch(let rid) = m.kind, let r = SwitchEngine.store.load(rid) else { return nil }
+        guard let m, case .beforeSwitch(let rid) = m.kind, let r = SwitchLedger.store.load(rid) else { return nil }
         let seats = [e.seat] + e.standby.map(\.seat)
         let emails = [e.seat?.email] + e.standby.map { $0.seat?.email ?? $0.email }
         guard let i = seats.firstIndex(where: { r.to.same($0) }), let email = emails[i] else { return nil }

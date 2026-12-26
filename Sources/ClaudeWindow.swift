@@ -61,7 +61,7 @@ enum ClaudeWindow {
     /// Claude window on and nothing has opened it since. While a run still marks the window (the switch's own runner until it
     /// ends, an Undo until it lets go, another run such as a restore) it waits, every half second for ten minutes at most, and opens it once the
     /// mark is gone; never in its place (no jump to that run's page). Once per switch, whichever process gets there first (the
-    /// app or the agent, SwitchEngine.claimReopen). `activate`: false in the agent. Set as SwitchEngine.settled by both.
+    /// app or the agent, SwitchLedger.claimReopen). `activate`: false in the agent. Set as SwitchEngine.settled by both.
     static func afterSwitch(_ r: SwitchReceipt, activate: Bool) {
         guard r.closedWindow == true else { return }
         let until = Date().addingTimeInterval(reopenWait)
@@ -73,7 +73,7 @@ enum ClaudeWindow {
                 DispatchQueue.main.asyncAfter(deadline: .now() + reopenEvery) { attempt() }
                 return
             }
-            guard !isOpen(a), SwitchEngine.claimReopen(r.id) else { return }
+            guard !isOpen(a), SwitchLedger.claimReopen(r.id) else { return }
             open(a, activate: activate)
         }
         DispatchQueue.main.async { attempt() }

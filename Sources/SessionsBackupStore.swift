@@ -190,8 +190,8 @@ extension SessionsBackup {
         func inside(_ dir: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") } }
         func isThere(_ u: URL) -> Bool { var st = stat(); return lstat(u.path, &st) == 0 }
         var ids = Set<String>(), whole = Set<String>(), unread: [String] = []
-        for n in inside(SwitchEngine.root) where isThere(SwitchEngine.store.url(n)) {
-            guard let r = SwitchEngine.store.load(n) else { unread.append(n); continue }
+        for n in inside(SwitchLedger.root) where isThere(SwitchLedger.store.url(n)) {
+            guard let r = SwitchLedger.store.load(n) else { unread.append(n); continue }
             if r.unfinished, let b = r.backup { ids.insert(b) }
         }
         for r in SessionsRestore.unfinished() { ids.insert(r.backup) }

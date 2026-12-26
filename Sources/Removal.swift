@@ -321,7 +321,7 @@ enum LegacyCleanup {
 
     /// "The other account is back" (26.11.13 and earlier) is gone with the standby accounts' numbers: its offers
     /// (switches/back/<profile>~<id>.json, cl_audit's own files) and the agent's "was full" marks (sbfull.<key>) go once.
-    static func forgetBackOffers(defaults: UserDefaults, root: URL = SwitchEngine.root) {
+    static func forgetBackOffers(defaults: UserDefaults, root: URL = SwitchLedger.root) {
         try? FileManager.default.removeItem(at: root.appendingPathComponent("back"))
         for k in defaults.dictionaryRepresentation().keys where k.hasPrefix("sbfull.") { defaults.removeObject(forKey: k) }
     }

@@ -44,9 +44,9 @@ func files(_ dir: String) -> [String] {
     return out.sorted()
 }
 /// Every file's path and bytes under a folder, as one string: equal means unchanged.
-func tree(_ dir: String) -> String { files(dir).map { "\($0)=\(SwitchEngine.sha(fm.contents(atPath: dir + "/" + $0) ?? Data()))" }.joined(separator: "\n") }
+func tree(_ dir: String) -> String { files(dir).map { "\($0)=\(SwitchLedger.sha(fm.contents(atPath: dir + "/" + $0) ?? Data()))" }.joined(separator: "\n") }
 func json(_ d: Data?) -> [String: Any]? { d.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } }
-func resetRestores() { try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root) }
+func resetRestores() { try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root) }
 func mode(_ path: String) -> Int { var s = stat(); lstat(path, &s); return Int(s.st_mode & 0o7777) }
 func same(_ a: [String: Any], _ b: [String: Any]) -> Bool { (a as NSDictionary).isEqual(to: b) }
 
@@ -301,7 +301,7 @@ MainActor.assumeIsolated {
     let bAsettings = json(fm.contents(atPath: bAdir + "/setup/settings.json"))
     let bAitem = bA.items.first { $0.path == "setup/settings.json" }
     check(bA.envBlanked == true && (bAsettings?["env"] as? [String: String]) == ["DEPLOY_TOKEN": "", "REGION": ""] && bAsettings?["model"] as? String == "opus"
-          && holds(bAdir, settingsEnvValue).isEmpty && bAitem?.sha == SwitchEngine.sha(fm.contents(atPath: bAdir + "/setup/settings.json") ?? Data())
+          && holds(bAdir, settingsEnvValue).isEmpty && bAitem?.sha == SwitchLedger.sha(fm.contents(atPath: bAdir + "/setup/settings.json") ?? Data())
           && bAitem?.bytes == Int64(fm.contents(atPath: bAdir + "/setup/settings.json")?.count ?? -1),
           "backup (plain): settings.json keeps its env names with blank values, the rest as parsed; the value's bytes are nowhere in it; the item's hash and size are the blanked file's")
     // a settings.json that isn't a JSON object is never copied raw: left out of the backup (with the scripts its hooks would run), and listed
@@ -616,7 +616,7 @@ MainActor.assumeIsolated {
               && same(sK["statusLine"] as? [String: Any] ?? [:], origSettingsK["statusLine"] as? [String: Any] ?? ["x": 1]),
               "key scan: what doesn't match is as it was (model, status line); env values are still blank")
         let itemK = bK.items.first { $0.path == "setup/settings.json" }
-        check(itemK?.sha == SwitchEngine.sha(fm.contents(atPath: dirK + "/setup/settings.json") ?? Data()) && itemK?.bytes == Int64(fm.contents(atPath: dirK + "/setup/settings.json")?.count ?? -1),
+        check(itemK?.sha == SwitchLedger.sha(fm.contents(atPath: dirK + "/setup/settings.json") ?? Data()) && itemK?.bytes == Int64(fm.contents(atPath: dirK + "/setup/settings.json")?.count ?? -1),
               "key scan: the settings.json item's hash and size are the blanked file's")
         check(!relsK.contains("setup/hooks/keyed.sh") && !relsK.contains("setup/plugins/known_marketplaces.json") && !relsK.contains { $0.hasPrefix("setup/skills/guard/") }
               && !fm.fileExists(atPath: dirK + "/setup/hooks/keyed.sh") && !fm.fileExists(atPath: dirK + "/setup/skills/guard") && !fm.fileExists(atPath: dirK + "/setup/plugins/known_marketplaces.json"),
@@ -894,13 +894,13 @@ MainActor.assumeIsolated {
         let data = Data("a prompt no task names\n".utf8)
         try fm.createDirectory(at: p.appendingPathComponent("setup/scheduled-tasks/orphan-prompt"), withIntermediateDirectories: true)
         try data.write(to: p.appendingPathComponent("setup/scheduled-tasks/orphan-prompt/SKILL.md"))
-        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/scheduled-tasks/orphan-prompt/SKILL.md", path: "setup/scheduled-tasks/orphan-prompt/SKILL.md", bytes: Int64(data.count), sha: SwitchEngine.sha(data)))
+        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/scheduled-tasks/orphan-prompt/SKILL.md", path: "setup/scheduled-tasks/orphan-prompt/SKILL.md", bytes: Int64(data.count), sha: SwitchLedger.sha(data)))
     }
     check(orphan.contains("without its task"), "hostile (image): a task's prompt whose task isn't in the file is refused whole: \(orphan.prefix(90))")
     let notesFile = doctored("w-task-other-file") { m, _, p in
         let data = Data("#!/bin/sh\n".utf8)
         try data.write(to: p.appendingPathComponent("setup/scheduled-tasks/nightly-digest/watching.js"))
-        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/scheduled-tasks/nightly-digest/watching.js", path: "setup/scheduled-tasks/nightly-digest/watching.js", bytes: Int64(data.count), sha: SwitchEngine.sha(data)))
+        m.items.append(SessionsBackup.Item(role: .setup, original: "setup/scheduled-tasks/nightly-digest/watching.js", path: "setup/scheduled-tasks/nightly-digest/watching.js", bytes: Int64(data.count), sha: SwitchLedger.sha(data)))
     }
     check(notesFile.contains("doesn't carry"), "hostile (image): another file in a task's folder (watching.js) is refused whole: \(notesFile.prefix(90))")
     let execPrompt = doctored("w-task-exec") { m, _, _ in

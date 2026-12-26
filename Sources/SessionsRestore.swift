@@ -17,7 +17,7 @@
 //   made after the backup stays, one that was deleted since (the window's own deleted_ marker) stays deleted, and one
 //   that is missing is written back, into the folder of the account the profile works on now, never into the folder of
 //   an account it no longer uses. An entry that was on another account in the backup is written as a switch would
-//   write it (SwitchEngine.placed: the old account's error keys and Remote Control ids off);
+//   write it (SwitchLedger.placed: the old account's error keys and Remote Control ids off);
 // - transcripts the same way, by their path under the Claude Code folder's projects: missing ones come back (cloned from
 //   the backup, with the backup's modification time, so Claude Code's own clean-up sees their real age), those there
 //   are left, those a running Claude Code session holds are left alone and listed;
@@ -349,7 +349,7 @@ enum SessionsRestore {
                 let sid = String(name.dropFirst(6).dropLast(5))
                 let bdata = windowData[c.joined(separator: "/")] ?? Data()
                 if let paths = nowWindow.entries[name.lowercased()] {
-                    let placedData = (try? SwitchEngine.placed(bdata)) ?? bdata
+                    let placedData = (try? SwitchLedger.placed(bdata)) ?? bdata
                     let same = paths.contains { path in
                         guard let cur = FileManager.default.contents(atPath: path) else { return false }
                         return cur == bdata || sameJSON(cur, placedData)
@@ -410,7 +410,7 @@ enum SessionsRestore {
         for (name, paths) in nowWindow.entries where !backupNames.contains(name) {
             p.madeAfter += 1
             if let scope = scopeID {
-                let dir = SwitchEngine.scopeDir(t.dataDir, scope)
+                let dir = SwitchLedger.scopeDir(t.dataDir, scope)
                 if paths.contains(where: { ($0 as NSString).deletingLastPathComponent == dir }) { p.madeAfterHere += 1 }
             }
         }
@@ -869,7 +869,7 @@ enum SessionsRestore {
         var bytes: Int64?
     }
 
-    static func receiptID(_ d: Date, _ profile: String) -> String { SwitchEngine.receiptID(d, profile) }
+    static func receiptID(_ d: Date, _ profile: String) -> String { SwitchLedger.receiptID(d, profile) }
 
     /// The restores' receipts: restores/<id>/receipt.json, the header (`store.load` reads it alone, no journal: enough to tell
     /// whether a restore is unfinished), and journal.jsonl beside it, the steps (`load` folds them in).
@@ -1106,7 +1106,7 @@ enum SessionsRestore {
             guard let tree = win, let f = reader.file(piece.rel) else { throw stopped("A file in the backup changed while restoring; stopped. What is back is kept.") }
             defer { close(f.fd) }
             guard var data = piece.data ?? read(f.fd, size: f.st.st_size) else { throw stopped("A file in the backup couldn't be read; stopped. What is back is kept.") }
-            if piece.rewrite { data = (try? SwitchEngine.placed(data)) ?? data }
+            if piece.rewrite { data = (try? SwitchLedger.placed(data)) ?? data }
             let before = tree.made.count
             let opened = tree.dir(piece.dirs, create: true)
             madeDirs(tree, since: before)
@@ -1121,7 +1121,7 @@ enum SessionsRestore {
             }
             defer { close(dfd) }
             let path = (t.dataDir as NSString).appendingPathComponent(piece.dest)
-            let hash = SwitchEngine.sha(data)
+            let hash = SwitchLedger.sha(data)
             journal.add(Event(op: "intent", kind: piece.kind == .tasks ? .tasks : piece.kind == .config ? .config : .entry, path: path, sha: hash, bytes: Int64(data.count)), sync: true)
             // a new small file, never over a name that exists: a private temp file beside it (named for this restore, so a
             // leftover is found and taken away: sweepTemps), then linked into place and the temp name removed

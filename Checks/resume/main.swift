@@ -603,7 +603,7 @@ MainActor.assumeIsolated {
     }
     func setCode(_ root: URL, _ ex: inout ExportManifest, _ d: Data) throws {
         try d.write(to: root.appendingPathComponent("code.json"))
-        ex.checklist = ExportManifest.AppFile(path: "code.json", bytes: Int64(d.count), sha: SwitchEngine.sha(d))
+        ex.checklist = ExportManifest.AppFile(path: "code.json", bytes: Int64(d.count), sha: SwitchLedger.sha(d))
     }
     let untouched = doctored("ok") { _, _ in }
     check(untouched == "OPENED", "(an untouched copy opens): \(untouched.prefix(160))")

@@ -29,7 +29,7 @@ enum Flows {
     /// `/usr/bin/lockf -k -s -w -t 0 <its folder>/lock …` (a flock; -k keeps the file between runs), or perl's flock on the same
     /// file, and makes the folder and the file when they're missing. cl_audit makes them too, so a claude-transplant that starts
     /// meanwhile finds the lock held, even on its first run.
-    static let lock = FlowLock(path: SwitchEngine.root.appendingPathComponent(".lock").path,
+    static let lock = FlowLock(path: SwitchLedger.root.appendingPathComponent(".lock").path,
                                other: (expand("~/Library/Application Support/claude-transplant") as NSString).appendingPathComponent("lock"))
 
     /// Takes the lock for one restore, import, move or switch, held until `release()`; when it can't be taken, cl_audit's words

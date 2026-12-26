@@ -257,7 +257,7 @@ final class SwitchRunner: ObservableObject {
             if s.seat == nil { goal = g; fail(.notStarted, AccountEntry.codeSeatMissingWords); return }
         }
         // a switch that stopped half way is put back first: never a second move on top of it
-        if let u = SwitchEngine.unfinished(profile: profile).first {
+        if let u = SwitchLedger.unfinished(profile: profile).first {
             goal = g
             showStopped(u, e)
             return
@@ -388,7 +388,7 @@ final class SwitchRunner: ObservableObject {
                     self.begin(e, g)
                 case .failure(let err):
                     // stopped half way: its receipt, for Undo; nothing moved: nothing to put back
-                    self.receipt = SwitchEngine.unfinished(profile: self.profile).first
+                    self.receipt = SwitchLedger.unfinished(profile: self.profile).first
                     self.windowDone()
                     // the backup, or (once it was made) the move itself
                     let backup: Bool = { if case .backup = err as? SwitchError { return true }; return false }()
@@ -540,7 +540,7 @@ final class SwitchRunner: ObservableObject {
         if !canUndo { receipt = nil }
         // a switch of this profile that moved sessions, closed the window and isn't settled holds the window closed: the page
         // shows it at once (its Undo, and why the window stays closed), as Switch would; a click on the window comes here
-        if let e = entry, let u = SwitchEngine.unfinished(profile: profile).first, u.closedWindow == true { showStopped(u, e) }
+        if let e = entry, let u = SwitchLedger.unfinished(profile: profile).first, u.closedWindow == true { showStopped(u, e) }
     }
 
     /// An earlier switch of this profile that stopped half way: shown as the page's own stop (its Undo below), with the
@@ -609,7 +609,7 @@ final class SwitchRunner: ObservableObject {
         if let dir = entry?.configDir { AuthReturn.ended(folder: dir) }       // the result shows on this page for the grace (AuthReturn)
         // Claude Code on the account the sessions went to: the move is linked (the way back is a switch the other way)
         // (never a finish line's half-done move: nothing a sign-in did finished it)
-        if o == .reached, let r = receipt, !Self.halfDoneFinishLine(r) { SwitchEngine.markLinked(r.id); receipt = SwitchEngine.store.load(r.id) ?? r }
+        if o == .reached, let r = receipt, !Self.halfDoneFinishLine(r) { SwitchEngine.markLinked(r.id); receipt = SwitchLedger.store.load(r.id) ?? r }
         windowDone()                                          // (linked: its settle opens the window it closed, after this turn)
         // the account now in the folder is the one the profile works on, at once (the agent would within seconds too)
         if o != .timedOut { model?.noteAccounts(); model?.resolveNow(profile) }

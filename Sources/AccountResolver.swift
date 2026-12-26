@@ -58,7 +58,7 @@ enum AccountResolver {
     /// word (false: after a sign-in change, a sign-in gone, or a window answering without the agent's reader).
     /// `process`: a short-lived claude's own `initialize` account (UsageReader's short ask), when it came after the reading.
     /// `recordTooLarge`: Claude Code's .claude.json is there but too large to read (Account.recordTooLarge).
-    /// `newestSwitch`: the profile's newest switch receipt (SwitchEngine.receipts), for a split that is a switch waiting
+    /// `newestSwitch`: the profile's newest switch receipt (SwitchLedger.receipts), for a split that is a switch waiting
     /// for the Claude app (`switchWaits`).
     static func resolve(_ e: AccountEntry, among accounts: [AccountEntry], app: AppSignIn.Login, code: (any CodeRecord)?, loginEmail: String?,
                         loginAccount: String? = nil, loginOrganization: String? = nil, loginOrganizationName: String? = nil,

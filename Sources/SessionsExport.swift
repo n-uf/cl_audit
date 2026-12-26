@@ -1088,7 +1088,7 @@ enum SessionsExport {
                 let body = job.move ? data : names.data(data)
                 guard body.count <= SessionsMove.maxBytes else { throw ArchiveError("cl_audit's profiles and settings came to more than 1 MB; nothing was made.") }
                 try write(body, to: root.appendingPathComponent(SessionsMove.fileName))
-                em.profiles = ExportManifest.AppFile(path: SessionsMove.fileName, bytes: Int64(body.count), sha: SwitchEngine.sha(body))
+                em.profiles = ExportManifest.AppFile(path: SessionsMove.fileName, bytes: Int64(body.count), sha: SwitchLedger.sha(body))
                 profilesCarried = true
             }
         }
@@ -1100,7 +1100,7 @@ enum SessionsExport {
         if let data = job.checklist, job.move, job.password != nil {
             guard data.count <= CodeChecklist.maxBytes, CodeChecklist.read(data) != nil else { throw ArchiveError("The code checklist came out larger than \(CodeChecklist.maxBytes >> 10) KB or unreadable; nothing was made.") }
             try write(data, to: root.appendingPathComponent(CodeChecklist.fileName))
-            em.checklist = ExportManifest.AppFile(path: CodeChecklist.fileName, bytes: Int64(data.count), sha: SwitchEngine.sha(data))
+            em.checklist = ExportManifest.AppFile(path: CodeChecklist.fileName, bytes: Int64(data.count), sha: SwitchLedger.sha(data))
             em.version = max(em.version, 5)
             checklistCarried = true
         }
@@ -1110,7 +1110,7 @@ enum SessionsExport {
         if !sideParts.isEmpty, job.move, job.password != nil {
             guard let data = SideFiles.encode(SideFiles.File(parts: sideParts)) else { throw ArchiveError("The side files' list came out larger than \(SideFiles.maxManifest >> 20) MB; nothing was made.") }
             try write(data, to: root.appendingPathComponent(SideFiles.fileName))
-            em.side = ExportManifest.AppFile(path: SideFiles.fileName, bytes: Int64(data.count), sha: SwitchEngine.sha(data))
+            em.side = ExportManifest.AppFile(path: SideFiles.fileName, bytes: Int64(data.count), sha: SwitchLedger.sha(data))
             em.sideBytes = SideFiles.expected(SideFiles.File(parts: sideParts)).values.reduce(Int64(0)) { $0 + $1.bytes }
             em.version = max(em.version, 6)
             sideCarried = sidePreview

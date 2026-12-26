@@ -55,7 +55,7 @@ func sign(_ dir: String, _ s: Seat?) {
 func tree(_ dir: String) -> String {
     ((fm.enumerator(atPath: dir)?.allObjects as? [String]) ?? []).sorted().map { r in
         let d = fm.contents(atPath: dir + "/" + r) ?? Data()
-        return "\(r)=\(SwitchEngine.sha(d))"
+        return "\(r)=\(SwitchLedger.sha(d))"
     }.joined(separator: "\n")
 }
 func profile(_ id: String, _ dir: String, _ s: Seat?, standby: [StandbyAccount] = []) -> AccountEntry {
@@ -810,7 +810,7 @@ do {
     func plain(_ s: String) -> Bool { !s.isEmpty && !hexRun(s) && !s.contains("claude-code-sessions") && !s.contains("/") && !s.contains(home) }
     let fa = seat(981, "fail-a@example.com"), fb = seat(982, "fail-b@example.com")
     let wd = home + "/wd-fail"
-    let src = SwitchEngine.scopeDir(wd, SeatID(fa)), dst = SwitchEngine.scopeDir(wd, SeatID(fb))
+    let src = SwitchLedger.scopeDir(wd, SeatID(fa)), dst = SwitchLedger.scopeDir(wd, SeatID(fb))
     let work = URL(fileURLWithPath: home + "/work-fail")
     try? fm.createDirectory(at: work.appendingPathComponent("parked"), withIntermediateDirectories: true)
     let scopes = SessionTransfer.Scopes(dataDir: wd, codeDir: home + "/.claude-fail", from: SeatID(fa), to: SeatID(fb))
@@ -881,7 +881,7 @@ do {
 // ============ 8b. the move inside the one folder: backup, held sessions, tasks with their state, Undo ============
 do {
     let wdE = expand("~/Library/Application Support/Claude-move8")
-    let src = SwitchEngine.scopeDir(wdE, SeatID(u1)), dst = SwitchEngine.scopeDir(wdE, SeatID(u2))
+    let src = SwitchLedger.scopeDir(wdE, SeatID(u1)), dst = SwitchLedger.scopeDir(wdE, SeatID(u2))
     let a = "local_\(uuid(811)).json", h = "local_\(uuid(812)).json", tk = "local_\(uuid(813)).json"
     let aBytes = #"{"sessionId":"local_a","cliSessionId":"\#(uuid(821))","error":"old","bridgeSessionIds":["b1"]}"#
     put("\(src)/\(a)", aBytes)
@@ -908,7 +908,7 @@ do {
     let moved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dst + "/" + a)))) as? [String: Any]
     check(moved != nil && moved?["error"] == nil && (moved?["bridgeSessionIds"] as? [Any])?.isEmpty == true && moved?["sessionId"] as? String == "local_a",
           "moved without the old account's error keys and Remote Control ids, same id")
-    check(!fm.fileExists(atPath: "\(src)/\(a)") && fm.fileExists(atPath: "\(src)/\(h)") && fm.fileExists(atPath: SwitchEngine.root.path + "/\(r.id)/parked/\(a)"),
+    check(!fm.fileExists(atPath: "\(src)/\(a)") && fm.fileExists(atPath: "\(src)/\(h)") && fm.fileExists(atPath: SwitchLedger.root.path + "/\(r.id)/parked/\(a)"),
           "the original parked, never deleted; the held one stays")
     let dt = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "\(dst)/scheduled-tasks.json")))) as? [String: Any]
     let st = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "\(src)/scheduled-tasks.json")))) as? [String: Any]
@@ -916,25 +916,25 @@ do {
           && (dt?["recordedSkips"] as? [String: Any])?["t1"] != nil && (dt?["runRetries"] as? [String: Any])?["t9"] as? Int == 1,
           "the task and its skips joined the new account's, its own kept")
     check((st?["scheduledTasks"] as? [Any])?.isEmpty == true && (st?["recordedSkips"] as? [String: Any])?["t1"] == nil, "the old account keeps no task and no state for it")
-    check(SwitchEngine.unfinished(profile: "mv").map(\.id) == [r.id], "not linked yet: unfinished, for Undo")
+    check(SwitchLedger.unfinished(profile: "mv").map(\.id) == [r.id], "not linked yet: unfinished, for Undo")
     let back = try! SwitchEngine.undo(r.id, windowClosed: { true })
     check(back.undone != nil && (try? Data(contentsOf: URL(fileURLWithPath: "\(src)/\(a)"))) == Data(aBytes.utf8) && !fm.fileExists(atPath: dst + "/" + a),
           "Undo: the original back byte for byte, the copy gone")
     let st2 = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "\(src)/scheduled-tasks.json")))) as? [String: Any]
-    check((st2?["scheduledTasks"] as? [Any])?.count == 1 && SwitchEngine.unfinished(profile: "mv").isEmpty, "Undo: the tasks back, nothing unfinished")
+    check((st2?["scheduledTasks"] as? [Any])?.count == 1 && SwitchLedger.unfinished(profile: "mv").isEmpty, "Undo: the tasks back, nothing unfinished")
     // linked: the way back is a switch
     guard case .success(let p2) = SwitchEngine.plan(e, standby: k2, dataDir: wdE, owned: []) else { check(false, "plan 2"); exit(1) }
     let r2 = try! SwitchEngine.run(p2, windowClosed: { true }, backups: place)
     SwitchEngine.markLinked(r2.id)
-    check(SwitchEngine.store.load(r2.id)?.linked != nil && (try? SwitchEngine.undo(r2.id, windowClosed: { true })) == nil, "linked: not undone")
-    check(SwitchEngine.unfinished(profile: "mv").isEmpty, "linked: not unfinished")
+    check(SwitchLedger.store.load(r2.id)?.linked != nil && (try? SwitchEngine.undo(r2.id, windowClosed: { true })) == nil, "linked: not undone")
+    check(SwitchLedger.unfinished(profile: "mv").isEmpty, "linked: not unfinished")
     // a target with the same task and other state: the tasks stay, and so do their sessions
     put("\(wdE)/claude-code-sessions/\(u3.account)/\(u3.organization!)/scheduled-tasks.json", #"{"scheduledTasks":[{"id":"t1"}],"recordedSkips":{"t1":{"n":1}}}"#)
-    put("\(SwitchEngine.scopeDir(wdE, SeatID(u2)))/scheduled-tasks.json", #"{"scheduledTasks":[{"id":"t1"}],"recordedSkips":{"t1":{"n":9}}}"#)
+    put("\(SwitchLedger.scopeDir(wdE, SeatID(u2)))/scheduled-tasks.json", #"{"scheduledTasks":[{"id":"t1"}],"recordedSkips":{"t1":{"n":9}}}"#)
     var back2 = e; back2.seat = u2; back2.standby = [StandbyAccount(email: u3.email!, seat: u3, id: "k3")]
     guard case .success(let p3) = SwitchEngine.plan(back2, standby: back2.standby[0], dataDir: wdE, owned: []) else { check(false, "plan 3"); exit(1) }
     check(p3.tasks == 0 && p3.held.contains(tk) && p3.move.contains(a), "a task the new account has with other state: the tasks stay, the session of it is held, the rest move")
-    check(SwitchEngine.taskProblem(source: SwitchEngine.scopeDir(wdE, SeatID(u2)), target: SwitchEngine.scopeDir(wdE, SeatID(u3)))?.contains("other state") == true,
+    check(SwitchEngine.taskProblem(source: SwitchLedger.scopeDir(wdE, SeatID(u2)), target: SwitchLedger.scopeDir(wdE, SeatID(u3)))?.contains("other state") == true,
           "said as a state collision")
     put("\(wdE)/claude-code-sessions/\(uuid(70))/\(uuid(71))/scheduled-tasks.json", "{ not json")
     check(SwitchEngine.taskProblem(source: "\(wdE)/claude-code-sessions/\(uuid(70))/\(uuid(71))", target: dst) == "the old account's scheduled tasks file can't be read", "an unreadable registry stops the tasks (named by whose it is, no file name)")
@@ -943,7 +943,7 @@ do {
     let tA = seat(951, "task-a@example.com"), tB = seat(952, "task-b@example.com"), tC = seat(953, "task-c@example.com"), tD = seat(954, "task-d@example.com")
     func taskSwitch(_ id: String, from a: Seat, to b: Seat, srcTask: String, dstTask: String) -> (e: AccountEntry, wd: String, src: String, dst: String) {
         let wd = home + "/wd-\(id)"
-        let src = SwitchEngine.scopeDir(wd, SeatID(a)), dst = SwitchEngine.scopeDir(wd, SeatID(b))
+        let src = SwitchLedger.scopeDir(wd, SeatID(a)), dst = SwitchLedger.scopeDir(wd, SeatID(b))
         put("\(src)/local_\(uuid(961)).json", #"{"sessionId":"local_free"}"#)
         put("\(src)/local_\(uuid(962)).json", #"{"sessionId":"local_t","scheduledTaskId":"t1"}"#)
         put("\(src)/scheduled-tasks.json", #"{"scheduledTasks":[\#(srcTask)],"recordedSkips":{"t1":{"n":1}}}"#)
@@ -1107,7 +1107,7 @@ do {
     // the data-safety edges, through the test build's seams (SessionTransfer.beforeTaskBackup / afterTaskWrite)
     func taskLeftovers(_ r: SwitchReceipt?) -> [String] {
         guard let r else { return ["no receipt"] }
-        return ((try? fm.contentsOfDirectory(atPath: SwitchEngine.root.appendingPathComponent(r.id).path)) ?? []).filter { $0.hasPrefix("scheduled-tasks.") }
+        return ((try? fm.contentsOfDirectory(atPath: SwitchLedger.root.appendingPathComponent(r.id).path)) ?? []).filter { $0.hasPrefix("scheduled-tasks.") }
     }
     // the new account's task backup fails (a temp is in its way): the tasks stay, nothing of them written, no backup or temp left
     let noBackup = taskSwitch("tc15", from: tA, to: tB, srcTask: #"{"id":"t1","cron":"0 9 * * *"}"#, dstTask: "")
@@ -1141,7 +1141,7 @@ do {
     do { _ = try SwitchEngine.run(ps, windowClosed: { true }, backups: URL(fileURLWithPath: home + "/bk-tc16")) } catch { stuckWhy = "\(error)" }
     SessionTransfer.afterTaskWrite = nil
     for d in [stuck.src, stuck.dst] { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: d) }
-    let stuckR = SwitchEngine.unfinished(profile: "tc16").first
+    let stuckR = SwitchLedger.unfinished(profile: "tc16").first
     check(!stuckWhy.isEmpty && stuckWhy.contains("Undo puts them back") && stuckR != nil && stuckR?.finished == nil
           && bytes(stuck.src + "/scheduled-tasks.json") != stBefore.0 && bytes(stuck.dst + "/scheduled-tasks.json") == stBefore.1,
           "the source emptied and not put back: the switch stops for Undo, the new account's file as it was (\(stuckWhy))")
@@ -1153,7 +1153,7 @@ do {
     _ = try? SwitchEngine.undo(stuckR?.id ?? "", windowClosed: { true })
     try! Store.save(keepList)
     check(bytes(stuck.src + "/scheduled-tasks.json") == stBefore.0 && stBefore.0 != nil && bytes(stuck.dst + "/scheduled-tasks.json") == stBefore.1
-          && SwitchEngine.unfinished(profile: "tc16").isEmpty,
+          && SwitchLedger.unfinished(profile: "tc16").isEmpty,
           "…Undo puts the old account's task file back from the backup byte for byte, nothing left unfinished")
     // an entry that can't be read whole (too large here): held like an owned one, but said apart, never "Claude Code is running"
     let big = taskSwitch("tc7", from: tA, to: tB, srcTask: "", dstTask: "")
@@ -1177,21 +1177,21 @@ do {
 do {
     let d = UserDefaults.standard                 // this program's own domain (run.sh removes its file afterwards)
     d.set("x", forKey: "sbfull.main~k2"); d.set("y", forKey: "keep.me")
-    put(SwitchEngine.root.path + "/back/main~k2.json", "{}")
+    put(SwitchLedger.root.path + "/back/main~k2.json", "{}")
     LegacyCleanup.forgetBackOffers(defaults: d)
-    check(d.string(forKey: "sbfull.main~k2") == nil && d.string(forKey: "keep.me") == "y" && !fm.fileExists(atPath: SwitchEngine.root.path + "/back"),
+    check(d.string(forKey: "sbfull.main~k2") == nil && d.string(forKey: "keep.me") == "y" && !fm.fileExists(atPath: SwitchLedger.root.path + "/back"),
           "\"the other account is back\" goes: its offers and marks, nothing else")
     d.removeObject(forKey: "keep.me")
     // an old switch that stopped half way: read, never a reason to refuse a restore
-    var r = SwitchReceipt(id: SwitchEngine.receiptID(t0, "main"), profile: "main", standby: "k2", dataDir: home + "/wd", from: SeatID(u1), to: SeatID(u2), started: t0)
+    var r = SwitchReceipt(id: SwitchLedger.receiptID(t0, "main"), profile: "main", standby: "k2", dataDir: home + "/wd", from: SeatID(u1), to: SeatID(u2), started: t0)
     r.steps = (0..<3).map { _ in SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: "/p", original: "/o", done: true) }
     r.backup = "b1"
-    let dir = SwitchEngine.root.appendingPathComponent(r.id)
+    let dir = SwitchLedger.root.appendingPathComponent(r.id)
     try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
     try! enc.encode(r).write(to: dir.appendingPathComponent("receipt.json"))
     let receiptBytes = try! Data(contentsOf: dir.appendingPathComponent("receipt.json"))
-    check(SwitchEngine.unfinished(profile: "main").map(\.id) == [r.id], "an old switch that stopped half way is still read")
+    check(SwitchLedger.unfinished(profile: "main").map(\.id) == [r.id], "an old switch that stopped half way is still read")
     check(Flows.blocker(profile: "main", for: .restoring) == nil, "…and no longer stops a restore")
     let e = profile("main", "~/.claude", u1, standby: [StandbyAccount(email: u2.email!, seat: u2, id: "k2")])
     let words = SessionsCard.oldSwitchWords(r, for: e)
@@ -1453,7 +1453,7 @@ do {
 
     // the move's fixture: a profile with its own window folder, one session on ultra-1
     let wd = expand("~/Library/Application Support/Claude-r3")
-    let src = SwitchEngine.scopeDir(wd, SeatID(u1)), dst = SwitchEngine.scopeDir(wd, SeatID(u2))
+    let src = SwitchLedger.scopeDir(wd, SeatID(u1)), dst = SwitchLedger.scopeDir(wd, SeatID(u2))
     let s1 = "local_\(uuid(1211)).json", s2 = "local_\(uuid(1212)).json"
     func fixture() {
         try? fm.removeItem(atPath: wd)
@@ -1488,22 +1488,22 @@ do {
     let victim = home + "/victim12.json"
     put(victim, #"{"sessionId":"local_1"}"#)
     r.steps[0].path = victim
-    r.steps[0].sha = SwitchEngine.sha(Data(#"{"sessionId":"local_1"}"#.utf8))
+    r.steps[0].sha = SwitchLedger.sha(Data(#"{"sessionId":"local_1"}"#.utf8))
     r.steps[1].path = "\(dst)/../../../../../victim12.json"
-    try! SwitchEngine.store.save(r)
+    try! SwitchLedger.store.save(r)
     let crafted = try! SwitchEngine.undo(r.id, windowClosed: { true })
     check(fm.fileExists(atPath: victim) && crafted.problems.filter { $0.contains("outside this switch's folders") }.count == 2,
           "Undo: a crafted path outside the scope (or climbing out of it) is skipped and named: \(crafted.problems)")
-    check(crafted.undone == nil && crafted.partlyUndone != nil && crafted.left?.count == 2 && SwitchEngine.unfinished(profile: "r3").contains { $0.id == r.id },
+    check(crafted.undone == nil && crafted.partlyUndone != nil && crafted.left?.count == 2 && SwitchLedger.unfinished(profile: "r3").contains { $0.id == r.id },
           "…so it is only partly undone, names what was left, and stays open for another Undo")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(r.id))      // out of the way of the cases below
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(r.id))      // out of the way of the cases below
 
     // why a stopped switch may stay open beside a later restore or import: its Undo takes back only what is still exactly as
     // the switch wrote it. A file a restore or import changed (or wrote over) since is left byte for byte, and said.
     fixture()
     guard case .success(let pw) = SwitchEngine.plan(e, standby: e.standby[0], dataDir: wd, owned: []) else { check(false, "plan r3w"); exit(1) }
     let rw = try! SwitchEngine.run(pw, windowClosed: { true }, backups: place)       // moved, never linked: stopped half way, open
-    check(SwitchEngine.unfinished(profile: "r3").map(\.id) == [rw.id], "the switch is open (stopped before the sign-in)")
+    check(SwitchLedger.unfinished(profile: "r3").map(\.id) == [rw.id], "the switch is open (stopped before the sign-in)")
     guard let placed = rw.steps.first(where: { $0.kind == .entry }), let parkedOriginal = placed.parked else { check(false, "an entry step"); exit(1) }
     let changedBytes = Data(#"{"sessionId":"local_1","changedByALaterRestore":true}"#.utf8)
     try! changedBytes.write(to: URL(fileURLWithPath: placed.path))
@@ -1515,17 +1515,17 @@ do {
     check(fm.fileExists(atPath: parkedOriginal), "…its parked original is not moved over it")
     // Leave it as it is after that partial Undo: only what it left where the switch put it counts (the rest is back already). One
     // Code-tab entry left: said in the singular; none left (only a file that isn't an entry): the words for none, never "0 Code-tab sessions"
-    if var partial = SwitchEngine.store.load(rw.id), partial.partlyUndone != nil {
+    if var partial = SwitchLedger.store.load(rw.id), partial.partlyUndone != nil {
         let noEntry = (try? SwitchEngine.leaveAsIs(rw.id)) ?? "threw"
         check(noEntry == "Left as it is: 1 Code-tab session stays under the account the switch went to, the rest under the one it came from.",
               "Leave it as it is after a partial Undo that left one entry: the singular, only what is left there: \(noEntry)")
         partial.leftAsIs = nil; partial.left = ["settings.json"]
-        try! SwitchEngine.store.save(partial)
+        try! SwitchLedger.store.save(partial)
         let none = (try? SwitchEngine.leaveAsIs(rw.id)) ?? "threw"
         check(none == "Left as it is: no Code-tab session stays under the account the switch went to; they're under the one it came from." && !none.contains("0 Code-tab"),
               "Leave it as it is after a partial Undo that left no Code-tab entry: the words for none, never 0 sessions: \(none)")
     } else { check(false, "(the partly undone switch for Leave it as it is is there)") }
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(rw.id))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(rw.id))
 
     // SHOULD 1: the window opening during Undo stops it before the next step
     fixture()
@@ -1533,7 +1533,7 @@ do {
     let r2 = try! SwitchEngine.run(p2, windowClosed: { true }, backups: place)
     var asked = 0
     let opened = (try? SwitchEngine.undo(r2.id, windowClosed: { asked += 1; return asked <= 2 })) == nil
-    check(opened && SwitchEngine.store.load(r2.id)?.undone == nil && SwitchEngine.store.load(r2.id)?.problems.contains { $0.contains("opened during Undo") } == true,
+    check(opened && SwitchLedger.store.load(r2.id)?.undone == nil && SwitchLedger.store.load(r2.id)?.problems.contains { $0.contains("opened during Undo") } == true,
           "Undo stops when the window opens mid-run; not marked undone, said")
     let window = Launcher.dataDirKey(of: Account(e))
     check(SwitchMarker.claim(window, profile: "other", standby: "x") && (try? SwitchEngine.undoHolding(r2.id, account: Account(e), windowClosed: { true })) == nil,
@@ -1546,9 +1546,9 @@ do {
     fixture()
     guard case .success(let p3) = SwitchEngine.plan(e, standby: e.standby[0], dataDir: wd, owned: []) else { check(false, "plan r3c"); exit(1) }
     let r3 = try! SwitchEngine.run(p3, windowClosed: { true }, backups: place)
-    check(SwitchEngine.linkReached([e], signedIn: { _ in u1 }).isEmpty && SwitchEngine.unfinished(profile: "r3").map(\.id) == [r3.id], "still on ultra-1: not linked")
+    check(SwitchEngine.linkReached([e], signedIn: { _ in u1 }).isEmpty && SwitchLedger.unfinished(profile: "r3").map(\.id) == [r3.id], "still on ultra-1: not linked")
     check(SwitchEngine.linkReached([e], signedIn: { _ in Seat(account: u2.account.uppercased(), organization: u2.organization, email: nil) }) == [r3.id]
-          && SwitchEngine.store.load(r3.id)?.linked != nil && SwitchEngine.unfinished(profile: "r3").isEmpty,
+          && SwitchLedger.store.load(r3.id)?.linked != nil && SwitchLedger.unfinished(profile: "r3").isEmpty,
           "the folder reached ultra-2 (seen by the agent, not the page): linked, nothing left unfinished")
     var onU2 = e; onU2.seat = u2
     fixture()
@@ -1566,10 +1566,10 @@ do {
         check(run12.said(why).contains("Undo it") && run12.said(why).contains("sign in as ultra-2 to finish it") && why.contains("sign in as \(SwitchRunner.toMark) to finish it"), "a switch that stopped half way: Undo it, or sign in to finish it: \(why)")
     } else { check(false, "an unfinished switch is said before a new one") }
     // Leave it as it is: closed as it stands, nothing moved, and no longer holding up the next switch
-    let open12 = SwitchEngine.unfinished(profile: "r3")
+    let open12 = SwitchLedger.unfinished(profile: "r3")
     let before12 = tree(wd)
     let words12 = (try? SwitchEngine.leaveAsIs(open12.first?.id ?? "")) ?? ""
-    check(open12.count == 1 && SwitchEngine.unfinished(profile: "r3").isEmpty && tree(wd) == before12
+    check(open12.count == 1 && SwitchLedger.unfinished(profile: "r3").isEmpty && tree(wd) == before12
           && words12.hasPrefix("Left as it is: 2 Code-tab sessions stay under the account the switch went to") && !words12.contains("backup"),
           "Leave it as it is: the receipt closed, nothing moved, what stays where said, nothing promised about the backup: \(words12)")
 
@@ -1682,7 +1682,7 @@ do {
 // ============ 14. a flow sees the others' unfinished work on the same profile (Flows.blocker) ============
 do {
     let wd14 = expand("~/Library/Application Support/Claude-xf")
-    let src14 = SwitchEngine.scopeDir(wd14, SeatID(u1))
+    let src14 = SwitchLedger.scopeDir(wd14, SeatID(u1))
     let k14 = StandbyAccount(email: u2.email!, seat: u2, id: "k2")
     try? fm.createDirectory(atPath: expand("~/.claude-xf/projects"), withIntermediateDirectories: true)
     sign("~/.claude-xf", u1)
@@ -1692,7 +1692,7 @@ do {
     let place14 = URL(fileURLWithPath: home + "/bk14")
     /// Nothing unfinished anywhere, a window folder with one session on the account in use.
     func fresh14() {
-        for dir in [SwitchEngine.root, SessionsRestore.root, DefaultProfile.folder] { try? fm.removeItem(at: dir) }
+        for dir in [SwitchLedger.root, SessionsRestore.root, DefaultProfile.folder] { try? fm.removeItem(at: dir) }
         DefaultProfile.forgetCache()
         try? fm.removeItem(atPath: wd14)
         put("\(src14)/local_\(uuid(1401)).json", #"{"sessionId":"local_1"}"#)
@@ -1728,7 +1728,7 @@ do {
     fresh14()
     guard case .success(let p) = SwitchEngine.plan(e, standby: e.standby[0], dataDir: wd14, owned: []) else { check(false, "plan xf"); exit(1) }
     let sw = try! SwitchEngine.run(p, windowClosed: { true }, backups: place14)
-    check(SwitchEngine.unfinished(profile: "xf").map(\.id) == [sw.id] && Flows.blocker(profile: "xf", for: .restoring) == nil
+    check(SwitchLedger.unfinished(profile: "xf").map(\.id) == [sw.id] && Flows.blocker(profile: "xf", for: .restoring) == nil
           && Flows.blocker(profile: "xf", for: .restoring) == nil, "a switch stopped half way: no restore, import or re-point waits for it")
     check(Flows.blocker(profile: "xf", for: .switching) == nil, "…and the switch's own start check leaves its own receipt to the switch page's words")
 
@@ -1743,7 +1743,7 @@ do {
     check(why?.contains("A restore of this profile stopped half way on") == true && why?.contains("Finish it or undo it first") == true && why?.contains("the profile's tile in Settings opens its page") == true
           && why?.contains("“Restore stopped”") != true,
           "a switch while a restore of the profile stopped half way: refused, which one and where: \(why ?? "it went on")")
-    check(SwitchEngine.unfinished(profile: "xf").isEmpty && (try? SwitchEngine.run(p, windowClosed: { true }, backups: place14)) == nil,
+    check(SwitchLedger.unfinished(profile: "xf").isEmpty && (try? SwitchEngine.run(p, windowClosed: { true }, backups: place14)) == nil,
           "…also under the engine's lock (the page's check may be old by then), nothing moved")
     check(tree(src14).contains("local_\(uuid(1401)).json"), "…the session is still where it was")
     // an import says "import"
@@ -1791,7 +1791,7 @@ do {
     // the switch's own unfinished receipt: still the switch page's own words, also beside a stopped restore
     fresh14()
     let sw2 = try! SwitchEngine.run(p, windowClosed: { true }, backups: place14)
-    check(startedWith()?.contains("sign in as ultra-2 to finish it") == true && SwitchEngine.unfinished(profile: "xf").map(\.id) == [sw2.id], "an earlier switch of the profile: its own words, as before")
+    check(startedWith()?.contains("sign in as ultra-2 to finish it") == true && SwitchLedger.unfinished(profile: "xf").map(\.id) == [sw2.id], "an earlier switch of the profile: its own words, as before")
     stoppedRestore("xf")
     why = startedWith()
     check(why?.contains("sign in as ultra-2 to finish it") == true && why?.contains("restore") != true, "a stopped switch and a stopped restore: the switch's own words win: \(why ?? "-")")
@@ -1835,7 +1835,7 @@ do {
             if let want { check(mode(u) == want, "\(what) \(id): mode \(String(want, radix: 8)) (\(String(mode(u), radix: 8)))") }
         }
     }
-    roundTrip(SwitchEngine.store, "switch", count: 2)
+    roundTrip(SwitchLedger.store, "switch", count: 2)
     roundTrip(SessionsRestore.store, "restore", count: 1)
     roundTrip(SessionsRepoint.store, "re-point", count: 1)
     roundTrip(SideFiles.store, "side files", count: 1, mode: 0o600)
@@ -1887,26 +1887,26 @@ do {
     roundTrip(DefaultProfile.store, "default-profile move", count: 1)
 
     // the flows read them as before
-    let sw = SwitchEngine.receipts(profile: "main")
+    let sw = SwitchLedger.receipts(profile: "main")
     check(sw.count == 1 && sw[0].steps.map(\.kind) == [.entry, .tasks, .pointer] && sw[0].steps[2].ino == 987_654 && sw[0].tasksMoved == 2
-          && sw[0].unfinished && SwitchEngine.receipts().count == 2 && SwitchEngine.receipts(profile: "ff").first?.left?.count == 1,
+          && sw[0].unfinished && SwitchLedger.receipts().count == 2 && SwitchLedger.receipts(profile: "ff").first?.left?.count == 1,
           "switch: old receipts read by the flow (every step kind, a partly undone one)")
     // the receipts are read once and kept while their file is unchanged: a change saved over one is seen at once (a save
     // replaces the file), and one taken away is gone
-    var cx = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "cachex"), profile: "cachex", standby: "k", dataDir: "/x",
+    var cx = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "cachex"), profile: "cachex", standby: "k", dataDir: "/x",
                            from: sw[0].from, to: sw[0].to, started: Date())
-    try! SwitchEngine.store.save(cx)
-    let firstRead = SwitchEngine.receipts(profile: "cachex").first?.linked
+    try! SwitchLedger.store.save(cx)
+    let firstRead = SwitchLedger.receipts(profile: "cachex").first?.linked
     cx.linked = Date(timeIntervalSince1970: 1_700_000_000)
-    try! SwitchEngine.store.save(cx)
-    let secondRead = SwitchEngine.receipts(profile: "cachex").first?.linked
-    try? fm.removeItem(at: SwitchEngine.store.folder(cx.id))
-    let heldBefore = SwitchEngine.cachedIDs.contains(cx.id)
-    let profileRead = SwitchEngine.receipts(profile: "cachex").isEmpty
-    let heldAfter = SwitchEngine.cachedIDs.contains(cx.id)
-    check(firstRead == nil && secondRead == cx.linked && profileRead && SwitchEngine.receipts().count == 2,
+    try! SwitchLedger.store.save(cx)
+    let secondRead = SwitchLedger.receipts(profile: "cachex").first?.linked
+    try? fm.removeItem(at: SwitchLedger.store.folder(cx.id))
+    let heldBefore = SwitchLedger.cachedIDs.contains(cx.id)
+    let profileRead = SwitchLedger.receipts(profile: "cachex").isEmpty
+    let heldAfter = SwitchLedger.cachedIDs.contains(cx.id)
+    check(firstRead == nil && secondRead == cx.linked && profileRead && SwitchLedger.receipts().count == 2,
           "the receipts' cache: a change saved over one is read, one taken away is gone")
-    check(heldBefore && !heldAfter && SwitchEngine.cachedIDs.contains(sw[0].id),
+    check(heldBefore && !heldAfter && SwitchLedger.cachedIDs.contains(sw[0].id),
           "…and a profile's own read lets go of its receipt taken away, not only the whole list's; other profiles' stay (held before \(heldBefore), after \(heldAfter))")
     let rid = "20261114-170329-3175-studio"
     let rs = SessionsRestore.load(rid)
@@ -1969,7 +1969,7 @@ do {
     var rounds = 0
     for n in 0..<20 {
         var ids: [String] = []
-        while ids.count < 3 { let id = SwitchEngine.receiptID(t, "rnd\(n)"); if !ids.contains(id) { ids.append(id) } }
+        while ids.count < 3 { let id = SwitchLedger.receiptID(t, "rnd\(n)"); if !ids.contains(id) { ids.append(id) } }
         for id in ids { try! rp.save(repoint(id, "rnd\(n)")) }
         if rp.list { $0.hasSuffix("-rnd\(n)") }.map(\.id) == ids.reversed() && SessionsRepoint.last(profile: "rnd\(n)")?.id == ids[2] { rounds += 1 }
     }
@@ -1981,8 +1981,8 @@ do {
     // switches (the cached list) and restores (the headers, and with their journals) alike
     let seat = SeatID(account: "acc-1", organization: "")
     let s1 = "20270101-000000-ffff-ordsw", s2 = "20270101-000000-0000-ordsw"
-    for id in [s1, s2] { try! SwitchEngine.store.save(SwitchReceipt(id: id, profile: "ordsw", standby: "k", dataDir: "/x", from: seat, to: seat, started: t)) }
-    check(SwitchEngine.receipts(profile: "ordsw").map(\.id) == [s2, s1] && SwitchEngine.receipts(profile: "ordsw").first?.id == s2,
+    for id in [s1, s2] { try! SwitchLedger.store.save(SwitchReceipt(id: id, profile: "ordsw", standby: "k", dataDir: "/x", from: seat, to: seat, started: t)) }
+    check(SwitchLedger.receipts(profile: "ordsw").map(\.id) == [s2, s1] && SwitchLedger.receipts(profile: "ordsw").first?.id == s2,
           "switches in one second: the newest is the one made last (also read again from the cache)")
     let e1 = "20270101-000000-ffff-ordrs", e2 = "20270101-000000-0000-ordrs"
     for id in [e1, e2] {
@@ -2090,7 +2090,7 @@ do {
     flock(otherFD, LOCK_UN); close(otherFD)
     if let again = try? lock.take() { again.release(); check(true, "lock: free again") } else { check(false, "lock: free again") }
     // cl_audit's lock keeps its paths: switches/.lock and claude-transplant's lock
-    check(Flows.lock.path == SwitchEngine.root.appendingPathComponent(".lock").path
+    check(Flows.lock.path == SwitchLedger.root.appendingPathComponent(".lock").path
           && Flows.lock.other == expand("~/Library/Application Support/claude-transplant/lock"), "cl_audit's lock: the same two files as before")
     // another process (claude-transplant takes its lock with /usr/bin/lockf, a flock) can't take the other lock while it is held
     if let held2 = try? lock.take() {

@@ -38,7 +38,7 @@ func files(_ dir: String) -> [String] {   // relative paths of regular files
 }
 /// Every file's path and bytes under a folder, as one string: "unchanged" means equal.
 func tree(_ dir: String) -> String {
-    files(dir).map { r in "\(r)=\(SwitchEngine.sha(fm.contents(atPath: dir + "/" + r) ?? Data()))" }.joined(separator: "\n")
+    files(dir).map { r in "\(r)=\(SwitchLedger.sha(fm.contents(atPath: dir + "/" + r) ?? Data()))" }.joined(separator: "\n")
 }
 func freeBytes(_ path: String) -> Int64 { var s = statfs(); statfs(path, &s); return Int64(s.f_bavail) * Int64(s.f_bsize) }
 // --- stage E --- helpers shared by the parent run and the child run (the import half, in another throwaway home)
@@ -65,7 +65,7 @@ func stageEImportChild() {
     let appCwd = shared + "/app"
     let wwd = home + "/Library/Application Support/Claude-wk", wcode = home + "/.claude-wk"
     let T = Seat(account: sid(31), organization: sid(32), email: "t@example.com")
-    let tscope = SwitchEngine.scopeDir(wwd, SeatID(T))
+    let tscope = SwitchLedger.scopeDir(wwd, SeatID(T))
     let place = URL(fileURLWithPath: home + "/wk-place")
     BackupPrefs.shared.place = place.path
     // the same cl_audit install as the parent run (a random id kept in the preferences): "made on this Mac"
@@ -337,8 +337,8 @@ let code = home + "/.claude-bk-test"
 let a = Seat(account: sid(1), organization: sid(2), email: "u1@example.com")
 let b = Seat(account: sid(3), organization: sid(4), email: "u2@example.com")
 let other = (account: sid(5), org: sid(6))
-let scopeA = SwitchEngine.scopeDir(wd, SeatID(a)), scopeB = SwitchEngine.scopeDir(wd, SeatID(b))
-let scopeC = SwitchEngine.scopeDir(wd, SeatID(account: other.account, organization: other.org))
+let scopeA = SwitchLedger.scopeDir(wd, SeatID(a)), scopeB = SwitchLedger.scopeDir(wd, SeatID(b))
+let scopeC = SwitchLedger.scopeDir(wd, SeatID(account: other.account, organization: other.org))
 let (i1, i2, i3) = (sid(11), sid(12), sid(13))
 let (c1, c2) = (sid(101), sid(102))
 let secret = "SECRET-MCP-TOKEN-0123", oauth = "FAKE-OAUTH-ACCESS-TOKEN-9876", envSecret = "SECRET-ENV-VALUE-4567"
@@ -349,7 +349,7 @@ func fixture() {
     write("\(scopeA)/local_\(i3).json", #"{"sessionId":"local_\#(i3)","title":"old","isArchived":true}"#)
     write("\(scopeA)/scheduled-tasks.json", #"{"scheduledTasks":[{"id":"t1"},{"id":"t2"}]}"#)
     write("\(scopeA)/.credentials.json", oauth)                                   // a name like a sign-in: never taken
-    write("\(scopeA)/.local_x.json.TMP-UUID.tmp", "half written")                  // SwitchEngine.writeNew's temp file
+    write("\(scopeA)/.local_x.json.TMP-UUID.tmp", "half written")                  // SwitchLedger.writeNew's temp file
     write("\(scopeB)/local_\(sid(14)).json", #"{"sessionId":"local_\#(sid(14))","title":"on b"}"#)
     write("\(scopeB)/deleted_\(sid(15))", "")
     write("\(scopeC)/local_\(sid(16)).json", #"{"sessionId":"local_\#(sid(16))","title":"on another account"}"#)
@@ -373,7 +373,7 @@ entry.seat = a; entry.desktop = .separate; entry.desktopDataDir = wd
 let standby = StandbyAccount(email: "u2@example.com", seat: b, id: "sb")
 /// An old switch's receipt, written as 26.11.12 did (cl_audit only reads them since the one-folder model).
 func saveSwitchReceipt(_ r: SwitchReceipt) {
-    let dir = SwitchEngine.root.appendingPathComponent(r.id)
+    let dir = SwitchLedger.root.appendingPathComponent(r.id)
     try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
     try! enc.encode(r).write(to: dir.appendingPathComponent("receipt.json"))
@@ -498,11 +498,11 @@ MainActor.assumeIsolated {
         ids[d] = try! SessionsBackup.make(src, kind: .manual, window: false, transcripts: false, place: p2, now: when).id
     }
     // an unfinished switch names the 60-day one
-    var r = SwitchReceipt(id: SwitchEngine.receiptID(now, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: now)
+    var r = SwitchReceipt(id: SwitchLedger.receiptID(now, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: now)
     r.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
     r.backup = ids[60]
     saveSwitchReceipt(r)
-    check(SwitchEngine.unfinished(profile: "bk").first?.backup == ids[60], "an unfinished switch names its backup")
+    check(SwitchLedger.unfinished(profile: "bk").first?.backup == ids[60], "an unfinished switch names its backup")
     check((try? SessionsBackup.delete(profile: "bk", id: ids[60]!, place: p2)) == nil, "delete refuses a backup an unfinished switch names")
     let gone = SessionsBackup.prune(profile: "bk", place: p2, keepLast: 3, keepDays: 30, now: now)
     let left = SessionsBackup.list(profile: "bk", place: p2).map(\.id)
@@ -511,7 +511,7 @@ MainActor.assumeIsolated {
     r.undone = now; saveSwitchReceipt(r)          // (undone by 26.11.12 before the update)
     SessionsBackup.prune(profile: "bk", place: p2, keepLast: 1, keepDays: 5, now: now)
     check(SessionsBackup.list(profile: "bk", place: p2).map(\.id) == [ids[1]!], "once the switch is undone, the last 1 plus those under 5 days stay")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(r.id))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(r.id))
     // a half-made backup from long ago goes
     let stale = p2.appendingPathComponent("bk/.20200101-000000-abcd.partial")
     try? fm.createDirectory(at: stale, withIntermediateDirectories: true)
@@ -534,7 +534,7 @@ MainActor.assumeIsolated {
     let entriesBefore = tree(scopeA)
     let tasksBefore = read("\(scopeA)/scheduled-tasks.json")
     let r = try! SwitchEngine.run(plan, windowClosed: { true }, backups: p3)
-    check(r.backup != nil && SwitchEngine.store.load(r.id)?.backup == r.backup, "the receipt names the backup, and it is saved")
+    check(r.backup != nil && SwitchLedger.store.load(r.id)?.backup == r.backup, "the receipt names the backup, and it is saved")
     let m = SessionsBackup.load(profile: "bk", id: r.backup ?? "", place: p3)
     check(m?.kind == .beforeSwitch(r.id), "the backup names the switch's receipt")
     let root = p3.appendingPathComponent("bk/\(r.backup ?? "-")").path
@@ -575,16 +575,16 @@ MainActor.assumeIsolated {
     // a backup that can't be made: nothing moves, no receipt left
     let notAFolder = home + "/bk-file"
     write(notAFolder, "x")
-    let receiptsBefore = SwitchEngine.receipts(profile: "bk").count
+    let receiptsBefore = SwitchLedger.receipts(profile: "bk").count
     let before = tree(scopeA) + tree(scopeB) + tree(code)
     var failure: SwitchError?
     do { _ = try SwitchEngine.run(plan, windowClosed: { true }, backups: URL(fileURLWithPath: notAFolder)) } catch let e as SwitchError { failure = e } catch {}
     check(failure.map { "\($0)".contains("Nothing moved") && "\($0)".contains("backup") } ?? false, "a backup that fails stops the switch with a clear message")
-    check(tree(scopeA) + tree(scopeB) + tree(code) == before && SwitchEngine.receipts(profile: "bk").count == receiptsBefore && SwitchEngine.unfinished(profile: "bk").isEmpty,
+    check(tree(scopeA) + tree(scopeB) + tree(code) == before && SwitchLedger.receipts(profile: "bk").count == receiptsBefore && SwitchLedger.unfinished(profile: "bk").isEmpty,
           "...nothing moved, no receipt left, nothing to undo")
 
     // the receipt records where the backup is
-    check(r.backupPlace == p3.path && SwitchEngine.store.load(r.id)?.backupPlace == p3.path, "the receipt records the backup's place")
+    check(r.backupPlace == p3.path && SwitchLedger.store.load(r.id)?.backupPlace == p3.path, "the receipt records the backup's place")
 
     // reported to the page before the first move
     var told: (String, String)?
@@ -597,22 +597,22 @@ MainActor.assumeIsolated {
 
     // the window opens during the backup: no receipt, no backup, nothing moved
     let p7 = URL(fileURLWithPath: home + "/bk-opened")
-    let receiptsNow = SwitchEngine.receipts(profile: "bk").count
+    let receiptsNow = SwitchLedger.receipts(profile: "bk").count
     let beforeOpen = tree(scopeA) + tree(scopeB) + tree(code)
     var asked = 0
     var openErr: SwitchError?
     var reported = false
     do { _ = try SwitchEngine.run(plan, windowClosed: { asked += 1; return asked < 2 }, backups: p7, backupMade: { _, _ in reported = true }) } catch let e as SwitchError { openErr = e } catch {}
     if case .backup(let why)? = openErr { check(why.contains("opened during the backup") && why.contains("nothing moved"), "the window opened during the backup: a clear message, as a backup failure") } else { check(false, "window opened during the backup: error") }
-    check(SessionsBackup.list(profile: "bk", place: p7).isEmpty && SwitchEngine.receipts(profile: "bk").count == receiptsNow && !reported
+    check(SessionsBackup.list(profile: "bk", place: p7).isEmpty && SwitchLedger.receipts(profile: "bk").count == receiptsNow && !reported
           && tree(scopeA) + tree(scopeB) + tree(code) == beforeOpen, "...no backup left, no receipt, nothing moved, nothing reported")
 
     // the receipt can't be saved: the backup made a moment before is taken away
     let p8 = URL(fileURLWithPath: home + "/bk-nosave")
-    chmod(SwitchEngine.root.path, 0o555)
+    chmod(SwitchLedger.root.path, 0o555)
     var saveErr = false
     do { _ = try SwitchEngine.run(plan, windowClosed: { true }, backups: p8) } catch { saveErr = true }
-    chmod(SwitchEngine.root.path, 0o700)
+    chmod(SwitchLedger.root.path, 0o700)
     check(saveErr && SessionsBackup.list(profile: "bk", place: p8).isEmpty && tree(scopeA) + tree(scopeB) + tree(code) == beforeOpen,
           "a receipt that can't be saved: the switch stops, its backup is removed, nothing moved")
 
@@ -647,7 +647,7 @@ MainActor.assumeIsolated {
     let p = URL(fileURLWithPath: home + "/bk-old-switch")
     try? fm.removeItem(at: p)
     let made = Date().addingTimeInterval(-3600)
-    let rid = SwitchEngine.receiptID(made, "bk")
+    let rid = SwitchLedger.receiptID(made, "bk")
     let kb = try! SessionsBackup.make(src, kind: .beforeSwitch(rid), window: true, transcripts: false, place: p, now: made)
     let m = SessionsBackup.load(profile: "bk", id: kb.id, place: p)
     check(m?.kind == .beforeSwitch(rid), "a backup made before a switch reads back as one, naming the switch's receipt")
@@ -686,20 +686,20 @@ MainActor.assumeIsolated {
           && cardTitle() == shownTitle,
           "the card's title is made when it is drawn: \(shownTitle) | \(hiddenTitle)")
     check(SessionsBackup.list(profile: "bk", place: p).map(\.id).contains(kb.id), "an old switch's backup stays listed (and restorable, as the restore stages show)")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(rid))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(rid))
 
     // a sign-in made outside cl_audit (Terminal): the profile follows it; that alone moves nothing and makes no backup (only
     // a switch from cl_audit moves the sessions, §4 above)
     let placeNow = BackupPrefs.placeURL
     let backupsBefore = SessionsBackup.list(profile: "bk", place: placeNow).count
-    let receiptsBefore = SwitchEngine.receipts(profile: "bk").count
+    let receiptsBefore = SwitchLedger.receipts(profile: "bk").count
     let before = tree(scopeA) + tree(scopeB) + tree(code)
     let followed = FolderRules.noteAccounts([entry], signedIn: { $0 == code ? b : nil }, status: { _ in nil })
     check(followed.first?.seat.map { SeatID(b).same($0) } == true && followed.first?.standby.contains { $0.seat.map { SeatID(a).same($0) } == true } == true,
           "the folder on the standby account: the profile follows it, and the old account goes on standby")
     check(SessionsBackup.list(profile: "bk", place: placeNow).count == backupsBefore && tree(scopeA) + tree(scopeB) + tree(code) == before,
           "a sign-in outside cl_audit makes no backup and moves no session")
-    check(SwitchEngine.receipts(profile: "bk").count == receiptsBefore, "and writes no switch receipt")
+    check(SwitchLedger.receipts(profile: "bk").count == receiptsBefore, "and writes no switch receipt")
 }
 MainActor.assumeIsolated {
     check(BackupPrefs.keepLast == 3 && BackupPrefs.keepDays == 30 && BackupPrefs.placeURL == BackupPrefs.defaultPlace
@@ -827,11 +827,11 @@ MainActor.assumeIsolated {
     let um = try? SessionsBackup.make(usrc, kind: .manual, place: pu, now: t0.addingTimeInterval(30))
     check(um != nil && SessionsBackup.list(profile: "münchen", place: pu).count == 1, "a profile with a non-ASCII id backs up and is listed")
     // (its switch's backup: retired with the switch that moved sessions; an old one of a non-ASCII profile still lists)
-    var ur = SwitchReceipt(id: SwitchEngine.receiptID(t0, "münchen"), profile: "münchen", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: t0)
+    var ur = SwitchReceipt(id: SwitchLedger.receiptID(t0, "münchen"), profile: "münchen", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: t0)
     ur.backup = um?.id; ur.backupPlace = pu.path; ur.linked = t0
     saveSwitchReceipt(ur)
-    check(SwitchEngine.receipts(profile: "münchen").first?.backup == um?.id, "...and an old switch's receipt of it reads")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(ur.id))
+    check(SwitchLedger.receipts(profile: "münchen").first?.backup == um?.id, "...and an old switch's receipt of it reads")
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(ur.id))
 
     // a hard-linked file under projects is skipped; a link swapped in lands as nothing
     fixture()
@@ -863,10 +863,10 @@ MainActor.assumeIsolated {
     let p2 = URL(fileURLWithPath: home + "/bk-keep")
     let now = Date()
     let old = now.addingTimeInterval(-90 * 86400)
-    let rid = SwitchEngine.receiptID(old, "bk")
+    let rid = SwitchLedger.receiptID(old, "bk")
     let kb = try! SessionsBackup.make(src, kind: .beforeSwitch(rid), window: false, transcripts: false, place: p2, now: old)
     let plain = try! SessionsBackup.make(src, kind: .manual, window: false, transcripts: false, place: p2, now: old.addingTimeInterval(-3600))
-    let rdir = SwitchEngine.root.appendingPathComponent(rid)
+    let rdir = SwitchLedger.root.appendingPathComponent(rid)
     try? fm.createDirectory(at: rdir, withIntermediateDirectories: true)
     write(rdir.path + "/receipt.json", "{ this is not a receipt")
     SessionsBackup.prune(profile: "bk", place: p2, keepLast: 1, keepDays: 0, now: now)
@@ -880,7 +880,7 @@ MainActor.assumeIsolated {
     let a4 = try! SessionsBackup.make(src, kind: .manual, window: false, transcripts: false, place: p4, now: old.addingTimeInterval(-1))
     _ = try! SessionsBackup.make(src, kind: .manual, window: false, transcripts: false, place: p3, now: now)
     _ = try! SessionsBackup.make(src, kind: .manual, window: false, transcripts: false, place: p4, now: now)
-    var ur2 = SwitchReceipt(id: SwitchEngine.receiptID(now, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: now)
+    var ur2 = SwitchReceipt(id: SwitchLedger.receiptID(now, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: now)
     ur2.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
     ur2.backup = a3.id; ur2.backupPlace = p3.path
     saveSwitchReceipt(ur2)
@@ -892,7 +892,7 @@ MainActor.assumeIsolated {
     saveSwitchReceipt(ur2)
     SessionsBackup.prune(profile: "bk", place: p4, keepLast: 1, keepDays: 0, now: now)
     check(SessionsBackup.load(profile: "bk", id: a4.id, place: p4) == nil, "...but not a backup of the same id in another place")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(ur2.id))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(ur2.id))
 
     // the .partial clean-up: exact name, a real folder
     let p5 = URL(fileURLWithPath: home + "/bk-partial")
@@ -968,7 +968,7 @@ MainActor.assumeIsolated {
 // --- stage B2 ---
 func mtimeOf(_ path: String) -> Int { var st = stat(); return lstat(path, &st) == 0 ? st.st_mtimespec.tv_sec : -1 }
 func setAge(_ path: String, days: Double) { try? fm.setAttributes([.modificationDate: Date().addingTimeInterval(-days * 86400)], ofItemAtPath: path) }
-func resetRestores() { try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchEngine.root) }
+func resetRestores() { try? fm.removeItem(at: SessionsRestore.root); try? fm.removeItem(at: SwitchLedger.root) }
 let tgt = SessionsRestore.Target(entry)
 let tgtB = SessionsRestore.Target(profile: "bk", dataDir: wd, codeDir: code, inUse: SeatID(b))
 let (iX, iY, iZ, iN) = (sid(17), sid(18), sid(19), sid(20))      // iX deleted since, iY on another account (error keys), iN made after
@@ -1183,12 +1183,12 @@ MainActor.assumeIsolated {
 
     // an old switch of the profile that stopped half way (26.11.12): nothing can finish or undo it now, so it no longer
     // blocks (flipped by the one-folder model; the Sessions card says what it left where)
-    var rc = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date())
+    var rc = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date())
     rc.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
     saveSwitchReceipt(rc)
-    check(Flows.blocker(profile: "bk", for: .restoring) == nil && SwitchEngine.unfinished(profile: "bk").count == 1,
+    check(Flows.blocker(profile: "bk", for: .restoring) == nil && SwitchLedger.unfinished(profile: "bk").count == 1,
           "an old switch of the profile that stopped half way: read, and no reason to refuse a restore any more")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(rc.id))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(rc.id))
     // the lock held: one switch, restore or import at a time
     let lock = try! Flows.takeLock()
     check((try? SessionsRestore.run(tgt, backup, windowClosed: { true })) == nil && Flows.busy() != nil && tree(wd) + "\n" + tree(code) == before, "the switch lock held: restore refused, nothing written")
@@ -1395,11 +1395,11 @@ MainActor.assumeIsolated {
           "a restore's own mark doesn't block it; another restore's runner (another name) and a caller with no mark are blocked by it")
     SwitchMarker.release(key)
     // an old switch that stopped half way no longer blocks Undo of a restore either (flipped by the one-folder model)
-    var half = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date())
+    var half = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date())
     half.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
     saveSwitchReceipt(half)
     check((try? SessionsRestore.undo(r3.id, windowClosed: { true })) != nil && SessionsRestore.load(r3.id)?.undone != nil, "an old unfinished switch of the profile: Undo of a restore goes ahead")
-    try? fm.removeItem(at: SwitchEngine.root.appendingPathComponent(half.id))
+    try? fm.removeItem(at: SwitchLedger.root.appendingPathComponent(half.id))
     resetRestores()
 
     // 5. a crash between the clone and its line: Undo takes the file back; finishing counts it as back
@@ -1473,7 +1473,7 @@ MainActor.assumeIsolated {
     let bg = SessionsRestore.Backup(profile: "bk", id: mg.id, place: pg)
     let rg = try! SessionsRestore.run(tgt, bg, windowClosed: { true })
     write(home + "/victim.txt", "keep me")
-    let vsha = SwitchEngine.sha(Data("keep me".utf8))
+    let vsha = SwitchLedger.sha(Data("keep me".utf8))
     appendJournal(rg.id, #"{"op":"intent","kind":"transcript","path":"\#(code)/projects/-p/../../../victim.txt","sha":"\#(vsha)","bytes":7}"# + "\n")
     appendJournal(rg.id, #"{"op":"done","path":"\#(code)/projects/-p/../../../victim.txt","sha":"\#(vsha)"}"# + "\n")
     try! fm.moveItem(atPath: "\(code)/projects/-new", toPath: home + "/moved-new")
@@ -1564,14 +1564,14 @@ MainActor.assumeIsolated {
     let (m, place) = b2World()
     let backup = SessionsRestore.Backup(profile: "bk", id: m.id, place: place)
     // a. a backup a receipt names in another place is found
-    var rc = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date())
+    var rc = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date())
     rc.backup = m.id; rc.backupPlace = place.path; rc.linked = Date()
     saveSwitchReceipt(rc)
     let current = URL(fileURLWithPath: home + "/b2-current-place")
     let found = SessionsBackup.elsewhere(profile: "bk", place: current)
     check(found.count == 1 && found[0].manifest.id == m.id && FolderKey.canonical(found[0].place) == FolderKey.canonical(place.path), "a backup a switch's receipt names in another place is listed, with that place")
     check(SessionsBackup.elsewhere(profile: "bk", place: place).isEmpty, "...and one in the current place is not listed twice")
-    var gone = rc; gone.backup = "20200101-000000-abcd"; gone.id = SwitchEngine.receiptID(Date().addingTimeInterval(-5), "bk"); saveSwitchReceipt(gone)
+    var gone = rc; gone.backup = "20200101-000000-abcd"; gone.id = SwitchLedger.receiptID(Date().addingTimeInterval(-5), "bk"); saveSwitchReceipt(gone)
     check(SessionsBackup.elsewhere(profile: "bk", place: current).count == 1, "...a receipt naming a backup that isn't there lists nothing")
     let rr = try! SessionsRestore.run(tgt, backup, windowClosed: { true })
     check(SessionsBackup.elsewhere(profile: "bk", place: current).count == 1, "...(a restore's receipt naming the same backup adds nothing)")
@@ -1601,11 +1601,11 @@ MainActor.assumeIsolated {
     try! SessionsRestore.undo(un.id, windowClosed: { true })
     // (the backup an Undo this switch needed, kept from pruning until its restore ran: retired with Undo this switch by the
     // one-folder model; a finished old switch's backup ages out like any other)
-    var first = SwitchReceipt(id: SwitchEngine.receiptID(Date().addingTimeInterval(-100), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date().addingTimeInterval(-100))
+    var first = SwitchReceipt(id: SwitchLedger.receiptID(Date().addingTimeInterval(-100), "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: Date().addingTimeInterval(-100))
     first.backup = m2.id; first.backupPlace = place2.path; first.linked = Date()
     _ = try! SessionsBackup.make(SessionsBackup.Source(entry), kind: .manual, window: false, transcripts: false, place: place2, now: Date().addingTimeInterval(60))
     saveSwitchReceipt(first)
-    var back = SwitchReceipt(id: SwitchEngine.receiptID(Date(), "bk"), profile: "bk", standby: "sb2", dataDir: wd, from: SeatID(b), to: SeatID(a), started: Date())
+    var back = SwitchReceipt(id: SwitchLedger.receiptID(Date(), "bk"), profile: "bk", standby: "sb2", dataDir: wd, from: SeatID(b), to: SeatID(a), started: Date())
     back.undoes = first.id; back.linked = Date()
     saveSwitchReceipt(back)
     let pruned = SessionsBackup.prune(profile: "bk", place: place2, keepLast: 1, keepDays: 0, now: Date().addingTimeInterval(3600))
@@ -2601,7 +2601,7 @@ MainActor.assumeIsolated {
     let wd2 = home + "/Library/Application Support/Claude-bk2", code2 = home + "/.claude-bk2"
     try? fm.removeItem(atPath: wd2); try? fm.removeItem(atPath: code2)
     let a2 = Seat(account: sid(41), organization: sid(42), email: "u3@example.com")
-    let scope2 = SwitchEngine.scopeDir(wd2, SeatID(a2))
+    let scope2 = SwitchLedger.scopeDir(wd2, SeatID(a2))
     write("\(scope2)/local_\(sid(43)).json", #"{"sessionId":"local_\#(sid(43))","title":"second"}"#)
     write("\(code2)/projects/-two/\(sid(44)).jsonl", eTranscript(44, cwd: appCwd))
     var e2 = AccountEntry(id: "bk2", name: "Claude Bk2", label: "B2", configDir: code2); e2.seat = a2; e2.desktop = .separate; e2.desktopDataDir = wd2
@@ -3106,7 +3106,7 @@ MainActor.assumeIsolated {
         try! SessionsBackup.make(SessionsBackup.Source(profile: profile, dataDir: wd, codeDir: code), kind: kind, place: place, now: t0.addingTimeInterval(Double(i - 100) * 86400))
     }
     let ids = (0..<4).map { back($0).id }
-    var r = SwitchReceipt(id: SwitchEngine.receiptID(t0, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: t0)
+    var r = SwitchReceipt(id: SwitchLedger.receiptID(t0, "bk"), profile: "bk", standby: "sb", dataDir: wd, from: SeatID(a), to: SeatID(b), started: t0)
     r.steps = [SwitchReceipt.Step(kind: .entry, path: "/x", sha: nil, parked: nil, original: nil)]
     r.backup = ids[0]; r.backupPlace = place.path
     saveSwitchReceipt(r)
@@ -3177,7 +3177,7 @@ MainActor.assumeIsolated {
 
     // a removed profile's
     let theirs = back(20, profile: "gone").id
-    r.profile = "gone"; r.id = SwitchEngine.receiptID(t0, "gone"); r.backup = theirs; saveSwitchReceipt(r)
+    r.profile = "gone"; r.id = SwitchLedger.receiptID(t0, "gone"); r.backup = theirs; saveSwitchReceipt(r)
     let orphan = try! StorageWork.look(place: place, profiles: ["bk"], now: t0).state.orphans
     check(orphan.map(\.id) == ["gone"] && orphan[0].backups == 1 && !orphan[0].pinned, "a removed profile's backups are shown")
     check(try! StorageWork.look(place: place, profiles: nil, now: t0).state.orphans.isEmpty, "…and nobody's when the profile list can't be read")
@@ -3193,7 +3193,7 @@ MainActor.assumeIsolated {
     // receipts nobody can read hold what they may be about
     resetRestores()
     let named = back(30, .beforeSwitch("20270101-000000-abcd-bk")).id, everyone = Set(SessionsBackup.list(profile: "bk", place: place).map(\.id))
-    write(SwitchEngine.root.path + "/20270101-000000-abcd-bk/receipt.json", "{ half")
+    write(SwitchLedger.root.path + "/20270101-000000-abcd-bk/receipt.json", "{ half")
     check(SessionsBackup.held(place: place) == [named], "an unreadable switch receipt holds the backup made for that switch")
     write(SessionsRestore.root.path + "/20270101-000001-abcd-bk/receipt.json", #"{"id":1,"backup":"\#(ids[2])"}"#)
     check(SessionsBackup.held(place: place) == [named, ids[2]], "an unreadable restore's receipt that still names its backup holds that one")
