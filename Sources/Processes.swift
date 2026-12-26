@@ -1,7 +1,7 @@
 // Processes: the one place cl_audit finds running Claude processes, and the one way it runs a program of its own.
 //
 // Finding. The Claude app: its instances as AppKit lists them, and a profile's window among them by its data folder
-// (Launcher.isWindow). Claude Code (`claude`): by the folder it runs on (CLAUDE_CONFIG_DIR, or ~/.claude), by the session ids
+// (`isWindow`). Claude Code (`claude`): by the folder it runs on (CLAUDE_CONFIG_DIR, or ~/.claude), by the session ids
 // on its command line, or as the program of a Code-tab or a terminal. All of it is read from the kernel (proc_listallpids,
 // proc_pidinfo, KERN_PROCARGS2, proc_pidpath): no `ps` or `pgrep`, so nothing waits on a helper (waiting for one ran the run loop
 // and redrew SwiftUI windows mid-update). Where the table can't be read, or a process that may be Claude Code can't be (another
@@ -256,7 +256,7 @@ enum Processes {
 #if CL_AUDIT_CHECKS
         if let claudeAppsSeam { return claudeAppsSeam() }
 #endif
-        return NSRunningApplication.runningApplications(withBundleIdentifier: Launcher.claudeBundleID)
+        return NSRunningApplication.runningApplications(withBundleIdentifier: Handover.claudeID)
     }
 
 #if CL_AUDIT_CHECKS
@@ -264,9 +264,27 @@ enum Processes {
     nonisolated(unsafe) static var claudeAppsSeam: (() -> [NSRunningApplication])?
 #endif
 
+    /// The data folder a running Claude desktop app was started with (nil = the standard window), as one
+    /// comparable key. Exact, so "Claude-work" never matches "Claude-work-2". Its arguments come from the kernel:
+    /// no helper process, so it's safe to call while SwiftUI draws.
+    static func dataDirKey(of pid: pid_t) -> String {
+        let dir = arguments(of: pid).first { $0.hasPrefix("--user-data-dir=") }.map { String($0.dropFirst("--user-data-dir=".count)) }
+        return FolderKey.canonical(dir ?? FolderKey.standardDataDir)
+    }
+
+    /// The key of the window an account opens (its own data folder, or the standard one).
+    static func dataDirKey(of account: Account) -> String {
+        FolderKey.canonical(account.claudeUserDataDir ?? FolderKey.standardDataDir)
+    }
+
+    /// Whether a running Claude desktop app is this account's window (its own data folder, or the standard one).
+    static func isWindow(of account: Account, _ app: NSRunningApplication) -> Bool {
+        dataDirKey(of: app.processIdentifier) == dataDirKey(of: account)
+    }
+
     /// The instances that are this profile's window (by its data folder, or the standard one).
     static func claudeWindows(of account: Account) -> [NSRunningApplication] {
-        claudeApps().filter { Launcher.isWindow(of: account, $0) }
+        claudeApps().filter { isWindow(of: account, $0) }
     }
 
     // MARK: Claude Code

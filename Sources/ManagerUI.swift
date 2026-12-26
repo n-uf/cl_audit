@@ -73,9 +73,9 @@ final class ManagerUI {
             // the launcher's key returns to the profile's Accounts card; a key on a Dashboard card, to the Dashboard (AuthReturn)
             let fromPalette = self?.paletteShown ?? false
             self?.closePalette()
-            // the profile's one folder; a folder that is gone is said, never made again (ClaudeCLI.logIn)
+            // the profile's one folder; a folder that is gone is said, never made again (ClaudeLogin.logIn)
             // (in the split, the Claude app's account: Claude Code logs in to it, and the numbers line up)
-            ClaudeCLI.logIn(Account(r.entry), email: r.show.loginAddress, from: fromPalette ? .outside : .dashboard)
+            ClaudeLogin.logIn(Account(r.entry), email: r.show.loginAddress, from: fromPalette ? .outside : .dashboard)
         },
         mainScreen: { [weak self] in self?.closePalette(); self?.showMain() },
         capacityCard: { [weak self] in self?.closePalette(); self?.showCapacityCard() },
@@ -120,7 +120,7 @@ final class ManagerUI {
             let fromPalette = self?.paletteShown ?? false
             self?.closePalette()
             // as Settings ▸ Accounts' Sign in with another account…: the profile's one folder, no address filled in
-            ClaudeCLI.logIn(Account(r.entry), email: nil, from: fromPalette ? .outside : .dashboard)
+            ClaudeLogin.logIn(Account(r.entry), email: nil, from: fromPalette ? .outside : .dashboard)
         },
         weekReset: { [weak self] r in self?.closePalette(); WeekReset.open(r.entry) })
 

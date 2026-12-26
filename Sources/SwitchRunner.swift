@@ -19,7 +19,7 @@
 // Claude Code's transcripts stay in the folder; the Claude window's own sign-in is the person's to change: cl_audit never
 // signs anything in or out, never sees a password or a token and never touches the Keychain. "Sign in again" on the
 // account in use is the same watch with no move: the folder's account doesn't change then, so only Claude Code's login
-// ending well (the script leaves a marker, ClaudeCLI.openLogin) says it's done.
+// ending well (the script leaves a marker, ClaudeLogin.openLogin) says it's done.
 
 import AppKit
 import audit_ui
@@ -486,8 +486,8 @@ final class SwitchRunner: ObservableObject {
             goal = g; end(.reached); return
         }
         guard let claude = model?.requireClaude() else { goal = g; windowDone(); fail(.signIn, model?.noClaudeWhy ?? ClaudeInstall.missing + "."); return }
-        let started = ClaudeCLI.startLogin(claude, account: Account(e), email: g.wantedEmail.isEmpty ? nil : g.wantedEmail,
-                                           marker: g.again ? Self.marker(for: profile) : nil)
+        let started = ClaudeLogin.startLogin(claude, account: Account(e), email: g.wantedEmail.isEmpty ? nil : g.wantedEmail,
+                                             marker: g.again ? Self.marker(for: profile) : nil)
         guard started == .opened else {
             goal = g; windowDone(); fail(.signIn, Self.loginWords(started, folder: e.configDir)); return
         }
@@ -525,9 +525,9 @@ final class SwitchRunner: ObservableObject {
         windowNote = entry?.claudeWindow == true ? Self.windowOpenAgain : nil
     }
 
-    /// Why Claude Code's sign-in didn't open, in the switch step's words (ClaudeCLI.loginWords, then its Try again key).
-    static func loginWords(_ s: ClaudeCLI.LoginStart, folder: String) -> String {
-        let w = ClaudeCLI.loginWords(s, folder: folder)
+    /// Why Claude Code's sign-in didn't open, in the switch step's words (ClaudeLogin.loginWords, then its Try again key).
+    static func loginWords(_ s: ClaudeLogin.LoginStart, folder: String) -> String {
+        let w = ClaudeLogin.loginWords(s, folder: folder)
         return s == .alreadyOpen || s == .cantTell ? w + " Then Try again." : w
     }
 

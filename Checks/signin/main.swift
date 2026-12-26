@@ -3389,7 +3389,7 @@ do {
         m.startSignIn(fakeClaude, entry: eo, email: nil)
         spin({ alive(pid(c)) })
         let opened = term.count
-        check(!ClaudeCLI.openLogin(fakeClaude, account: Account(eo), email: nil) && term.count == opened,
+        check(!ClaudeLogin.openLogin(fakeClaude, account: Account(eo), email: nil) && term.count == opened,
               "stage G: openLogin fails closed while this app's sign-in window runs on the folder (no second Terminal)")
         let keys = savedProfile(eo, m)
         check(keys.signingIn && !savedProfile(eq, m).signingIn, "stage G: Settings: the profile's sign-in keys wait while its window is open (not another profile's)")
@@ -3490,7 +3490,7 @@ do {
               "stage G: Terminal's kept profiles are swept at the settings app's start and quit (SignInWindow.sweepAtStart, stopForQuit)")
         let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "MenuBarItems.swift", "Launcher.swift", "LauncherModel.swift", "ManagerUI.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
         check(others.allSatisfy { f in !lines(f).contains { $0.contains("SignInWindow") } },
-              "stage G: the agent and the sign-ins left on ClaudeCLI.openLogin (menus, launcher, the switch, first run, the default profile) don't use the sign-in window")
+              "stage G: the agent and the sign-ins left on ClaudeLogin.openLogin (menus, launcher, the switch, first run, the default profile) don't use the sign-in window")
         check(lines("Uninstall.swift").contains { $0.contains("SignInWindow.sweepNow()") }, "stage G: Uninstall sweeps Terminal's kept profiles before it removes the work folder")
         // removing a profile ends its sign-in window first (removeAccount applies installs, so it isn't run here: its text is read)
         let settings = lines("SettingsModel.swift")

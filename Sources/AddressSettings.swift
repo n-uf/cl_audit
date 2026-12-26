@@ -30,7 +30,7 @@ enum AddressSettings {
     static let legacyKey = "blurEmails"
 
     /// Whether this process is the settings app (the domain's own process).
-    static var isSettingsApp: Bool { Bundle.main.bundleIdentifier == Installer.managerID }
+    static var isSettingsApp: Bool { Bundle.main.bundleIdentifier == ManagerOpen.appID }
 
     /// The change note every process reloads on. A check build (Checks/run.sh's compile, CL_AUDIT_CHECKS) names one of its own:
     /// a distributed note isn't scoped to a home, so the real one would reach the operator's running cl_audit and agent.
@@ -56,7 +56,7 @@ enum AddressSettings {
     /// The setting's store: `showEmails` in the `local.usage-n-uf` domain (true = shown), the older inverted `blurEmails`, the
     /// change note. `prefs`: where the booleans live, nil: that domain (a check passes a dictionary of its own).
     static func makeStore(prefs: AddressPrefs?) -> AddressDefaultsStore {
-        AddressDefaultsStore(suite: Installer.managerID, key: key, valueMeansShown: true,
+        AddressDefaultsStore(suite: ManagerOpen.appID, key: key, valueMeansShown: true,
                              legacyKey: legacyKey, changeNote: changeNote, prefs: prefs)
     }
 
@@ -87,7 +87,9 @@ enum AddressSettings {
     /// The settings app first settles the default (`settleDefault`) for an install that has no setting yet.
     static func start() {
         // (the settings app's `prefs` are its standard defaults, the store's own source: what it reads is what it writes)
-        if isSettingsApp, let prefs { settleDefault(prefs: prefs, store: store, setUp: Store.exists) }
+        if isSettingsApp, let prefs {
+            settleDefault(prefs: prefs, store: store, setUp: FileManager.default.fileExists(atPath: AppPlaces.configURL.path))
+        }
         AddressPrivacy.shared.store = store
         store.observe()
     }

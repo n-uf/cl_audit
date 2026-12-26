@@ -628,13 +628,13 @@ do {
     // no sign-in makes a deleted folder again (A4, on B's sign-in paths): nothing launched, no Terminal, the line or alert
     var terminals: [String] = [], alerts: [String] = []
     ClaudeCLI.openTerminal = { terminals.append($0.path); return true }
-    ClaudeCLI.goneSeam = { alerts.append($0) }
+    ClaudeLogin.goneSeam = { alerts.append($0) }
     launches.removeAll()
     let goneLine = "Its Claude Code folder is gone (~/.claude-gone): nothing was signed in."
-    check(ClaudeCLI.openLogin("/usr/bin/false", account: Account(p), email: u1.email) == false && !fm.fileExists(atPath: expand(gone)),
+    check(ClaudeLogin.openLogin("/usr/bin/false", account: Account(p), email: u1.email) == false && !fm.fileExists(atPath: expand(gone)),
           "a sign-in for a deleted folder doesn't start and doesn't make it")
-    ClaudeCLI.logIn(profile: p)
-    ClaudeCLI.logIn(Account(p), email: nil)
+    ClaudeLogin.logIn(profile: p)
+    ClaudeLogin.logIn(Account(p), email: nil)
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     check(alerts == [goneLine, goneLine] && !fm.fileExists(atPath: expand(gone)),
           "the menus', the Dock menu's and the launcher's Sign in… on a deleted folder: the alert says so, nothing made: \(alerts)")
@@ -674,11 +674,11 @@ do {
     try? fm.removeItem(atPath: expand(fresh))
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return true }
     let freshAccount = Account(profile("np", fresh, nil))
-    let made = ClaudeCLI.openLogin("/usr/bin/false", account: freshAccount, email: "ultra-8@example.com", creating: true)
+    let made = ClaudeLogin.openLogin("/usr/bin/false", account: freshAccount, email: "ultra-8@example.com", creating: true)
     let mode = ((try? fm.attributesOfItem(atPath: expand(fresh)))?[.posixPermissions] as? NSNumber)?.intValue
     check(made && mode == 0o700 && launches == ["login \(freshAccount.configDir)"] && terminals.count == 1, "New profile's sign-in makes its folder (owner only) and launches: \(launches) \(String(mode ?? -1, radix: 8))")
     terminals.forEach { try? fm.removeItem(atPath: $0) }
-    ClaudeCLI.goneSeam = nil
+    ClaudeLogin.goneSeam = nil
     // only the new-folder sign-ins may make a folder
     var creators: [String] = []
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
@@ -933,7 +933,7 @@ do {
         return String(t[r1.lowerBound..<r2.upperBound])
     }
     let launchers: [(String, String, String, String)] = [
-        ("Config.swift", "static func startLogin(", ".startSignIn(", "login"),
+        ("ClaudeLogin.swift", "static func startLogin(", ".startSignIn(", "login"),
         ("SignInWindow.swift", "static func start(", "run.start(", "the sign-in window"),            // (ClaudeSignIn: the guard once, then its own)
         ("Launcher.swift", "static func openClaude(", "openApplication(", "the Claude window"),
         ("Launcher.swift", "static func openTerminal(_ account: Account, what:", "ClaudeCLI.openTerminal(", "Terminal (and Use a week reset)"),
@@ -944,10 +944,10 @@ do {
     }
     // logout and renew run through ClaudeAuth with cl_audit's tools, whose guard is FolderGuard (ClaudeAuth asks it
     // before every run, the auth suite holds that)
-    check(body("Config.swift", from: "static var authTools", until: "return t").contains("FolderGuard.mayLaunch("),
+    check(body("ClaudeCLI.swift", from: "static var authTools", until: "return t").contains("FolderGuard.mayLaunch("),
           "ClaudeAuth's tools in cl_audit: FolderGuard is the launch guard")
     for (a, launch, what) in [("static func logout(", ".signOut(", "logout"), ("static func renew(", ".renew(claude:", "renew")] {
-        let b = body("Config.swift", from: a, until: launch)
+        let b = body("ClaudeCLI.swift", from: a, until: launch)
         check(!b.isEmpty && b.contains("tools: authTools"), "\(what): runs through ClaudeAuth with FolderGuard as its guard")
     }
     // and nothing else in the app starts `claude` with a profile's folder
@@ -958,7 +958,7 @@ do {
             launchSites.append("\(f):\(i + 1)")
         }
     }
-    check(launchSites.allSatisfy { s in ["Config.swift", "Launcher.swift"].contains { s.hasPrefix($0) } },
+    check(launchSites.allSatisfy { s in ["ClaudeCLI.swift", "Launcher.swift"].contains { s.hasPrefix($0) } },
           "every place that hands a folder to claude is one of the guarded launchers: \(launchSites)")
     // the plan beside the account in use is the value's (ProfileShow.plan: none in a clash) on the card's Switch menu and the Switch page's
     // in-use box: the helpers are checked on their own (tickedTitle, inUseDetail); this holds the wiring, which a headless run can't draw
@@ -1690,11 +1690,11 @@ do {
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return true }
     let keepTerminal = ClaudeCLI.openTerminal
     ClaudeCLI.openTerminal = { u in scripts.append((try? String(contentsOf: u, encoding: .utf8)) ?? ""); return true }
-    let started = ClaudeCLI.openLogin("/usr/bin/false", account: Account(e), email: ProfileShow.load(e).loginAddress)
+    let started = ClaudeLogin.openLogin("/usr/bin/false", account: Account(e), email: ProfileShow.load(e).loginAddress)
     check(started && launches == ["login \(Account(e).configDir)"] && scripts.first?.contains(pat.email!) == true && scripts.first?.contains(mo.email!) == false,
           "the key's login: launched once on the folder, pat's address in it: \(launches)")
     ClaudeCLI.openTerminal = keepTerminal; FolderGuard.launchSeam = nil
-    // the menus' Sign in, wired for real (ClaudeCLI.logIn(profile:): its claude found, the guard asked, the
+    // the menus' Sign in, wired for real (ClaudeLogin.logIn(profile:): its claude found, the guard asked, the
     // script made; nothing runs): pat's address, never mo's; with the app's account known by its id only, no address at all
     let keepLocator = ClaudeLocator.current
     ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { ["/usr/bin/false"] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
@@ -1702,12 +1702,12 @@ do {
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return true }
     let opened = DispatchSemaphore(value: 0)
     ClaudeCLI.openTerminal = { u in scripts.append((try? String(contentsOf: u, encoding: .utf8)) ?? ""); opened.signal(); return true }
-    ClaudeCLI.logIn(profile: e)
+    ClaudeLogin.logIn(profile: e)
     pump { opened.wait(timeout: .now()) == .success }
     check(launches == ["login \(Account(e).configDir)"] && scripts.count == 1 && scripts[0].contains(pat.email!) && !scripts[0].contains(mo.email!),
           "Sign in from the menus in the split: launched once through the guard, pat's address filled in, never mo's: \(launches)")
     // the Dock icon's Sign in (its panel's key; the Dock menu has none: it lists no account) through the Dock app's own delegate:
-    // the same launch as the menu path, through the guard, pat's address, never mo's (the card's key is the same ClaudeCLI.logIn,
+    // the same launch as the menu path, through the guard, pat's address, never mo's (the card's key is the same ClaudeLogin.logIn,
     // its closure lives in the launcher's window code, which a headless run can't build)
     MainActor.assumeIsolated {
     let dockApp = DockIconPanel(e); dockApp.show = ProfileShow.load(e)
@@ -1733,7 +1733,7 @@ do {
           && SplitUsage.appUnknownWords == "Open the Claude window once, so cl_audit learns its account.",
           "the app's account known by its id only: no key (Settings says to open the Claude window once), no address (never mo's): \(anonSplit?.app ?? "-")")
     launches.removeAll(); scripts.removeAll()
-    ClaudeCLI.logIn(profile: e)
+    ClaudeLogin.logIn(profile: e)
     pump { opened.wait(timeout: .now()) == .success }
     check(launches.count == 1 && scripts.count == 1 && !scripts[0].contains(mo.email!) && !scripts[0].contains("--email"),
           "…and a Sign in then fills in no address at all")
@@ -4143,7 +4143,7 @@ do {
           "accentColor's orange only in the menu bar icon's colour style and the colour picker: \(accentUses)")
 }
 
-// why Claude Code's sign-in didn't open (ClaudeCLI.startLogin), each said in the switch's step (SwitchRunner.loginWords):
+// why Claude Code's sign-in didn't open (ClaudeLogin.startLogin), each said in the switch's step (SwitchRunner.loginWords):
 // a sign-in already open on the folder, processes that can't be read, a folder that isn't there, Terminal not opening
 do {
     let dir = "~/.claude-refusal"
@@ -4158,26 +4158,26 @@ do {
                                    launch: ProcessTable.Launch(exe: "/usr/local/bin/claude", args: ["claude", "auth", "login"],
                                                                configDir: expand(dir), environmentRead: true))
     ClaudeCLI.loginTableSeam = { [login] }
-    let already = ClaudeCLI.startLogin("/usr/bin/false", account: acct, email: nil)
+    let already = ClaudeLogin.startLogin("/usr/bin/false", account: acct, email: nil)
     ClaudeCLI.loginTableSeam = { nil }
-    let cantTell = ClaudeCLI.startLogin("/usr/bin/false", account: acct, email: nil)
+    let cantTell = ClaudeLogin.startLogin("/usr/bin/false", account: acct, email: nil)
     ClaudeCLI.loginTableSeam = { [] }
     ClaudeCLI.openTerminal = { _ in opened += 1; return false }
-    let terminal = ClaudeCLI.startLogin("/usr/bin/false", account: acct, email: nil)
+    let terminal = ClaudeLogin.startLogin("/usr/bin/false", account: acct, email: nil)
     ClaudeCLI.openTerminal = { _ in opened += 1; return true }
-    let ok = ClaudeCLI.startLogin("/usr/bin/false", account: acct, email: nil)
-    let gone = ClaudeCLI.startLogin("/usr/bin/false", account: Account(profile("rg", "~/.claude-refusal-gone", seat(72, "rg@example.com"))), email: nil)
+    let ok = ClaudeLogin.startLogin("/usr/bin/false", account: acct, email: nil)
+    let gone = ClaudeLogin.startLogin("/usr/bin/false", account: Account(profile("rg", "~/.claude-refusal-gone", seat(72, "rg@example.com"))), email: nil)
     check(already == .alreadyOpen && cantTell == .cantTell && terminal == .terminalFailed && ok == .opened && gone == .folderNotReady && opened == 2,
           "startLogin says why: already open, can't tell, Terminal failed, opened, folder gone (Terminal asked only twice): \(already) \(cantTell) \(terminal) \(ok) \(gone) \(opened)")
-    check(ClaudeCLI.openLogin("/usr/bin/false", account: acct, email: nil) == true, "openLogin is startLogin's .opened")
-    let w = { (s: ClaudeCLI.LoginStart) in SwitchRunner.loginWords(s, folder: dir) }
+    check(ClaudeLogin.openLogin("/usr/bin/false", account: acct, email: nil) == true, "openLogin is startLogin's .opened")
+    let w = { (s: ClaudeLogin.LoginStart) in SwitchRunner.loginWords(s, folder: dir) }
     check(w(.alreadyOpen).contains("already open for ~/.claude-refusal") && w(.alreadyOpen).hasSuffix("Then Try again.")
           && w(.cantTell).contains("couldn't tell") && w(.terminalFailed) == "Terminal didn't open." && !w(.alreadyOpen).contains("Terminal didn't open"),
           "the switch's step says each reason, never \"Terminal didn't open\" for a sign-in already open: \(w(.alreadyOpen))")
     // the shared words (the default profile and first run say them too): no switch key named; a gone folder by goneLine
     let goneDir = "~/.claude-refusal-gone"
-    check(!ClaudeCLI.loginWords(.alreadyOpen, folder: dir).contains("Try again")
-          && ClaudeCLI.loginWords(.folderNotReady, folder: goneDir) == ClaudeCLI.goneLine(goneDir) && ClaudeCLI.goneLine(goneDir) != nil,
+    check(!ClaudeLogin.loginWords(.alreadyOpen, folder: dir).contains("Try again")
+          && ClaudeLogin.loginWords(.folderNotReady, folder: goneDir) == ClaudeCLI.goneLine(goneDir) && ClaudeCLI.goneLine(goneDir) != nil,
           "the shared words name no page's key; a folder that's gone says goneLine's words")
     try? fm.removeItem(atPath: expand(dir))
 }
@@ -4269,9 +4269,13 @@ MainActor.assumeIsolated {
         let settingsSrc = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/AddressSettings.swift"), encoding: .utf8)) ?? ""
         let settleCalls = settingsSrc.components(separatedBy: "settleDefault(prefs:").count - 1
-        check(settingsSrc.contains("if isSettingsApp, let prefs { settleDefault(prefs: prefs, store: store, setUp: Store.exists) }") && settleCalls == 2
+        check(settingsSrc.contains("""
+                      if isSettingsApp, let prefs {
+                          settleDefault(prefs: prefs, store: store, setUp: FileManager.default.fileExists(atPath: AppPlaces.configURL.path))
+                      }
+              """) && settleCalls == 2
               && settingsSrc.contains("static let store = makeStore(prefs: prefs)"),
-              "D1: start() settles it in the settings app only, from Store.exists (the profiles file), through the store's own prefs, and nowhere else")
+              "D1: start() settles it in the settings app only, from the profiles file being there, through the store's own prefs, and nowhere else")
     }
 
     // what is an address to hide: an address, an account id, an id prefix label; a phrase is no address
@@ -5102,12 +5106,12 @@ do {
     let a = Account(e), mark = WeekReset.endMark(a)
     var launches: [String] = [], scripts: [(path: String, text: String)] = [], reads: [String] = [], alerts: [String] = []
     let keepLocator = ClaudeLocator.current, keepTerminal = ClaudeCLI.openTerminal, keepRead = WeekReset.askRead
-    let keepGone = ClaudeCLI.goneSeam, keepEvery = WeekReset.lookEvery
+    let keepGone = ClaudeLogin.goneSeam, keepEvery = WeekReset.lookEvery
     ClaudeLocator.current = ClaudeLocator.Lookup(candidates: { ["/usr/bin/false"] }, npmPrefix: { nil }, shell: { nil }, appCopy: { nil })
     FolderGuard.launchSeam = { what, dir in launches.append("\(what) \(dir)"); return true }
     let opened = DispatchSemaphore(value: 0)
     ClaudeCLI.openTerminal = { u in scripts.append((u.path, (try? String(contentsOf: u, encoding: .utf8)) ?? "")); opened.signal(); return true }
-    ClaudeCLI.goneSeam = { alerts.append($0) }
+    ClaudeLogin.goneSeam = { alerts.append($0) }
     WeekReset.askRead = { reads.append($0) }
     WeekReset.lookEvery = 0.05
     fm.createFile(atPath: mark.path, contents: nil)                 // a mark left from an earlier run
@@ -5148,7 +5152,7 @@ do {
     for s in scripts { try? fm.removeItem(atPath: s.path) }
     try? fm.removeItem(at: WeekReset.script(a))
     ClaudeLocator.current = keepLocator; ClaudeCLI.openTerminal = keepTerminal; FolderGuard.launchSeam = nil
-    ClaudeCLI.goneSeam = keepGone; WeekReset.askRead = keepRead; WeekReset.lookEvery = keepEvery
+    ClaudeLogin.goneSeam = keepGone; WeekReset.askRead = keepRead; WeekReset.lookEvery = keepEvery
     Store.removeStatus(e.id); Store.removeStatus(usageOnly.id)
 }
 
@@ -6065,20 +6069,20 @@ do {
         defer { ClaudeCLI.openTerminal = keepTerm; ClaudeCLI.loginTableSeam = keepTable; FolderGuard.launchSeam = keepLaunch; scripts.forEach { try? fm.removeItem(atPath: $0) } }
         AR.windowState = { win(SettingsModel.switchID, switching: keyS) }
         AR.clear()
-        let went = ClaudeCLI.startLogin("/usr/bin/false", account: Account(fe), email: nil)
+        let went = ClaudeLogin.startLogin("/usr/bin/false", account: Account(fe), email: nil)
         check(went == .opened && AR.pending?.place == AR.Place(page: .settings, selection: SettingsModel.switchID, switching: keyS) && AR.pending?.profile == "ar1",
-              "auth return: ClaudeCLI.startLogin (the switch, first run, the default profile) remembers the page the window shows: \(String(describing: AR.pending))")
-        // the menus' Sign in… (ClaudeCLI.logIn's start): the profile's Accounts card, whatever the window shows; a Dashboard key: the Dashboard
+              "auth return: ClaudeLogin.startLogin (the switch, first run, the default profile) remembers the page the window shows: \(String(describing: AR.pending))")
+        // the menus' Sign in… (ClaudeLogin.logIn's start): the profile's Accounts card, whatever the window shows; a Dashboard key: the Dashboard
         let menu = AR.start(folder: "~/.claude-ar1", origin: .outside), dash = AR.start(folder: "~/.claude-ar1", origin: .dashboard)
         check(menu.place == AR.Place.accounts(of: "ar1") && dash.place == AR.Place(page: .dashboard) && menu.profile == "ar1",
-              "auth return: ClaudeCLI.logIn's start: a menu or a Dock icon returns to the Accounts card, a Dashboard key to the Dashboard")
+              "auth return: ClaudeLogin.logIn's start: a menu or a Dock icon returns to the Accounts card, a Dashboard key to the Dashboard")
         AR.clear()
-        _ = ClaudeCLI.startLogin("/usr/bin/false", account: Account(fe), email: nil, returnTo: dash)
+        _ = ClaudeLogin.startLogin("/usr/bin/false", account: Account(fe), email: nil, returnTo: dash)
         check(AR.pending?.place.page == .dashboard, "auth return: …and startLogin keeps the start the caller made")
         // no Terminal, no start: nothing to come back to
         ClaudeCLI.openTerminal = { _ in false }
         AR.clear()
-        check(ClaudeCLI.startLogin("/usr/bin/false", account: Account(fe), email: nil) == .terminalFailed && AR.pending == nil,
+        check(ClaudeLogin.startLogin("/usr/bin/false", account: Account(fe), email: nil) == .terminalFailed && AR.pending == nil,
               "auth return: a sign-in that didn't open leaves nothing pending")
         AR.clear()
         AR.windowState = nil

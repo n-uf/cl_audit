@@ -9,7 +9,7 @@
 // - `Pending`: the folder signed in, the profile that owns it, the `Place` it started from, when it started and (once seen) when
 //   it ended. One file (auth-return.json in the agent's folder), because a sign-in is started by the settings app, a profile's
 //   Dock icon app or the agent, and the first two answer a Dock click. The newest sign-in replaces an older one.
-// - `begin(_:)` writes it: every sign-in starts through ClaudeCLI.startLogin or SignInWindow.start, and each asks for it, so no
+// - `begin(_:)` writes it: every sign-in starts through ClaudeLogin.startLogin or SignInWindow.start, and each asks for it, so no
 //   flow can forget.
 // - `decide(_:)` is the one decision, for every kind of return (Event): a place to land on, or nothing (do what the app did
 //   before). Pure over (event, pending, now, whether the login still runs): Checks/surfaces drives it for every row of
@@ -20,6 +20,7 @@
 // Never holds an address, a token or a path into a sign-in file: the folder, the profile's id and the page's ids only.
 
 import Foundation
+import os
 import ProfileCore
 
 enum AuthReturn {
@@ -300,9 +301,16 @@ extension AuthReturn {
     /// The pending return as the file has it now.
     static var pending: Pending? { AuthReturnStore.load() }
 
+    /// Whether this process's sign-in window runs on a folder, as SignInWindow hands it over with each window it starts (nil: this
+    /// process never started one, so none runs).
+    private static let windowRuns = OSAllocatedUnfairLock<(@Sendable (String) -> Bool)?>(initialState: nil)
+    static func followWindow(_ runs: @escaping @Sendable (String) -> Bool) { windowRuns.withLock { $0 = runs } }
+
     /// Whether a sign-in still runs on the folder, for `look`: the app's own window or a `claude auth login` of the kernel's table.
     static func loginRuns(on folder: String) -> Bool? {
-        switch ClaudeCLI.loginState(on: folder) {
+        // (asked outside the lock: the window takes its own)
+        if let window = windowRuns.withLock({ $0 }), window(folder) { return true }
+        switch ClaudeCLI.processLoginState(on: folder) {
         case .runs: return true
         case .none: return false
         case .unknown: return nil

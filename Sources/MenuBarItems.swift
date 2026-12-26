@@ -504,8 +504,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
               let e = profiles().first(where: { $0.entry.id == DockTileMenu.profile(act, target) })?.entry else { return }
         switch act {
         case .switchTo: Installer.openSwitch(target)
-        case .signIn: ClaudeCLI.logIn(profile: e)
-        case .addAccount: ClaudeCLI.logIn(Account(e), email: nil)  // Settings ▸ Accounts' Sign in with another account…
+        case .signIn: ClaudeLogin.logIn(profile: e)
+        case .addAccount: ClaudeLogin.logIn(Account(e), email: nil)  // Settings ▸ Accounts' Sign in with another account…
         case .quickChat: ClQuick.open(configDir: e.configDir)          // cl_quick, or its site (ClQuick)
         case .openWindow: Launcher.openClaude(Account(e))
         case .quitWindow: _ = ClaudeWindow.quit(Account(e))

@@ -19,13 +19,14 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings measured after extracting SwitchLedger from SwitchEngine,
-# moving AppDelegate's notification conformance to IconApp, and guarding the
-# receipt cache with OSAllocatedUnfairLock.
+# Ratchet ceilings measured after splitting the headless ClaudeCLI from the
+# interactive ClaudeLogin, handing AuthReturn the sign-in window's liveness,
+# matching Claude windows in Processes instead of Launcher, and making
+# AddressSettings a leaf and DashboardPrefs independent of its settings page.
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
-CEILING_FILE_SCC = 89
-CEILING_TYPE_SCC = 61
+CEILING_FILE_SCC = 87
+CEILING_TYPE_SCC = 19
 CEILING_NONISOLATED_UNSAFE = 121
 
 TYPE_DECL_KEYWORDS = frozenset(

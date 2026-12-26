@@ -31,7 +31,7 @@ extension AppSignIn {
         let dir = e.desktop == .standard ? expand(FolderKey.standardDataDir) : (Account(e).claudeUserDataDir ?? "")
         guard !dir.isEmpty else { return .unknown }
         let apps = Processes.claudeApps().filter { !$0.isTerminated }
-        let mine = apps.first { Launcher.isWindow(of: Account(e), $0) }
+        let mine = apps.first { Processes.isWindow(of: Account(e), $0) }
         return current(dataDir: dir, launched: mine?.launchDate, onlyApp: apps.count == 1 && mine != nil)
     }
 }

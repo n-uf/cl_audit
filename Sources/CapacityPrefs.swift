@@ -1,5 +1,5 @@
 // CapacityPrefs: what only the person knows or chooses for "Capacity across accounts" (docs/design/capacity-widget-sketch.html),
-// kept in UserDefaults like DashboardPrefs (Dashboard.swift) but as one Codable, versioned value, so a later stage's Settings
+// kept in UserDefaults like DashboardPrefs but as one Codable, versioned value, so a later stage's Settings
 // card and the agent read the same bytes:
 //
 // - the compared plan (100% is one full week of it: Ultra by default);
