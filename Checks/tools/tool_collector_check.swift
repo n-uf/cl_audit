@@ -90,9 +90,36 @@ enum ToolCollectorCheck {
         }
     }
 
-    /// `/private/tmp`, the real folder: `/tmp` is a symlink, which the code under test refuses.
+    /// Real (symlink-free) temporary base folder: `TMPDIR` when set and every ancestor allows
+    /// `ToolDirectorySecurity`'s `O_RDONLY | O_DIRECTORY` walk, otherwise `/private/tmp`
+    /// (`/tmp` is a symlink which the code under test refuses, and under `Checks/guard/base.sb`
+    /// `DARWIN_USER_TEMP_DIR` denies `file-read-data` on the parent `T` folder).
+    static func tempBasePath() -> String {
+        if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
+            var trimmed = env
+            while trimmed.count > 1 && trimmed.hasSuffix("/") { trimmed.removeLast() }
+            if !trimmed.isEmpty {
+                let resolved: String
+                if let ptr = realpath(trimmed, nil) {
+                    defer { free(ptr) }
+                    resolved = String(cString: ptr)
+                } else if trimmed == "/tmp" || trimmed.hasPrefix("/tmp/") || trimmed.hasPrefix("/var/") {
+                    resolved = "/private" + trimmed
+                } else {
+                    resolved = trimmed
+                }
+                if let opened = try? ToolDirectorySecurity.openVerifiedOwnedDirectory(at: resolved) {
+                    _ = Darwin.close(opened.fd)
+                    return opened.normalizedPath
+                }
+            }
+        }
+        return "/private/tmp"
+    }
+
     static func newTempDirURL() -> URL {
-        URL(fileURLWithPath: "/private/tmp/cl-audit-tool-collector-\(UUID().uuidString)", isDirectory: true)
+        URL(fileURLWithPath: tempBasePath(), isDirectory: true)
+            .appendingPathComponent("cl-audit-tool-collector-\(UUID().uuidString)", isDirectory: true)
     }
 
     /// Makes a folder that is the owner's alone whatever the umask is.
@@ -282,8 +309,18 @@ enum ToolCollectorCheck {
             try FileManager.default.moveItem(at: moved, to: home)
 
             // A symlink anywhere above the folder
-            check(home.path.hasPrefix("/private/tmp/"), "fixture is under the real temporary folder")
-            checkRefused(String(home.path.dropFirst("/private".count)), .symlinkRejected("/tmp"), "/tmp is a symlink")
+            let systemSymlink: String? = home.path.hasPrefix("/private/var/")
+                ? "/var"
+                : (home.path.hasPrefix("/private/tmp/") ? "/tmp" : nil)
+            check(systemSymlink != nil, "fixture is under the real temporary folder")
+            if let systemSymlink {
+                checkRefused(
+                    String(home.path.dropFirst("/private".count)),
+                    .symlinkRejected(systemSymlink),
+                    "\(systemSymlink) is a symlink"
+                )
+            }
+            checkRefused("/tmp", .symlinkRejected("/tmp"), "/tmp is a symlink")
             let linkParent = dir.appendingPathComponent("link_parent")
             let realParent = dir.appendingPathComponent("real_parent", isDirectory: true)
             try makeDir(realParent)
