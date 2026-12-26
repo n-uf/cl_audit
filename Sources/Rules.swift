@@ -42,7 +42,15 @@ final class AgentRules {
     private var observers: [NSObjectProtocol] = []
     private let loginAt: Date?
     private let defaults: UserDefaults                  // the agent's: each profile's Dock place ("dockPlace.<id>")
-    private var removing: Set<String> = []
+    // A Dock icon app being taken away (main thread only): from removeApp until it is gone, wanted again or given up
+    private(set) var removing: Set<String> = []
+    private(set) var takeAwayWork: [String: DispatchWorkItem] = [:]     // the next try, while one waits
+    /// One more each time a removal starts or is called off, never back: what belongs to an earlier one (a wait, a try that is still
+    /// running) is told by it and dropped.
+    private var takeAwayGen: [String: UInt64] = [:]
+    private var gaveUpAt: [String: Date] = [:]          // the ones given up: tidy leaves them alone for a while
+    static let maxTakeAwayAttempts = 5
+    private static let restAfterGivingUp: TimeInterval = 3600
     private var pinning: Set<String> = []
     private var follow = DockFollow()                   // what the last looks at the Dock saw
     private var quietAt: [String: Date] = [:]           // a Dock icon asked to quit without its window
@@ -59,10 +67,17 @@ final class AgentRules {
 
     /// A profile's running Dock icon app, for what comes forward in its place (a check hands in a stand-in).
     private let iconApp: (AccountEntry) -> NSRunningApplication?
+    /// Takes a profile's Dock icon app away; called off the main thread. The wait before another try. (A check hands in its own.)
+    private let removeDockApp: @Sendable (_ id: String, _ app: URL) -> DockAppRemovalOutcome
+    private let takeAwayRetry: TimeInterval
 
-    init(defaults: UserDefaults, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = Installer.iconApp) {
+    init(defaults: UserDefaults, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = Installer.iconApp,
+         removeDockApp: @escaping @Sendable (_ id: String, _ app: URL) -> DockAppRemovalOutcome = AgentRules.removeUnlessWanted,
+         takeAwayRetry: TimeInterval = 30) {
         self.defaults = defaults
         self.iconApp = iconApp
+        self.removeDockApp = removeDockApp
+        self.takeAwayRetry = takeAwayRetry
         loginAt = Self.consoleLoginTime()
         let stored = defaults.double(forKey: "loginSession")
         // a new login session (not a restart of the agent within one); the very first run counts only right after
@@ -365,6 +380,7 @@ final class AgentRules {
         for e in accounts {
             let on = e.runs.dockIcon, app = Installer.appURL(e)
             let exists = FileManager.default.fileExists(atPath: app.path)
+            if on { callOffTakeAway(e.id) }           // (so that off again, however soon, starts a removal of its own)
             if let was = lastDock[e.id], was == on { continue }
             if lastDock[e.id] == nil && !on { lastDock[e.id] = false; continue }      // a new profile without a Dock icon
             if on {
@@ -385,6 +401,8 @@ final class AgentRules {
         let ids = Set(accounts.map(\.id))
         lastDock = lastDock.filter { ids.contains($0.key) }
         lastOpen = lastOpen.filter { ids.contains($0.key) }
+        // (a profile that is gone: its app is the sync's to take away)
+        for id in removing.union(gaveUpAt.keys) where !ids.contains(id) { callOffTakeAway(id) }
     }
 
     /// Usage in the Dock off: its place in the Dock remembered, the Dock icon quit (its window left alone), unpinned
@@ -392,26 +410,71 @@ final class AgentRules {
     private func removeApp(_ e: AccountEntry) {
         let app = Installer.appURL(e)
         guard FileManager.default.fileExists(atPath: app.path), !removing.contains(e.id) else { return }
+        let gen = callOffTakeAway(e.id)
         removing.insert(e.id)
         if let p = DockManager.place(of: app) { defaults.set(p, forKey: "dockPlace.\(e.id)") }
         agentLog.log("agent: \(e.id, privacy: .public): quitting, unpinning and removing its Dock icon app")
-        quitQuietly(e) {
-            DockManager.unpin(app) { [weak self] in self?.takeAway(e, app) }
+        quitQuietly(e) { [weak self] in
+            guard let self, self.takeAwayGen[e.id] == gen else { return }
+            DockManager.unpin(app) { [weak self] in self?.takeAway(e.id, gen: gen, attempt: 1) }
         }
     }
 
-    /// Its app itself, once it is out of the Dock. While another process changes the Dock icon apps it stays, and is tried again: nothing
-    /// else takes it away later.
-    private func takeAway(_ e: AccountEntry, _ app: URL) {
-        guard let now = Store.loadChecked()?.first(where: { $0.id == e.id }), !now.runs.dockIcon else { removing.remove(e.id); return }
-        guard AccountRemoval.removeDockApp(id: e.id, app: app) else {
-            agentLog.error("agent: \(e.id, privacy: .public): its Dock icon app couldn't be removed yet, trying again in 30 s")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.takeAway(e, app) }
+    /// The removal under way for a profile, if any, is over: no other try, and what a running one still says is dropped. Returns the
+    /// number for the next one.
+    @discardableResult
+    private func callOffTakeAway(_ id: String) -> UInt64 {
+        takeAwayWork.removeValue(forKey: id)?.cancel()
+        removing.remove(id)
+        gaveUpAt[id] = nil
+        let gen = (takeAwayGen[id] ?? 0) + 1
+        takeAwayGen[id] = gen
+        return gen
+    }
+
+    /// Its app itself, once it is out of the Dock, under the name the profile has now. Off the main thread: it may wait for another process
+    /// that changes the Dock icon apps, and is then tried again a few times.
+    private func takeAway(_ id: String, gen: UInt64, attempt: Int) {
+        guard takeAwayGen[id] == gen else { return }
+        takeAwayWork[id] = nil
+        guard let now = Store.loadChecked()?.first(where: { $0.id == id }), !now.runs.dockIcon else { callOffTakeAway(id); return }
+        let currentApp = Installer.appURL(now), remove = removeDockApp
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let outcome = remove(id, currentApp)
+            DispatchQueue.main.async { self?.tookAway(id, gen: gen, attempt: attempt, outcome) }
+        }
+    }
+
+    private func tookAway(_ id: String, gen: UInt64, attempt: Int, _ outcome: DockAppRemovalOutcome) {
+        guard takeAwayGen[id] == gen else {
+            // turned on again just as its app went: it is pinned and started once cl_audit has made it again
+            if outcome == .removed, accounts.contains(where: { $0.id == id && $0.runs.dockIcon }) { lastDock[id] = false; applyDockSwitches() }
             return
         }
-        removing.remove(e.id)
-        tiles.forget(e.id); copyBuilds[e.id] = nil
-        agentLog.log("agent: \(e.id, privacy: .public): Dock icon app removed")
+        switch outcome {
+        case .removed:
+            callOffTakeAway(id)
+            tiles.forget(id); copyBuilds[id] = nil
+            agentLog.log("agent: \(id, privacy: .public): Dock icon app removed")
+        case .wanted:
+            callOffTakeAway(id)
+        case .busy where attempt < Self.maxTakeAwayAttempts:
+            agentLog.error("agent: \(id, privacy: .public): its Dock icon app couldn't be removed yet, trying again in \(Int(self.takeAwayRetry)) s")
+            let next = DispatchWorkItem { [weak self] in self?.takeAway(id, gen: gen, attempt: attempt + 1) }
+            takeAwayWork[id] = next
+            DispatchQueue.main.asyncAfter(deadline: .now() + takeAwayRetry, execute: next)
+        case .busy, .failed:
+            callOffTakeAway(id)
+            gaveUpAt[id] = Date()
+            agentLog.error("agent: \(id, privacy: .public): its Dock icon app couldn't be removed (\(outcome == .busy ? "another process kept changing them" : "no lock, or it can't be deleted", privacy: .public)), given up for now")
+        }
+    }
+
+    /// Takes the app away unless the profiles file, read once nobody else changes the apps, has its Usage in the Dock on again (or can't say).
+    @Sendable static func removeUnlessWanted(_ id: String, _ app: URL) -> DockAppRemovalOutcome {
+        AccountRemoval.removeDockAppOutcome(id: id, app: app, unless: {
+            Store.loadRaw()?.first { $0.id == id }.map(\.runs.dockIcon) ?? true
+        })
     }
 
     /// Where each pinned Dock icon is, so one that goes (Usage in the Dock off, or dragged out) comes back there.
@@ -441,10 +504,12 @@ final class AgentRules {
     }
 
     /// A Dock icon app for a profile whose Usage in the Dock is off isn't supposed to exist (one an older version
-    /// kept, or hid): it goes, its window left alone. Read fresh, so a profile just turned on is never touched.
+    /// kept, or hid): it goes, its window left alone. Read fresh, so a profile just turned on is never touched. One that couldn't be
+    /// removed is left for an hour, or until its switch is used: this look comes every 30 s.
     private func tidy() {
         guard let fresh = Store.loadChecked() else { return }
         for e in fresh where !e.runs.dockIcon {
+            if let at = gaveUpAt[e.id], abs(Date().timeIntervalSince(at)) < Self.restAfterGivingUp { continue }
             let app = Installer.appURL(e)
             guard FileManager.default.fileExists(atPath: app.path), !DockManager.changing(app) else { continue }
             removeApp(e)

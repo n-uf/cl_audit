@@ -10,7 +10,7 @@ import Foundation
 @main
 @MainActor
 enum IconHostIntegrityCheckMain {
-    typealias Fingerprint = IconHostIntegrity.Fingerprint
+    typealias Fingerprint = IconHostIntegrity.BundleFingerprint
     typealias ReadError = IconHostIntegrity.ReadError
 
     static var passed = 0, failed = 0, made = 0
