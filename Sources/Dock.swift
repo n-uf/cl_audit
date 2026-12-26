@@ -64,11 +64,11 @@ enum DockManager {
     static func path(_ tile: [String: Any]) -> String? {
         guard let t = tile["tile-data"] as? [String: Any], let f = t["file-data"] as? [String: Any],
               let s = f["_CFURLString"] as? String else { return nil }
-        let url = s.hasPrefix("file://") ? URL(string: s) : URL(fileURLWithPath: s)
-        return url?.standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let k = DockPath.key(s)
+        return k.isEmpty ? nil : k
     }
 
-    static func key(_ url: URL) -> String { url.standardizedFileURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() }
+    static func key(_ url: URL) -> String { DockPath.key(url.path) }
 
     static var claudeURL: URL { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Launcher.claudeBundleID) ?? URL(fileURLWithPath: "/Applications/Claude.app") }
     static var settingsURL: URL { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Installer.managerID) ?? Bundle.main.bundleURL }
@@ -91,64 +91,57 @@ enum DockManager {
         iconAppID(p) != nil
     }
 
+    /// The batch operations `plan` and `tidy` apply via `DockBatchPlanner`.
+    private static func tidyOperations(for current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs) -> [DockBatchOperation] {
+        let claudeMode: DockClaudeMode
+        switch prefs.claude {
+        case .one: claudeMode = .one
+        case .none: claudeMode = .none
+        case .leave: claudeMode = .leave
+        }
+        let managesIcons = prefs.icons == .together
+        var operations: [DockBatchOperation] = []
+        var orderedPaths: [String] = []
+        if managesIcons {
+            let ours = Set(accounts.map { key(Installer.appURL($0)) } + [key(settingsURL)])
+            // a profile with no Dock icon (Usage in the Dock off, or disabled) is never pinned: its pin (if any) is dropped, not placed in the group
+            let wantedURLs = (accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL])
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            let wantedKeys = Set(wantedURLs.map(key))
+            orderedPaths = wantedURLs.map(\.path)
+            // an installed icon app matching a listed profile ID (even at a non-canonical path) or a profile known to be gone is ours;
+            // an unread/future profile's icon app is left untouched
+            for t in current {
+                guard let p = path(t), !wantedKeys.contains(p) else { continue }
+                let isOurs = ours.contains(p) || iconAppID(filePath(t) ?? p).map { id in
+                    accounts.contains { $0.id == id } || Store.isGone(id)
+                } == true
+                if isOurs {
+                    operations.append(.unpin(bundleID: nil, path: filePath(t) ?? p))
+                }
+            }
+        }
+        operations.append(.arrange(
+            orderedPaths: orderedPaths,
+            claudePath: claudeURL.path,
+            claudeMode: claudeMode,
+            iconsTogether: managesIcons
+        ))
+        return operations
+    }
+
     /// The pin list as these settings want it, from the current one. Apps that aren't cl_audit's or Claude stay in place.
     static func plan(_ current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs) -> [[String: Any]] {
-        let claudeKey = key(claudeURL)
-        let ours = accounts.map { key(Installer.appURL($0)) } + [key(settingsURL)]
-        // a profile with no Dock icon (Usage in the Dock off, or disabled) is never pinned: its pin (if any) is dropped, not placed in the group
-        let oursURLs = accounts.filter(\.runs.dockIcon).map { Installer.appURL($0) } + [settingsURL]
-        // an installed icon app matching a listed profile ID (even at a non-canonical path) or a profile known to be gone is ours;
-        // an unread/future profile's icon app is left untouched
-        func isOurs(_ t: [String: Any], _ p: String?) -> Bool {
-            guard let p else { return false }
-            return ours.contains(p) || iconAppID(filePath(t) ?? p).map { id in
-                accounts.contains { $0.id == id } || Store.isGone(id)
-            } == true
-        }
-        func isClaude(_ p: String?) -> Bool { p == claudeKey }
-
-        let managesIcons = prefs.icons == .together, managesClaude = prefs.claude != .leave
-        var out: [[String: Any]] = []
-        var anchor: Int?
-        var claudeTile: [String: Any]?
-        var keptClaude = false
-        var existing: [String: [String: Any]] = [:]
-        for t in current {
-            let p = path(t)
-            if isClaude(p) && managesClaude {
-                if claudeTile == nil { claudeTile = t }
-                if anchor == nil && managesIcons { anchor = out.count }
-                // Icons left as they are: keep the first Claude pin where it is (if one is wanted).
-                if !managesIcons && prefs.claude == .one && !keptClaude { out.append(t); keptClaude = true }
-                continue
-            }
-            if isOurs(t, p) && managesIcons {
-                if let p { existing[p] = t }
-                if anchor == nil { anchor = out.count }
-                continue
-            }
-            out.append(t)
-        }
-        guard managesIcons else {
-            if prefs.claude == .one && !keptClaude { out.append(claudeTile ?? tile(claudeURL)) }
-            return out
-        }
-        var group: [[String: Any]] = []
-        if prefs.claude == .one { group.append(claudeTile ?? tile(claudeURL)) }
-        else if prefs.claude == .leave, let c = claudeTile { group.append(c) }
-        for u in oursURLs where FileManager.default.fileExists(atPath: u.path) {
-            group.append(existing[key(u)] ?? tile(u))
-        }
-        out.insert(contentsOf: group, at: min(anchor ?? out.count, out.count))
-        return out
+        let ops = tidyOperations(for: current, accounts: accounts, prefs: prefs)
+        return DockWriter.planBatch(ops, to: DockWriter.Lists(pinned: current, recent: [])).pinned
     }
 
     static func same(_ a: [[String: Any]], _ b: [[String: Any]]) -> Bool { a.map(path) == b.map(path) }
 
     static func fileURL(_ tile: [String: Any]) -> URL? {
         guard let t = tile["tile-data"] as? [String: Any], let f = t["file-data"] as? [String: Any],
-              let s = f["_CFURLString"] as? String else { return nil }
-        return s.hasPrefix("file://") ? URL(string: s) : URL(fileURLWithPath: s)
+              let s = f["_CFURLString"] as? String, !s.isEmpty else { return nil }
+        return s.lowercased().hasPrefix("file://") ? URL(string: s) : URL(fileURLWithPath: s)
     }
 
     static let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
@@ -271,11 +264,12 @@ enum DockManager {
         let wanted = plan(current, accounts: accounts, prefs: prefs)
         guard !same(current, wanted) else { return false }
         prefs.saveBackup(current)
-        DockWriter.update("arrange the Dock") { l in
-            guard !Store.exists || Store.loadWhole() != nil else { return }
-            let w = plan(l.pinned, accounts: accounts, prefs: prefs)
-            if !same(l.pinned, w) { l.pinned = w }
-        }
+        DockWriter.updateBatch("arrange the Dock", operations: { l in
+            guard !Store.exists || Store.loadWhole() != nil else { return [] }
+            let ops = tidyOperations(for: l.pinned, accounts: accounts, prefs: prefs)
+            let w = DockWriter.planBatch(ops, to: DockWriter.Lists(pinned: l.pinned, recent: [])).pinned
+            return same(l.pinned, w) ? [] : ops
+        })
         return true
     }
 
@@ -298,10 +292,9 @@ enum DockManager {
     static func unpin(_ app: URL, done: @escaping () -> Void) {
         let k = key(app)
         markChange(app)
-        DockWriter.update("unpin \(k)", { l in
-            guard wantsShown(app) != true else { return }
-            l.pinned.removeAll { path($0) == k }
-            l.recent.removeAll { path($0) == k }
+        DockWriter.updateBatch("unpin \(k)", operations: { _ in
+            guard wantsShown(app) != true else { return [] }
+            return [.unpin(bundleID: nil, path: app.path)]
         }, done: { _ in done() })
     }
 
@@ -343,37 +336,69 @@ enum DockManager {
     ///   with the entry, through restarts).
     /// - `exists` / `bundleIDAt`: the file system, for pins the Dock hasn't stamped with a bundle id.
     struct PinPlan { var list: [[String: Any]]; var changed = false; var notes: [String] = []; var marked: [URL] = [] }
+    private static func pinOperations(
+        _ list: [[String: Any]],
+        want: [String: URL],
+        hidden: Set<String>,
+        renew: Set<String>,
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        resolveBundleID: ([String: Any]) -> String?
+    ) -> (operations: [DockBatchOperation], changed: Bool, notes: [String], marked: [URL]) {
+        var operations: [DockBatchOperation] = []
+        var notes: [String] = []
+        var marked: [URL] = []
+        var changed = false
+        var seen = Set<String>()
+        var stalePaths: [String] = []
+
+        for t in list {
+            guard let p = filePath(t) else { continue }
+            let u = URL(fileURLWithPath: p)
+            let bid = resolveBundleID(t)
+            if let bid, hidden.contains(bid) {
+                // a hidden profile isn't in the Dock: its pin goes (wherever it points), it never moves
+                notes.append("drop pin of \(bid), which is hidden"); changed = true
+            } else if let bid, let app = want[bid] {
+                if seen.contains(bid) { notes.append("drop second pin of \(bid)"); changed = true; continue }
+                seen.insert(bid)
+                if key(app) != key(u) {
+                    notes.append("pin of \(bid) follows \(u.lastPathComponent) → \(app.lastPathComponent)")
+                    marked.append(app); changed = true
+                } else if renew.contains(bid) {
+                    notes.append("fresh pin for \(bid) (new look)")
+                    marked.append(app); changed = true
+                }
+            } else if isIconAppPath(u) && !exists(p) {
+                notes.append("drop pin of \(u.lastPathComponent), which is gone"); changed = true
+                stalePaths.append(p)
+            }
+        }
+        for bid in hidden.sorted() {
+            operations.append(.unpin(bundleID: bid, path: ""))
+        }
+        var activeKeys = Set<String>()
+        for bid in seen.sorted() {
+            guard let app = want[bid] else { continue }
+            activeKeys.insert(key(app))
+            operations.append(.renew(bundleID: bid, path: app.path, revision: renew.contains(bid) ? 1 : 0))
+        }
+        for p in stalePaths where !activeKeys.contains(DockPath.key(p)) {
+            operations.append(.unpin(bundleID: nil, path: p))
+        }
+        return (operations, changed, notes, marked)
+    }
+
     static func planPins(_ list: [[String: Any]], want: [String: URL], hidden: Set<String> = [], renew: Set<String> = [],
                          exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                          bundleIDAt: (URL) -> String? = { Installer.info($0)?["CFBundleIdentifier"] as? String }) -> PinPlan {
-        var plan = PinPlan(list: [])
-        var seen = Set<String>()
-        for t in list {
-            guard let p = filePath(t) else { plan.list.append(t); continue }
-            let u = URL(fileURLWithPath: p)
-            let bid = ((t["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) ?? (exists(p) ? bundleIDAt(u) : nil)
-            if let bid, hidden.contains(bid) {
-                // a hidden profile isn't in the Dock: its pin goes (wherever it points), it never moves
-                plan.notes.append("drop pin of \(bid), which is hidden"); plan.changed = true
-            } else if let bid, let app = want[bid] {
-                if seen.contains(bid) { plan.notes.append("drop second pin of \(bid)"); plan.changed = true; continue }
-                seen.insert(bid)
-                if key(app) != key(u) {
-                    plan.notes.append("pin of \(bid) follows \(u.lastPathComponent) → \(app.lastPathComponent)")
-                    plan.list.append(tile(app)); plan.marked.append(app); plan.changed = true
-                } else if renew.contains(bid) {
-                    plan.notes.append("fresh pin for \(bid) (new look)")
-                    plan.list.append(tile(app)); plan.marked.append(app); plan.changed = true
-                } else {
-                    plan.list.append(t)
-                }
-            } else if isIconAppPath(u) && !exists(p) {
-                plan.notes.append("drop pin of \(u.lastPathComponent), which is gone"); plan.changed = true
-            } else {
-                plan.list.append(t)
-            }
+        func resolveBundleID(_ t: [String: Any]) -> String? {
+            if let bid = (t["tile-data"] as? [String: Any])?["bundle-identifier"] as? String, !bid.isEmpty { return bid }
+            guard let p = filePath(t), exists(p) else { return nil }
+            return bundleIDAt(URL(fileURLWithPath: p))
         }
-        return plan
+        let built = pinOperations(list, want: want, hidden: hidden, renew: renew, exists: exists, resolveBundleID: resolveBundleID)
+        let planned = DockWriter.planBatch(built.operations, to: DockWriter.Lists(pinned: list, recent: []), resolveBundleID: resolveBundleID).pinned
+        return PinPlan(list: planned, changed: built.changed, notes: built.notes, marked: built.marked)
     }
 
     /// Where Dock icon apps live and how they're named: /Applications/cl_audit <name>.app (not cl_audit itself).
@@ -390,25 +415,32 @@ enum DockManager {
         let want = Dictionary(accounts.map { (Installer.bundleID($0), Installer.appURL($0)) }, uniquingKeysWith: { a, _ in a })
         let hidden = Set(accounts.filter { !$0.runs.dockIcon }.map(Installer.bundleID))
         let renewIDs = Set(renew.compactMap { Installer.info($0)?["CFBundleIdentifier"] as? String })
-        var renewLeft = renewIDs            // a fresh entry once, not again on the writer's check
-        DockWriter.update("Dock icons") { l in
-            let plan = planPins(l.pinned, want: want, hidden: hidden, renew: renewLeft)
-            if plan.changed {
-                plan.marked.forEach(markChange)
-                plan.notes.forEach { dockLog.log("\($0, privacy: .public)") }
-                l.pinned = plan.list
-                renewLeft = []
-            }
+        let resolveBundleID: ([String: Any]) -> String? = { t in
+            if let bid = (t["tile-data"] as? [String: Any])?["bundle-identifier"] as? String, !bid.isEmpty { return bid }
+            guard let p = filePath(t), FileManager.default.fileExists(atPath: p) else { return nil }
+            return Installer.info(URL(fileURLWithPath: p))?["CFBundleIdentifier"] as? String
+        }
+        var loggedNotes = Set<String>()
+        DockWriter.updateBatch("Dock icons", resolveBundleID: resolveBundleID, postProcess: { l in
             // the recent apps part of the Dock can hold a renamed or removed app's old name too
             l.recent.removeAll { t in filePath(t).map { isIconAppPath(URL(fileURLWithPath: $0)) && !FileManager.default.fileExists(atPath: $0) } ?? false }
-        }
+        }, operations: { l in
+            let built = pinOperations(l.pinned, want: want, hidden: hidden, renew: renewIDs, resolveBundleID: resolveBundleID)
+            if built.changed {
+                built.marked.forEach(markChange)
+                for note in built.notes where loggedNotes.insert(note).inserted {
+                    dockLog.log("\(note, privacy: .public)")
+                }
+            }
+            return built.operations
+        })
     }
 
     /// A tile's file path as stored (not lowercased).
     static func filePath(_ tile: [String: Any]) -> String? {
         guard let t = tile["tile-data"] as? [String: Any], let f = t["file-data"] as? [String: Any],
-              let s = f["_CFURLString"] as? String else { return nil }
-        return (s.hasPrefix("file://") ? URL(string: s) : URL(fileURLWithPath: s))?.standardizedFileURL.path
+              let s = f["_CFURLString"] as? String, !s.isEmpty else { return nil }
+        return (s.lowercased().hasPrefix("file://") ? URL(string: s) : URL(fileURLWithPath: s))?.standardized.path
     }
 
     static func changing(_ app: URL) -> Bool {
@@ -425,6 +457,19 @@ enum DockManager {
         return e.runs.dockIcon
     }
 
+    private static func resolvedAfterPath(in list: [[String: Any]], after neighbour: String?) -> String? {
+        if let n = neighbour {
+            if n.isEmpty { return "" }
+            let nk = DockPath.key(n)
+            if list.contains(where: { path($0) == nk }) { return n }
+        }
+        if let j = list.lastIndex(where: { t in path(t).map { $0 != key(settingsURL) && isIconApp($0) } ?? false }),
+           let p = filePath(list[j]) ?? path(list[j]) {
+            return p
+        }
+        return nil
+    }
+
     /// The helper's work: wait for the Dock to settle, pin, check, and try once more.
     static func pinFromHelper(_ app: URL, after neighbour: String?) {
         // The Dock is busy with the app that just started, and rewrites its list as it restarts: pin once it has
@@ -432,31 +477,23 @@ enum DockManager {
         // no longer wants it shown (the switch was flipped back meanwhile).
         Thread.sleep(forTimeInterval: 4)
         markChange(app)
-        DockWriter.updateNow("pin \(key(app))") { l in
-            guard wantsShown(app) != false else { return }
-            l.pinned = pinned(l.pinned, app, after: neighbour)
+        DockWriter.applyBatchNow("pin \(key(app))") { l in
+            guard wantsShown(app) != false else { return [] }
+            return [.pin(bundleID: nil, path: app.path, afterPath: resolvedAfterPath(in: l.pinned, after: neighbour))]
         }
     }
 
     /// Pins an app if it isn't pinned: after `neighbour` ("" = first), or else right after the other cl_audit icons.
     static func pin(_ app: URL, after neighbour: String? = nil) {
-        DockWriter.update("pin \(key(app))") { l in l.pinned = pinned(l.pinned, app, after: neighbour) }
+        DockWriter.updateBatch("pin \(key(app))", operations: { l in
+            [.pin(bundleID: nil, path: app.path, afterPath: resolvedAfterPath(in: l.pinned, after: neighbour))]
+        })
     }
 
     /// The list with `app` pinned (unchanged if it already is).
     static func pinned(_ list: [[String: Any]], _ app: URL, after neighbour: String? = nil) -> [[String: Any]] {
-        let k = key(app)
-        guard !list.contains(where: { path($0) == k }) else { return list }
-        var out = list
-        var at: Int?
-        if let n = neighbour {
-            if n.isEmpty { at = 0 } else if let j = list.firstIndex(where: { path($0) == n }) { at = j + 1 }
-        }
-        if at == nil, let j = list.lastIndex(where: { t in path(t).map { $0 != key(settingsURL) && isIconApp($0) } ?? false }) {
-            at = j + 1
-        }
-        out.insert(tile(app), at: min(at ?? list.count, list.count))
-        return out
+        let op = DockBatchOperation.pin(bundleID: nil, path: app.path, afterPath: resolvedAfterPath(in: list, after: neighbour))
+        return DockWriter.planBatch([op], to: DockWriter.Lists(pinned: list, recent: [])).pinned
     }
 
     /// Whether the app is pinned; nil when the Dock's list can't be read. `isPinned`: known to be.
@@ -488,23 +525,41 @@ struct DockFollow {
         }
     }
     private(set) var held: Held?
-    /// The one icon that was out of the Dock at the last look.
-    private var leaving: String?
+    private var quarantine = DockVanishQuarantine(requiredLooks: 2)
 
     /// One look: the switches to change, each with Usage in the Dock off (`hidden`) or on. `profiles`: those whose Dock icon app is
     /// installed (never a disabled one's: its icon is out because the profile is off, and its switch stays as it was set). `settled`: the
     /// ones whose place in the Dock cl_audit isn't changing itself; the others only count towards several gone at once.
     mutating func look(_ profiles: [AccountEntry], settled: Set<String>, pins: [[String: Any]]?) -> [(id: String, hidden: Bool)] {
-        guard let pins else { held = .unreadable; leaving = nil; return [] }
-        let there = Set(pins.compactMap(DockManager.path))
-        func pinned(_ e: AccountEntry) -> Bool { there.contains(DockManager.key(Installer.appURL(e))) }
-        let on = profiles.filter(\.enabled)
-        var out = on.filter { $0.iconHidden && settled.contains($0.id) && pinned($0) }.map { (id: $0.id, hidden: false) }
-        let gone = on.filter { !$0.iconHidden && !pinned($0) }
-        held = gone.isEmpty ? nil : pins.isEmpty ? .empty : gone.count > 1 ? .several(gone.count) : nil
-        guard held == nil, let one = gone.first, settled.contains(one.id) else { leaving = nil; return out }
-        if leaving == one.id { out.append((id: one.id, hidden: true)) }
-        leaving = one.id
+        let icons = profiles.filter(\.enabled).map { e in
+            DockVanishQuarantine.Icon(
+                id: e.id,
+                bundleID: Installer.bundleID(e),
+                path: Installer.appURL(e).path,
+                hidden: e.iconHidden,
+                settled: settled.contains(e.id)
+            )
+        }
+        let entries = pins.map { $0.map { DockWriter.entry(for: $0) } }
+        let events = quarantine.observe(entries, icons: icons)
+        if pins == nil {
+            held = .unreadable
+            return []
+        }
+        held = nil
+        var out: [(id: String, hidden: Bool)] = []
+        for event in events {
+            switch event {
+            case .quarantined(.unreadableOrEmpty):
+                held = .empty
+            case .quarantined(.massDisappearance(let count)):
+                held = .several(count)
+            case .confirmedPresent(let id):
+                out.append((id: id, hidden: false))
+            case .confirmedRemoved(let id):
+                out.append((id: id, hidden: true))
+            }
+        }
         return out
     }
 }

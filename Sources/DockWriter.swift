@@ -63,9 +63,18 @@ enum DockWriter {
             dockLog.error("\(what, privacy: .public): the Dock's lists can't be read, nothing written")
             return false
         }
+        func resetEmpty(afterWrites writes: Int) -> Bool {
+            dockLog.error("\(what, privacy: .public): the Dock returned an empty pin list after \(writes) write(s), aborting to protect existing pins")
+            return false
+        }
+        let maxTries = max(1, tries)
         var wrote = 0
-        for _ in 1...tries {
+        var hadPins = false, wrotePins = false      // before the last write, and in it
+        for _ in 1...maxTries {
             guard let now = backend.read() else { return unreadable() }
+            // Pins were there, pins were written, and none are there now: a Dock that was reset. That is no success, even when the change
+            // asks nothing more of an empty list; and written again, third-party pins would be lost.
+            if wrote > 0, hadPins, wrotePins, now.pinned.isEmpty { return resetEmpty(afterWrites: wrote) }
             var next = now
             change(&next)
             if next.same(now) {
@@ -74,17 +83,162 @@ enum DockWriter {
             }
             if wrote > 0 { dockLog.log("\(what, privacy: .public): the Dock lost the change, writing again") }
             dockLog.log("\(what, privacy: .public): writing \(next.pinned.count) pins, restarting the Dock")
+            hadPins = !now.pinned.isEmpty
+            wrotePins = !next.pinned.isEmpty
             backend.write(next)
             backend.restart()
             wrote += 1
         }
         // the last restart: did it keep it?
         guard var check = backend.read() else { return unreadable() }
+        if wrote > 0, hadPins, wrotePins, check.pinned.isEmpty { return resetEmpty(afterWrites: wrote) }
         let before = check
         change(&check)
         let ok = check.same(before)
         dockLog.log("\(what, privacy: .public): \(ok ? "kept" : "still not kept", privacy: .public) after \(wrote) write(s)")
         return ok
+    }
+
+    // MARK: - Batch planning & application (backed by DockBatchPlanner)
+
+    /// Converts a Dock plist tile into a `DockEntry`, keeping the raw `_CFURLString` path and bundle id.
+    static func entry(
+        for tile: [String: Any],
+        revision: Int = 0,
+        resolveBundleID: ([String: Any]) -> String? = { _ in nil }
+    ) -> DockEntry {
+        let data = tile["tile-data"] as? [String: Any]
+        let rawPath = (data?["file-data"] as? [String: Any])?["_CFURLString"] as? String ?? ""
+        let rawBundleID = resolveBundleID(tile) ?? (data?["bundle-identifier"] as? String)
+        let bundleID = rawBundleID?.isEmpty == true ? nil : rawBundleID
+        return DockEntry(bundleID: bundleID, path: rawPath, revision: revision)
+    }
+
+    private static func fileURL(for path: String) -> URL {
+        if path.lowercased().hasPrefix("file://"), let url = URL(string: path) { return url }
+        return URL(fileURLWithPath: path)
+    }
+
+    /// Pure projection of `operations` onto plist `Lists` via `DockBatchPlanner`. Untouched tiles keep their exact plist dictionaries;
+    /// newly inserted, renamed, or renewed tiles get fresh `DockManager.tile(_:)` entries.
+    static func planBatch(
+        _ operations: [DockBatchOperation],
+        to lists: Lists,
+        resolveBundleID: ([String: Any]) -> String? = { _ in nil }
+    ) -> Lists {
+        var renewed: [String: (oldTile: [String: Any]?, revision: Int)] = [:]
+        return planBatch(operations, to: lists, resolveBundleID: resolveBundleID, renewed: &renewed)
+    }
+
+    private static func planBatch(
+        _ operations: [DockBatchOperation],
+        to lists: Lists,
+        resolveBundleID: ([String: Any]) -> String?,
+        renewed: inout [String: (oldTile: [String: Any]?, revision: Int)]
+    ) -> Lists {
+        guard !operations.isEmpty else { return lists }
+        let inPinned: [DockEntry] = lists.pinned.map { tile in
+            let base = entry(for: tile, revision: 0, resolveBundleID: resolveBundleID)
+            let k = DockPath.key(base.path)
+            if !k.isEmpty, let prev = renewed[k] {
+                let changed = prev.oldTile.map { !(tile as NSDictionary).isEqual(to: $0) } ?? true
+                if changed { return DockEntry(bundleID: base.bundleID, path: base.path, revision: prev.revision) }
+            }
+            return base
+        }
+        let inRecent: [DockEntry] = lists.recent.map { tile in
+            entry(for: tile, revision: 0, resolveBundleID: resolveBundleID)
+        }
+        let current = DockLists(pinned: inPinned, recent: inRecent)
+        let wanted = DockBatchPlanner.apply(operations, to: current)
+        if wanted == current { return lists }
+
+        var usedPinned = Array(repeating: false, count: lists.pinned.count)
+        var outPinned: [[String: Any]] = []
+        outPinned.reserveCapacity(wanted.pinned.count)
+        for out in wanted.pinned {
+            if let idx = inPinned.indices.first(where: { !usedPinned[$0] && inPinned[$0] == out }) {
+                usedPinned[idx] = true
+                outPinned.append(lists.pinned[idx])
+                continue
+            }
+            let outKey = DockPath.key(out.path)
+            if !outKey.isEmpty, out.revision > 0 {
+                if let idx = inPinned.indices.first(where: {
+                    !usedPinned[$0]
+                    && inPinned[$0].bundleID == out.bundleID
+                    && DockPath.key(inPinned[$0].path) == outKey
+                    && out.revision > inPinned[$0].revision
+                }) {
+                    usedPinned[idx] = true
+                    renewed[outKey] = (oldTile: lists.pinned[idx], revision: out.revision)
+                } else {
+                    renewed[outKey] = (oldTile: nil, revision: out.revision)
+                }
+            }
+            outPinned.append(DockManager.tile(fileURL(for: out.path)))
+        }
+
+        var usedRecent = Array(repeating: false, count: lists.recent.count)
+        var outRecent: [[String: Any]] = []
+        outRecent.reserveCapacity(wanted.recent.count)
+        for out in wanted.recent {
+            if let idx = inRecent.indices.first(where: { !usedRecent[$0] && inRecent[$0] == out }) {
+                usedRecent[idx] = true
+                outRecent.append(lists.recent[idx])
+            }
+        }
+        return Lists(pinned: outPinned, recent: outRecent)
+    }
+
+    /// Applies a batch of Dock operations synchronously via `DockBatchPlanner` under the Dock lock: at most one write and one restart
+    /// unless the Dock drops the change, and never writing over an empty post-restart Dock reset.
+    @discardableResult
+    static func applyBatch(
+        _ what: String,
+        operations: [DockBatchOperation],
+        tries: Int = 3,
+        resolveBundleID: ([String: Any]) -> String? = { _ in nil }
+    ) -> Bool {
+        applyBatchNow(what, tries: tries, resolveBundleID: resolveBundleID) { _ in operations }
+    }
+
+    /// The same, building the batch from the fresh Dock lists on each attempt.
+    @discardableResult
+    static func applyBatchNow(
+        _ what: String,
+        tries: Int = 3,
+        resolveBundleID: ([String: Any]) -> String? = { _ in nil },
+        postProcess: (inout Lists) -> Void = { _ in },
+        operations: (Lists) -> [DockBatchOperation]
+    ) -> Bool {
+        var renewed: [String: (oldTile: [String: Any]?, revision: Int)] = [:]
+        return updateNow(what, { lists in
+            let ops = operations(lists)
+            if !ops.isEmpty {
+                lists = planBatch(ops, to: lists, resolveBundleID: resolveBundleID, renewed: &renewed)
+            }
+            postProcess(&lists)
+        }, tries: tries)
+    }
+
+    /// Applies a batch in the background (inline when `DockWriter.inline` is true); `done` runs on the main thread.
+    static func updateBatch(
+        _ what: String,
+        resolveBundleID: @escaping ([String: Any]) -> String? = { _ in nil },
+        postProcess: @escaping (inout Lists) -> Void = { _ in },
+        operations: @escaping (Lists) -> [DockBatchOperation],
+        done: ((Bool) -> Void)? = nil
+    ) {
+        if inline {
+            let ok = applyBatchNow(what, resolveBundleID: resolveBundleID, postProcess: postProcess, operations: operations)
+            done?(ok)
+            return
+        }
+        queue.async {
+            let ok = applyBatchNow(what, resolveBundleID: resolveBundleID, postProcess: postProcess, operations: operations)
+            if let done { DispatchQueue.main.async { done(ok) } }
+        }
     }
 }
 
