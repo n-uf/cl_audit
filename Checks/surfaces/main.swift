@@ -1865,8 +1865,8 @@ do {
           "the twin shares the seat: no clash, its card shows the same numbers, and it stays quiet")
     // and the plan: both records have it, so every reader of them, the widget too, shows it on both
     let widgetShared = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now)
-    // (the widget knows a profile by its key alone, never by its id: PublicSummaries.surfaceKey)
-    let spm = PublicSummaries.surfaceKey(for: "spm"), spt = PublicSummaries.surfaceKey(for: "spt"), spl = PublicSummaries.surfaceKey(for: "spl")
+    // (the widget knows a profile by its key alone, never by its id: PublicSummariesWriter.surfaceKey)
+    let spm = PublicSummariesWriter.surfaceKey(for: "spm"), spt = PublicSummariesWriter.surfaceKey(for: "spt"), spl = PublicSummariesWriter.surfaceKey(for: "spl")
     check(Store.status("spm")?.plan == "Ultra" && Store.status("spt")?.plan == "Ultra"
           && widgetShared.first { $0.id == spm }?.plan == "Ultra" && widgetShared.first { $0.id == spt }?.plan == "Ultra",
           "a shared seat's plan shows on both profiles, the widget's too: \(Store.status("spt")?.plan ?? "nil")")
@@ -1959,7 +1959,7 @@ do {
         func files() -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted() }
         func mode(_ u: URL) -> Int? { (try? fm.attributesOfItem(atPath: u.path))?[.posixPermissions] as? Int }
         func isLink(_ u: URL) -> Bool { (try? fm.destinationOfSymbolicLink(atPath: u.path)) != nil }
-        func key(_ id: String) -> String { PublicSummaries.surfaceKey(for: id) }
+        func key(_ id: String) -> String { PublicSummariesWriter.surfaceKey(for: id) }
         func summary(_ id: String) -> URL { file(key(id) + ".json") }
         /// The folder's files for these profiles, and `more`.
         func filesOf(_ ids: [String], _ more: [String] = []) -> [String] { (ids.map { key($0) + ".json" } + ["index.json"] + more).sorted() }
@@ -2003,7 +2003,7 @@ do {
             return [s.fiveHour, s.fiveHourResets, s.weekly, s.weeklyResets, f?.percent, f?.resets, s.updatedAt, s.plan, s.noFiveHour ?? false, s.noPlan]
         }
         func halves(_ p: AccountEntry, _ r: StatusRecord, _ at: Date) -> [AnyHashable?] {
-            let w = AgentFiles.profile(PublicSummaries.surface(p, record: r), now: at)
+            let w = AgentFiles.profile(PublicSummariesWriter.surface(p, record: r), now: at)
             return [w.five, w.fiveResets, w.week, w.weekResets, w.fable, w.fableResets, w.updated, w.plan, w.noFive, w.ended]
         }
         var fullRec = rec; fullRec.fiveHour = 100; fullRec.weekly = 100; fullRec.scoped = [ScopedLimit(name: "Fable", percent: 100, resets: nil)]
@@ -2029,7 +2029,7 @@ do {
         // …and made with no clock: a record read long ago, or dated ahead of now, gives the same summary but for that time
         func summaryRead(_ r: StatusRecord, _ at: Date) -> PublicSummaries.Surface {
             var moved = r; moved.updatedAt = at
-            var s = PublicSummaries.surface(shown, record: moved); s.updatedAt = nil
+            var s = PublicSummariesWriter.surface(shown, record: moved); s.updatedAt = nil
             return s
         }
         for (what, r) in cases where r.updatedAt != nil {
@@ -2037,7 +2037,7 @@ do {
             check(old == fresh && ahead == fresh, "\(what): the summary doesn't hang on when it is made")
         }
         let stamp = (try? fm.attributesOfItem(atPath: summary("ps-a").path))?[.systemFileNumber] as? Int
-        PublicSummaries.sync()
+        PublicSummariesWriter.sync()
         check(stamp != nil && (try? fm.attributesOfItem(atPath: summary("ps-a").path))?[.systemFileNumber] as? Int == stamp, "nothing changed: nothing is written again")
 
         // what belongs to no enabled profile goes, plain files only; a link in the folder is neither read, followed nor taken away
@@ -2061,18 +2061,18 @@ do {
         try! fm.removeItem(at: summary("ps-a")); try! fm.createSymbolicLink(at: summary("ps-a"), withDestinationURL: outside.appendingPathComponent("target.json"))
         let target = text(outside.appendingPathComponent("target.json"))
         check(!AgentFiles.load(from: pub, now: now).contains { $0.id == psA }, "…nor one that is a link")
-        PublicSummaries.sync()
+        PublicSummariesWriter.sync()
         check(!isLink(summary("ps-a")) && mode(summary("ps-a")) == 0o600 && AgentFiles.load(from: pub, now: now).first?.id == psA && text(outside.appendingPathComponent("target.json")) == target,
               "the next write takes the link's place and never goes through it")
         for bad in ["{ not", "", #"{"schemaVersion":2,"allDisabled":true,"order":["\#(psA)"]}"#, #"{"schemaVersion":1,"allDisabled":false,"order":["../surfaces/\#(psA)","\#(psA.uppercased())","ps-a","index",""]}"#] {
             put(file("index.json").path, bad)
             check(AgentFiles.load(from: pub, now: now).isEmpty && !AgentFiles.allDisabled(in: pub), "an index that can't be read, or leads elsewhere: no profiles, and nothing said of them (\(bad))")
         }
-        PublicSummaries.sync()
+        PublicSummariesWriter.sync()
 
         // a profiles file that can't be read is no empty one; every profile disabled is said
         let list = try! Data(contentsOf: Store.configURL)
-        put(Store.configURL.path, "{ not"); PublicSummaries.sync()
+        put(Store.configURL.path, "{ not"); PublicSummariesWriter.sync()
         check(PublicSummaries.index(in: pub)?.order == ["ps-a", "ps-named"].map(key), "the profiles file can't be read: the summaries stay as they are")
         try! list.write(to: Store.configURL)
         try! Store.save([off])
@@ -2105,7 +2105,7 @@ do {
         try! Store.save([profile("index", "~/.claude-ps-index", nil), profile("index~", "~/.claude-ps-index2", nil), shown])
         check(AgentFiles.load(from: pub, now: now).map(\.id) == ["index", "index~", "ps-a"].map(key) && AgentFiles.load(from: pub, now: now).map(\.name) == ["Index", "Index~", "Ps-A"]
               && PublicSummaries.index(in: pub)?.order == ["index", "index~", "ps-a"].map(key) && files() == filesOf(["index", "index~", "ps-a"]), "profiles called “index” and “index~” meet neither the index nor each other: \(files())")
-        check(["", ".", "..", "../x", "a/b", "/x", "a\0b", ".x", "a..b", String(repeating: "x", count: 201)].allSatisfy { !PublicSummaries.validID($0) } && PublicSummaries.validID("work-2"), "only a plain name is a record's")
+        check(["", ".", "..", "../x", "a/b", "/x", "a\0b", ".x", "a..b", String(repeating: "x", count: 201)].allSatisfy { !PublicSummariesWriter.validID($0) } && PublicSummariesWriter.validID("work-2"), "only a plain name is a record's")
         try! Store.save([profile("../ps-out", "~/.claude-ps-out", nil), shown])
         check(PublicSummaries.index(in: pub)?.order == [psA] && files() == filesOf(["ps-a"]) && !fm.fileExists(atPath: pub.appendingPathComponent("ps-out.json").path), "an id that leads out of the records' folder is left out")
 
@@ -2113,9 +2113,9 @@ do {
         let removals = outside.appendingPathComponent("removals"), theirs = PublicSummaries.folder(in: removals), beside = removals.appendingPathComponent("beside.json")
         put(beside.path, "kept"); put(theirs.path + "/plain.json", "{}"); put(theirs.path + "/sub/in.json", "kept")
         try! fm.createSymbolicLink(at: theirs.appendingPathComponent("link.json"), withDestinationURL: beside)
-        for name in ["", ".", "..", "../beside.json", "sub/in.json", "plain.json\0x", "sub", "link.json", "none.json"] { PublicSummaries.remove(name, base: removals) }
+        for name in ["", ".", "..", "../beside.json", "sub/in.json", "plain.json\0x", "sub", "link.json", "none.json"] { PublicSummariesWriter.remove(name, base: removals) }
         check(((try? fm.contentsOfDirectory(atPath: theirs.path)) ?? []).sorted() == ["link.json", "plain.json", "sub"] && text(beside) == "kept" && text(theirs.appendingPathComponent("sub/in.json")) == "kept", "no name that leads elsewhere, no link and no folder is removed")
-        PublicSummaries.remove("plain.json", base: removals)
+        PublicSummariesWriter.remove("plain.json", base: removals)
         check(!fm.fileExists(atPath: theirs.path + "/plain.json"), "…a plain file is")
 
         // the folder itself a link: nothing is written through it, and nothing read
@@ -2124,7 +2124,7 @@ do {
             try! fm.moveItem(atPath: at, toPath: aside); try! fm.createDirectory(atPath: empty, withIntermediateDirectories: true)
             try! fm.createSymbolicLink(atPath: at, withDestinationPath: empty)
             put(empty + "/capacity.json", "kept")
-            PublicSummaries.sync(); try? WidgetLook(plate: .black).save(); PublicSummaries.remove(PublicSummaries.capacityName, base: base)
+            PublicSummariesWriter.sync(); try? WidgetLook(plate: .black).save(); PublicSummariesWriter.remove(PublicSummaries.capacityName, base: base)
             check((try? fm.contentsOfDirectory(atPath: empty)) == ["capacity.json"] && isLink(URL(fileURLWithPath: at)), "\(what) is a link: nothing is written, or taken away, through it")
             unlink(at); try! fm.createSymbolicLink(atPath: at, withDestinationPath: aside)
             check(AgentFiles.load(from: pub, now: now).isEmpty, "…nor read (\(what))")
@@ -2134,15 +2134,15 @@ do {
         // the look: taken over once from where an earlier version kept it, which stays as it is; anything that is no look reads as the default
         let looks = outside.appendingPathComponent("looks"), earlier = looks.appendingPathComponent("widget.json"), newer = PublicSummaries.folder(in: looks)
         try! fm.createDirectory(at: looks, withIntermediateDirectories: true)
-        PublicSummaries.migrateLook(base: looks)
+        PublicSummariesWriter.migrateLook(base: looks)
         check(!fm.fileExists(atPath: newer.path) && WidgetLook.load(from: newer) == WidgetLook(), "no look saved yet: the default, and nothing is made")
         let bar = #"{"design":"pace","plate":"silver","timeGone":"bar","timeGoneChosen":true}"#
         put(earlier.path, bar); put(looks.path + "/accounts.json", "profiles")
-        PublicSummaries.migrateLook(base: looks)
+        PublicSummariesWriter.migrateLook(base: looks)
         check(WidgetLook.load(from: newer) == WidgetLook(plate: .silver, design: .pace, timeGone: .bar, timeGoneChosen: true) && mode(newer.appendingPathComponent("widget.json")) == 0o600,
               "an earlier version's look is taken over")
         check(text(earlier) == bar && text(looks.appendingPathComponent("accounts.json")) == "profiles", "…its own file, and the profiles file, are left as they were")
-        try! WidgetLook(plate: .black).save(base: looks); PublicSummaries.migrateLook(base: looks)
+        try! WidgetLook(plate: .black).save(base: looks); PublicSummariesWriter.migrateLook(base: looks)
         check(WidgetLook.load(from: newer) == WidgetLook(plate: .black), "…once: a look saved since stays")
         for bad in ["[", "", String(repeating: " ", count: PublicSummaries.maxLook) + bar] {
             put(newer.path + "/widget.json", bad)
@@ -3280,7 +3280,7 @@ MainActor.assumeIsolated {
     // the widget reads the same record: "Plan ended", no numbers
     var widgetEnded = endedRec; widgetEnded.state = "noPlan"
     _ = Store.writeStatus(e.id, widgetEnded)
-    let widgetsKey = PublicSummaries.surfaceKey(for: e.id)
+    let widgetsKey = PublicSummariesWriter.surfaceKey(for: e.id)
     let widgetsOwn = AgentFiles.load(from: PublicSummaries.folder(in: Store.folder), now: now).first { $0.id == widgetsKey }    // (in two steps: one expression is too much for the type checker)
     let endedBare = widgetsOwn.map { p -> Bool in p.ended && p.week == nil && p.five == nil && p.plan == nil } ?? false
     check(endedBare, "the plan ended: the widget's profile is the ended one, with no numbers")

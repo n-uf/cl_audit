@@ -21,7 +21,7 @@ enum ClaudeStatusSetting {
     static func set(_ on: Bool) { memory = on }
     #else
     private static let defaults: UserDefaults = {
-        Bundle.main.bundleIdentifier == Installer.managerID ? .standard : (UserDefaults(suiteName: Installer.managerID) ?? .standard)
+        Bundle.main.bundleIdentifier == ManagerOpen.appID ? .standard : (UserDefaults(suiteName: ManagerOpen.appID) ?? .standard)
     }()
     static var on: Bool { defaults.object(forKey: key) as? Bool ?? true }
     static func set(_ on: Bool) { defaults.set(on, forKey: key) }
