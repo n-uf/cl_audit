@@ -3867,5 +3867,206 @@ do {
           && rules.contains("guard Store.update(id, { $0.iconHidden = hidden }) else { continue }"), "the agent goes by it, and takes no app away when the switch couldn't be saved")
 }
 
+// ============ 33. DockWriter post-restart empty-list refusal, DockFollow quarantine & multi-op batching ============
+do {
+    let real = (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline)
+    let dockLock = Store.folder.appendingPathComponent("batch/dock.lock")
+    defer {
+        (DockWriter.backend, DockWriter.lockURL, DockWriter.lockWait, DockWriter.inline) = real
+        try? fm.removeItem(at: dockLock.deletingLastPathComponent())
+    }
+    try? fm.createDirectory(at: dockLock.deletingLastPathComponent(), withIntermediateDirectories: true)
+    DockWriter.lockURL = dockLock
+    DockWriter.lockWait = 0.5
+    DockWriter.inline = true
+
+    func stampedTile(_ url: URL, guid: Int, bundleID: String? = nil) -> [String: Any] {
+        var t = DockManager.tile(url)
+        t["GUID"] = guid
+        if let bundleID, var data = t["tile-data"] as? [String: Any] {
+            data["bundle-identifier"] = bundleID
+            t["tile-data"] = data
+        }
+        return t
+    }
+
+    let otherURL = URL(fileURLWithPath: "/Applications/Other.app")
+    let appA = URL(fileURLWithPath: "/Applications/cl_audit A.app")
+    let appB = URL(fileURLWithPath: "/Applications/cl_audit B.app")
+    let appC = URL(fileURLWithPath: "/Applications/cl_audit C.app")
+
+    // 33a. post-restart empty-list refusal protects third-party pins (pin, unpin, renew, tries == 1)
+    do {
+        var lists = DockWriter.Lists(pinned: [stampedTile(otherURL, guid: 10)], recent: [])
+        var writes = 0, restarts = 0, lastWritten: DockWriter.Lists?
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { lastWritten = $0; lists = $0; writes += 1 },
+            restart: { restarts += 1; lists = DockWriter.Lists(pinned: [], recent: []) }
+        )
+        let ok = DockWriter.updateNow("pin-reset") { $0.pinned = DockManager.pinned($0.pinned, appA, after: "") }
+        check(!ok && writes == 1 && restarts == 1 && lastWritten?.pinned.compactMap(DockManager.path).contains(DockManager.key(otherURL)) == true,
+              "DockWriter refuses to rewrite over an empty Dock after a pin restart (ok=\(ok), writes=\(writes), restarts=\(restarts))")
+    }
+    do {
+        var lists = DockWriter.Lists(pinned: [stampedTile(otherURL, guid: 10), stampedTile(appA, guid: 11)], recent: [])
+        var writes = 0, restarts = 0
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { lists = $0; writes += 1 },
+            restart: { restarts += 1; lists = DockWriter.Lists(pinned: [], recent: []) }
+        )
+        let ok = DockWriter.updateNow("unpin-reset") { l in l.pinned.removeAll { DockManager.path($0) == DockManager.key(appA) } }
+        check(!ok && writes == 1 && restarts == 1,
+              "DockWriter rejects an empty post-restart Dock on unpin when other pins were written (ok=\(ok), writes=\(writes), restarts=\(restarts))")
+    }
+    do {
+        var lists = DockWriter.Lists(pinned: [stampedTile(otherURL, guid: 10), stampedTile(appA, guid: 11, bundleID: "local.usage-n-uf.dock.a")], recent: [])
+        var writes = 0, restarts = 0
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { lists = $0; writes += 1 },
+            restart: { restarts += 1; lists = DockWriter.Lists(pinned: [], recent: []) }
+        )
+        let ok = DockWriter.applyBatch("renew-reset", operations: [.renew(bundleID: "local.usage-n-uf.dock.a", path: appA.path, revision: 1)])
+        check(!ok && writes == 1 && restarts == 1,
+              "DockWriter.applyBatch rejects an empty post-restart Dock on renew (ok=\(ok), writes=\(writes), restarts=\(restarts))")
+    }
+    do {
+        var lists = DockWriter.Lists(pinned: [stampedTile(otherURL, guid: 10), stampedTile(appA, guid: 11)], recent: [])
+        var writes = 0
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { lists = $0; writes += 1 },
+            restart: { lists = DockWriter.Lists(pinned: [], recent: []) }
+        )
+        let ok = DockWriter.updateNow("unpin-reset-one-try", { l in l.pinned.removeAll { DockManager.path($0) == DockManager.key(appA) } }, tries: 1)
+        check(!ok && writes == 1, "DockWriter rejects an empty post-restart Dock even on the final verification read (tries: 1)")
+    }
+    // Legitimate empty list (unpinning the last pin: hadPins == true, wrotePins == false) still succeeds
+    do {
+        var lists = DockWriter.Lists(pinned: [stampedTile(appA, guid: 11)], recent: [])
+        var writes = 0, restarts = 0
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { lists = $0; writes += 1 },
+            restart: { restarts += 1 }
+        )
+        let ok = DockWriter.applyBatch("unpin-last", operations: [.unpin(bundleID: nil, path: appA.path)])
+        check(ok && writes == 1 && restarts == 1 && lists.pinned.isEmpty,
+              "DockWriter allows an empty post-restart Dock when the batch intentionally unpinned the last pin")
+    }
+    // Legitimate retry from an initially empty Dock (hadPins == false, wrotePins == true) still retries and succeeds
+    do {
+        var lists = DockWriter.Lists(pinned: [], recent: [])
+        var writes = 0, restarts = 0
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { lists = $0; writes += 1 },
+            restart: {
+                restarts += 1
+                if restarts == 1 { lists = DockWriter.Lists(pinned: [], recent: []) }
+            }
+        )
+        let ok = DockWriter.applyBatch("pin-from-empty", operations: [.pin(bundleID: nil, path: appA.path, afterPath: nil)])
+        check(ok && writes == 2 && restarts == 2 && lists.pinned.compactMap(DockManager.path) == [DockManager.key(appA)],
+              "DockWriter retries normally when the Dock started empty and dropped the first pin")
+    }
+
+    // 33b. Multi-op single-restart batching via DockWriter.applyBatch / DockBatchPlanner
+    do {
+        var nextGUID = 200
+        var lists = DockWriter.Lists(
+            pinned: [
+                stampedTile(otherURL, guid: 100),
+                stampedTile(appA, guid: 101, bundleID: "local.usage-n-uf.dock.a"),
+                stampedTile(appB, guid: 102, bundleID: "local.usage-n-uf.dock.b"),
+            ],
+            recent: [
+                stampedTile(appB, guid: 103, bundleID: "local.usage-n-uf.dock.b"),
+                stampedTile(otherURL, guid: 104),
+            ]
+        )
+        var writes = 0, restarts = 0
+        DockWriter.backend = DockWriter.Backend(
+            read: { lists },
+            write: { written in
+                writes += 1
+                // Simulate macOS Dock stamping a new GUID on any fresh tile that doesn't already carry one.
+                let stampedPinned = written.pinned.map { tile -> [String: Any] in
+                    if tile["GUID"] != nil { return tile }
+                    var copy = tile
+                    nextGUID += 1
+                    copy["GUID"] = nextGUID
+                    return copy
+                }
+                lists = DockWriter.Lists(pinned: stampedPinned, recent: written.recent)
+            },
+            restart: { restarts += 1 }
+        )
+        let ops: [DockBatchOperation] = [
+            .pin(bundleID: "local.usage-n-uf.dock.c", path: appC.path, afterPath: otherURL.path),
+            .unpin(bundleID: "local.usage-n-uf.dock.b", path: appB.path),
+            .renew(bundleID: "local.usage-n-uf.dock.a", path: appA.path, revision: 1),
+        ]
+        let ok = DockWriter.applyBatch("multi-op-batch", operations: ops)
+        let pinnedPaths = lists.pinned.compactMap(DockManager.path)
+        let recentPaths = lists.recent.compactMap(DockManager.path)
+        let otherGUID = lists.pinned.first?["GUID"] as? Int
+        let renewedAGUID = lists.pinned.last?["GUID"] as? Int
+        check(ok && writes == 1 && restarts == 1,
+              "multi-op pin+unpin+renew batch uses <= 1 write and <= 1 restart (ok=\(ok), writes=\(writes), restarts=\(restarts))")
+        check(pinnedPaths == [DockManager.key(otherURL), DockManager.key(appC), DockManager.key(appA)],
+              "multi-op batch puts C after Other, drops B, and keeps A in place: \(pinnedPaths)")
+        check(recentPaths == [DockManager.key(otherURL)],
+              "multi-op batch unpins B from recent apps while keeping Other: \(recentPaths)")
+        check(otherGUID == 100 && renewedAGUID != nil && renewedAGUID != 101,
+              "multi-op batch preserves untouched third-party tile metadata and renews A (otherGUID=\(String(describing: otherGUID)), aGUID=\(String(describing: renewedAGUID)))")
+
+        // Already-satisfied pin/unpin batch performs 0 writes and 0 restarts
+        let noopOps: [DockBatchOperation] = [
+            .pin(bundleID: "local.usage-n-uf.dock.c", path: appC.path, afterPath: otherURL.path),
+            .unpin(bundleID: "local.usage-n-uf.dock.b", path: appB.path),
+        ]
+        let noopOK = DockWriter.applyBatch("multi-op-noop", operations: noopOps)
+        check(noopOK && writes == 1 && restarts == 1,
+              "already-satisfied batch performs 0 writes and 0 restarts (writes=\(writes), restarts=\(restarts))")
+    }
+
+    // 33c. DockFollow backed by DockVanishQuarantine (unreadable, empty, several, 2-look vanish, bundle-ID presence)
+    do {
+        let ann = AccountEntry(id: "ann", name: "Ann", label: "ANN", configDir: "~/.claude-ann")
+        let ben = AccountEntry(id: "ben", name: "Ben", label: "BEN", configDir: "~/.claude-ben")
+        let both = [ann, ben]
+        let settled = Set(both.map(\.id))
+        let otherTile = DockManager.tile(otherURL)
+        let benTile = DockManager.tile(Installer.appURL(ben))
+        let renamedAnnTile = stampedTile(URL(fileURLWithPath: "/Applications/cl_audit Ann Old.app"), guid: 301, bundleID: Installer.bundleID(ann))
+
+        var follow = DockFollow()
+        check(follow.look(both, settled: settled, pins: nil).isEmpty && follow.held == .unreadable,
+              "DockFollow quarantine: unreadable list sets held == .unreadable")
+        check(follow.look(both, settled: settled, pins: []).isEmpty && follow.held == .empty,
+              "DockFollow quarantine: empty list sets held == .empty")
+        check(follow.look(both, settled: settled, pins: [otherTile]).isEmpty && follow.held == .several(2),
+              "DockFollow quarantine: several icons missing sets held == .several(2)")
+        check(follow.look(both, settled: settled, pins: [otherTile, renamedAnnTile, benTile]).isEmpty && follow.held == nil,
+              "DockFollow quarantine: tile matched by bundle-identifier at a renamed path is recognized as present")
+        let look1 = follow.look(both, settled: settled, pins: [otherTile, benTile])
+        let look2 = follow.look(both, settled: settled, pins: [otherTile, benTile])
+        check(look1.isEmpty && follow.held == nil && look2.count == 1 && look2[0].id == "ann" && look2[0].hidden,
+              "DockFollow quarantine: single missing icon confirms removal on the second consecutive look")
+    }
+
+    // 33d. Lexical normalization in DockManager.path / DockManager.key matches DockPath.key without symlink resolution
+    do {
+        let nonExistentTmp = URL(fileURLWithPath: "/tmp/nonexistent-dock-check/./Sub/../MyApp.app/")
+        let tileTmp = DockManager.tile(nonExistentTmp)
+        let expected = DockPath.key("/tmp/nonexistent-dock-check/MyApp.app")
+        check(DockManager.key(nonExistentTmp) == expected && DockManager.path(tileTmp) == expected && expected == "tmp/nonexistent-dock-check/myapp.app",
+              "DockManager.key and DockManager.path use lexical normalization matching DockPath.key without resolving /tmp symlink (\(DockManager.key(nonExistentTmp)))")
+    }
+}
+
 print("checks: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
