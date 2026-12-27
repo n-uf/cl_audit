@@ -15,7 +15,12 @@ enum CodeCleanup {
     /// (Copied out of its lock before it runs.)
     static var beforeSwap: (() -> Void)? {
         get { beforeSwapHeld.withLockUnchecked { $0 } }
-        set { beforeSwapHeld.withLockUnchecked { $0 = newValue } }
+        set {
+            let old = beforeSwapHeld.withLockUnchecked { held -> (() -> Void)? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
     }
     private static let beforeSwapHeld = OSAllocatedUnfairLock<(() -> Void)?>(uncheckedState: nil)
     static let byHand = "settings.json has a form cl_audit doesn't edit; set cleanupPeriodDays there by hand."
