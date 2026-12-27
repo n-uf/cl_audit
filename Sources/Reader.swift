@@ -1266,10 +1266,7 @@ final class UsageReader {
                                             timeout: 20, grace: 0, killAfterGrace: false))?.status ?? 1
     }
 
-    static func sameReset(_ old: String, _ stamp: Int?) -> Bool {
-        guard let a = Int(old), let b = stamp else { return false }
-        return abs(a - b) < 600
-    }
+    static func sameReset(_ old: String, _ stamp: Int?) -> Bool { SharedReads.sameReset(old, stamp) }
 
     /// The marks the profile's own Dock icon app kept before the agent read usage (its last alert per limit, its last
     /// renewal), so an alert already shown isn't shown again.
@@ -1738,14 +1735,20 @@ enum SharedReads {
         return !sameWindow(had.mark, mark)
     }
 
-    /// Two marks of one window: the same text, or each reset in them within 10 minutes of the other's (UsageReader.sameReset).
+    /// Two marks of one window: the same text, or each reset in them within 10 minutes of the other's (`sameReset`).
     /// A joined mark ("back" after both limits: "r1-r2") is compared part by part, so a second's wobble in either reset is
     /// still the same window.
     static func sameWindow(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
         let x = a.split(separator: "-", omittingEmptySubsequences: false), y = b.split(separator: "-", omittingEmptySubsequences: false)
         guard x.count == y.count else { return false }
-        return zip(x, y).allSatisfy { p, q in p == q || UsageReader.sameReset(String(p), Int(q)) }
+        return zip(x, y).allSatisfy { p, q in p == q || sameReset(String(p), Int(q)) }
+    }
+
+    /// Two reset times (seconds, the older one as it was kept) within 10 minutes of each other: one reset.
+    static func sameReset(_ old: String, _ stamp: Int?) -> Bool {
+        guard let a = Int(old), let b = stamp else { return false }
+        return abs(a - b) < 600
     }
 
     /// An alert this profile sent before (its own mark, kept across restarts, says so) that the ledger doesn't hold: noted as
