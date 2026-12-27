@@ -13,6 +13,7 @@
 import AppKit
 import audit_ui
 import CryptoKit
+import os
 import ProfileCore
 import Runs
 import SafeFS
@@ -449,16 +450,16 @@ enum Store {
         // the standby lists tidied (one entry per seat, an account and organisation): saved once, the first time a list needs it (StandbyTidy)
         let t = StandbyTidy.apply(raw, recordOrgs: { AccountList.recordOrgs(raw) })
         guard t.changed else { return raw }
-        tidyLock.lock(); let busy = tidying; tidying = true; tidyLock.unlock()
+        let busy = tidying.withLock { let was = $0; $0 = true; return was }
         if !busy {
+            defer { tidying.withLock { $0 = false } }
             _ = try? edit { $0 }                               // edit tidies what it reads, and saves it (with its pre-copy)
-            tidyLock.lock(); tidying = false; tidyLock.unlock()
         }
         return t.accounts
     }
 
-    nonisolated(unsafe) private static var tidying = false
-    private static let tidyLock = NSLock()
+    /// A tidy-up is being saved now. The lock guards only the flag; the save runs outside it.
+    private static let tidying = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     /// The profiles exactly as the file has them (nothing tidied), or nil when it can't be read.
     static func loadRaw() -> [AccountEntry]? { loadFile()?.accounts }
@@ -481,7 +482,12 @@ enum Store {
     // MARK: a copy before a new shape
 
     /// The version written into a pre-copy's name: the app's own, else "dev" (checks).
-    nonisolated(unsafe) static var version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    static var version: String {
+        get { ownVersion.withLock { $0 } }
+        set { ownVersion.withLock { $0 = newValue } }
+    }
+    private static let ownVersion = OSAllocatedUnfairLock<String>(
+        initialState: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
 
     /// The file was written by an older shape: kept folders, standby folders or the old sessions setting still in it.
     static func oldShape(_ data: Data) -> Bool {
@@ -528,7 +534,11 @@ enum Store {
     }
 
     /// How long a change waits for another cl_audit's to end, in seconds. A check's seam.
-    nonisolated(unsafe) static var lockWait: TimeInterval = 10
+    static var lockWait: TimeInterval {
+        get { waiting.withLock { $0 } }
+        set { waiting.withLock { $0 = newValue } }
+    }
+    private static let waiting = OSAllocatedUnfairLock<TimeInterval>(initialState: 10)
 
     /// A change that isn't made, in words.
     enum Refused: Error, Equatable, CustomStringConvertible {
@@ -576,24 +586,40 @@ enum Store {
 
     /// Tells every cl_audit process the profiles file changed. A check's seam: a suite in a throwaway home sets it to do nothing,
     /// so the cl_audit and agent running on the Mac (which read the real file) aren't woken by a file they never see.
-#if CL_AUDIT_CHECKS
-    // a check build (Checks/run.sh's compile): a distributed notice isn't scoped to a home, so the real one would reach the
-    // operator's running cl_audit and agent from a suite's throwaway home. Left unsilenced, the first post stops the suite here.
-    nonisolated(unsafe) static var announce: () -> Void = {
-        fatalError("a check would post the real \(Store.changed.rawValue) notice: set Store.announce in the suite")
-    }
-    nonisolated(unsafe) static var announceStatus: (String) -> Void = { _ in
-        fatalError("a check would post the real \(Store.statusChanged.rawValue) notice: set Store.announceStatus in the suite")
-    }
-#else
-    nonisolated(unsafe) static var announce: () -> Void = {
-        DistributedNotificationCenter.default().postNotificationName(Store.changed, object: nil, userInfo: nil, deliverImmediately: true)
+    /// The lock guards only which post is used; the posting itself runs outside it, and one replaced is let go of outside it too.
+    static var announce: () -> Void {
+        get { announcing.withLockUnchecked { $0 } }
+        set {
+            let old = announcing.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}
+        }
     }
 
     /// Tells every cl_audit process a profile's saved numbers changed (object: its id). A check's seam, as `announce`.
-    nonisolated(unsafe) static var announceStatus: (String) -> Void = { id in
-        DistributedNotificationCenter.default().postNotificationName(Store.statusChanged, object: id, userInfo: nil, deliverImmediately: true)
+    static var announceStatus: (String) -> Void {
+        get { announcingStatus.withLockUnchecked { $0 } }
+        set {
+            let old = announcingStatus.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}
+        }
     }
+
+#if CL_AUDIT_CHECKS
+    // a check build (Checks/run.sh's compile): a distributed notice isn't scoped to a home, so the real one would reach the
+    // operator's running cl_audit and agent from a suite's throwaway home. Left unsilenced, the first post stops the suite here.
+    private static let announcing = OSAllocatedUnfairLock<() -> Void>(uncheckedState: {
+        fatalError("a check would post the real \(Store.changed.rawValue) notice: set Store.announce in the suite")
+    })
+    private static let announcingStatus = OSAllocatedUnfairLock<(String) -> Void>(uncheckedState: { _ in
+        fatalError("a check would post the real \(Store.statusChanged.rawValue) notice: set Store.announceStatus in the suite")
+    })
+#else
+    private static let announcing = OSAllocatedUnfairLock<() -> Void>(uncheckedState: {
+        DistributedNotificationCenter.default().postNotificationName(Store.changed, object: nil, userInfo: nil, deliverImmediately: true)
+    })
+    private static let announcingStatus = OSAllocatedUnfairLock<(String) -> Void>(uncheckedState: { id in
+        DistributedNotificationCenter.default().postNotificationName(Store.statusChanged, object: id, userInfo: nil, deliverImmediately: true)
+    })
 #endif
 
     /// Replaces the whole list (the cl_audit window, after merging its changes into the file as it is).
@@ -630,9 +656,8 @@ enum Store {
     /// process only while it waits for the agent: the agent alone writes status/<id>.json (Reader.save). `status(_:)` shows it
     /// in place of the record's answer until the agent's next record lands (the file written again, even with the same
     /// bytes: its stamp changes, a removal included), or until it expires (a lost refresh, a hung agent); then the record
-    /// wins.
-    nonisolated(unsafe) private static var heldAnswers: [String: (answer: ResolvedAccount, file: FileStamp?, until: Date)] = [:]
-    private static let heldLock = NSLock()
+    /// wins. The lock guards only this table: a record's stamp is read outside it, and an entry taken out is let go of outside it.
+    private static let heldAnswers = OSAllocatedUnfairLock<[String: (answer: ResolvedAccount, file: FileStamp?, until: Date)]>(uncheckedState: [:])
 
     /// How long the window's answer for a profile is held at most: two of its read intervals (10 minutes by default).
     static func heldLifetime(_ e: AccountEntry) -> TimeInterval { 2 * TimeInterval(max(e.pollMinutes, 1)) * 60 }
@@ -655,23 +680,28 @@ enum Store {
     /// Keeps `answer` for profile `id` in memory until the record changes from `file` (its stamp when the record was read
     /// for the answer, `stamp(_:)`) or `lifetime` seconds have passed.
     static func hold(_ id: String, _ answer: ResolvedAccount, file: FileStamp?, lifetime: TimeInterval, now: Date = Date()) {
-        heldLock.lock(); defer { heldLock.unlock() }
-        heldAnswers[id] = (answer, file, now.addingTimeInterval(lifetime))
+        let until = now.addingTimeInterval(lifetime)
+        let old = heldAnswers.withLockUnchecked { $0.updateValue((answer: answer, file: file, until: until), forKey: id) }
+        withExtendedLifetime(old) {}
     }
 
     /// Lets go of the answer held for `id`: its record was removed (a removed profile's id may be given to a new one).
     static func release(_ id: String) {
-        heldLock.lock(); defer { heldLock.unlock() }
-        heldAnswers[id] = nil
+        let old = heldAnswers.withLockUnchecked { $0.removeValue(forKey: id) }
+        withExtendedLifetime(old) {}
     }
 
     /// The answer held for `id`, while the record at `file` hasn't been written or removed since and it hasn't expired;
-    /// else nil, and it is let go.
+    /// else nil, and it is let go (unless another answer has been held for `id` meanwhile: that one stays).
     private static func held(_ id: String, file: URL, now: Date = Date()) -> ResolvedAccount? {
-        heldLock.lock(); defer { heldLock.unlock() }
-        guard let h = heldAnswers[id] else { return nil }
-        if now >= h.until || FileStamp.of(file) != h.file { heldAnswers[id] = nil; return nil }
-        return h.answer
+        guard let h = heldAnswers.withLockUnchecked({ $0[id] }) else { return nil }
+        if now < h.until, FileStamp.of(file) == h.file { return h.answer }
+        let old = heldAnswers.withLockUnchecked { all -> (answer: ResolvedAccount, file: FileStamp?, until: Date)? in
+            guard let still = all[id], still.file == h.file, still.until == h.until else { return nil }
+            return all.removeValue(forKey: id)
+        }
+        withExtendedLifetime(old) {}
+        return nil
     }
 
     /// An answer is held for `id` at `now` (the agent hasn't written since, and it hasn't expired): for the checks.
@@ -1174,8 +1204,16 @@ enum Installer {
     /// Open Settings where a link points (SettingsLink): the profile's page, at its section.
     static func openSettings(_ link: SettingsLink) { openSettings(account: link.profile, section: link.section) }
 
-    /// A check's stand-in for the open (so a check never starts or notifies the real app).
-    nonisolated(unsafe) static var authReturnSeam: ((String) -> Void)?
+    /// A check's stand-in for the open (so a check never starts or notifies the real app). The lock guards only which one is used;
+    /// it runs outside it.
+    static var authReturnSeam: ((String) -> Void)? {
+        get { authReturnOpening.withLockUnchecked { $0 } }
+        set {
+            let old = authReturnOpening.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let authReturnOpening = OSAllocatedUnfairLock<((String) -> Void)?>(uncheckedState: nil)
 
     /// Opens cl_audit on the place a pending sign-in of this profile left (a cl_audit that isn't running starts and finds the
     /// pending return itself: AuthReturn.Event.launch).

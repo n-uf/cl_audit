@@ -1031,7 +1031,10 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     /// check touches /Applications.
     static var install: ([AccountEntry]) -> [String] {
         get { installing.withLockUnchecked { $0.run } }
-        set { installing.withLockUnchecked { $0.run = newValue } }
+        set {
+            let old = installing.withLockUnchecked { now in let was = now.run; now.run = newValue; return was }
+            withExtendedLifetime(old) {}                    // (let go of once the lock is free)
+        }
     }
     /// The lock guards only whether and how it installs; the installing itself runs outside it.
     private struct Installing { var on = true; var run: ([AccountEntry]) -> [String] = { DockIconSync.sync($0) } }

@@ -18,6 +18,7 @@ import AppLifecycle
 import audit_ui
 import Combine
 import Foundation
+import os
 import ProfileCore
 import SafeFS
 
@@ -307,12 +308,20 @@ private final class StopFlag: @unchecked Sendable {
     /// one that is under way.
     private func work<T>(_ body: @escaping (_ stop: @escaping () -> Bool) throws -> T) async -> Result<T, Error> {
         let flag = StopFlag()
-        nonisolated(unsafe) let body = body
-        nonisolated(unsafe) var out: Result<T, Error> = .failure(LifecycleGate.Closed())
+        // (the locks guard only the handing over: the work runs outside them, and what a result replaces is let go of outside them)
+        let bodyBox = OSAllocatedUnfairLock(uncheckedState: body)
+        let out = OSAllocatedUnfairLock<Result<T, Error>>(uncheckedState: .failure(LifecycleGate.Closed()))
         try? await AppGate.writers.write {
-            await withTaskCancellationHandler { out = await offMain { Result { try body { flag.isUp } } } } onCancel: { flag.raise() }
+            await withTaskCancellationHandler {
+                await offMain {
+                    let run = bodyBox.withLockUnchecked { $0 }
+                    let result = Result { try run { flag.isUp } }
+                    let prev = out.withLockUnchecked { state in let was = state; state = result; return was }
+                    withExtendedLifetime(prev) {}
+                }
+            } onCancel: { flag.raise() }
         }
-        return out
+        return out.withLockUnchecked { state in let result = state; state = .failure(LifecycleGate.Closed()); return result }
     }
 
     // MARK: the page
