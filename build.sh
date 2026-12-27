@@ -49,14 +49,17 @@ mkdir -p "$out"; find "$out" -mindepth 1 -maxdepth 1 ! -name modules -exec rm -r
 mods="$out/modules"
 if [ "$clean" = 1 ]; then echo "removing the built modules ($mods)…"; rm -rf "$mods"; fi
 # The shared modules, built first as static libraries in their layers by cl_kit's and cl_ui's own recipes (scripts/modules.sh). Who
-# links what: the app all of them; the widget ProfileCore, AddressPrivacy and the views (CLUI, audit_ui); the Dock tile plug-in and the
-# Dock icon host ProfileCore and CLUITokens alone. The read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
+# links what: the app and its agent all of them (the agent audit_ui's file by file build, as the widget); the widget ProfileCore,
+# AddressPrivacy and the views (CLUI, audit_ui); the Dock tile plug-in and the Dock icon host ProfileCore and CLUITokens alone. The
+# read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
 repo="$here"
 # All UI is in Modules/audit_ui/, none in Sources/ (scripts/ui-guard.sh): a view or a SwiftUI import there fails the build here
 "$here/scripts/ui-guard.sh"
 . "$here/scripts/modules.sh"
-# agent-usage's consumer library (the usage logic: Vendor/AGENT_USAGE; vendor.sh --check above has it in place): linked into the app alone
+# agent-usage's consumer library (the usage logic: Vendor/AGENT_USAGE; vendor.sh --check above has it in place): linked into the app and
+# its agent alone
 . "$here/scripts/agent-usage.sh"
+. "$here/scripts/agent-program.sh"
 . "$here/scripts/dock-programs.sh"
 # sign(): ad hoc, or the Developer ID with the hardened runtime when CL_SIGN_ID is set; inside out, in sign_plan's order
 . "$here/scripts/signing.sh"
@@ -73,7 +76,7 @@ build_menurows "$mods" -O
 echo "compiling cl_ui…"
 build_ui "$mods" -O
 # and cl_audit's own modules (Modules/<name>/, in module_order; today audit_ui), over the kit's and cl_ui: for size, each as a whole
-# (ship_flags), and once more file by file for the widget, which takes little of them
+# (ship_flags), and once more file by file for the widget and the agent, which take little of them
 build_local_modules "$mods" -O
 build_widget_modules "$mods" -O
 echo "modules ready in $(( $(date +%s) - modules_t0 )) s"
@@ -113,6 +116,10 @@ frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Se
 swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock" "$out"/obj/*.o \
   ${local_link[@]+"${local_link[@]}"} "${kit_flags[@]}" "${usage_link[@]}" "${frameworks[@]}" "${strip_link[@]}"
 finish_program UsageDock
+# The agent runs all day with no window: a program of its own, from the sources it needs (scripts/agent-program.sh)
+echo "compiling the agent…"
+build_agent_program "$out" "$mods"
+finish_program UsageDock-agent
 # The Dock tile plug-in runs inside the Dock's shared process, and the Dock icon host (IconHost/) in each profile's Dock icon app: both
 # from the tile's own few sources, never the app's other code (scripts/dock-programs.sh; what they hold in the end: scripts/app-report.sh)
 echo "compiling the Dock tile plug-in…"
@@ -151,11 +158,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# The cl_audit agent: the same program in a helper app inside cl_audit.app, registered as its one login item
-# (Sources/Agent.swift). Signed first, then sealed into cl_audit.app's own signature.
+# The cl_audit agent: its own small program in a helper app inside cl_audit.app, registered as its one login item
+# (Sources/Agent.swift). Signed first, then sealed into cl_audit.app's own signature. (Its program keeps the name UsageDock: the pinned
+# launcher starts it by that path, and Installer.buildStamp reads it there.)
 helper="$app/Contents/Library/LoginItems/$name Agent.app"
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources"
-cp "$out/UsageDock" "$helper/Contents/MacOS/UsageDock"
+cp "$out/UsageDock-agent" "$helper/Contents/MacOS/UsageDock"
 cp "$app/Contents/Resources/AppIcon.icns" "$helper/Contents/Resources/AppIcon.icns"
 cat > "$helper/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

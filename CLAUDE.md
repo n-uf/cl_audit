@@ -31,6 +31,10 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 - `DockTile/` (the plug-in) and `IconHost/` (the program of every profile's Dock icon app) take no SwiftUI at all, and nothing that
   reads a sign-in, runs a program or asks the network. Their sources are the short lists in `scripts/dock-programs.sh`; what they
   hold is checked on the built files (`scripts/isolation.sh`, by `scripts/app-report.sh` and `Checks/run.sh docktile`).
+- `Agent/AgentMain.swift` is the agent's own program: the list in `scripts/agent-program.sh` is what it is compiled from (what
+  `Sources/AgentDelegate.swift` reaches), so a new file the agent needs goes there. Nothing that moves, backs up or restores sessions, no
+  settings model, no Charts and no WidgetKit: `scripts/app-report.sh` fails the build. What only the app's program can do, the agent
+  runs it for (the modes in `Sources/main.swift`).
 - A control cl_ui has (swatches, tiles, the preview strip, wrapping chips) is cl_ui's: never a copy here.
 - The suites and renders make a page with a binding, or reach a card of it, through `Checks/support/Pages.swift`, never through code
   in the app.
@@ -38,7 +42,7 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 ## Network and credential safety
 
 - All requests that carry a sign-in token go through `DirectTransport` (`Sources/DirectTransport.swift`): an ephemeral `URLSessionConfiguration` per request (`urlCache = nil`, `urlCredentialStorage = nil`, `httpCookieStorage = nil`, `httpShouldSetCookies = false`), a bounded response body (`DirectTransport.maxBytes`), and strict HTTPS same-host/port redirect validation (`shouldFollowRedirect`).
-- `URLSession.shared` and `URLSessionConfiguration.default` are statically banned across `Sources/`, `Modules/`, `DockTile/`, `IconHost/`, and `Widget/` (`scripts/static-gates.sh net`). Legacy `Cache.db*` files (`Cache.db`, `Cache.db-journal`, `Cache.db-wal`, `Cache.db-shm`) are purged on startup.
+- `URLSession.shared` and `URLSessionConfiguration.default` are statically banned across `Sources/`, `Modules/`, `DockTile/`, `IconHost/`, `Widget/`, and `Agent/` (`scripts/static-gates.sh net`). Legacy `Cache.db*` files (`Cache.db`, `Cache.db-journal`, `Cache.db-wal`, `Cache.db-shm`) are purged on startup.
 
 ## Fail-closed dual persistence and projection
 

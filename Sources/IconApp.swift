@@ -8,7 +8,7 @@ import audit_ui
 
 // MARK: - App
 //
-// The settings app ("cl_audit"): it shows the settings window, the dashboard and the launcher. The same program is the agent too
+// The settings app ("cl_audit"): it shows the settings window, the dashboard and the launcher. The agent is a program of its own
 // (Agent.swift). A profile's Dock icon is another program, the small AuditIconHost (IconHost/), which cl_audit puts into each profile's
 // Dock icon app (Installer.install); what a click on one shows is the agent's (DockIconPanel.swift).
 

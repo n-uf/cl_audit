@@ -484,7 +484,7 @@ dock_programs_hold() {
   codesign --verify --strict "$out/AuditIconHost" || { echo "FAIL AuditIconHost: its signature doesn't hold" >&2; bad=1; }
   isolated DockTile "$out/DockTile" "" usage swiftui charts keychain runs auth network foreign || bad=1
   isolated AuditIconHost "$out/AuditIconHost" "$out/AuditIconHost.dSYM" entitlements usage keychain runs auth network charts swiftui foreign || bad=1
-  for what in usage swiftui charts keychain runs auth network; do
+  for what in usage swiftui charts widgetkit sessions keychain runs auth network; do
     if isolated "the suite's own program" "$dir/cl_audit-checks-docktile" "" "$what" >/dev/null 2>&1; then
       echo "FAIL isolation: \"$what\" isn't seen in a program that has it" >&2; bad=1
     fi

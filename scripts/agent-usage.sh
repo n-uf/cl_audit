@@ -14,7 +14,7 @@
 # build.sh refuses to install and scripts/release.sh to release.
 #
 # The app calls the library through cl_kit's AgentUsageExchange and AgentUsageDirect only, which are compiled against the kit's own copies of the
-# headers: a library with other headers is refused here. Linked into the app (the UsageDock binary, which is the agent too) and into the
+# headers: a library with other headers is refused here. Linked into the app and its agent (scripts/agent-program.sh) and into the
 # check programs, which compile the app's sources; never into the widget, the Dock tile plug-in or the Dock icon host.
 
 if [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
