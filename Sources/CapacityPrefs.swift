@@ -26,52 +26,6 @@
 
 import Foundation
 
-extension Capacity {
-    /// The plan whose full week is 100%. A plan's size is its weekly multiple of Pro's week (Ultra 10×, Max 5×, Pro 1×;
-    /// see `Capacity.weeklyMultiple(tierNumber:)` for the sources and the old "Max 20x" name).
-    enum ComparedPlan: String, Codable, CaseIterable, Equatable {
-        case ultra, max, pro
-
-        var weeklyMultiple: Double { self == .ultra ? 10 : self == .max ? 5 : 1 }
-        var title: String { self == .ultra ? "Ultra" : self == .max ? "Max" : "Pro" }
-    }
-
-    /// Where the Dashboard shows the capacity card (the next stage draws it).
-    enum Placement: String, Codable, CaseIterable, Equatable {
-        case top, firstCard, aboveHistory, topStrip, off
-
-        /// As Settings ▸ General ▸ Capacity words it.
-        var title: String {
-            switch self {
-            case .top: return "Top of the Dashboard"
-            case .firstCard: return "First card"
-            case .aboveHistory: return "Above usage history"
-            case .topStrip: return "Top panel"
-            case .off: return "Off"
-            }
-        }
-    }
-
-    /// When the menu bar item (the total and the next reset) shows.
-    enum MenuBarItem: String, Codable, CaseIterable, Equatable {
-        case always, whenLow, off
-
-        var title: String {
-            switch self {
-            case .always: return "Always"
-            case .whenLow: return "Only when little is left"
-            case .off: return "Off"
-            }
-        }
-    }
-
-    /// "Ultra = 100% · Max = 50% · Pro = 10%": what each plan's full week is worth, against the compared plan.
-    static func planSizesLine(compared: ComparedPlan) -> String {
-        func percent(_ p: ComparedPlan) -> String { "\(Int((p.weeklyMultiple / compared.weeklyMultiple * 100).rounded()))%" }
-        return "Ultra = \(percent(.ultra)) · Max = \(percent(.max)) · Pro = \(percent(.pro))"
-    }
-}
-
 struct CapacityPrefs: Codable, Equatable {
     /// The shape this build writes.
     static let currentVersion = 2
@@ -125,14 +79,14 @@ struct CapacityPrefs: Codable, Equatable {
     }
 
     var version = CapacityPrefs.currentVersion
-    var compared: Capacity.ComparedPlan = .ultra
+    var compared: CapacityComparedPlan = .ultra
     /// By account key (`Capacity.key`), the accounts the person said something about.
     var accounts: [String: AccountPrefs] = [:]
-    var placement: Capacity.Placement = .top
+    var placement: CapacityPlacement = .top
     /// The capacity block on top of the launcher.
     var launcherBlock = true
     /// When the menu bar item shows, and below which total (percent of the compared plan's week) it counts as "little left".
-    var menuBar: Capacity.MenuBarItem = .always
+    var menuBar: CapacityMenuBarItem = .always
     var menuBarBelow = CapacityPrefs.defaultMenuBarBelow
 
     init() {}
@@ -147,7 +101,7 @@ struct CapacityPrefs: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)).flatMap { $0 } ?? Self.currentVersion
-        compared = (try? c.decodeIfPresent(Capacity.ComparedPlan.self, forKey: .compared)).flatMap { $0 } ?? .ultra
+        compared = (try? c.decodeIfPresent(CapacityComparedPlan.self, forKey: .compared)).flatMap { $0 } ?? .ultra
         // each account on its own: an entry that isn't an object (or is garbled) is dropped, the others stay
         // (a field this build doesn't know, from a newer one, isn't kept when the prefs are saved again)
         if let nested = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: .accounts) {
@@ -155,9 +109,9 @@ struct CapacityPrefs: Codable, Equatable {
                 if let p = try? nested.decode(AccountPrefs.self, forKey: k), !p.isEmpty { accounts[k.stringValue] = p }
             }
         }
-        placement = (try? c.decodeIfPresent(Capacity.Placement.self, forKey: .placement)).flatMap { $0 } ?? .top
+        placement = (try? c.decodeIfPresent(CapacityPlacement.self, forKey: .placement)).flatMap { $0 } ?? .top
         launcherBlock = (try? c.decodeIfPresent(Bool.self, forKey: .launcherBlock)).flatMap { $0 } ?? true
-        menuBar = (try? c.decodeIfPresent(Capacity.MenuBarItem.self, forKey: .menuBar)).flatMap { $0 } ?? .always
+        menuBar = (try? c.decodeIfPresent(CapacityMenuBarItem.self, forKey: .menuBar)).flatMap { $0 } ?? .always
         menuBarBelow = (try? c.decodeIfPresent(Int.self, forKey: .menuBarBelow)).flatMap { $0 }.flatMap { Self.menuBarLevels.contains($0) ? $0 : nil }
             ?? Self.defaultMenuBarBelow
     }
