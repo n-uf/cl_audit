@@ -33,6 +33,7 @@
 // path, a branch name, a commit, a count, an address with no credentials and no key shape), anything else dropped and said.
 
 import Foundation
+import os
 import Runs
 
 enum CodeChecklist {
@@ -42,8 +43,16 @@ enum CodeChecklist {
     static let maxProjects = 100
     static let maxWorktrees = 20
     /// Each git call's limit, and the whole list's (a check's seams): past the budget, the projects left are "not read".
-    nonisolated(unsafe) static var timeout: TimeInterval = 10
-    nonisolated(unsafe) static var budget: TimeInterval = 60
+    static var timeout: TimeInterval {
+        get { timeoutLock.withLock { $0 } }
+        set { timeoutLock.withLock { $0 = newValue } }
+    }
+    static var budget: TimeInterval {
+        get { budgetLock.withLock { $0 } }
+        set { budgetLock.withLock { $0 = newValue } }
+    }
+    private static let timeoutLock = OSAllocatedUnfairLock<TimeInterval>(initialState: 10)
+    private static let budgetLock = OSAllocatedUnfairLock<TimeInterval>(initialState: 60)
 
     /// What git couldn't read for a project or worktree (it failed, timed out, or its settings run programs), by name.
     enum Field: String, Codable, CaseIterable { case branch, head, unpushed, uncommitted, remote }
@@ -87,9 +96,22 @@ enum CodeChecklist {
     // MARK: git
 
     /// A check's seam: the git to use (nil: none on this Mac).
-    nonisolated(unsafe) static var gitPath: () -> String? = { locateGit() }
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var gitPath: () -> String? {
+        get { gitPathLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            gitPathLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let gitPathLock = OSAllocatedUnfairLock<() -> String?>(uncheckedState: { locateGit() })
     /// A check's seam: more environment for git (a suite's GIT_CEILING_DIRECTORIES, so its fake repos never find the tree they sit in).
-    nonisolated(unsafe) static var extraEnv: [String: String] = [:]
+    static var extraEnv: [String: String] {
+        get { extraEnvLock.withLock { $0 } }
+        set { extraEnvLock.withLock { $0 = newValue } }
+    }
+    private static let extraEnvLock = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
 
     static func locateGit() -> String? {
         let fm = FileManager.default

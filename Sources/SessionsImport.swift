@@ -36,6 +36,7 @@
 //     ACL or extended attribute: step 3 refused them, and the image copy-out never takes them), so a clone carries none.
 
 import Foundation
+import os
 import ProfileCore
 import zlib
 
@@ -512,23 +513,34 @@ enum SessionsImport {
     static let ownerFile = ".owner"
     /// How many bytes the last zip's unpacking had written when it ended or was stopped (a check reads it: a bomb must stop
     /// at its declared size, so this stays small).
-    nonisolated(unsafe) static var peakUsed: Int64 = 0
+    static var peakUsed: Int64 {
+        get { peakUsedLock.withLock { $0 } }
+        set { peakUsedLock.withLock { $0 = newValue } }
+    }
+    private static let peakUsedLock = OSAllocatedUnfairLock<Int64>(initialState: 0)
 
     /// The work folders (unpacking, exporting) of this process that exist now: cl_audit quitting takes them away, images
     /// detached, whatever page they belong to (SettingsModel.leaveArchiveWork, and applicationWillTerminate).
-    private static let activeLock = NSLock()
-    nonisolated(unsafe) private static var active = Set<URL>()
+    private static let active = OSAllocatedUnfairLock<Set<URL>>(initialState: [])
     /// Detaches an image (forced if it must be). A check's seam: it replaces this to leave a mount point in place.
-    nonisolated(unsafe) static var detach: (URL) -> Void = { mnt in
-        if Tool.run("/usr/bin/hdiutil", ["detach", mnt.path, "-quiet"])?.status != 0 { _ = Tool.run("/usr/bin/hdiutil", ["detach", mnt.path, "-force", "-quiet"]) }
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var detach: (URL) -> Void {
+        get { detachLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            detachLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
     }
-    static func register(_ work: URL) { activeLock.lock(); active.insert(work); activeLock.unlock() }
-    static func unregister(_ work: URL) { activeLock.lock(); active.remove(work); activeLock.unlock() }
+    private static let detachLock = OSAllocatedUnfairLock<(URL) -> Void>(uncheckedState: { mnt in
+        if Tool.run("/usr/bin/hdiutil", ["detach", mnt.path, "-quiet"])?.status != 0 { _ = Tool.run("/usr/bin/hdiutil", ["detach", mnt.path, "-force", "-quiet"]) }
+    })
+    static func register(_ work: URL) { active.withLock { _ = $0.insert(work) } }
+    static func unregister(_ work: URL) { active.withLock { _ = $0.remove(work) } }
     /// Whether the folder with this stat is one of this process's work folders in use (by device and inode, so a different spelling of the
     /// same path can't hide it).
     static func inUse(_ st: stat) -> Bool {
-        activeLock.lock(); let all = active; activeLock.unlock()
-        for w in all {
+        for w in active.withLock({ $0 }) {
             var s = stat()
             if lstat(w.path, &s) == 0, s.st_dev == st.st_dev, s.st_ino == st.st_ino { return true }
         }
@@ -540,7 +552,7 @@ enum SessionsImport {
         quitting = true                                // the loops that unpack or copy stop at their next step
         Tool.killAll()
         usleep(100_000)
-        activeLock.lock(); let all = active; activeLock.unlock()
+        let all = active.withLock { $0 }
         guard !all.isEmpty else { return }
         // a tree can be big: removed off this thread, and waited for two seconds at most (the next launch's sweep takes the rest)
         let g = DispatchGroup()
@@ -554,9 +566,22 @@ enum SessionsImport {
     }
 
     /// cl_audit is quitting: loops that unpack or copy stop at their next step.
-    nonisolated(unsafe) static var quitting = false
+    static var quitting: Bool {
+        get { quittingLock.withLock { $0 } }
+        set { quittingLock.withLock { $0 = newValue } }
+    }
+    private static let quittingLock = OSAllocatedUnfairLock(initialState: false)
     /// A check's seam: what the volume says about its space (a disk that fills, a statfs that fails).
-    nonisolated(unsafe) static var spaceSeam: ((String) -> (free: Int64, total: Int64)?)?
+    /// (called and let go outside the lock, as `detach`)
+    static var spaceSeam: ((String) -> (free: Int64, total: Int64)?)? {
+        get { spaceSeamLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            spaceSeamLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let spaceSeamLock = OSAllocatedUnfairLock<((String) -> (free: Int64, total: Int64)?)?>(uncheckedState: nil)
 
     /// What the volume under `path` has free, and its size; nil when that can't be told (then nothing is unpacked, and an
     /// unpacking that loses it stops: it never runs unguarded).
@@ -1329,7 +1354,11 @@ enum SessionsImport {
     /// A check's seam: makes every claim fail, as a full or unwritable disk would. Only a test build (compiled with
     /// -D CL_AUDIT_TESTING) has it as a variable; in the shipped app it is the constant false.
     #if CL_AUDIT_TESTING
-    nonisolated(unsafe) static var claimFails = false
+    static var claimFails: Bool {
+        get { claimFailsLock.withLock { $0 } }
+        set { claimFailsLock.withLock { $0 = newValue } }
+    }
+    private static let claimFailsLock = OSAllocatedUnfairLock(initialState: false)
     #else
     static let claimFails = false
     #endif

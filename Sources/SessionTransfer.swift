@@ -24,6 +24,7 @@
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import Foundation
+import os
 import ProfileCore
 
 /// One step a transfer writes down (the switch's receipt keeps them).
@@ -214,9 +215,26 @@ enum SessionTransfer {
     // are constants (no hook). `beforeTaskBackup`: called with each task file's backup path just before it is written, so a
     // check can make that backup fail. `afterTaskWrite`: called after task file k (0 the source, 1 the target) is written,
     // so a check can make the next write and the put-back fail.
+    // (a copy of each is handed out, so it runs outside its lock, and the one replaced is let go outside it too)
     #if CL_AUDIT_TESTING
-    nonisolated(unsafe) static var beforeTaskBackup: ((String) -> Void)? = nil
-    nonisolated(unsafe) static var afterTaskWrite: ((Int) -> Void)? = nil
+    static var beforeTaskBackup: ((String) -> Void)? {
+        get { beforeTaskBackupLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            beforeTaskBackupLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    static var afterTaskWrite: ((Int) -> Void)? {
+        get { afterTaskWriteLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            afterTaskWriteLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let beforeTaskBackupLock = OSAllocatedUnfairLock<((String) -> Void)?>(uncheckedState: nil)
+    private static let afterTaskWriteLock = OSAllocatedUnfairLock<((Int) -> Void)?>(uncheckedState: nil)
     #else
     static let beforeTaskBackup: ((String) -> Void)? = nil
     static let afterTaskWrite: ((Int) -> Void)? = nil
