@@ -19,6 +19,7 @@ import AppKit
 import audit_ui
 import ClaudeAuth
 import ClaudeHooks
+import os
 import ProfileCore
 import Runs
 import UserNotifications
@@ -357,8 +358,14 @@ final class UsageReader {
     }
 
     /// How the usage endpoint is asked (the kept sign-in; its answer on any thread): a check that counts the asks gives its own.
-    nonisolated(unsafe) static var usageSeam: (_ with: DirectCredential, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void = { credential, done in
+    /// (Each seam here is kept under a lock and copied out of it: it is never called with the lock held, so it may set itself.)
+    typealias UsageSeam = (_ with: DirectCredential, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void
+    private static let usageSeamState = OSAllocatedUnfairLock<UsageSeam>(uncheckedState: { credential, done in
         DirectTransport.send(request("usage", credential), done: done)
+    })
+    static var usageSeam: UsageSeam {
+        get { usageSeamState.withLockUnchecked { $0 } }
+        set { usageSeamState.withLockUnchecked { $0 = newValue } }
     }
 
     // MARK: readings shared with other programs of this user (SharedReadings)
@@ -561,10 +568,14 @@ final class UsageReader {
     /// Where `claude` is, for an ask made together with the other programs (looked for off the main thread). nil: never asked so (a check
     /// build runs no `claude`; a check gives a stand-in).
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var claudeForAll: (() -> String?)?
+    private static let claudeForAllState = OSAllocatedUnfairLock<(() -> String?)?>(uncheckedState: nil)
 #else
-    nonisolated(unsafe) static var claudeForAll: (() -> String?)? = { ClaudeCLI.find() }
+    private static let claudeForAllState = OSAllocatedUnfairLock<(() -> String?)?>(uncheckedState: { ClaudeCLI.find() })
 #endif
+    static var claudeForAll: (() -> String?)? {
+        get { claudeForAllState.withLockUnchecked { $0 } }
+        set { claudeForAllState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// The seat's numbers asked of Claude Code under the lock every program of this user takes for it (SharedReadings.askClaude), so two
     /// of them never run a `claude` each for one seat. Its own answer is this reader's reading, as from the ask alone; what another
@@ -639,15 +650,19 @@ final class UsageReader {
     /// (`done`'s `noLimits`: Claude Code answered, successfully, with no limits at all.)
     typealias ClaudeUsageSeam = (_ folder: AuthFolder, _ stillWanted: @escaping () -> Bool, _ done: @escaping (Usage?, _ noLimits: Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { _, _, done in done(nil, false) }
+    private static let claudeUsageSeamState = OSAllocatedUnfairLock<ClaudeUsageSeam>(uncheckedState: { _, _, done in done(nil, false) })
 #else
-    nonisolated(unsafe) static var claudeUsageSeam: ClaudeUsageSeam = { folder, wanted, done in
+    private static let claudeUsageSeamState = OSAllocatedUnfairLock<ClaudeUsageSeam>(uncheckedState: { folder, wanted, done in
         guard let shared = SharedReadings.live else { done(nil, false); return }
         shared.ask(seat: nil, folder: folder, claude: { ClaudeCLI.find() }, stillWanted: wanted) { asked in
             if case .numbers(let u) = asked { done(u, false) } else { done(nil, asked == .noLimits) }
         }
-    }
+    })
 #endif
+    static var claudeUsageSeam: ClaudeUsageSeam {
+        get { claudeUsageSeamState.withLockUnchecked { $0 } }
+        set { claudeUsageSeamState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// While a profile waits for a sign-in to show up, it looks again this often.
     static let signInRetry: TimeInterval = 60
@@ -666,8 +681,8 @@ final class UsageReader {
         guard !machine.stopped else { return }
         // the helper script as this build's kit has it, written again once per agent run (an update may change it): tried
         // once, whatever comes of it (a failure is logged, never retried every 3 s)
-        if entry.waiting != nil, !Self.helperTried, FileManager.default.fileExists(atPath: WaitingOnYou.helper.path) {
-            Self.helperTried = true
+        if entry.waiting != nil, !Self.helperTried.withLock({ $0 }), FileManager.default.fileExists(atPath: WaitingOnYou.helper.path),
+           Self.helperTried.withLock({ tried in defer { tried = true }; return !tried }) {       // (looked at and set in one go: one try)
             if !Waiting.writeHelper(to: WaitingOnYou.helper) { agentLog.error("waiting on you: the helper couldn't be written again") }
         }
         // the log's pending folder (the helper marks sessions in it) made or repaired once per agent run, as the kit asks
@@ -704,11 +719,15 @@ final class UsageReader {
     static func notifiedKey(_ id: String) -> String { "waitingNotified.\(id)" }
 
     /// The helper script was written again (or tried) in this agent run.
-    nonisolated(unsafe) private static var helperTried = false
+    private static let helperTried = OSAllocatedUnfairLock(initialState: false)
 
     /// Checks only: takes the runs of cl_audit's program for the waiting notifications (each one's arguments, in order)
     /// instead of running them.
-    nonisolated(unsafe) static var testWaiting: (([[String]]) -> Void)?
+    private static let testWaitingState = OSAllocatedUnfairLock<(([[String]]) -> Void)?>(uncheckedState: nil)
+    static var testWaiting: (([[String]]) -> Void)? {
+        get { testWaitingState.withLockUnchecked { $0 } }
+        set { testWaitingState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// cl_audit's own program with `args` (main.swift's modes), 20 s at most: its exit code, 1 when it couldn't run.
     private static func runApp(_ args: [String]) -> Int32 {
@@ -718,7 +737,11 @@ final class UsageReader {
     }
 
     /// The sign-in watch reads the Keychain no more often than this per profile.
-    nonisolated(unsafe) static var watchFloor: TimeInterval = 30
+    private static let watchFloorState = OSAllocatedUnfairLock<TimeInterval>(initialState: 30)
+    static var watchFloor: TimeInterval {
+        get { watchFloorState.withLock { $0 } }
+        set { watchFloorState.withLock { $0 = newValue } }
+    }
 
     /// The folder's .claude.json (Claude Code writes it as it signs in) as it was when the Keychain was last read.
     private var loginStamp = RecordStamp.none
@@ -799,14 +822,18 @@ final class UsageReader {
     /// How the profile endpoint is asked (the kept sign-in; its body and whether it was a 200, on any thread): a check gives its own.
     typealias ProfileSeam = (_ with: DirectCredential, _ done: @escaping (Data?, Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var profileSeam: ProfileSeam = { _, done in done(nil, false) }      // (a check build never asks the network)
+    private static let profileSeamState = OSAllocatedUnfairLock<ProfileSeam>(uncheckedState: { _, done in done(nil, false) })      // (a check build never asks the network)
 #else
-    nonisolated(unsafe) static var profileSeam: ProfileSeam = { credential, done in
+    private static let profileSeamState = OSAllocatedUnfairLock<ProfileSeam>(uncheckedState: { credential, done in
         DirectTransport.send(request("profile", credential)) { data, resp, err in
             done(data, err == nil && (resp as? HTTPURLResponse)?.statusCode == 200)
         }
-    }
+    })
 #endif
+    static var profileSeam: ProfileSeam {
+        get { profileSeamState.withLockUnchecked { $0 } }
+        set { profileSeamState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// The account of the token `key` came back: it is the sign-in's address, and the owner of the numbers read with that
     /// token. A reading held for it (read before its owner was known) is taken now, with its alerts.
@@ -1201,10 +1228,18 @@ final class UsageReader {
     }
 
     /// Whether the Mac is online now (a renewal that failed offline says nothing about the sign-in). A seam for the checks.
-    nonisolated(unsafe) static var online: () -> Bool = { Online.now }
+    private static let onlineState = OSAllocatedUnfairLock<() -> Bool>(uncheckedState: { Online.now })
+    static var online: () -> Bool {
+        get { onlineState.withLockUnchecked { $0 } }
+        set { onlineState.withLockUnchecked { $0 = newValue } }
+    }
 #if CL_AUDIT_CHECKS
     /// For the checks: a renewal's outcome without running claude (given the claude found).
-    nonisolated(unsafe) static var renewSeam: ((String) -> Authenticator.Outcome)?
+    private static let renewSeamState = OSAllocatedUnfairLock<((String) -> Authenticator.Outcome)?>(uncheckedState: nil)
+    static var renewSeam: ((String) -> Authenticator.Outcome)? {
+        get { renewSeamState.withLockUnchecked { $0 } }
+        set { renewSeamState.withLockUnchecked { $0 = newValue } }
+    }
 #else
     static let renewSeam: ((String) -> Authenticator.Outcome)? = nil
 #endif
@@ -1532,25 +1567,38 @@ final class UsageReader {
 
     /// How the reply's organisation name is fetched (the profile endpoint with the kept sign-in; its data, or nil on a
     /// failure): a check build never goes to the network, and a check gives its own.
+    typealias NameSeam = (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { _, done in done(nil) }
+    private static let nameSeamState = OSAllocatedUnfairLock<NameSeam>(uncheckedState: { _, done in done(nil) })
 #else
-    nonisolated(unsafe) static var nameSeam: (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void = { credential, done in
+    private static let nameSeamState = OSAllocatedUnfairLock<NameSeam>(uncheckedState: { credential, done in
         DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, err in
             done(err == nil && (resp as? HTTPURLResponse)?.statusCode == 200 ? data : nil)
         }
-    }
+    })
 #endif
+    static var nameSeam: NameSeam {
+        get { nameSeamState.withLockUnchecked { $0 } }
+        set { nameSeamState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// How long the folder's record must have been left alone before the short ask (a check sets 0).
-    nonisolated(unsafe) static var recordQuietFor: TimeInterval = 5
+    private static let recordQuietForState = OSAllocatedUnfairLock<TimeInterval>(initialState: 5)
+    static var recordQuietFor: TimeInterval {
+        get { recordQuietForState.withLock { $0 } }
+        set { recordQuietForState.withLock { $0 = newValue } }
+    }
 
     /// How the short ask runs: a check build never runs `claude` (CL_AUDIT_CHECKS: no word), and a check gives its own.
 #if CL_AUDIT_CHECKS
-    nonisolated(unsafe) static var askSeam: (AuthFolder) -> SignedInAccount? = { _ in nil }
+    private static let askSeamState = OSAllocatedUnfairLock<(AuthFolder) -> SignedInAccount?>(uncheckedState: { _ in nil })
 #else
-    nonisolated(unsafe) static var askSeam: (AuthFolder) -> SignedInAccount? = { askClaude($0) }
+    private static let askSeamState = OSAllocatedUnfairLock<(AuthFolder) -> SignedInAccount?>(uncheckedState: { askClaude($0) })
 #endif
+    static var askSeam: (AuthFolder) -> SignedInAccount? {
+        get { askSeamState.withLockUnchecked { $0 } }
+        set { askSeamState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// The short ask on a folder (blocks up to ClaudeAsk's timeout and its stop: off the main thread): `claude` found, run on
     /// the folder alone (its environment: ClaudeAuth's allow-list, traceless), its `initialize` account as a running
@@ -1626,7 +1674,11 @@ struct SignInWatch {
 /// (the readers' actions and replies all run there). Its alerts go out once per level and window, from the first profile
 /// that actually alerts (`claim`, the ledger).
 enum SharedReads {
-    nonisolated(unsafe) static var last: [String: Usage] = [:]
+    private static let lastState = OSAllocatedUnfairLock<[String: Usage]>(uncheckedState: [:])
+    static var last: [String: Usage] {
+        get { lastState.withLockUnchecked { $0 } }
+        set { lastState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// A seat as a key: its id and organisation in their normal form ("" for none recorded).
     static func key(_ account: String, _ organization: String?) -> String {
@@ -1637,8 +1689,10 @@ enum SharedReads {
     static func note(_ u: Usage, owner: String?, organization: String?) {
         guard let owner, !owner.isEmpty else { return }
         let k = key(owner, organization)
-        if let old = last[k], old.fetchedAt >= u.fetchedAt { return }
-        last[k] = u
+        lastState.withLockUnchecked { last in
+            if let old = last[k], old.fetchedAt >= u.fetchedAt { return }
+            last[k] = u
+        }
     }
 
     /// The reading another profile took for this seat, to take instead of a read of its own: only when this reader's own
@@ -1658,8 +1712,13 @@ enum SharedReads {
     // MARK: the alert ledger
 
     /// Per seat (`key`) and slot (a limit at a level, "n80.5h", or full, "f.5h"; "back", a model's back, credits): the window's
-    /// mark of the alert that went out, and the profile that sent it. Main thread only.
-    nonisolated(unsafe) static var alerted: [String: (mark: String, by: String)] = [:]
+    /// mark of the alert that went out, and the profile that sent it. Main thread only. (noteSent, claim and release each look and
+    /// write under one hold of the lock; what they call under it, mayAlert and sameWindow, works on what it is given alone.)
+    private static let alertedState = OSAllocatedUnfairLock<[String: (mark: String, by: String)]>(uncheckedState: [:])
+    static var alerted: [String: (mark: String, by: String)] {
+        get { alertedState.withLockUnchecked { $0 } }
+        set { alertedState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// Whether a profile may send this alert for a shared seat, by the ledger alone (pure): yes, unless another profile already
     /// sent the same slot in the same window (the same mark, or reset times within 10 minutes: Anthropic's wobble). A seat not
@@ -1685,21 +1744,29 @@ enum SharedReads {
     /// this profile's, so another profile on the same seat doesn't send it again. One another profile sent in that window
     /// stays its own. nil seat: nothing kept.
     static func noteSent(seat: String?, slot: String, mark: String, by id: String) {
-        guard let seat, mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return }
-        if let had = alerted[seat + "#" + slot], had.by == id, sameWindow(had.mark, mark) { return }
-        alerted[seat + "#" + slot] = (mark, id)
+        guard let seat else { return }
+        alertedState.withLockUnchecked { alerted in
+            guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return }
+            if let had = alerted[seat + "#" + slot], had.by == id, sameWindow(had.mark, mark) { return }
+            alerted[seat + "#" + slot] = (mark, id)
+        }
     }
 
     /// The same, and when yes, this profile claims the slot (it is the one that alerts). nil seat: yes, nothing kept.
     static func claim(seat: String?, slot: String, mark: String, by id: String) -> Bool {
-        guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return false }
-        if let seat { alerted[seat + "#" + slot] = (mark, id) }
-        return true
+        alertedState.withLockUnchecked { alerted in
+            guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return false }
+            if let seat { alerted[seat + "#" + slot] = (mark, id) }
+            return true
+        }
     }
 
     /// An alert that couldn't be shown after all: its claim goes, so another profile on the seat may send it.
     static func release(seat: String?, slot: String, mark: String, by id: String) {
-        guard let seat, let had = alerted[seat + "#" + slot], had.by == id, had.mark == mark else { return }
-        alerted[seat + "#" + slot] = nil
+        guard let seat else { return }
+        alertedState.withLockUnchecked { alerted in
+            guard let had = alerted[seat + "#" + slot], had.by == id, had.mark == mark else { return }
+            alerted[seat + "#" + slot] = nil
+        }
     }
 }
