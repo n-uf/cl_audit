@@ -317,7 +317,7 @@ enum Store {
         // interval, are never full
         let a = s.headline(now: now, ages: ages(e, resolved: s.resolved))
         var out = s.shown(a, split: headline, now: now)
-        // (the fact only: the sentence names accounts, so it is built when a surface draws it, ResolvedAccount.lineText)
+        // (the fact only: the sentence names accounts, so it is built when a surface draws it, AccountView.lineText)
         if headline, SplitUsage.words(s, a.split) != nil { out.resolved?.line = nil; out.resolved?.splitLine = true }
         // the numbers' account couldn't be confirmed: as read, with their age, but never full (no panel, countdown, red
         // or offer), and said so

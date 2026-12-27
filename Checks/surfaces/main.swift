@@ -294,7 +294,7 @@ do {
     let same = res(main, appU1, code: u1, numbers: u1.email)
     check(same.email == u1.email && !same.differs && same.line == nil && same.lit && same.fromApp, "the app and Claude Code on the same account: one account, no line")
     let diff = res(main, appU2, code: u1, numbers: u1.email)
-    check(diff.email == u2.email && diff.differs && diff.numbersFor == u1.email && diff.line == nil && diff.codeUsageLine == true && diff.lineText()?.hasPrefix("Usage: Claude Code on ") == true && diff.lit,
+    check(diff.email == u2.email && diff.differs && diff.numbersFor == u1.email && diff.line == nil && diff.codeUsageLine == true && AccountView.lineText(diff)?.hasPrefix("Usage: Claude Code on ") == true && diff.lit,
           "the app on u2 (a standby account), Claude Code on u1: u2 in use, the numbers say they are Claude Code's on u1")
     let out = res(main, appOut, code: u1, numbers: u1.email)
     check(!out.fromApp && out.email == u1.email && out.line?.contains("signed out") == true, "the app signed out: Claude Code's account, with a muted line")
@@ -896,9 +896,9 @@ do {
         guard let r1 = t.range(of: a), let r2 = t.range(of: b, range: r1.upperBound..<t.endIndex) else { return ["(\(f): section not found)"] }
         return t[r1.lowerBound..<r2.lowerBound].components(separatedBy: "\n")
     }
-    // the parts of bigger files that say what a profile's screens show: the card and the palette's row (Launcher.swift, LauncherModel.swift),
-    // Settings' IN USE box (AccountSettings.swift) and its Dock icon preview (Settings.swift)
-    for (f, a, b) in [("Launcher.swift", "struct CardFacts", "\n}\n"), ("LauncherModel.swift", "struct AccountRow: Identifiable", "\n}\n"),
+    // the parts of bigger files that say what a profile's screens show: the card and the palette's row (Launcher.swift), the profile's
+    // row they draw (LauncherTypes.swift), Settings' IN USE box (AccountSettings.swift) and its Dock icon preview (Settings.swift)
+    for (f, a, b) in [("Launcher.swift", "struct CardFacts", "\n}\n"), ("LauncherTypes.swift", "struct AccountRow: Identifiable", "\n}\n"),
                       ("Launcher.swift", "extension PaletteValue.Row", "\n}\n"),
                       ("AccountSettings.swift", "    private func inUse(_ row: AccountRow", "\n    }\n"),
                       ("Settings.swift", "func preview(_ e: AccountEntry", "/// Settings is a page of the one cl_audit window")] {
@@ -1628,7 +1628,7 @@ do {
     AddressPrivacy.shared.apply(blur: true)
     let splitHidden = AccountView.of(head).line ?? ""
     AddressPrivacy.shared.apply(blur: false)
-    check(head?.resolved?.line == nil && head?.resolved?.splitLine == true && head?.resolved?.lineText() == splitSentence
+    check(head?.resolved?.line == nil && head?.resolved?.splitLine == true && head?.resolved.flatMap { AccountView.lineText($0) } == splitSentence
           && splitHidden == SplitUsage.bandHead && splitSentence == SplitUsage.bandHead
           && !splitHidden.contains("example.com") && !splitHidden.contains("@"),
           "the split's sentence is not stored in the record (a flag), and it is said by the setting when drawn: \(splitHidden)")
@@ -1664,7 +1664,7 @@ do {
     notSplit.resolved = AccountResolver.resolve(e, among: [e], app: .unknown, code: mo, loginEmail: mo.email, names: [:], now: now)
     let notSplitShow = ProfileShow.of(e, raw: notSplit, now: now)
     check(MenuBarRow.lineWords(barProfile) == split?.shortLine && notSplitShow.display.split == nil
-          && MenuBarRow.lineWords(MenuBarItems.Profile(show: notSplitShow)) == notSplit.resolved?.lineText(),
+          && MenuBarRow.lineWords(MenuBarItems.Profile(show: notSplitShow)) == notSplit.resolved.flatMap { AccountView.lineText($0) },
           "the menu bar row's short split line, and the record's line outside the split")
     // the menu bar row draws the card's amber line in its place, the same link: this profile's Settings ▸ Accounts, at the
     // split's band; none outside the split
@@ -4088,9 +4088,10 @@ do {
     // menu, the Dock panels
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
     var flat: [String] = [], lights: [String: Int] = [:]
-    // (the views are the module's: they draw the light they are given, and the app's files give them the profile's own)
+    // (the views are the module's: they draw the light they are given, and the app's files give them the profile's own; the Settings
+    // tile's two looks, on and disabled, are drawn in DisabledProfile.swift, which SettingsPage.swift hands the light)
     let given = ["Launcher.swift": 3, "MenuBar.swift": 1, "MenuBarItems.swift": 1, "Details.swift": 1, "Settings.swift": 1]
-    let drawn = ["AccountCard.swift": 1, "LauncherPalette.swift": 1, "MenuBarRow.swift": 1, "DetailsViews.swift": 2, "SettingsPage.swift": 1]
+    let drawn = ["AccountCard.swift": 1, "LauncherPalette.swift": 1, "MenuBarRow.swift": 1, "DetailsViews.swift": 2, "SettingsPage.swift": 1, "DisabledProfile.swift": 2]
     for (f, inModule) in given.keys.map({ ($0, false) }) + drawn.keys.map({ ($0, true) }) {
         let url = src.appendingPathComponent(inModule ? "../Modules/audit_ui/\(f)" : f).standardizedFileURL
         let lines = (try? String(contentsOf: url, encoding: .utf8))?.components(separatedBy: "\n") ?? ["(missing \(f))"]
@@ -4098,7 +4099,8 @@ do {
             flat.append("\(f):\(i + 1)")
         }
         lights[f] = lines.filter { l in
-            inModule ? ["ProfileLED(light: value.light)", "ProfileLED(light: v.light)", "ProfileLED(light: row.light)"].contains { l.contains($0) }
+            inModule ? ["ProfileLED(light: value.light)", "ProfileLED(light: v.light)", "ProfileLED(light: row.light)", "ProfileLED(light: light)",
+                        "sub: v.sub, light: v.light"].contains { l.contains($0) }
                      : l.range(of: #"light(:| =) ProfileLED\.lamp\(([a-z$0-9.]+\.)?ownColor\)\.color"#, options: .regularExpression) != nil
         }.count
     }
@@ -4392,7 +4394,7 @@ MainActor.assumeIsolated {
         AddressPrivacy.shared.apply(blur: false)
         let resolved = AccountResolver.resolve(pm, among: [pm], app: appIn, code: seat(63, a3), loginEmail: a3, names: [:], now: now)
         check(resolved.differs && resolved.line == nil && resolved.codeUsageLine == true && resolved.codeName == a3
-              && resolved.lineText() == "Usage: Claude Code on \(a3)" && resolved.lineText(blur: true) == "Usage: Claude Code on hidden address",
+              && AccountView.lineText(resolved) == "Usage: Claude Code on \(a3)" && AccountView.lineText(resolved, blur: true) == "Usage: Claude Code on hidden address",
               "M1: resolved while shown: the record holds the fact and the account, no sentence; the sentence is built per setting")
         var rec = StatusRecord(state: "ok"); rec.loginEmail = a3; rec.expectedEmail = a1; rec.weekly = 40; rec.fiveHour = 12
         rec.weeklyResets = now.addingTimeInterval(2 * 86400); rec.fiveHourResets = now.addingTimeInterval(3600); rec.updatedAt = now.addingTimeInterval(-60)
@@ -4409,7 +4411,7 @@ MainActor.assumeIsolated {
         // a record from before (the sentence stored with its address) is turned into the fact when it is read
         var legacy = rec; legacy.resolved?.line = "Usage: Claude Code on \(a3)"; legacy.resolved?.codeUsageLine = nil
         let legacyRead = StatusCodec.encode(legacy).flatMap(StatusCodec.decode)
-        check(legacyRead?.resolved?.line == nil && legacyRead?.resolved?.codeUsageLine == true && legacyRead?.resolved?.lineText() == hiddenLine,
+        check(legacyRead?.resolved?.line == nil && legacyRead?.resolved?.codeUsageLine == true && legacyRead?.resolved.flatMap { AccountView.lineText($0) } == hiddenLine,
               "M1: an older record that stored the sentence reads as the fact, hidden")
         // every surface that shows it
         let words = [pmShow.lineWords(short: false) ?? "", pmShow.lineWords(short: true) ?? ""] + titles(dockOf(pm, pmShow).menu) + titles(menuBarMenu(pmShow))

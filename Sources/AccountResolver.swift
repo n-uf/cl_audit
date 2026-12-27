@@ -15,7 +15,7 @@
 //   (UsageReader.considerAsk); the Claude app's account stays this app's own question (two names, A4);
 // - the numbers are Claude Code's (they are read through its sign-in), and say whose when that isn't the active account
 //   ("Usage: Claude Code on <account>": the record keeps only the fact and the account, `codeUsageLine` and `codeName`, and
-//   ResolvedAccount.lineText builds the sentence when a surface shows it, so it follows Show emails);
+//   AccountView.lineText builds the sentence when a surface shows it, so it follows Show emails);
 // - Claude Code's folder on an account another profile uses too (shared seats, operator 2026-11-22): the numbers are that
 //   seat's, shown on every profile that has it (the record's old `clash` fields are only still decoded, never written).
 // - The numbers are labelled with the address they were read for (`loginEmail`), and "differs" compares that reading's
@@ -161,7 +161,7 @@ enum AccountResolver {
             r.differs = !same
         }
         if r.differs, codeLabel != nil {
-            // (the sentence is built when a surface shows it, ResolvedAccount.lineText: the record holds no address text and
+            // (the sentence is built when a surface shows it, AccountView.lineText: the record holds no address text and
             // the line follows Show emails; codeName is the account)
             r.codeUsageLine = true
         } else if stale {
