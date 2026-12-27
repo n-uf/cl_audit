@@ -24,7 +24,7 @@ enum SharedItem: String, CaseIterable, Identifiable {
 
 enum FolderSource: String { case new, existing }
 
-struct NewAccountDraft: Equatable {
+struct NewAccountDraft: Equatable, Sendable {
     var name = ""
     var color: TileColor = .purple
     var share: Set<SharedItem> = [.instructions, .agents, .skills, .commands]

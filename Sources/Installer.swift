@@ -40,7 +40,11 @@ enum Detect {
 enum Installer {
     static let managerID = ManagerOpen.appID
     /// Where the Dock icon apps are kept. A check's seam.
-    static var appsFolder = ManagerOpen.appsFolder
+    static var appsFolder: URL {
+        get { appsFolderHeld.withLock { $0 } }
+        set { appsFolderHeld.withLock { $0 = newValue } }
+    }
+    private static let appsFolderHeld = OSAllocatedUnfairLock(initialState: ManagerOpen.appsFolder)
     static var oldAppsFolders: [URL] { ManagerOpen.oldAppsFolders }
     /// The program of a Dock icon app (IconHost/), as cl_audit.app carries it and as each app's own.
     static let iconProgram = "AuditIconHost"
@@ -73,9 +77,17 @@ enum Installer {
     // MARK: One process at a time
 
     /// Held by whoever changes a Dock icon app, in any cl_audit process (BundleSwapLock). A check's seam, as the wait is.
-    static var bundleLockURL = Store.folder.appendingPathComponent("bundles.lock")
+    static var bundleLockURL: URL {
+        get { bundleLockURLHeld.withLock { $0 } }
+        set { bundleLockURLHeld.withLock { $0 = newValue } }
+    }
+    private static let bundleLockURLHeld = OSAllocatedUnfairLock(initialState: Store.folder.appendingPathComponent("bundles.lock"))
     /// How long a change waits for another one's to end, in seconds.
-    static var bundleLockWait = BundleSwapLock.defaultTimeout
+    static var bundleLockWait: TimeInterval {
+        get { bundleLockWaitHeld.withLock { $0 } }
+        set { bundleLockWaitHeld.withLock { $0 = newValue } }
+    }
+    private static let bundleLockWaitHeld = OSAllocatedUnfairLock<TimeInterval>(initialState: BundleSwapLock.defaultTimeout)
     /// The lock AtomicBundleSwap takes for its one step. It always takes one, and a process that holds `bundleLockURL` can't take that
     /// again: so a file of its own, taken only under `bundleLockURL`, where nobody else wants it.
     private static var swapLockURL: URL {

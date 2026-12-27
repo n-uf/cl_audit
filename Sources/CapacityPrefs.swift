@@ -25,6 +25,7 @@
 // holding something this build doesn't know (a placement it has no name for) is read as its default, never as a failure.
 
 import Foundation
+import os
 
 struct CapacityPrefs: Codable, Equatable {
     /// The shape this build writes.
@@ -158,7 +159,11 @@ enum CapacityPrefsStore {
 
     /// The app's own preference domain. Injectable: the checks point it at a suite of their own, so a run never touches the
     /// operator's real prefs (a suite lands in the real ~/Library/Preferences whatever the home is).
-    static var domain = Installer.managerID
+    static var domain: String {
+        get { domainHeld.withLock { $0 } }
+        set { domainHeld.withLock { $0 = newValue } }
+    }
+    private static let domainHeld = OSAllocatedUnfairLock(initialState: Installer.managerID)
     /// The app's bundle identifier: the process whose bundle it is reads `.standard`.
     static let appID = Installer.managerID
 

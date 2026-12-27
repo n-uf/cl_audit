@@ -9,7 +9,7 @@
 // it is written again (three tries at most). Changes say what the lists should become ("pin X", "drop Y"), so
 // applying one again to a list that already has it changes nothing.
 
-import AppKit
+@preconcurrency import AppKit
 import os
 
 enum DockWriter {
@@ -29,12 +29,34 @@ enum DockWriter {
         var restart: () -> Void
     }
 
-    static var backend = Backend.dock
-    static var lockURL = Store.folder.appendingPathComponent("dock.lock")
+    /// (Copied out of its lock and called outside it; one replaced is let go of outside it too.)
+    static var backend: Backend {
+        get { backendHeld.withLockUnchecked { $0 } }
+        set {
+            let old = backendHeld.withLockUnchecked { held -> Backend in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let backendHeld = OSAllocatedUnfairLock<Backend>(uncheckedState: .dock)
+    static var lockURL: URL {
+        get { lockURLHeld.withLock { $0 } }
+        set { lockURLHeld.withLock { $0 = newValue } }
+    }
+    private static let lockURLHeld = OSAllocatedUnfairLock(initialState: Store.folder.appendingPathComponent("dock.lock"))
     /// How long a change waits for another writer's to end, in seconds. A check's seam.
-    static var lockWait: TimeInterval = 60
+    static var lockWait: TimeInterval {
+        get { lockWaitHeld.withLock { $0 } }
+        set { lockWaitHeld.withLock { $0 = newValue } }
+    }
+    private static let lockWaitHeld = OSAllocatedUnfairLock<TimeInterval>(initialState: 60)
     /// Command-line runs (--sync, --pin) end right after their work, so they change the Dock before returning.
-    static var inline = false
+    static var inline: Bool {
+        get { inlineHeld.withLock { $0 } }
+        set { inlineHeld.withLock { $0 = newValue } }
+    }
+    private static let inlineHeld = OSAllocatedUnfairLock(initialState: false)
 
     private static let queue = DispatchQueue(label: "local.usage-n-uf.dock-writer", qos: .utility)
 

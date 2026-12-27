@@ -8,9 +8,10 @@
 // Everything that touches the Mac is a closure in `Lookup`, so the checks can run with `claude` nowhere, or at a stub.
 
 import Foundation
+import os
 
 /// The `claude` found, and whether it is the Claude app's own copy (said on the first-run page).
-struct ClaudeFound: Equatable {
+struct ClaudeFound: Equatable, Sendable {
     var path: String
     var fromApp = false
 }
@@ -38,7 +39,16 @@ enum ClaudeLocator {
     }
 
     /// Replaced by the checks; the app always uses `.real`.
-    static var current = Lookup.real
+    static var current: Lookup {
+        get { currentHeld.withLockUnchecked { $0 } }
+        set {
+            let old = currentHeld.withLockUnchecked { held -> Lookup in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let currentHeld = OSAllocatedUnfairLock<Lookup>(uncheckedState: .real)
 
     /// The first `claude` found, or nil, in this order: 26.11.1's places, the login shell, Volta, nvm, npm's prefix, and
     /// last the Claude app's own copy. `quick`: only 26.11.1's places (file lookups, no process run): what it returns

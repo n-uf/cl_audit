@@ -8,6 +8,7 @@ import AppKit
 import audit_ui
 import CLUI
 import Combine
+import os
 import UserNotifications
 
 // MARK: - Settings ▸ General
@@ -54,10 +55,22 @@ extension DashboardSettings {
 
     /// Offscreen renders only: a made-up state for the card (the real agent is never touched).
     struct UsagePreview { var health: Agent.Health; var allowed: Bool; var newest: Date?; var stoppedSince: Date? }
-    static var usagePreview: UsagePreview? = nil
-    static var cleanupPreview: CleanupRecord? = nil
+    static var usagePreview: UsagePreview? {
+        get { usagePreviewHeld.withLockUnchecked { $0 } }
+        set { usagePreviewHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let usagePreviewHeld = OSAllocatedUnfairLock<UsagePreview?>(uncheckedState: nil)
+    static var cleanupPreview: CleanupRecord? {
+        get { cleanupPreviewHeld.withLockUnchecked { $0 } }
+        set { cleanupPreviewHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let cleanupPreviewHeld = OSAllocatedUnfairLock<CleanupRecord?>(uncheckedState: nil)
     /// Offscreen renders only: a made-up version and build (a render has no Info.plist).
-    static var versionPreview: (version: String, build: String)? = nil
+    static var versionPreview: (version: String, build: String)? {
+        get { versionPreviewHeld.withLock { $0 } }
+        set { versionPreviewHeld.withLock { $0 = newValue } }
+    }
+    private static let versionPreviewHeld = OSAllocatedUnfairLock<(version: String, build: String)?>(initialState: nil)
     /// The app's version and build, as About's Version row shows them; the Settings display reads the same when idle.
     static var appVersion: (version: String, build: String) { versionPreview ?? bundleVersion }
     /// The same, from the bundle's Info.plist alone ("?" for what it lacks).

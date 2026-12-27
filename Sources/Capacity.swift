@@ -37,7 +37,7 @@ enum Capacity {
     // MARK: the plan: size, team seat, billing
 
     /// What Claude Code recorded about an account's plan (oauthAccount): its name, kind, usage tiers and billing.
-    struct PlanFacts: Equatable {
+    struct PlanFacts: Equatable, Sendable {
         var name: String?                   // "Ultra"
         var organizationType: String?       // "claude_max", "claude_team"
         var organizationTier: String?       // "default_claude_max_20x"

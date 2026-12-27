@@ -2,7 +2,7 @@ import AddressPrivacy
 import AppKit
 import ProfileCore
 import ServiceManagement
-import UserNotifications
+@preconcurrency import UserNotifications
 import WidgetKit
 import audit_ui
 

@@ -5,7 +5,7 @@ import Foundation
 import os
 
 /// SwitchRunner.Phase.
-enum SwitchPhase: Equatable {
+enum SwitchPhase: Equatable, Sendable {
     case ready
     case closing                    // the profile's Claude window was asked to quit; waiting for it (at most 45 s)
     case moving                     // the backup, then the window's sessions and tasks move to the account wanted

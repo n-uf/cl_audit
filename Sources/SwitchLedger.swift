@@ -53,7 +53,7 @@ enum SwitchLedger {
 
     /// A receipt file as last read: its inode, size and modification time (a save replaces the file whole, so any change
     /// shows here), and what it decoded to.
-    private struct Cached { let ino: UInt64; let size: Int64; let mtime: timespec; let receipt: ReceiptStore<SwitchReceipt>.Ordered? }
+    private struct Cached: Sendable { let ino: UInt64; let size: Int64; let mtime: timespec; let receipt: ReceiptStore<SwitchReceipt>.Ordered? }
     private static let cache = OSAllocatedUnfairLock(initialState: [String: Cached]())
     #if CL_AUDIT_TESTING
     /// A check's seam: the receipt ids the cache holds now. Only a test build (compiled with -D CL_AUDIT_TESTING) has it.

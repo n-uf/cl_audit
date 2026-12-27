@@ -11,7 +11,7 @@
 import ClaudeAuth
 import ClaudeHooks
 import Foundation
-import UserNotifications
+@preconcurrency import UserNotifications
 
 enum WaitingOnYou {
     /// cl_audit's own folder for it: the helper, the logs, the copies of settings files. Never in a Claude Code folder.

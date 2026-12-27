@@ -5,7 +5,7 @@ import AddressPrivacy
 import AppKit
 import audit_ui
 import ClaudeAuth
-import Combine
+@preconcurrency import Combine
 
 extension ManagerUI {
     /// The palette or main screen with the real accounts, as a PNG (`--render-launcher OUT palette|main`).

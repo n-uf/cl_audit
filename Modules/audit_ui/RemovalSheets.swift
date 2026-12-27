@@ -151,7 +151,7 @@ public struct RemoveAccountSheet: View {
 // MARK: - Uninstall
 
 /// What goes with cl_audit when asked, by profile id: Claude Code folders, and the data of their own Claude windows.
-public struct UninstallChoice: Equatable {
+public struct UninstallChoice: Equatable, Sendable {
     public var config: Set<String> = []
     public var window: Set<String> = []
     public init() {}

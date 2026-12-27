@@ -631,7 +631,7 @@ enum SessionsImport {
     static func unpackCap(stated: Int64, entries: Int) -> Int64 { stated + Int64(entries) * 8192 }
 
     /// One profile in the file.
-    struct PartInfo: Equatable {
+    struct PartInfo: Equatable, Sendable {
         var dir: String
         var name: String
         var profile: String
@@ -639,7 +639,7 @@ enum SessionsImport {
     }
 
     /// A file that was read, checked and unpacked, waiting under the hidden folder `work` for the page to go on.
-    struct Opened {
+    struct Opened: Sendable {
         var file: URL
         var fileName: String
         var container: String               // "zip" or "image"

@@ -7,7 +7,7 @@ import SwiftUI
 
 /// How a profile's usage panel (and the dashboard's cards) draw the limits: LimitsView. Kept in the profile and the preferences by its
 /// raw value.
-public enum PanelDesign: String, Codable, CaseIterable, Identifiable {
+public enum PanelDesign: String, Codable, CaseIterable, Identifiable, Sendable {
     case glow, rings, numbers, segments, pace
     public var id: String { rawValue }
     public var title: String {

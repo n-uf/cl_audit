@@ -2,6 +2,7 @@
 // one app, AccountRemoval (Removal.swift) takes one away with what macOS kept for it, DockManager (Dock.swift) moves the Dock's pins.
 
 import AppKit
+import os
 
 enum DockIconSync {
     /// Make /Applications match the account list: add, update, rename and remove icon apps,
@@ -9,11 +10,11 @@ enum DockIconSync {
     /// nothing is done, and the log says so.
     @discardableResult
     static func sync(_ accounts: [AccountEntry], source: URL = Bundle.main.bundleURL) -> [String] {
-        busy += 1
-        defer { busy -= 1 }
+        let depth = busy.withLock { $0 += 1; return $0 }
+        defer { busy.withLock { $0 -= 1 } }
         let lock: BundleSwapLock
         // (inside another sync, which waits on the run loop for an app to quit: that one can't go on while this one waits)
-        do { lock = try Installer.lockBundles(wait: busy > 1 ? 0 : nil) }
+        do { lock = try Installer.lockBundles(wait: depth > 1 ? 0 : nil) }
         catch { return ["couldn't update the Dock icon apps: \(PlainWords.why(error))"] }
         var restyled: [URL] = []
         let log = syncLocked(accounts, source: source, restyled: &restyled)
@@ -109,19 +110,22 @@ enum DockIconSync {
 
     /// Above zero while `sync` or `refreshLooks` runs (both wait on the run loop while an app quits, so a timer could
     /// otherwise start one inside the other).
-    private static var busy = 0
-    private static var lookWork: DispatchWorkItem?
+    private static let busy = OSAllocatedUnfairLock(initialState: 0)
+    private static let lookWork = OSAllocatedUnfairLock<DispatchWorkItem?>(uncheckedState: nil)
 
     /// Called by cl_audit whenever the profiles were saved (Settings, or a Dock icon's own menu): a moment after the
     /// last change, redraws the icon file of each profile whose style, colour or frame changed. Waiting lets a run
     /// of clicks through the styles end in one reinstall, not one per click.
     static func lookMayHaveChanged(after delay: TimeInterval = 2.5) {
-        lookWork?.cancel()
         let w = DispatchWorkItem {
-            if busy > 0 { lookMayHaveChanged(after: 1); return }
+            if busy.withLock({ $0 }) > 0 { lookMayHaveChanged(after: 1); return }
             refreshLooks(Store.active())
         }
-        lookWork = w
+        let old = lookWork.withLockUnchecked { held -> DispatchWorkItem? in
+            let was = held; held = w; return was
+        }
+        old?.cancel()
+        withExtendedLifetime(old) {}
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
     }
 
@@ -133,10 +137,10 @@ enum DockIconSync {
     static func refreshLooks(_ accounts: [AccountEntry], source: URL = Bundle.main.bundleURL) -> [String] {
         // (nothing to redraw, no lock: it would make the data folder again after an uninstall)
         guard accounts.contains(where: { Installer.lookDiffers($0, at: Installer.appURL($0)) && !Installer.isRunning($0) }) else { return [] }
-        busy += 1
-        defer { busy -= 1 }
+        let depth = busy.withLock { $0 += 1; return $0 }
+        defer { busy.withLock { $0 -= 1 } }
         let lock: BundleSwapLock
-        do { lock = try Installer.lockBundles(wait: busy > 1 ? 0 : nil) }
+        do { lock = try Installer.lockBundles(wait: depth > 1 ? 0 : nil) }
         catch { return ["couldn't redraw the Dock icon apps: \(PlainWords.why(error))"] }
         var restyled: [URL] = []
         let log = refreshLooksLocked(accounts, source: source, restyled: &restyled)

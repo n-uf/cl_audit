@@ -1,5 +1,5 @@
 import AppKit
-import UserNotifications
+@preconcurrency import UserNotifications
 import WidgetKit
 import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, not in Sources/ (CLAUDE.md)
 

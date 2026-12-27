@@ -30,7 +30,7 @@
 
 import AgentUsageDirect
 import audit_ui
-import Foundation
+@preconcurrency import Foundation
 #if CL_AUDIT_CHECKS
 import os
 #endif

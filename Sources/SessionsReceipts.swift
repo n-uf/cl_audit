@@ -4,6 +4,7 @@
 // without reaching them.
 
 import Foundation
+import os
 import ProfileCore
 
 enum RestoreReceipts {
@@ -255,27 +256,39 @@ enum DefaultMoveReceipts {
 
     static func save(_ r: Record) {
         try? store.save(r)
-        // under the lock: save() also runs on the restore's thread (attachReceipt) while the cards read all() on the main one
+        // save() also runs on the restore's thread (attachReceipt) while the cards read all() on the main one
         forgetCache()
     }
 
+    private struct Kept {
+        var list: (stamp: Date?, list: [Record])?
+        var forgotten = 0                   // forgetCache() bumps it: a read under way then keeps nothing
+    }
     /// The records, kept until the folder changes: the cards that ask are drawn every few seconds.
-    private static var cache: (stamp: Date?, list: [Record])?
-    private static let cacheLock = NSLock()
+    private static let kept = OSAllocatedUnfairLock(uncheckedState: Kept())
 
     static func all() -> [Record] {
         let stamp = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        if let c = cache, c.stamp == stamp { return c.list }
+        let (hit, started) = kept.withLockUnchecked { ($0.list, $0.forgotten) }
+        if let c = hit, c.stamp == stamp { return c.list }
         // oldest first, in the order they were made (the store's: started, then its first-save key): standing() takes the last,
         // unfinished() the newest open; the file names are UUIDs, so their order said nothing
         let list: [Record] = store.list().reversed()
-        cache = (stamp, list)
+        let old = kept.withLockUnchecked { k -> (stamp: Date?, list: [Record])? in
+            guard k.forgotten == started else { return nil }
+            let was = k.list; k.list = (stamp, list); return was
+        }
+        withExtendedLifetime(old) {}
         return list
     }
 
     /// Forgets the kept records (a check that changes the folder under it).
-    static func forgetCache() { cacheLock.lock(); cache = nil; cacheLock.unlock() }
+    static func forgetCache() {
+        let old = kept.withLockUnchecked { k -> (stamp: Date?, list: [Record])? in
+            let was = k.list; k.list = nil; k.forgotten += 1; return was
+        }
+        withExtendedLifetime(old) {}
+    }
 
     static func record(forReceipt id: String) -> Record? { all().first { $0.receipt == id } }
 

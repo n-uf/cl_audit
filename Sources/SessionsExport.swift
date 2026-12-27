@@ -246,14 +246,14 @@ enum SessionsExport {
     #endif
 
     /// One profile to export: from where it is now (`source`), or from a backup of it.
-    struct Part {
+    struct Part: Sendable {
         var profile: String
         var name: String
         var source: SessionsBackup.Source?
         var backup: SessionsRestore.Backup?
         var emails: [String] = []           // addresses of its accounts: taken out of everything that is written
         var windowOpen = false              // its Claude window is open: the Code-tab list is left out of a fresh copy
-        var windowClosed: () -> Bool = { true }
+        var windowClosed: @Sendable () -> Bool = { true }
     }
 
     /// A session (a transcript with its folder) or a lone file of a project: what is left out together.
@@ -645,7 +645,7 @@ enum SessionsExport {
         var version = SessionsBackup.backupVersion          // the format its backup.json was written in
     }
 
-    struct Job {
+    struct Job: Sendable {
         var parts: [Part]
         var keys: Keys
         var setup = true                    // Claude Code's setup goes in (the Export page's "Claude Code setup" row)

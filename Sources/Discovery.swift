@@ -37,9 +37,9 @@ struct FoundAccount: Equatable {
     }
 
     /// The account id, in its normal form (AccountID.normal), never empty (set by `init` only).
-    internal(set) var accountID: String
+    var accountID: String
     /// The organisation's id in its normal form; nil when the place names none (a transcript).
-    internal(set) var organizationID: String?
+    var organizationID: String?
     var email: String?
     /// The organisation's name and type as Claude wrote them (an app says them in its own words).
     var organizationName: String?

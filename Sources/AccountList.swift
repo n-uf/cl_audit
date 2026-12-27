@@ -38,6 +38,7 @@
 
 import ClaudeAuth
 import Foundation
+import os
 import ProfileCore
 
 enum AccountList {
@@ -180,16 +181,16 @@ enum AccountList {
     static func key(_ s: Seat) -> String { key(SeatID(s)) }
 
     /// Addresses by account id, from every file `find` reads (kept a minute: for the words that name an account).
-    private static var namesMemo: (at: Date, names: [String: String])?
-    private static let namesLock = NSLock()
+    private static let namesMemo = OSAllocatedUnfairLock<(at: Date, names: [String: String])?>(initialState: nil)
     static func names(now: Date = Date()) -> [String: String] {
-        namesLock.lock(); defer { namesLock.unlock() }
-        if let m = namesMemo, now.timeIntervalSince(m.at) < 60 { return m.names }
+        if let m = namesMemo.withLock({ $0 }), now.timeIntervalSince(m.at) < 60 { return m.names }
+        // (the files are read outside the lock: two askers at once may both read them, and the last one's answer is kept)
         let home = NSHomeDirectory()
         var l = FoundAccounts(records(AccountSources.homeRecordFiles(home: home)))
         l.add(records(AccountSources.folderRecordFiles(folder("~/.claude", home: home))))
-        namesMemo = (now, l.emails)
-        return l.emails
+        let names = l.emails
+        namesMemo.withLock { $0 = (now, names) }
+        return names
     }
 }
 

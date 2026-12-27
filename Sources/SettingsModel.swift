@@ -229,7 +229,11 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     }
 
     /// Off in offscreen renders, which must never save.
-    static var followsDock = true
+    static var followsDock: Bool {
+        get { followsDockHeld.withLock { $0 } }
+        set { followsDockHeld.withLock { $0 = newValue } }
+    }
+    private static let followsDockHeld = OSAllocatedUnfairLock(initialState: true)
 
     /// The agent writes each profile's account answer (AccountResolver) into its record. While it isn't running, this
     /// window answers with the same function, so its screens still have one answer; never a different rule. The answer is
