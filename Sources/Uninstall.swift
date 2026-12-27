@@ -66,7 +66,7 @@ enum Uninstall {
     static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, agentWaits: Bool = false,
                     log: @escaping (String) -> Void = { print($0) }) -> Report {
         // (before anything stops, closes or goes)
-        if let why = holdFlows() { log(why); return Report(refused: why) }
+        if let why = holdFlows(deleteConfig: deleteConfig, deleteWindow: deleteWindow) { log(why); return Report(refused: why) }
         let report = OSAllocatedUnfairLock<Report>(uncheckedState: Report())        // (written by the one step below, read after it)
         // (the removal closes the gate of this process's own writers, lets what they are writing end, and only then takes its steps, in
         // order: no late write makes the data folder again)
@@ -204,7 +204,7 @@ enum Uninstall {
         }
         guard args.contains("--yes") else { print("\nNothing changed. Add --yes to uninstall" + (ids.isEmpty ? " (add --delete-folders=<ids> for folders)." : ".")); return 0 }
         // (asked before cl_audit is quit: what is under way may be its own)
-        if let why = holdFlows() { print("\n\(why)"); return 1 }
+        if let why = holdFlows(deleteConfig: ids, deleteWindow: ids) { print("\n\(why)"); return 1 }
         NSRunningApplication.runningApplications(withBundleIdentifier: Installer.managerID)
             .filter { $0.processIdentifier != getpid() }.forEach { $0.terminate() }
         let app = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleURL : nil

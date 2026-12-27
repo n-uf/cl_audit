@@ -791,7 +791,7 @@ enum ToolAtomicIO {
             throw ToolStoreError.ioFailed("fchmod(\(tempName))", errno)
         }
 
-        try writeAll(fd: tmpFD, data: data, label: tempName)
+        try writeAll(fd: tmpFD, data: data, target: tempName)
 
         if fcntl(tmpFD, F_FULLFSYNC) != 0 {
             let code = errno
@@ -886,7 +886,7 @@ enum ToolAtomicIO {
         }
     }
 
-    private static func writeAll(fd: Int32, data: Data, label: String) throws {
+    private static func writeAll(fd: Int32, data: Data, target: String) throws {
         try data.withUnsafeBytes { rawBuffer in
             guard let base = rawBuffer.baseAddress else { return }
             var written = 0
@@ -895,10 +895,10 @@ enum ToolAtomicIO {
                 if n < 0 {
                     let code = errno
                     if code == EINTR { continue }
-                    throw ToolStoreError.ioFailed("write(\(label))", code)
+                    throw ToolStoreError.ioFailed("write(\(target))", code)
                 }
                 if n == 0 {
-                    throw ToolStoreError.ioFailed("write(\(label))", EIO)
+                    throw ToolStoreError.ioFailed("write(\(target))", EIO)
                 }
                 written += n
             }
