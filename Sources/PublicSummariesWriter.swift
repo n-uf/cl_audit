@@ -64,7 +64,7 @@ enum PublicSummariesWriter {
     /// A process starts: the look taken over from where it was before, and the summaries made up to date. True: there were none before.
     @discardableResult
     static func start() -> Bool {
-        let base = Store.folder, had = PublicSummaries.index(in: PublicSummaries.folder(in: base)) != nil
+        let base = AppPlaces.folder, had = PublicSummaries.index(in: PublicSummaries.folder(in: base)) != nil
         migrateLook(base: base)
         sync()
         return !had && PublicSummaries.index(in: PublicSummaries.folder(in: base)) != nil
@@ -73,12 +73,12 @@ enum PublicSummariesWriter {
     /// The summaries as the profiles file and the records are now: one for each enabled profile, then the index, then the files of every
     /// other profile go. A profiles file that is there and can't be read changes nothing (it isn't "no profiles").
     static func sync() {
-        let base = Store.folder
+        let base = AppPlaces.folder
         guard isFolder(base.path) else { return }
         do {
             let lock = try FileLock(base.appendingPathComponent("\(PublicSummaries.folderName).lock"), wait: lockWait, every: 0.01)
             defer { lock.release() }
-            guard let list = Store.exists ? Store.loadRaw() : [] else {
+            guard let list = profiles() else {
                 agentLog.error("the widget's summaries: the profiles file can't be read, so they stay as they are")
                 return
             }
@@ -101,6 +101,13 @@ enum PublicSummariesWriter {
         } catch {
             agentLog.error("the widget's summaries weren't written: \(PlainWords.why(error), privacy: .public)")
         }
+    }
+
+    /// The profiles exactly as the profiles file has them (nothing tidied, nothing written); none when there is no file, nil when it can't be
+    /// read. Read here and not asked of whoever saves the file, which calls this writer.
+    private static func profiles() -> [AccountEntry]? {
+        guard FileManager.default.fileExists(atPath: AppPlaces.configURL.path) else { return [] }
+        return (try? Data(contentsOf: AppPlaces.configURL)).flatMap { try? JSONDecoder().decode(ConfigFile.self, from: $0) }?.accounts
     }
 
     /// The summaries of profiles that are gone or disabled, removed: plain files called <something>.json only.
@@ -195,7 +202,7 @@ enum PublicSummariesWriter {
 
     /// The look an earlier version kept beside the profiles file, taken over while there is none in its new place. The old file stays as it
     /// is (an older cl_audit put back finds it); a link there, or something that is no look, is left alone.
-    static func migrateLook(base: URL = Store.folder) {
+    static func migrateLook(base: URL = AppPlaces.folder) {
         var st = stat()
         guard lstat(PublicSummaries.folder(in: base).appendingPathComponent(PublicSummaries.lookName).path, &st) != 0, errno == ENOENT,
               let old = SafeFiles.readPlain(base.appendingPathComponent(PublicSummaries.lookName).path, max: PublicSummaries.maxLook),
@@ -208,7 +215,7 @@ enum PublicSummariesWriter {
 
 extension WidgetLook {
     /// Saved where the widget reads it, in cl_audit's own folder (`base`), which is made when there is none yet.
-    func save(base: URL = Store.folder) throws {
+    func save(base: URL = AppPlaces.folder) throws {
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         try PublicSummariesWriter.write(enc.encode(self), as: PublicSummaries.lookName, base: base)

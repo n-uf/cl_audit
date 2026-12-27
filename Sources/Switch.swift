@@ -2,11 +2,10 @@
 // card's at-limit box, the alert, the Dock and menu bar menus) and run on the Switch page
 // (SwitchPage.swift, SwitchRunner.swift).
 //
-// Here: the standby accounts a profile can switch to, an account's short name, and what the Claude window's sidebar
-// holds for an account, counted read-only from the window's own files (no session, title or group name is kept; the
-// default-profile move uses it).
+// Here: the standby accounts a profile can switch to, and what the Claude window's sidebar holds for an account, counted
+// read-only from the window's own files (no session, title or group name is kept; the default-profile move uses it). An
+// account's short name is AccountNames.swift's.
 
-import AddressPrivacy
 import Foundation
 import os
 import ProfileCore
@@ -117,19 +116,6 @@ extension SwitchOffer {
         var e = entry.listed(by: v)
         e.standby = entry.standbyRows(by: v)
         return best(for: e, now: now)
-    }
-}
-
-enum AccountNames {
-    /// An account's short name: its address before the @ ("ultra-2") while addresses are shown, and "hidden address" while they
-    /// are hidden, the same for every account (AddressPrivacy.short: nothing of the address, not its first letter). A text that
-    /// is no address or id ("its account", "another account") is as it is. A menu row that must tell hidden accounts apart is
-    /// drawn with the kit's account row (MenuRows) instead of from this text.
-    static func short(_ email: String) -> String { AddressSettings.hides(email) ? AddressPrivacy.short(address: email) : email }
-
-    /// The same for a given "Show emails" setting (what a check hands in: never the real preference).
-    static func shortName(_ email: String, shown: Bool) -> String {
-        AddressSettings.hides(email) ? AddressText.short(address: email, blur: !shown) : email
     }
 }
 

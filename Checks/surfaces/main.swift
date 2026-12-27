@@ -4137,7 +4137,7 @@ do {
           "…the greys stay put when another profile is hidden or the profiles are reordered")
     // only the menu bar icon's "Profile colour" style and the colour picker keep accentColor's orange
     var accentUses: [String] = []
-    for f in (try? fm.contentsOfDirectory(atPath: src.path)) ?? [] where f.hasSuffix(".swift") && f != "Config.swift" {
+    for f in (try? fm.contentsOfDirectory(atPath: src.path)) ?? [] where f.hasSuffix(".swift") && f != "AccountTypes.swift" {
         let lines = (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8))?.components(separatedBy: "\n") ?? []
         for (i, l) in lines.enumerated() where l.contains("accentNSColor") || l.contains("accentColor") { accentUses.append("\(f):\(i + 1)") }
     }

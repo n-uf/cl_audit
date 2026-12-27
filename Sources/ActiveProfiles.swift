@@ -4,7 +4,7 @@
 //
 // Pure: a list in, an answer out. Two lists follow from the one file, and which one a place takes is what matters here:
 //   - `enabled`: every place that reads, shows, counts or alerts (the agent's readers, the menu bar, the Dock menu, the Dashboard,
-//     the launcher, the history, capacity, the widget);
+//     the launcher, the history, capacity, the widget; Store.active is that list of the profiles file);
 //   - the whole list (Store.load): every place that asks whose something on the disk is (the clean-up, the storage measurement, the
 //     backups' retention, Uninstall, one folder per profile). There a disabled profile is a profile like any other, so nothing of
 //     its own is ever taken for a removed profile's.
@@ -62,10 +62,4 @@ enum ActiveProfiles {
 
     static let allDisabledTitle = "All profiles disabled"
     static let allDisabledDetail = "cl_audit reads nothing and sends no alerts. Turn a profile on in Settings: everything set for it is kept."
-}
-
-extension Store {
-    /// The enabled profiles, for every place that shows or reads them. ([] with none enabled as with no file: where the two are
-    /// told apart, ActiveProfiles.allDisabled asks the whole list.)
-    static func active() -> [AccountEntry] { ActiveProfiles.enabled(load()) }
 }

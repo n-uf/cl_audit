@@ -89,7 +89,7 @@ registered with Apple.
 ## The Dock icon apps
 
 A profile's Dock icon app is made on the user's Mac around a copy of `Contents/Helpers/AuditIconHost`, with its own name, icon and
-Info.plist and the Dock tile plug-in, and signed there ad hoc (`Installer.install`, `Config.swift`). That stays as it is: it is made
+Info.plist and the Dock tile plug-in, and signed there ad hoc (`Installer.install`, `Installer.swift`). That stays as it is: it is made
 locally, its download mark is removed, so Gatekeeper never checks it, and an ad hoc app has no hardened runtime and needs no
 entitlements. (Earlier versions made it around a copy of cl_audit's own program; the first start of a newer cl_audit makes each one again.)
 
