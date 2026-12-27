@@ -25,7 +25,7 @@ enum CapacityCardBuilder {
         }
 
         // (the one rule of what can be edited is Billing's own: an account has fields where its Billing row has)
-        let editable = Set(CapacityBilling.rows(m, prefs: prefs).filter(\.hasFields).map(\.key))
+        let editable = Set(CapacityBillingRows.rows(m, prefs: prefs).filter(\.hasFields).map(\.key))
         let rows = m.lines.map { row($0, now: now, unit: unit, moment: moment, day: day, hides: hides, editable: editable.contains($0.key)) }
         let accounts = t.accounts == 1 ? "1 account" : "\(t.accounts) accounts"
         let readNote: String = t.oldestRead.map { (t.anyStale ? "oldest read " : "read ") + CapacityWords.ago($0, now: now) } ?? "no reading yet"
