@@ -1,4 +1,4 @@
-// Uninstall and cl_audit.app in the Trash (Sources/UninstallData.swift, TrashWatch.swift): what goes to the Trash and what never does, an
+// Uninstall and cl_audit.app in the Trash (Sources/UninstallData.swift, TrashWatch.swift, AgentTrash.swift): what goes to the Trash and what never does, an
 // outcome per thing and another try, the wait before anything is asked (5 seconds of awake time, given up when the app is back), and
 // what either answer does.
 //
@@ -9,6 +9,7 @@ import AppKit
 import AppLifecycle
 import Foundation
 import ProfileCore
+import Runs
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }
@@ -140,6 +141,25 @@ do {
     check(run(.move, bad) == ["move", "tell", "unregister", "exit 0"], "something couldn't be moved: said, then the same end")
 }
 
+// MARK: 4b. the agent's side of it (AgentTrash.swift): cl_audit's own program does the clean-up; without it, the agent
+do {
+    func ran(_ status: Int32, _ said: String = "", signaled: Bool = false) -> AgentTrash.Outcome {
+        AgentTrash.outcome(of: Runs.Ran(status: status, signaled: signaled, output: Data(said.utf8)))
+    }
+    check(ran(0) == .done && ran(2, "A flow is under way.\n") == .refused("A flow is under way.") && ran(1, "Couldn't be moved: x\n") == .failed("Couldn't be moved: x"),
+          "that program's exit code: 0 all gone, 2 refused with why, 1 something left with what")
+    func isFailed(_ o: AgentTrash.Outcome) -> Bool { if case .failed(let why) = o { return !why.isEmpty }; return false }
+    check(isFailed(ran(1)) && isFailed(ran(2, signaled: true)) && isFailed(ran(0, signaled: true)) && isFailed(AgentTrash.outcome(of: nil)),
+          "ended by a signal (whatever its number), silent, or never started: failed, with words of its own")
+    let app = URL(fileURLWithPath: home + "/.Trash/lean/cl_audit.app")
+    check(AgentTrash.program(in: nil) == nil && AgentTrash.program(in: app) == nil, "no app, or the Trash emptied: no program to run")
+    put(app.path + "/Contents/MacOS/UsageDock")
+    check(AgentTrash.program(in: app)?.path == app.path + "/Contents/MacOS/UsageDock", "the app in the Trash: its own program")
+    try? fm.removeItem(atPath: home + "/.Trash/lean")
+    check(AppTrash.inTrash(home + "/.Trash/cl_audit.app") && AppTrash.inTrash("/Volumes/X/.Trashes/501/cl_audit.app") && !AppTrash.inTrash("/Applications/cl_audit.app"), "a path in a Trash, the user's or a volume's")
+    check(Uninstall.currentExecutablePath() == AppTrash.currentExecutablePath() && AppTrash.currentExecutablePath() != nil, "where this program lies: one answer")
+}
+
 // MARK: 5. the data goes to the Trash whole
 func world() -> (apps: [URL], chosen: URL) {
     for p in [Store.folder.path, home + "/Apps2", home + "/Chosen"] { try? fm.removeItem(atPath: p) }
@@ -214,6 +234,18 @@ do {
     Uninstall.toTrash = { _ in }
     check(Uninstall.trash(Store.folder, "x").failed && there(Store.folder.path), "a Trash that takes nothing and says nothing isn't believed")
     Uninstall.toTrash = honest
+    // the agent's own move, when cl_audit's program is gone too: the same rules
+    let (own, _) = world()
+    refuse = ["cl_audit Main.app"]
+    var left = AgentTrash.move(apps: own, folder: Store.folder, trash: Uninstall.toTrash)
+    check(left.map(\.url) == [own[1]] && there(own[1].path) && !there(own[0].path) && !there(Store.folder.path) && there("\(bin)/\(Store.folder.lastPathComponent)/backups/work/keep.txt"),
+          "the agent by itself: what can go goes whole, the backups in the data folder with it, and the rest stays")
+    check(AgentTrash.problem(left).hasPrefix("Couldn't be moved to the Trash: cl_audit Main (") && AgentTrash.problem(left).hasSuffix("Try again, or move them to the Trash yourself."), "…named, with why and what to do")
+    refuse = []
+    left = AgentTrash.move(apps: own, folder: Store.folder, trash: Uninstall.toTrash)
+    check(left.isEmpty && !there(own[1].path), "…and another try takes it; what is gone already is no failure")
+    _ = world()
+    check(AgentTrash.move(apps: [], folder: Store.folder, trash: { _ in }).map(\.why) == ["it is still there"], "…nor is a Trash that takes nothing believed there")
 }
 
 // MARK: 7. a backups folder the person chose
@@ -302,6 +334,7 @@ do {
     let running = try! Flows.takeLock()
     let why = Uninstall.holdFlows()
     check(why == words && Uninstall.flows == nil, "a flow under way: an uninstall can't start, and says why (\(why ?? "it could"))")
+    do { try FlowGate.takeLock().release(); check(false, "the agent finds the lock held too") } catch { check(AgentTrash.refusal(error) == words, "…and the agent, which asks first, says the same") }
     // (`run` only once the lock is known to refuse it: it would go on to the real steps)
     if why != nil {
         var said: [String] = []
@@ -349,6 +382,20 @@ do {
     let agent = text("AgentDelegate.swift")
     check(agent.contains("RunLoop.main.perform { [weak self] in self?.askAboutTrash() }") && agent.components(separatedBy: "askAboutTrash()").count == 3, "the agent asks from the run loop, and from nowhere else")
     check(u.contains("Move Data to Trash") && u.contains("Keep Data") && u.contains("NSApp.abortModal()"), "the question has its two answers and takes itself back")
+    // the agent's question is Uninstall's, word for word, and its program reaches none of Uninstall
+    let t = text("AgentTrash.swift"), said = u.components(separatedBy: "\n").filter { $0.contains("a.messageText = app == nil") || $0.contains("a.informativeText = \"Its settings, saved usage") || $0.contains("NSApp.abortModal()") }
+    check(said.count == 3 && said.allSatisfy(t.contains) && t.contains("a.addButton(withTitle: \"Move Data to Trash\")") && t.contains("a.addButton(withTitle: \"Keep Data\")"), "the agent asks in the same words, and takes the question back the same way")
+    let code = (agent + t + text("AppTrash.swift")).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.map { $0.components(separatedBy: " // ")[0] }
+    check(!code.contains { $0.contains("Uninstall.") || $0.contains("SwitchEngine") }, "the agent's sources name neither Uninstall nor what moves sessions")
+    // it holds the flows' lock before it stops anything, and lets it go only for the program that takes it next
+    func order(_ marks: [String]) -> Bool {
+        let at = marks.map { t.range(of: $0)?.lowerBound }
+        return !at.contains(nil) && zip(at, at.dropFirst()).allSatisfy { $0! < $1! }
+    }
+    check(order(["FlowGate.takeLock()", "before(); closeWriters()", "moveOwn()", "lock.release()", "uninstall(program)"]), "the agent: the lock, then its own writers stopped, then the clean-up")
+    let main = text("main.swift")
+    check(main.contains("if let why = Uninstall.holdFlows() { print(why); exit(2) }") && main.contains("trash: nil, claude: nil, agentWaits: true") && u.contains("if !agentWaits {\n            if Bundle.main.bundleIdentifier == Installer.managerID { try? Agent.service.unregister() }"),
+          "--uninstall-trash: refused is 2, and the agent that waits for it is neither unregistered nor stopped")
 }
 
 // MARK: 9. Dock plan/tidy, clean-up and unread profile ids
