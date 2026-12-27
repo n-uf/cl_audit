@@ -75,6 +75,8 @@ extension Capacity {
 struct CapacityPrefs: Codable, Equatable {
     /// The shape this build writes.
     static let currentVersion = 2
+    /// Posted by the app (a distributed notice) when the capacity choices are saved, so the agent follows at once.
+    static let changeNote = NoticeNames.app("capacity-prefs")
 
     /// The menu bar item's level: a percent of the compared plan's week, from 1 to 999 (the total can pass 100%).
     static let menuBarLevels = 1...999
