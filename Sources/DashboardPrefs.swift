@@ -30,7 +30,7 @@ final class DashboardPrefs: ObservableObject {
     @Published var history: Bool {
         didSet { d.set(history, forKey: Self.historyKey); if !history { StatsScanner.forget() } }
     }
-    static let historyKey = "usageHistory"
+    static let historyKey = HistoryPrefs.historyKey
 
     private init() {
         cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments

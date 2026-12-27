@@ -1,4 +1,4 @@
-// StatsFactsScanner: the session files read into small digests for the stats card's facts (Sources/StatsFacts.swift).
+// StatsFactsScanner: the session files read into small digests for the stats card's facts (Sources/StatsFactsCompute.swift).
 //
 // StatsScanner keeps every reply of the files the 30-day charts need; "all" goes back through every file Claude Code still has,
 // and keeping those replies would hold the whole history in memory. So here each file is read once into a digest of its days
@@ -10,7 +10,7 @@
 // A file is read from where it stopped (Claude Code only appends), and only when its size or time changed. Each file is read
 // under StatsScanner's scan lock on its own, never the whole history, so a scan the dashboard asked for goes first. A reply
 // line still being written is left until it is whole. A change of time zone drops every digest: the next read buckets the
-// replies again in the new zone (StatsFacts.swift says why). Usage history turned off drops them too (StatsScanner.forget).
+// replies again in the new zone (StatsFactsCompute.swift says why). Usage history turned off drops them too (StatsScanner.forget).
 //
 // Only time, model name, token counts and the session id of each reply are read, as StatsScanner does (it is the same parse);
 // no message text is kept.
@@ -66,10 +66,15 @@ enum StatsFactsScanner {
         lock.lock(); cache = [:]; epoch += 1; lock.unlock()
     }
 
+    /// Made at the first look (`days`), before a file is read: from then on StatsScanner.forget lets the digests go too. (Turned off
+    /// before that, there is no digest, and `days` reads nothing.)
+    private static let forgottenWithTheRest: Void = StatsScanner.alsoForget { forget() }
+
     /// The days of every file of the given accounts (`projects`: the folder of its session folders), by account id and local
     /// day number; none while Usage history is off. `existing`: every profile there is, shown or not: the digests of any other
     /// account (a profile removed) go; those of a profile only left out of `roots` (hidden) are kept. Call off the main thread.
     static func days(for roots: [(id: String, projects: URL)], calendar: Calendar, existing: Set<String>? = nil) -> [String: [Int: FactsDay]] {
+        _ = forgottenWithTheRest
         let cal = StatsFactsCompute.gregorian(calendar)
         let zoneID = cal.timeZone.identifier
         lock.lock()
