@@ -23,24 +23,16 @@ import Foundation
 import os
 import ProfileCore
 
-enum AuthReturn {
+/// The one pending return, as its file has it.
+struct AuthReturnPending: Codable, Equatable {
+    var folder: String               // canonical
+    var profile: String?             // the profile that owns the folder, when one does
+    var place: Place
+    var startedAt: Date
+    var endedAt: Date?
+
     /// The Accounts card of a profile's Settings page (its sign-in keys, the in-use box and the result lines): the scroll target.
     static let accountsCard = "accounts-card"
-
-    /// After the sign-in ended: 2 minutes. The result lines stay 10 s ("Signed in.") or 90 s (anything else) in the box
-    /// (SignInLine.life) and the agent confirms the account within seconds; a person back from the browser, or one
-    /// who double-clicks the Dock icon twice, is well inside it, while a Dock click a few minutes later is a plain one.
-    static let grace: TimeInterval = 120
-    /// A sign-in that never reports its end is pending for at most this long from its start: the sign-in window's own timeout
-    /// (10 minutes, SignInWindow.Timing.timeout) and the grace.
-    static let longest: TimeInterval = 600 + grace
-    /// Terminal and `claude auth login` take a few seconds to show: a login not seen running is no end before this (as
-    /// SignInWindow.Timing.startGrace).
-    static let startGrace: TimeInterval = 25
-    /// A start or end date more than this far ahead of the clock is no date this Mac made: the file is expired.
-    static let skew: TimeInterval = 60
-
-    // MARK: the place
 
     enum Page: String, Codable { case settings, dashboard }
 
@@ -60,6 +52,29 @@ enum AuthReturn {
             profile.map { Place(page: .settings, selection: $0, section: accountsCard) } ?? Place(page: .settings)
         }
     }
+}
+
+enum AuthReturn {
+    /// What the file holds (AuthReturnStore reads and writes that alone), under the names the rest of the app says it by.
+    typealias Pending = AuthReturnPending
+    typealias Page = AuthReturnPending.Page
+    typealias Place = AuthReturnPending.Place
+    static let accountsCard = AuthReturnPending.accountsCard
+
+    /// After the sign-in ended: 2 minutes. The result lines stay 10 s ("Signed in.") or 90 s (anything else) in the box
+    /// (SignInLine.life) and the agent confirms the account within seconds; a person back from the browser, or one
+    /// who double-clicks the Dock icon twice, is well inside it, while a Dock click a few minutes later is a plain one.
+    static let grace: TimeInterval = 120
+    /// A sign-in that never reports its end is pending for at most this long from its start: the sign-in window's own timeout
+    /// (10 minutes, SignInWindow.Timing.timeout) and the grace.
+    static let longest: TimeInterval = 600 + grace
+    /// Terminal and `claude auth login` take a few seconds to show: a login not seen running is no end before this (as
+    /// SignInWindow.Timing.startGrace).
+    static let startGrace: TimeInterval = 25
+    /// A start or end date more than this far ahead of the clock is no date this Mac made: the file is expired.
+    static let skew: TimeInterval = 60
+
+    // MARK: the place
 
     /// Where a sign-in is started from.
     enum Origin: Equatable {
@@ -97,14 +112,6 @@ enum AuthReturn {
     }
 
     // MARK: pending
-
-    struct Pending: Codable, Equatable {
-        var folder: String               // canonical
-        var profile: String?             // the profile that owns the folder, when one does
-        var place: Place
-        var startedAt: Date
-        var endedAt: Date?
-    }
 
     enum Phase: Equatable { case none, waiting, ended }
 
@@ -185,17 +192,17 @@ enum AuthReturn {
 enum AuthReturnStore {
     static var url: URL { AppPlaces.folder.appendingPathComponent("auth-return.json") }
 
-    static func load() -> AuthReturn.Pending? {
+    static func load() -> AuthReturnPending? {
         guard let data = SafeRead.whole(url.path, max: 16 << 10) else { return nil }
         let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970
-        return try? d.decode(AuthReturn.Pending.self, from: data)
+        return try? d.decode(AuthReturnPending.self, from: data)
     }
 
     /// Something is at the name (a file that doesn't decode too).
     static var exists: Bool { var st = stat(); return lstat(url.path, &st) == 0 }
 
     /// A new sign-in's pending return, over whatever is there (the newest sign-in wins).
-    static func save(_ p: AuthReturn.Pending) { write(p) }
+    static func save(_ p: AuthReturnPending) { write(p) }
 
     /// Takes the file away, whatever it holds (a garbled one too).
     static func remove() { try? FileManager.default.removeItem(at: url) }
@@ -203,7 +210,7 @@ enum AuthReturnStore {
     /// Changes the file only while it is still `old`'s sign-in (same folder, same start): another process may have begun a new
     /// one since `old` was read, and that one is never overwritten or deleted. nil removes it. True when it was changed.
     @discardableResult
-    static func replace(_ old: AuthReturn.Pending, with new: AuthReturn.Pending?) -> Bool {
+    static func replace(_ old: AuthReturnPending, with new: AuthReturnPending?) -> Bool {
         guard let now = load(), now.folder == old.folder, now.startedAt == old.startedAt else { return false }
         if let new { write(new) } else { remove() }
         return true
@@ -211,7 +218,7 @@ enum AuthReturnStore {
 
     /// Written whole under a private temp name made owner only from the start (never a link, never over a file), then renamed over
     /// the real name: a reader sees the old file or the new one, never half.
-    private static func write(_ p: AuthReturn.Pending) {
+    private static func write(_ p: AuthReturnPending) {
         let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970
         guard let data = try? e.encode(p) else { return }
         try? FileManager.default.createDirectory(at: AppPlaces.folder, withIntermediateDirectories: true)

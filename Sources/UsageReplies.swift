@@ -2,7 +2,8 @@
 // Rust library that holds the usage logic (https://github.com/n-uf/agent-usage), called through cl_kit's AgentUsageDirect (UsageRules): how a
 // usage reply, the profile reply and Claude's status page are read. No rule is here, only the app's names for the library's answers. The
 // library is linked into the app alone: never the widget, the Dock tile plug-in or the Dock icon apps, which read the status file and
-// nothing else. None of these calls reads a credential, a file or a clock.
+// nothing else. None of the calls to it reads a credential, a file or a clock. (The one file read here is the status line's, usage.json:
+// UsageParser.fromStatusLine.)
 
 import AgentUsageDirect
 import AgentUsageExchange
@@ -86,6 +87,31 @@ enum UsageParser {
     static func profile(_ data: Data) -> UsageRules.ProfileReply? { usageAnswer("profile.parse") { try UsageRules.profile(data) } ?? nil }
 }
 
+// MARK: - The status line file
+
+extension UsageParser {
+    private struct StatusLine: Decodable { var five_hour: JSONValue?, seven_day: JSONValue?, updated_at: JSONValue? }
+
+    /// The file the status line script writes: {five_hour:{used_percentage,resets_at}, seven_day:{…}, updated_at}.
+    /// Used only while it is fresh: written in the last 15 minutes (Freshness), and dated no further ahead of this clock than any
+    /// other observation may be (SurfaceSnapshot.clockSkew, agent-usage's 5 s; Freshness's own 60 s let one in that the shared
+    /// readings refuse); otherwise it is ignored as if it weren't there (Claude Code writes it only while it runs, so an old one is
+    /// old numbers). A limit whose reset has passed is left out (the week stays when the 5-hour reset just passed); nil when no
+    /// limit is left.
+    static func fromStatusLine(_ account: Account, now: Date = Date()) -> Usage? {
+        let url = URL(fileURLWithPath: account.configDir).appendingPathComponent("usage.json")
+        // bounded and never blocking (a FIFO named usage.json returns at once): this runs on the agent's main-thread tick
+        guard let data = SafeRead.whole(url.path, max: SafeRead.recordMax),
+              let j = try? JSONDecoder().decode(StatusLine.self, from: data),
+              let updated = date(j.updated_at), Freshness.isFresh(updated, now: now, skew: SurfaceSnapshot.clockSkew) else { return nil }
+        var u = Usage(fetchedAt: updated, source: "Claude Code status line")
+        if let w = j.five_hour?.object { u.fiveHour = percent(w); u.fiveHourResets = date(w["resets_at"]) }
+        if let w = j.seven_day?.object { u.weekly = percent(w); u.weeklyResets = date(w["resets_at"]) }
+        u = u.current(now: now)
+        return (u.fiveHour == nil && u.weekly == nil) ? nil : u
+    }
+}
+
 // MARK: - The plan facts
 
 extension PlanFacts {
@@ -108,9 +134,9 @@ extension PlanFacts {
     static func parse(_ data: Data) -> PlanFacts? { UsageParser.profile(data).flatMap { PlanFacts($0) } }
 
     private struct Reply: Encodable {
-        struct Account: Encodable { var has_claude_max: Bool?, has_claude_pro: Bool? }
+        struct AccountFlags: Encodable { var has_claude_max: Bool?, has_claude_pro: Bool? }
         struct Organization: Encodable { var organization_type: String? }
-        var account: Account, organization: Organization
+        var account: AccountFlags, organization: Organization
     }
     private struct Asked: Encodable { var body: Reply }
     private struct Said: Decodable { var plan: AgentUsageDirect.PlanFacts? }

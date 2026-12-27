@@ -1,4 +1,4 @@
-// DockIconSync: makes the Dock icon apps match the profiles. It stands above what it uses: Installer (Config.swift) makes, renames and signs
+// DockIconSync: makes the Dock icon apps match the profiles. It stands above what it uses: Installer (Installer.swift) makes, renames and signs
 // one app, AccountRemoval (Removal.swift) takes one away with what macOS kept for it, DockManager (Dock.swift) moves the Dock's pins.
 
 import AppKit
