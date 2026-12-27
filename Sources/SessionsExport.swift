@@ -39,166 +39,12 @@
 
 import audit_ui
 import ClaudeAuth
-import CryptoKit
 import Foundation
+import os
 import ProfileCore
-import Runs
 
-struct ArchiveError: Error, CustomStringConvertible {
-    let description: String
-    init(_ s: String) { description = s }
-}
-
-// MARK: - fingerprints
-
-/// An id or an address as the export writes it: `fp-` and 8 hex characters of an HMAC-SHA256 under a key that is random for
-/// each export and never written anywhere. So the same account is the same fingerprint everywhere in one file, and nobody can
-/// confirm a guessed address or id by hashing it (an unkeyed SHA-256 of an address would be that guess's check).
-struct Fingerprint {
-    private let key = SymmetricKey(size: .bits256)
-
-    func of(_ id: String) -> String {
-        "fp-" + HMAC<SHA256>.authenticationCode(for: Data(id.utf8), using: key).prefix(4).map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func isValid(_ s: String) -> Bool {
-        s.utf8.count == 11 && s.hasPrefix("fp-") && s.dropFirst(3).allSatisfy { "0123456789abcdef".contains($0) }
-    }
-}
-
-/// Tells this Mac from another in an export: a random id made the first time and kept with cl_audit's preferences, not
-/// derived from the Mac's name or anything else of it.
-enum InstallID {
-    static let key = "installID"
-    static var current: String {
-        if let s = BackupPrefs.store.string(forKey: key), s.range(of: #"^[0-9a-f]{32}$"#, options: .regularExpression) != nil { return s }
-        let s = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        BackupPrefs.store.set(s, forKey: key)
-        return s
-    }
-}
-
-// MARK: - running macOS's own tools
-
-enum Tool {
-    struct Output {
-        var status: Int32
-        var out: String
-        var err: String
-        var cancelled: Bool
-    }
-
-    /// The tools running now (ditto, hdiutil): cl_audit quitting stops them (SIGTERM) so none goes on writing without it.
-    private static let runningLock = NSLock()
-    nonisolated(unsafe) private static var running = Set<pid_t>()
-
-    static func killAll() {
-        runningLock.lock(); let pids = running; runningLock.unlock()
-        for p in pids { kill(p, SIGTERM) }
-    }
-
-    /// Runs a tool with a plain environment. `stdin` is written and closed (a password goes this way, never as an
-    /// argument). `poll` is asked every 0.2 s and returns true to stop the tool; so does `cancel`. What the tool printed
-    /// is capped, and `secret` is taken out of it before it is returned. nil: it couldn't start.
-    static func run(_ exe: String, _ args: [String], stdin: Data? = nil, secret: String? = nil, extraEnv: [String: String] = [:],
-                    cancel: () -> Bool = { false }, poll: () -> Bool = { false }) -> Output? {
-        var env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"]
-        if let t = ProcessInfo.processInfo.environment["TMPDIR"] { env["TMPDIR"] = t }
-        if let h = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] { env["CFFIXED_USER_HOME"] = h }
-        env["HOME"] = NSHomeDirectory()
-        for (k, v) in extraEnv { env[k] = v }
-        // Runs' Runner: no time limit (an archive takes as long as it takes), stopped only when asked (SIGTERM, then waited
-        // for: never killed mid-write), both its outputs kept (1 MB each) and read to their ends; while it runs it is in
-        // `running`, for killAll
-        var pid: pid_t = 0
-        defer { if pid != 0 { runningLock.lock(); running.remove(pid); runningLock.unlock() } }
-        guard let r = Runs.Runner.run(Runs.Program(exe, args, environment: env, folder: .inherited, input: stdin, timeout: .infinity,
-                                                   grace: .infinity, keepOutput: true, keepErrors: true, drain: .infinity),
-                                      poll: { cancel() || poll() },
-                                      started: { p in pid = p; runningLock.lock(); running.insert(p); runningLock.unlock() }) else { return nil }
-        func text(_ d: Data) -> String {
-            var s = String(decoding: d, as: UTF8.self)
-            if let secret, !secret.isEmpty { s = s.replacingOccurrences(of: secret, with: "…") }
-            return s
-        }
-        return Output(status: r.status, out: text(r.output), err: text(r.errors), cancelled: r.stopped)
-    }
-}
-
-// (the keys and tokens an export looks for: SecretScan.swift, the engines' one secret scan)
-
-// MARK: - the format
-
-struct ExportManifest: Codable, Equatable {
-    static let format = "cl_audit-export"
-    struct Part: Codable, Equatable {
-        var dir: String                     // "p1": the folder under profiles/
-        var name: String                    // the profile's name
-        var profile: String                 // its id
-        var sessions: Int                   // transcripts
-        var entries: Int                    // the window's Code-tab entries
-        var tasks: Int
-        var bytes: Int64
-    }
-    var format: String = ExportManifest.format
-    var version = SessionsBackup.formatVersion          // 2: setup items (Claude Code's CLAUDE.md, skills …); version 1 files have none
-    var created: Date
-    var app: String                         // cl_audit's version
-    var machine: String                     // InstallID: a random id of this cl_audit install (another Mac or this one, nothing else)
-    var container: String                   // "zip" or "image"
-    var keys: String                        // "left out" or "kept"
-    var keysLeftOut: Int
-    var keysKept: Int
-    var parts: [Part]
-    var bytes: Int64
-    /// A move to another Mac (format 4): the parts keep the real account and organisation ids and the addresses, never fingerprints, so
-    /// an import puts each entry and task back in its own account's folder. Only ever an encrypted disk image. nil: not a move.
-    var move: Bool? = nil
-    /// cl_audit's own profiles and settings (SessionsMove.swift, format 4): one file beside export.json, in an encrypted image only.
-    var profiles: AppFile? = nil
-    /// A move's code checklist (CodeChecklist.swift, format 5): each project's clone source, branch and what wasn't pushed or committed,
-    /// code.json beside export.json, in a move's encrypted image only.
-    var checklist: AppFile? = nil
-    /// A move's side files (SessionsSide.swift, format 6): side.json beside export.json and the files under side/<part>/, in a move's
-    /// encrypted image only.
-    var side: AppFile? = nil
-    /// The side files' bytes in all (side.json's own aside): what an import may unpack for them, beside the parts' bytes.
-    var sideBytes: Int64? = nil
-
-    struct AppFile: Codable, Equatable {
-        var path: String                    // "cl_audit.json"
-        var bytes: Int64
-        var sha: String                     // SHA-256, hex
-    }
-}
-
-// MARK: - preferences (the last export, the last folder)
-
-enum ExportPrefs {
-    static func last(profile: String) -> (date: Date, bytes: Int64)? {
-        guard let s = BackupPrefs.store.string(forKey: "exportLast.\(profile)") else { return nil }
-        let p = s.split(separator: "|")
-        guard p.count == 2, let t = Double(p[0]), let b = Int64(p[1]) else { return nil }
-        return (Date(timeIntervalSince1970: t), b)
-    }
-
-    static func remember(profile: String, date: Date, bytes: Int64) {
-        BackupPrefs.store.set("\(Int(date.timeIntervalSince1970))|\(bytes)", forKey: "exportLast.\(profile)")
-    }
-
-    static var folder: String? {
-        get { BackupPrefs.store.string(forKey: "exportFolder") }
-        set { BackupPrefs.store.set(newValue, forKey: "exportFolder") }
-    }
-
-    /// "Never exported. A file for another Mac or for keeping." / "Last exported 5 Nov · 5.5 GB"
-    static func words(profile: String, now: Date = Date()) -> String {
-        guard let l = last(profile: profile) else { return "Never exported. A file for another Mac or for keeping." }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = Calendar.current.component(.year, from: l.date) == Calendar.current.component(.year, from: now) ? "d MMM" : "d MMM yyyy"
-        return "Last exported " + SessionsBackup.tight(f.string(from: l.date)) + " · " + SessionsBackup.sizeWords(l.bytes)
-    }
-}
+// (the error, the fingerprints and the running of ditto and hdiutil, shared with the import: ExportCommon.swift; export.json:
+// ExportManifest.swift; the keys and tokens an export looks for: SecretScan.swift, the engines' one secret scan)
 
 // MARK: - the identities an export must not carry
 
@@ -314,7 +160,7 @@ struct Scrubber {
     func name(_ s: String) -> String {
         var t = text(s)
         for e in emails {
-            let plain = SessionsExport.plainFileName(e)
+            let plain = ExportCommon.plainFileName(e)
             if t.range(of: plain, options: Self.how) != nil { t = t.replacingOccurrences(of: plain, with: fp.of(e), options: Self.how) }
         }
         return t
@@ -370,90 +216,10 @@ struct Scrubber {
     }
 }
 
-/// The two fields of a Code-tab entry a zip leaves out: they can hold connection settings and environment values that
-/// the key scan has no way to recognise. The encrypted disk image keeps them.
-enum EntryConnections {
-    static let fields: Set<String> = ["remoteMcpServersConfig", "sessionSettings"]
-
-    /// `data`: the entry without the two fields, every other byte as it was. `held`: how many of the two held something
-    /// (not null, {}, [], "" or false). nil: it can't be done safely (not a UTF-8 JSON object, or the result isn't JSON): a zip
-    /// leaves such an entry out.
-    static func without(_ d: Data) -> (data: Data, held: Int)? {
-        let b = [UInt8](d)
-        guard let members = top(b) else { return nil }
-        if members.isEmpty { return (d, 0) }
-        let drop = members.filter { fields.contains($0.key) }
-        if drop.isEmpty { return (d, 0) }
-        let held = drop.filter { m in
-            let v = String(decoding: b[m.value..<m.end], as: UTF8.self).filter { !$0.isWhitespace }
-            return !["null", "{}", "[]", "\"\"", "false"].contains(v)
-        }.count
-        let kept = members.filter { !fields.contains($0.key) }
-        var out = Array(b[0..<members[0].start])
-        let sep: [UInt8] = members.count >= 2 ? Array(b[members[0].end..<members[1].start]) : [0x2C]
-        for (n, m) in kept.enumerated() { if n > 0 { out += sep }; out += b[m.start..<m.end] }
-        out += b[members[members.count - 1].end...]
-        let r = Data(out)
-        guard (try? JSONSerialization.jsonObject(with: r)) is [String: Any] else { return nil }
-        return (r, held)
-    }
-
-    /// The members of the top-level object: each one's key, where it starts, where its value starts and where it ends.
-    static func top(_ b: [UInt8]) -> [(key: String, start: Int, value: Int, end: Int)]? {
-        guard (try? JSONSerialization.jsonObject(with: Data(b))) is [String: Any] else { return nil }      // valid, so what follows can't run off the end
-        var i = 0
-        func ws() { while i < b.count, [0x20, 0x0A, 0x0D, 0x09].contains(b[i]) { i += 1 } }
-        func string() -> Bool {
-            var j = i + 1
-            while j < b.count { if b[j] == 0x5C { j += 2; continue }; if b[j] == 0x22 { i = j + 1; return true }; j += 1 }
-            return false
-        }
-        func value() -> Bool {
-            guard i < b.count else { return false }
-            if b[i] == 0x22 { return string() }
-            if b[i] == 0x7B || b[i] == 0x5B {
-                var depth = 0
-                while i < b.count {
-                    if b[i] == 0x22 { guard string() else { return false }; continue }
-                    if b[i] == 0x7B || b[i] == 0x5B { depth += 1 }
-                    if b[i] == 0x7D || b[i] == 0x5D { depth -= 1; if depth == 0 { i += 1; return true } }
-                    i += 1
-                }
-                return false
-            }
-            while i < b.count, ![0x2C, 0x7D, 0x5D, 0x20, 0x0A, 0x0D, 0x09].contains(b[i]) { i += 1 }
-            return true
-        }
-        var out: [(key: String, start: Int, value: Int, end: Int)] = []
-        ws()
-        guard i < b.count, b[i] == 0x7B else { return nil }        // (UTF-8 only: a UTF-16 file, or one with a byte-order mark, is not read)
-        i += 1                                         // the {
-        while true {
-            ws()
-            guard i < b.count else { return nil }
-            if b[i] == 0x7D { break }
-            if !out.isEmpty { guard b[i] == 0x2C else { return nil }; i += 1; ws() }
-            let start = i
-            guard i < b.count, b[i] == 0x22, string() else { return nil }
-            var wrapped: [UInt8] = [0x5B]
-            wrapped += b[start..<i]
-            wrapped.append(0x5D)
-            guard let key = ((try? JSONSerialization.jsonObject(with: Data(wrapped))) as? [String])?.first else { return nil }
-            ws()
-            guard i < b.count, b[i] == 0x3A else { return nil }
-            i += 1; ws()
-            let v = i
-            guard value() else { return nil }
-            out.append((key, start, v, i))
-        }
-        return out
-    }
-}
-
 // MARK: - the engine
 
 enum SessionsExport {
-    enum Keys { case leaveOut, keep }
+    typealias Keys = ExportKeys
 
     /// Shortest password an encrypted export accepts. (Import stays open so older 8–11 character images still open.)
     static let minPasswordLength = 12
@@ -462,13 +228,21 @@ enum SessionsExport {
     // are constants (no hook, the system's hdiutil: the export password only ever goes to it).
     // `beforeSetupCopy`: called with each setup file's copy (in the backup the export is made from) just before it is copied
     // in, so a check can make one go missing there. `hdiutilPath`: the hdiutil an encrypted export runs, and the one
-    // an import mounts it with (a stand-in that fails the first try).
+    // an import mounts it with (a stand-in that fails the first try): ExportCommon's.
     #if CL_AUDIT_TESTING
-    nonisolated(unsafe) static var beforeSetupCopy: ((String) -> Void)? = nil
-    nonisolated(unsafe) static var hdiutilPath = "/usr/bin/hdiutil"
+    private static let setupCopyHook = OSAllocatedUnfairLock<(@Sendable (String) -> Void)?>(initialState: nil)
+    /// (a copy of the hook is handed out, so it runs outside the lock)
+    static var beforeSetupCopy: (@Sendable (String) -> Void)? {
+        get { setupCopyHook.withLock { $0 } }
+        set { setupCopyHook.withLock { $0 = newValue } }
+    }
+    static var hdiutilPath: String {
+        get { ExportCommon.hdiutilPath }
+        set { ExportCommon.hdiutilPath = newValue }
+    }
     #else
-    static let beforeSetupCopy: ((String) -> Void)? = nil
-    static let hdiutilPath = "/usr/bin/hdiutil"
+    static let beforeSetupCopy: (@Sendable (String) -> Void)? = nil
+    static let hdiutilPath = ExportCommon.hdiutilPath
     #endif
 
     /// One profile to export: from where it is now (`source`), or from a backup of it.
@@ -503,18 +277,10 @@ enum SessionsExport {
         return Unit(project: c[1], id: c[2].lowercased(), isSession: true)
     }
 
-    /// The session id in a retention marker's file name: "<id>.desktop-released.json" (lowercased), else nil.
-    static func markerID(_ leaf: String) -> String? {
-        let suffix = ".desktop-released.json"
-        guard leaf.count > suffix.count, leaf.lowercased().hasSuffix(suffix) else { return nil }
-        let id = String(leaf.dropLast(suffix.count)).lowercased()
-        return id.contains("/") ? nil : id
-    }
-
     /// A retention marker of Claude Code's directly in a project's folder: "transcripts/<project>/<session>.desktop-released.json".
     static func marker(of rel: String) -> (project: String, id: String)? {
         let c = rel.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard c.count == 3, c[0] == "transcripts", let id = markerID(c[2]) else { return nil }
+        guard c.count == 3, c[0] == "transcripts", let id = ExportCommon.markerID(c[2]) else { return nil }
         return (c[1], id)
     }
 
@@ -831,7 +597,7 @@ enum SessionsExport {
         pv.projects = byProject.map { key, value in
             var p = value
             p.name = projectWords(key, sample: sampleFor[key])
-            p.cwd = sampleFor[key].flatMap { cwd(inTranscript: $0) }
+            p.cwd = sampleFor[key].flatMap { ExportCommon.cwd(inTranscript: $0) }
             return p
         }.sorted { $0.sessions != $1.sessions ? $0.sessions > $1.sessions : $0.name < $1.name }
         guard let sp = setupPreview(part, cancel: cancel, progress: progress) else { return nil }
@@ -849,25 +615,9 @@ enum SessionsExport {
     /// "~/projects/app" for a project folder of Claude Code's (its name is the path with / and . turned into -): the folder
     /// the sessions ran in when a transcript says so, else the name read back as a path.
     static func projectWords(_ folder: String, sample: String?) -> String {
-        if let s = sample, let cwd = cwd(inTranscript: s) { return tilde(cwd) }
+        if let s = sample, let cwd = ExportCommon.cwd(inTranscript: s) { return tilde(cwd) }
         let guess = folder.hasPrefix("-") ? "/" + folder.dropFirst().replacingOccurrences(of: "-", with: "/") : folder
         return tilde(guess)
-    }
-
-    /// The folder a transcript's first lines say it ran in.
-    static func cwd(inTranscript path: String) -> String? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        var buf = [UInt8](repeating: 0, count: 64 << 10)
-        let n = pread(fd, &buf, buf.count, 0)
-        guard n > 0 else { return nil }
-        let text = String(decoding: buf[0..<n], as: UTF8.self)
-        guard let re = try? NSRegularExpression(pattern: #""cwd"\s*:\s*"((?:[^"\\]|\\.)*)""#),
-              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), m.numberOfRanges > 1,
-              let r = Range(m.range(at: 1), in: text) else { return nil }
-        guard let v = try? JSONDecoder().decode(String.self, from: Data(("\"" + text[r] + "\"").utf8)), v.hasPrefix("/") else { return nil }
-        return v
     }
 
     // MARK: making the file
@@ -951,15 +701,7 @@ enum SessionsExport {
     static func rootName(for names: [String], now: Date = Date()) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
         let what = names.count == 1 ? (names[0].hasPrefix("Claude ") ? String(names[0].dropFirst(7)) : names[0]) : "all profiles"
-        return plainFileName("cl_audit \(what) \(f.string(from: now))")
-    }
-
-    /// A name for a file: letters, digits, spaces and - _ . only.
-    static func plainFileName(_ s: String) -> String {
-        let ok = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " -_."))
-        var out = String(String.UnicodeScalarView(s.unicodeScalars.map { ok.contains($0) ? $0 : "-" }))
-        while out.hasPrefix(".") { out.removeFirst() }
-        return out.isEmpty ? "cl_audit export" : String(out.prefix(120))
+        return ExportCommon.plainFileName("cl_audit \(what) \(f.string(from: now))")
     }
 
     /// Makes the file. `progress` is told what it is doing and how far (0...1); `cancel` stops it between files and kills
@@ -1155,7 +897,7 @@ enum SessionsExport {
             func make(_ volname: String) throws -> (status: Int32, err: String) {
                 let args = ["create", "-srcfolder", root.deletingLastPathComponent().path, "-volname", volname, "-fs", "APFS", "-format", "UDZO",
                             "-encryption", "AES-256", "-stdinpass", "-quiet", tmp.path]
-                guard let r = Tool.run(SessionsExport.hdiutilPath, args, stdin: Data(npw.utf8), secret: npw, cancel: cancel, poll: watch) else { throw ArchiveError("hdiutil couldn't start.") }
+                guard let r = Tool.run(ExportCommon.hdiutilPath, args, stdin: Data(npw.utf8), secret: npw, cancel: cancel, poll: watch) else { throw ArchiveError("hdiutil couldn't start.") }
                 if r.cancelled { throw ArchiveError("Stopped.") }
                 return (r.status, r.err.trimmingCharacters(in: .whitespacesAndNewlines))
             }
@@ -1717,11 +1459,11 @@ enum SessionsExport {
         // the folder the archive holds everything in: its name can carry an address as a file name writes it ("bob-example.com")
         let topLow = root.lastPathComponent.lowercased()
         if wantedIDs.contains(where: { has(topLow, $0) }) { return "an account id in the name of the export's folder" }
-        if wantedMails.contains(where: { has(topLow, $0) || has(topLow, plainFileName($0).lowercased()) }) { return "an address in the name of the export's folder" }
+        if wantedMails.contains(where: { has(topLow, $0) || has(topLow, ExportCommon.plainFileName($0).lowercased()) }) { return "an address in the name of the export's folder" }
         for rel in inTranscripts {
             let low = rel.lowercased()
             if wantedIDs.contains(where: { has(low, $0) }) { return "an account id in the name of \((rel as NSString).lastPathComponent)" }
-            if wantedMails.contains(where: { has(low, $0) || has(low, plainFileName($0).lowercased()) }) { return "an address in the name of \((rel as NSString).lastPathComponent)" }
+            if wantedMails.contains(where: { has(low, $0) || has(low, ExportCommon.plainFileName($0).lowercased()) }) { return "an address in the name of \((rel as NSString).lastPathComponent)" }
         }
         for rel in files {
             let path = (root.path as NSString).appendingPathComponent(rel)

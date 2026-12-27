@@ -758,10 +758,25 @@ enum SessionsImport {
                       sameMac: export.machine == InstallID.current)
     }
 
+    /// Why `hdiutil isencrypted` didn't answer, in words; nil: it did. A moment when macOS's disk image service is busy is said as that,
+    /// never as a file that isn't a disk image.
+    static func isEncryptedError(_ out: Tool.Output?) -> String? {
+        guard let out else { return "hdiutil couldn't start." }
+        guard out.status != 0 else { return nil }
+        let said = out.err.trimmingCharacters(in: .whitespacesAndNewlines)
+        if said.isEmpty { return "The disk image couldn't be checked (hdiutil gave no reason, status \(out.status))." }
+        let low = said.lowercased()
+        if ["resource busy", "temporarily unavailable", "device not configured", "no mountable file systems"].contains(where: { low.contains($0) }) {
+            return "The disk image couldn't be checked (\(String(said.prefix(160))))."
+        }
+        return "That isn't a disk image macOS can read."
+    }
+
     private static func openImage(_ file: URL, password: String?, work: URL, x: URL, cancel: @escaping () -> Bool, progress: ((String) -> Void)?) throws -> Opened {
         progress?("Opening the disk image")
-        guard let enc = Tool.run("/usr/bin/hdiutil", ["isencrypted", file.path]), enc.status == 0 else { throw ArchiveError("That isn't a disk image macOS can read.") }
-        guard enc.out.contains("encrypted: YES") else { throw ArchiveError("That disk image isn't encrypted. cl_audit makes only encrypted ones, so it isn't an export; refused.") }
+        let enc = Tool.run("/usr/bin/hdiutil", ["isencrypted", file.path])
+        if let why = isEncryptedError(enc) { throw ArchiveError(why) }
+        guard let enc, enc.out.contains("encrypted: YES") else { throw ArchiveError("That disk image isn't encrypted. cl_audit makes only encrypted ones, so it isn't an export; refused.") }
         guard let pw = password, !pw.isEmpty else { throw ArchiveError("password needed") }
         let mnt = work.appendingPathComponent("mnt")
         guard mkdir(mnt.path, 0o700) == 0 else { throw ArchiveError("The backups folder can't be written.") }
@@ -770,7 +785,7 @@ enum SessionsImport {
         let args = ["attach", "-stdinpass", "-readonly", "-nobrowse", "-noverify", "-noautofsck", "-noautoopen", "-mountpoint", mnt.path, file.path]
         // (the password is taken in its composed form, so one typed on another keyboard or Mac is the same one)
         let npw = pw.precomposedStringWithCanonicalMapping
-        guard let a = Tool.run(SessionsExport.hdiutilPath, args, stdin: Data(npw.utf8), secret: npw, cancel: cancel) else { throw ArchiveError("hdiutil couldn't start.") }
+        guard let a = Tool.run(ExportCommon.hdiutilPath, args, stdin: Data(npw.utf8), secret: npw, cancel: cancel) else { throw ArchiveError("hdiutil couldn't start.") }
         if a.cancelled { throw ArchiveError("Stopped.") }
         guard a.status == 0 else {
             let why = a.err.lowercased()
@@ -1474,7 +1489,7 @@ enum SessionsImport {
         var missing = 0
         for (project, v) in byProject {
             let path: String
-            if let cwd = SessionsExport.cwd(inTranscript: v.sample) { path = cwd }
+            if let cwd = ExportCommon.cwd(inTranscript: v.sample) { path = cwd }
             else { path = project.hasPrefix("-") ? "/" + project.dropFirst().replacingOccurrences(of: "-", with: "/") : project }
             var isDir: ObjCBool = false
             if !(FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue) { missing += v.sessions }

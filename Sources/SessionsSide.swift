@@ -279,7 +279,7 @@ enum SideFiles {
     /// Reads the side files of `sessions` from the Claude Code folder `codeDir`; with `out`, writes the carried ones under out/side/<dir>/
     /// and returns the part for side.json. `keys`: a file (or history line) with a key in it is left out, unless kept. Nothing in the
     /// Claude Code folder is ever written.
-    static func gather(codeDir: String, sessions refs: [SessionRef], kinds: Kinds, keys: SessionsExport.Keys, dir: String, out: URL?,
+    static func gather(codeDir: String, sessions refs: [SessionRef], kinds: Kinds, keys: ExportKeys, dir: String, out: URL?,
                        itemBudget: Int = maxItems, cancel: () -> Bool = { false }) -> (part: Part, preview: Preview)? {
         var part = Part(dir: dir)
         var pv = Preview()

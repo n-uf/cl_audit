@@ -4,6 +4,12 @@
 
 import AppKit
 
+/// Where an icon stands: its screen (an index into NSScreen.screens) and its left edge.
+struct MenuBarPlace: Equatable {
+    var screen: Int
+    var minX: CGFloat
+}
+
 /// One status item, as MenuBarItems and the Capacity item see it.
 protocol MenuBarSlot: AnyObject {
     /// Shown in the bar or not (NSStatusItem.isVisible): a hidden item keeps its place in the order.
@@ -11,7 +17,7 @@ protocol MenuBarSlot: AnyObject {
     /// The status item to draw on; nil where nothing is drawn (a check).
     var item: NSStatusItem? { get }
     /// Where macOS shows it now (its screen and left edge); nil: not placed (hidden, or macOS hasn't put it up yet).
-    var place: MenuBarOrder.Place? { get }
+    var place: MenuBarPlace? { get }
 }
 
 protocol MenuBarHost {
@@ -30,10 +36,10 @@ struct StatusBarHost: MenuBarHost {
         init(_ i: NSStatusItem) { statusItem = i }
         var isVisible: Bool { get { statusItem.isVisible } set { statusItem.isVisible = newValue } }
         var item: NSStatusItem? { statusItem }
-        var place: MenuBarOrder.Place? {
+        var place: MenuBarPlace? {
             let screens = NSScreen.screens
             guard let w = statusItem.button?.window, w.isVisible, let s = w.screen, let i = screens.firstIndex(of: s), s.frame.intersects(w.frame) else { return nil }
-            return MenuBarOrder.Place(screen: i, minX: w.frame.minX)
+            return MenuBarPlace(screen: i, minX: w.frame.minX)
         }
     }
 

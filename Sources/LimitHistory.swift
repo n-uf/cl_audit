@@ -3,7 +3,7 @@
 //  1. Snapshots: on every good, confirmed reading one small record per profile (time, 5-hour %, week %, their reset times, and
 //     a short hash of the account the numbers belong to), kept in usage-n-uf/limit-history/<id>.json, owner-only. Only the
 //     current week and the one before stay. No address, token or message text is ever written.
-//  2. The join: a window's percent change next to the replies in it (Stats.swift's Reply, from the session files) as
+//  2. The join: a window's percent change next to the replies in it (Reply.swift, read from the session files by Stats.swift) as
 //     "likely drivers". The percent is Anthropic's and the tokens are Claude Code's own files, so they never match
 //     exactly: the result ranks by token share and says so (`LimitDrivers.caveat`), it never claims an exact split.
 //  3. Pace: whether the rate of the last hour or two reaches 100% before the reset (a straight line through the snapshots).

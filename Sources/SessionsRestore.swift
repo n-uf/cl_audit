@@ -488,7 +488,7 @@ enum SessionsRestore {
         var backupMarkers: [String: [String]] = [:], sessionFolders = Set<String>()
         for c in items {
             let rel = Array(c.dropFirst())
-            if rel.count == 2, let id = SessionsExport.markerID(rel[1]) { backupMarkers[rel[0] + "/" + id] = c }
+            if rel.count == 2, let id = ExportCommon.markerID(rel[1]) { backupMarkers[rel[0] + "/" + id] = c }
             if rel.count >= 3 { sessionFolders.insert(rel[0] + "/" + rel[1].lowercased()) }
         }
         func facts(_ src: (fd: Int32, st: stat), project: String, leaf: String) -> Retention.Transcript {
@@ -514,7 +514,7 @@ enum SessionsRestore {
             if skipMemory, isMemory(rel) { continue }                       // left out: listed (memoryFiles), never written
             if !skipSessions.isEmpty, skipSessions.contains(session) { continue }     // a scheduled task's session: transcript and folder stay out
             // Claude Code's retention marker (<session>.desktop-released.json): written only with its transcript, below
-            if rel.count == 2, SessionsExport.markerID(leaf) != nil { markers.append(c); continue }
+            if rel.count == 2, ExportCommon.markerID(leaf) != nil { markers.append(c); continue }
             guard let src = reader.file(c) else { continue }
             defer { close(src.fd) }
             let piece = Piece(kind: top ? .transcript : .file, rel: c, base: .code, dirs: ["projects"] + rel.dropLast(), leaf: leaf, bytes: Int64(src.st.st_size))
@@ -559,7 +559,7 @@ enum SessionsRestore {
         // takes both back, as pieces of the same run
         for c in markers {
             let rel = Array(c.dropFirst()), leaf = rel.last!
-            guard let id = SessionsExport.markerID(leaf), rel.count == 2,
+            guard let id = ExportCommon.markerID(leaf), rel.count == 2,
                   p.transcripts.contains(where: { $0.dirs == ["projects", rel[0]] && $0.leaf.lowercased() == id + ".jsonl" }),
                   let src = reader.file(c) else { continue }
             defer { close(src.fd) }
@@ -1153,7 +1153,7 @@ enum SessionsRestore {
                 }
             }
             // a retention marker only with its transcript made by this run (the plan saw it planned; it may have appeared since)
-            if piece.kind == .file, let id = SessionsExport.markerID(piece.leaf), !written.contains((piece.dirs + [id + ".jsonl"]).joined(separator: "/")) {
+            if piece.kind == .file, let id = ExportCommon.markerID(piece.leaf), !written.contains((piece.dirs + [id + ".jsonl"]).joined(separator: "/")) {
                 done += 1; progress?(done, total); continue
             }
             guard let tree = code, let f = reader.file(piece.rel) else { throw stopped("A file in the backup changed while restoring; stopped. What is back is kept.") }
