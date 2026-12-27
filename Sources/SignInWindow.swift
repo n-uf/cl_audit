@@ -7,7 +7,7 @@
 // - cl_audit's own work folder (Application Support/usage-n-uf/sign-in: the script, its status files, Terminal's settings file
 //   "cl_audit sign-in.terminal"), never a Claude Code folder, and its guard (FolderGuard, asked once, as openLogin does);
 // - the app's verified word: the folder's sign-in read the way the agent reads it (KeychainSignIn) and asked of
-//   Anthropic's profile endpoint, the same call the agent makes for the numbers (UsageReader.request). Never a token out of
+//   Anthropic's profile endpoint, the same call the agent makes for the numbers (DirectTransport.oauthRequest). Never a token out of
 //   this file, nowhere logged;
 // - the account wanted, with the organisation cl_audit knows (a seat of the profile with that address), else its address;
 // - the outcomes in cl_audit's words (SignInSaid), which a page shows in place of its own: an unconfirmed sign-in is never
@@ -256,7 +256,7 @@ enum SignInWindow {
         guard case let .signedIn(credential) = KeychainSignIn.read(folder, tool: KeychainSignIn.runSecurity) else { return nil }
         final class Box: @unchecked Sendable { var account: SignedInAccount? }
         let box = Box(), done = DispatchSemaphore(value: 0), mutex = NSLock()
-        DirectTransport.send(UsageReader.request("profile", credential)) { data, resp, err in
+        DirectTransport.send(DirectTransport.oauthRequest("profile", credential)) { data, resp, err in
             if err == nil && (resp as? HTTPURLResponse)?.statusCode == 200, let data {
                 mutex.lock(); box.account = SignedInAccount.server(data); mutex.unlock()
             }

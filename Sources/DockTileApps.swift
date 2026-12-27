@@ -97,25 +97,24 @@ struct TileTracker {
 
 // MARK: - from the app's profile to the plug-in's
 
-extension PluginProfile {
+extension AccountEntry {
     /// The fields of a profile the Dock tile and its menu use, from the app's entry (the plug-in decodes the same ones from
     /// accounts.json: PluginProfile.init(from:)).
-    init(_ e: AccountEntry) {
-        self.init(id: e.id, name: e.name, label: e.label)
-        style = e.style; timeGone = e.timeGone; pollMinutes = e.pollMinutes; color = e.color; frame = e.frame; accent = e.accent
-        windowDot = e.windowDot; claudeWindow = e.claudeWindow; windowFollowsDock = e.runs.windowFollowsDock
+    var pluginProfile: PluginProfile {
+        var p = PluginProfile(id: id, name: name, label: label)
+        p.style = style; p.timeGone = timeGone; p.pollMinutes = pollMinutes; p.color = color; p.frame = frame; p.accent = accent
+        p.windowDot = windowDot; p.claudeWindow = claudeWindow; p.windowFollowsDock = runs.windowFollowsDock
+        return p
     }
-}
 
-extension AccountEntry {
     /// What decides the profile's face besides its record, in cl_kit's terms (ProfileLook).
-    var look: ProfileLook { PluginProfile(self).look }
+    var look: ProfileLook { pluginProfile.look }
 }
 
 extension TileModel {
     /// A profile's Dock icon face from its one value (ProfileShow): the Dock icon app draws this (the plug-in draws the same
     /// face from the record: TileModel.face(_:record:windowOpen:)).
     static func face(_ e: AccountEntry, _ show: ProfileShow, windowOpen: Bool, now: Date = Date()) -> TileModel {
-        face(PluginProfile(e), show.display, windowOpen: windowOpen, ended: show.planEnded, now: now)
+        face(e.pluginProfile, show.display, windowOpen: windowOpen, ended: show.planEnded, now: now)
     }
 }

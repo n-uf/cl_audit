@@ -676,11 +676,11 @@ do {
     looks.style = .twinRings; looks.color = .teal; looks.frame = .pink; looks.accent = .blue; looks.windowDot = false
     looks.pollMinutes = 15; looks.dockOpensClaude = true
     try! Store.save([looks])
-    check(PluginProfile.load(id) == PluginProfile(looks) && PluginProfile.load(id)?.windowFollowsDock == true && PluginProfile.load("nobody") == nil,
+    check(PluginProfile.load(id) == looks.pluginProfile && PluginProfile.load(id)?.windowFollowsDock == true && PluginProfile.load("nobody") == nil,
           "the plug-in's profile from accounts.json is the app's entry's (style, colours, frame, poll, window dot, window, Open Claude)")
     looks.dockOpensClaude = false
     try! Store.save([looks])
-    check(PluginProfile.load(id) == PluginProfile(looks) && PluginProfile.load(id)?.windowFollowsDock == false,
+    check(PluginProfile.load(id) == looks.pluginProfile && PluginProfile.load(id)?.windowFollowsDock == false,
           "…Open Claude off: the window follows no Dock icon, in the plug-in as in the app")
     // a profiles file from before Open Claude: the plug-in reads the old click and Opens from by the app's own rule
     for (extra, want) in [(#""clickAction":"peekThenOpen","windowFollowsDock":false"#, true), (#""clickAction":"open""#, true),
@@ -689,7 +689,7 @@ do {
         let old = #"{"accounts":[{"id":"\#(id)","name":"Dock""# + (extra.isEmpty ? "" : "," + extra) + "}]}"
         try! Data(old.utf8).write(to: Store.configURL)
         let app = (try? JSONDecoder().decode(ConfigFile.self, from: Data(old.utf8)))?.accounts.first
-        check(PluginProfile.load(id)?.windowFollowsDock == want && app?.runs.windowFollowsDock == want && app.map { PluginProfile($0) } == PluginProfile.load(id),
+        check(PluginProfile.load(id)?.windowFollowsDock == want && app?.runs.windowFollowsDock == want && app?.pluginProfile == PluginProfile.load(id),
               "an older profiles file (\(extra.isEmpty ? "nothing stored" : extra)): the plug-in and the app agree, Open Claude \(want ? "on" : "off")")
         // what a click does: on a stopped tile it starts the app, which opens Claude when the plug-in says so; on a running
         // one the app opens Claude by the same rule (after the usage, or at once for the old Click ▸ Open Claude)
@@ -702,7 +702,7 @@ do {
     try! Store.save([looks])
     var hidden = looks; hidden.iconHidden = true
     try! Store.save([hidden])
-    check(PluginProfile.load(id) == PluginProfile(hidden) && PluginProfile.load(id)?.windowFollowsDock == false,
+    check(PluginProfile.load(id) == hidden.pluginProfile && PluginProfile.load(id)?.windowFollowsDock == false,
           "…Usage in the Dock off: the window follows no Dock icon, as ProfileRuns says")
     // an entry the app's decoder refuses (a style it doesn't know) still draws, from defaults
     let odd = #"{"accounts":[{"id":"\#(id)","name":"Dock","style":"nope","pollMinutes":"x"},{"name":"no id"}]}"#
@@ -716,13 +716,13 @@ do {
     var unnamed = e; unnamed.name = ""; unnamed.label = ""
     for (what, entry) in [("no Claude window, no label", plain), ("no name, no label", unnamed)] {
         try! Store.save([entry])
-        check(PluginProfile.load(id) == PluginProfile(entry) && PluginProfile.load(id)?.shortLabel == Account.label(entry),
+        check(PluginProfile.load(id) == entry.pluginProfile && PluginProfile.load(id)?.shortLabel == Account.label(entry),
               "the plug-in's profile from accounts.json is the app's entry's: \(what)")
         try? fm.removeItem(at: Store.configURL)
     }
     // the defaults: a bare entry decodes to the same profile in the app and in the plug-in (catches a default drifting)
     let bare = Data(#"{"id":"x"}"#.utf8)
-    check((try? JSONDecoder().decode(AccountEntry.self, from: bare)).map { PluginProfile($0) } == (try? JSONDecoder().decode(PluginProfile.self, from: bare)),
+    check((try? JSONDecoder().decode(AccountEntry.self, from: bare))?.pluginProfile == (try? JSONDecoder().decode(PluginProfile.self, from: bare)),
           "a bare {\"id\":\"x\"}: the app's defaults and the plug-in's are the same")
     saveProfiles()
     // the face: the same from the record (the plug-in) as from ProfileShow (the Dock icon app)
@@ -759,35 +759,35 @@ do {
         ("five full", record(five: 100), "DOCK|Optional(100.0)|Optional(40.0)|false|bars|false|orange|nil"),
         ("no record", nil, "DOCK|nil|nil|true|bars|false|orange|nil")]
     for (name, r, expect) in golden {
-        let w = words(TileModel.face(PluginProfile(e), record: r, windowOpen: false, now: now))
+        let w = words(TileModel.face(e.pluginProfile, record: r, windowOpen: false, now: now))
         check(w.hasPrefix(expect), "the plug-in's face, \(name): \(w)")
     }
-    check(TileModel.face(PluginProfile(e), record: record(five: 100), windowOpen: false, now: now).countdown?.footer == "5H FULL"
-          && TileModel.face(PluginProfile(e), record: pastFull, windowOpen: false, now: now).countdown == nil,
+    check(TileModel.face(e.pluginProfile, record: record(five: 100), windowOpen: false, now: now).countdown?.footer == "5H FULL"
+          && TileModel.face(e.pluginProfile, record: pastFull, windowOpen: false, now: now).countdown == nil,
           "the countdown while the 5-hour limit is full, none once its reset has passed")
     // the plan ended: the face says "ended" in place of its bars (every style), from the record and from the app's value alike
     for style in [IconStyle.bars, .rings, .number, .pace, .gauge] {
         var ent = e; ent.style = style
-        let plug = TileModel.face(PluginProfile(ent), record: noPlanRecord, windowOpen: false, now: now)
+        let plug = TileModel.face(ent.pluginProfile, record: noPlanRecord, windowOpen: false, now: now)
         let app = TileModel.face(ent, ProfileShow.of(ent, raw: noPlanRecord, now: now), windowOpen: false, now: now)
         check(plug.ended && app.ended && plug.fiveHour == nil && plug.weekly == nil && plug.countdown == nil,
               "the plan ended: the Dock face (\(style)) is the ended face, from the plug-in's record and the app's value")
     }
-    check(!TileModel.face(PluginProfile(e), record: record(), windowOpen: false, now: now).ended
-          && !TileModel.face(PluginProfile(e), record: nil, windowOpen: false, now: now).ended,
+    check(!TileModel.face(e.pluginProfile, record: record(), windowOpen: false, now: now).ended
+          && !TileModel.face(e.pluginProfile, record: nil, windowOpen: false, now: now).ended,
           "numbers, or no record: the face is not the ended one")
     // the ended face is drawn: label and "ended" over the plain tile, whatever the style (never the style's own picture)
     func tilePixels(_ m: TileModel) -> Data? { Painter.png(m, pixels: 128) }
-    let endedBars = tilePixels(TileModel.face(PluginProfile(e), record: noPlanRecord, windowOpen: false, now: now))
+    let endedBars = tilePixels(TileModel.face(e.pluginProfile, record: noPlanRecord, windowOpen: false, now: now))
     var ringsEntry = e; ringsEntry.style = .rings
-    let endedRings = tilePixels(TileModel.face(PluginProfile(ringsEntry), record: noPlanRecord, windowOpen: false, now: now))
-    check(endedBars != nil && endedBars == endedRings && endedBars != tilePixels(TileModel.face(PluginProfile(e), record: record(five: nil, week: nil), windowOpen: false, now: now)),
+    let endedRings = tilePixels(TileModel.face(ringsEntry.pluginProfile, record: noPlanRecord, windowOpen: false, now: now))
+    check(endedBars != nil && endedBars == endedRings && endedBars != tilePixels(TileModel.face(e.pluginProfile, record: record(five: nil, week: nil), windowOpen: false, now: now)),
           "the ended face looks the same in every style, and not like a tile with no numbers")
     for entry in [e, looks] {
         for (name, r) in cases {
             for open in [false, true] {
                 let app = TileModel.face(entry, ProfileShow.of(entry, raw: r, now: now), windowOpen: open, now: now)
-                let plug = TileModel.face(PluginProfile(entry), record: r, windowOpen: open, now: now)
+                let plug = TileModel.face(entry.pluginProfile, record: r, windowOpen: open, now: now)
                 check(words(app) == words(plug), "the plug-in's face is the app's: \(name), window \(open): \(words(plug)) vs \(words(app))")
             }
         }

@@ -177,7 +177,7 @@ struct SwitchFacts {
 
     private func box(_ s: StandbyAccount, _ view: AccountView) -> SwitchValue.Standby {
         SwitchValue.Standby(id: s.id, address: s.label, plan: s.plan.map(Account.planWords), words: SwitchPage.boxWords(s, name: name),
-                            missing: s.id == AccountEntry.codeStandbyID ? entry.codeTargetMissing(view) : nil, known: s.seat != nil)
+                            missing: s.id == AccountEntry.codeStandbyID ? SwitchOffer.codeTargetMissing(of: entry, view: view) : nil, known: s.seat != nil)
     }
 
     private func sessionWords(_ p: SwitchPlan?, from: String) -> String {

@@ -736,17 +736,7 @@ final class UsageReader {
         send(.signInRecordChanged(now: Date(), floor: Self.watchFloor))
     }
 
-    static func request(_ path: String, _ credential: DirectCredential) -> URLRequest {
-        var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/\(path)")!)
-        credential.withAccessToken { req.setValue("Bearer \($0)", forHTTPHeaderField: "Authorization") }
-        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("usage-dock/0.1", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 20
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.httpShouldHandleCookies = false
-        return req
-    }
+    static func request(_ path: String, _ credential: DirectCredential) -> URLRequest { DirectTransport.oauthRequest(path, credential) }
 
     /// The kept sign-in's account, from Anthropic's profile endpoint; the answer goes to the machine (dropped there when
     /// another folder or account is read since, or it was the old account's sign-in).
@@ -1020,8 +1010,9 @@ final class UsageReader {
             let c = UNMutableNotificationContent()
             // the 5-hour or weekly limit full holds the profile back: another of its accounts with room is offered, with
             // a Switch account… button (Switch.swift), never naming it: the one offer every place makes
-            // (AccountEntry.fullOffer: never the account in use); Fable's own limit doesn't hold it back
-            let offer = full && (key == "5h" || key == "wk") ? (Store.loadChecked()?.first { $0.id == id } ?? entry).fullOffer(view: inUse) : nil
+            // (SwitchOffer.fullOffer: never the account in use); Fable's own limit doesn't hold it back
+            let offer = full && (key == "5h" || key == "wk")
+                ? SwitchOffer.fullOffer(for: Store.loadChecked()?.first { $0.id == id } ?? entry, view: inUse) : nil
             if full {
                 c.title = "Claude \(account.name): \(fullName) full"
                 let back = resets.map { "Back \(Self.backWords($0)), in \(TimeWords.countdown($0))" } ?? "Reset time unknown"

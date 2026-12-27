@@ -6,7 +6,7 @@
 //   names them from here too (Store, Installer, ClQuick, Agent), so there is one spelling of each.
 // - NoticeNames: how those notices, and every other one between cl_audit's processes, are named.
 // - PluginProfile: the fields of a profile's entry in accounts.json the tile and its menu use, decoded leniently (an entry
-//   the app would refuse still draws, never nothing); the app makes one from its AccountEntry (PluginProfile(e)).
+//   the app would refuse still draws, never nothing); the app makes one from its AccountEntry (AccountEntry.pluginProfile).
 // - The one face: TileModel.face(profile, display, …), from the record through ProfileCore's ProfileDisplay.of.
 
 import AppKit
@@ -115,7 +115,7 @@ struct PluginProfile: Equatable {
 
 extension PluginProfile: Decodable {
     /// AccountEntry's keys for the fields the tile and its menu use. A new field the face or the menu reads must be added
-    /// here, to init(from:) and to PluginProfile(_ e:) (DockTileApps.swift); Checks/docktile compares the two.
+    /// here, to init(from:) and to AccountEntry.pluginProfile (DockTileApps.swift); Checks/docktile compares the two.
     private enum Keys: String, CodingKey {
         case id, name, label, style, timeGone, pollMinutes, color, frame, accent, windowDot, claudeWindow, iconHidden, dockOpensClaude, enabled
         case opensFromDock, clickAction, clickShowsDetails       // files before Open Claude (read, never written)

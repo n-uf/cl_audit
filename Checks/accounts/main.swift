@@ -1224,7 +1224,7 @@ do {
     check(words.count == 4 && words[1] == "just now" && words[3] == "just now" && words[0].hasSuffix("weeks ago"), "ago never traps: \(words)")
     var e = profile("cr", "~/.claude-cr", u1, standby: sb)
     e.id = "cr"
-    check(SwitchMenu.lines(e, now: t0).count == 3 && e.cardTrays(now: t0).count == 3, "the menus and the card draw them")
+    check(SwitchMenu.lines(e, now: t0).count == 3 && CardTray.trays(for: e, now: t0).count == 3, "the menus and the card draw them")
 
     // the default-profile move's Keep it never lists the old profile's own folder
     var old = profile("old", "~/.claude-old", u2); old.leftoverFolders = ["~/.claude-old-u3", "~/.claude-old"]
@@ -3484,7 +3484,7 @@ do {
 
     // ---- the finish line through the real SwitchRunner: Claude Code's folder is on ben already (a switch made elsewhere)
     // while the Claude app is still on ann, signed in to ann's Team organisation. Switch to Claude Code's own account
-    // (codeTarget) closes the window, moves the app's sessions from the app's own scope (AccountEntry.appLogin: ann's Team
+    // (codeTarget) closes the window, moves the app's sessions from the app's own scope (SwitchOffer.appLogin: ann's Team
     // organisation, never the standby entry's last one) to ben's, opens no sign-in (no Terminal script) and is reached at
     // once; the receipt is the finish line's, finished and linked, and the window it closed opens again
     let annF = seat(46, "ann-finish@example.com"), benF = seat(47, "ben-finish@example.com")
@@ -3496,12 +3496,12 @@ do {
     try! Store.save([fl])
     let mFL = SettingsModel()
     mFL.accounts = [fl]
-    let keepAppLogin = AccountEntry.appLogin, keepSettled = SwitchEngine.settled
-    AccountEntry.appLogin = { _ in AppSignIn.Login(account: annTeam.account, org: annTeam.organization, state: .known, source: "log", at: Date()) }
+    let keepAppLogin = SwitchOffer.appLogin, keepSettled = SwitchEngine.settled
+    SwitchOffer.appLogin = { _ in AppSignIn.Login(account: annTeam.account, org: annTeam.organization, state: .known, source: "log", at: Date()) }
     SwitchEngine.settled = { ClaudeWindow.afterSwitch($0, activate: false) }
     var flRec = StatusRecord(state: "ok"); flRec.loginEmail = benF.email; flRec.weekly = 12
     // (the reading with its account and organisation ids, so Claude Code's seat is known: the finish line's target is that seat)
-    flRec.resolved = AccountResolver.resolve(fl, among: [fl], app: AccountEntry.appLogin(fl), code: benF, loginEmail: benF.email,
+    flRec.resolved = AccountResolver.resolve(fl, among: [fl], app: SwitchOffer.appLogin(fl), code: benF, loginEmail: benF.email,
                                              loginAccount: benF.account, loginOrganization: benF.organization, names: [:])
     _ = Store.writeStatus(fl.id, flRec)
     put(entry(wdFL, annTeam, 971), #"{"sessionId":"local_\#(uuid(971))"}"#)     // the app's own scope: moves
@@ -3525,7 +3525,7 @@ do {
               "finish line: its receipt is the finish line's, from the app's seat, finished and linked: \(String(describing: rc?.from))")
         check(winOpened == [keyFL] && !SwitchMarker.blocks(Account(fl)), "finish line: the window closed for the move opened again once linked: \(winOpened)")
     } else { check(false, "finish line: Claude Code's own account is a target (codeTarget)") }
-    AccountEntry.appLogin = keepAppLogin; SwitchEngine.settled = keepSettled
+    SwitchOffer.appLogin = keepAppLogin; SwitchEngine.settled = keepSettled
     Store.removeStatus(fl.id)
 
     SettingsModel.applyInstalls = installs

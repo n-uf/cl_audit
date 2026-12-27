@@ -189,7 +189,7 @@ final class DockIconPanels {
 extension DockIconPanel {
     /// The icon's own menu (right-click), as its app draws it (IconHost/IconHost.swift): the same rows of the same profile.
     func profileMenu() -> NSMenu {
-        let p = PluginProfile(entry)
+        let p = entry.pluginProfile
         return DockTileMenu.menu(DockTileMenu.dockRows(p, windowOpen: DockTile.windowOpen(p.id), appRunning: true), light: TileColor.lamp(p.ownColor).color,
                                  target: self, action: #selector(NSObject.doesNotRecognizeSelector(_:)))
     }

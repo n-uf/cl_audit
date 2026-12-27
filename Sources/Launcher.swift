@@ -412,7 +412,7 @@ struct CardFacts {
 
     /// The Switch account menu, an NSMenu (SwitchAccountMenu.swift: its account rows are the kit's MenuAccountRowViews).
     func switchAccountMenu(_ actions: LauncherActions) -> SwitchAccountMenu {
-        let standby = row.entry.listed(by: row.view).cardTrays().map(\.offer.standby)
+        let standby = CardTray.trays(for: row.entry.listed(by: row.view)).map(\.offer.standby)
         let id = row.entry.id, row = row
         return SwitchAccountMenu(label: row.show.view.label, plan: row.show.plan,
                                  standby: standby.map { .init(key: AccountEntry.switchKey(id, $0.id), address: $0.label) },
@@ -448,7 +448,7 @@ struct CardFacts {
         v.windowInRow = row.entry.claudeWindow && notice?.signedOut != true      // (signed out or expired: it waits in ⋯ with Terminal)
         v.hasTerminal = !row.entry.usageOnly; v.terminalInRow = terminalInRow; v.terminalWords = terminalWords
         v.reset = showsReset ? LookOption(id: "reset", title: WeekReset.keyWords, help: WeekReset.help) : nil
-        v.showsSwitch = showsSwitch; v.hasStandby = !row.entry.listed(by: row.view).cardTrays().isEmpty
+        v.showsSwitch = showsSwitch; v.hasStandby = !CardTray.trays(for: row.entry.listed(by: row.view)).isEmpty
         return v
     }
 }

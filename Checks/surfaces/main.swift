@@ -15,6 +15,7 @@ import AppKit
 import ClaudeAuth
 @testable import CLUI
 import MenuRows
+import os
 import ProfileCore
 import Runs
 import SwiftUI
@@ -377,10 +378,10 @@ do {
         let listed = main.listed(by: want)
         let activeOnStandby = listed.standby.contains { $0.seat?.account == app.account }
         let menuKeys = SwitchMenu.lines(listed).map(\.key)
-        let trayKeys = listed.cardTrays().map(\.id)
+        let trayKeys = CardTray.trays(for: listed).map(\.id)
         let k2 = AccountEntry.switchKey("main", "k2")
         if app.account == u2.account {
-            check(!activeOnStandby && !menuKeys.contains(k2) && !trayKeys.contains(k2) && main.fullOffer()?.key != k2,
+            check(!activeOnStandby && !menuKeys.contains(k2) && !trayKeys.contains(k2) && SwitchOffer.fullOffer(for: main)?.key != k2,
                   "\(name): u2 (in use) is on no standby list: Settings, card trays, Dock and menu bar menus, Switch account ›, and never the full-limit offer")
         } else {
             check(listed.standby.map(\.id) == main.standby.map(\.id) && menuKeys.contains(k2), "\(name): the standby list is as it was")
@@ -1259,10 +1260,11 @@ do {
     do {
         let e5 = r5.e
         // the Claude app's own sign-in (its window's account and organisation), as AppSignIn reads it
-        var appLogin = AppSignIn.Login(account: ann.account, org: ann.organization, state: .known, source: "log", at: t0)
-        let keepLogin = AccountEntry.appLogin
-        AccountEntry.appLogin = { _ in appLogin }
-        defer { AccountEntry.appLogin = keepLogin }
+        let appLogin = OSAllocatedUnfairLock(initialState: AppSignIn.Login(account: ann.account, org: ann.organization, state: .known, source: "log", at: t0))
+        func signApp(_ l: AppSignIn.Login) { appLogin.withLock { $0 = l } }
+        let keepLogin = SwitchOffer.appLogin
+        SwitchOffer.appLogin = { _ in appLogin.withLock { $0 } }
+        defer { SwitchOffer.appLogin = keepLogin }
         check(e5.seat?.same(ben) == true && !e5.standby.contains { $0.seat?.same(ben) == true } && e5.standby.contains { $0.seat?.same(ann) == true },
               "05 followed: the seat is ben's, ann on standby, ben has no standby entry")
         var rec = StatusRecord(state: "ok"); rec.loginEmail = ben.email; rec.weekly = 12
@@ -1273,7 +1275,7 @@ do {
         _ = Store.writeStatus(e5.id, rec)
         let v = AccountView.of(rec)
         let target = e5.codeTarget(v)
-        check(v.codeRow == ben.email && target?.id == AccountEntry.codeStandbyID && target?.seat?.same(ben) == true && e5.appSeat(v)?.same(ann) == true,
+        check(v.codeRow == ben.email && target?.id == AccountEntry.codeStandbyID && target?.seat?.same(ben) == true && SwitchOffer.appSeat(of: e5, view: v)?.same(ann) == true,
               "05 followed: Claude Code's own account is the target (no standby entry), the Claude app's is ann: \(target?.id ?? "-")")
         func boxProps(_ v: Any) -> (tap: Bool, selected: Bool, litBadge: String?)? {
             let m = Mirror(reflecting: v)
@@ -1309,20 +1311,20 @@ do {
         // the app on ann's other organisation (its Team seat): the sessions go from the app's own folder, never the standby
         // entry's last organisation
         let annTeam = uuid(61)
-        appLogin.org = annTeam
+        appLogin.withLock { $0.org = annTeam }
         if case .success(let pt) = SwitchEngine.plan(e5, standby: target!, dataDir: wd, owned: []) {
             check(pt.finishLine && pt.from.account == ann.account && pt.from.organization == annTeam,
                   "05 followed: the app on ann's other organisation: the sessions go from that one (\(pt.from.organization ?? "-"))")
         } else { check(false, "05 followed: the plan with the app on ann's other organisation failed") }
-        check(e5.codeTargetMissing(v) == nil, "05 followed: everything the finish line needs is known: nothing said missing")
+        check(SwitchOffer.codeTargetMissing(of: e5, view: v) == nil, "05 followed: everything the finish line needs is known: nothing said missing")
         // the app on an account that is no standby of the profile (or not known): the target is still offered (the Terminal
         // row's key always opens the Switch page), and the page says what's missing; the switch refuses with those words
-        appLogin = AppSignIn.Login(account: uuid(14), org: uuid(54), state: .known, source: "log", at: t0)
+        signApp(AppSignIn.Login(account: uuid(14), org: uuid(54), state: .known, source: "log", at: t0))
         let vOther = AccountView.of(rec)
-        check(e5.codeTarget(vOther)?.id == AccountEntry.codeStandbyID && e5.codeTargetMissing(vOther) == AccountEntry.appSeatMissingWords,
+        check(e5.codeTarget(vOther)?.id == AccountEntry.codeStandbyID && SwitchOffer.codeTargetMissing(of: e5, view: vOther) == AccountEntry.appSeatMissingWords,
               "05 followed: the app's own sign-in not the record's active standby: still offered, the app's account said missing")
-        appLogin = AppSignIn.Login(account: nil, org: nil, state: .unknown, source: "unknown", at: nil)
-        check(e5.codeTarget(v)?.id == AccountEntry.codeStandbyID && e5.appSeat(v) == nil && e5.codeTargetMissing(v) == AccountEntry.appSeatMissingWords,
+        signApp(AppSignIn.Login(account: nil, org: nil, state: .unknown, source: "unknown", at: nil))
+        check(e5.codeTarget(v)?.id == AccountEntry.codeStandbyID && SwitchOffer.appSeat(of: e5, view: v) == nil && SwitchOffer.codeTargetMissing(of: e5, view: v) == AccountEntry.appSeatMissingWords,
               "05 followed: the app's sign-in unknown: still offered, the app's account said missing")
         do {
             let smMissing = SettingsModel(); smMissing.accounts = [e5, w0]
@@ -1336,7 +1338,7 @@ do {
         }
         // the folder's seat with no organisation: offered, the folder's account said missing
         var e5NoOrg = e5; e5NoOrg.seat?.organization = nil
-        check(e5NoOrg.codeTarget(v)?.id == AccountEntry.codeStandbyID && e5NoOrg.codeTargetMissing(v) == AccountEntry.codeSeatMissingWords,
+        check(e5NoOrg.codeTarget(v)?.id == AccountEntry.codeStandbyID && SwitchOffer.codeTargetMissing(of: e5NoOrg, view: v) == AccountEntry.codeSeatMissingWords,
               "05 followed: the folder's account without its organisation: still offered, Terminal's account said missing")
         check(AccountEntry.sameAccountWords == "The Claude app is on Terminal's account already. There's nothing to switch.",
               "the Switch page's words when the Claude app is on Terminal's account already")
@@ -1347,7 +1349,7 @@ do {
             oneRec.resolved = AccountResolver.resolve(e5, among: [e5, w0], app: .unknown, code: ben, loginEmail: ben.email, names: [:], now: t0)
             _ = Store.writeStatus(e5.id, oneRec)
             let vOne = AccountView.of(oneRec)
-            check(vOne.codeRow == nil && e5.codeTargetMissing(vOne) == AccountEntry.oneAccountWords
+            check(vOne.codeRow == nil && SwitchOffer.codeTargetMissing(of: e5, view: vOne) == AccountEntry.oneAccountWords
                   && AccountEntry.oneAccountWords == "Both are on one account already. There's nothing to switch.",
                   "05 followed, the split over: nothing to switch, said")
             let smOne = SettingsModel(); smOne.accounts = [e5, w0]
@@ -1357,7 +1359,7 @@ do {
                   "05 followed, the split over: a stale Switch page's start refuses, nothing started (no sign-in): \(rOne.phase)")
             _ = Store.writeStatus(e5.id, rec)
         }
-        appLogin = AppSignIn.Login(account: ann.account, org: ann.organization, state: .known, source: "log", at: t0)
+        signApp(AppSignIn.Login(account: ann.account, org: ann.organization, state: .known, source: "log", at: t0))
         // the agent never links a finish line's receipt before its move finished (a stop keeps Undo); once finished it may
         var fr = SwitchReceipt(id: SwitchLedger.receiptID(t0, e5.id), profile: e5.id, standby: AccountEntry.codeStandbyID, dataDir: wd,
                                from: SeatID(ann), to: SeatID(ben), started: t0)
@@ -1819,7 +1821,7 @@ do {
     // surfaces opt in to Terminal's numbers, which need to be known as Terminal's first)
     let unnamedShow = ProfileShow.of(e, raw: saved)
     check(posts.isEmpty && unnamedShow.display.split != nil && unnamedShow.display.usage == nil && unnamedShow.display.full == nil
-          && Store.status(for: e)?.weekly == nil && e.fullOffer(view: unnamedShow.view) == nil,
+          && Store.status(for: e)?.weekly == nil && SwitchOffer.fullOffer(for: e, view: unnamedShow.view) == nil,
           "the split with numbers of no named account: no full or back alert, no switch offer, no numbers for the profile: \(posts)")
     sr.stop()
     // the split with its reading's owner known (mo, Terminal's account): its numbers act under its name, so the full alert
@@ -2701,8 +2703,8 @@ do {
     check(fullPost?.key == AccountEntry.switchKey("qa", "kpat"),
           "the full alert offers pat, never mo (in use): \(fullPost.map { "\($0.title) → \($0.key ?? "none")" } ?? "no full alert")")
     // the profile's own full-limit offer is the alert's (the record is saved by now)
-    check(e.fullOffer()?.key == AccountEntry.switchKey("qa", "kpat") && e.fullOffer()?.key == fullPost?.key,
-          "the profile's offer is the alert's: \(e.fullOffer()?.key ?? "none")")
+    check(SwitchOffer.fullOffer(for: e)?.key == AccountEntry.switchKey("qa", "kpat") && SwitchOffer.fullOffer(for: e)?.key == fullPost?.key,
+          "the profile's offer is the alert's: \(SwitchOffer.fullOffer(for: e)?.key ?? "none")")
     // the split with Terminal's account full: the numbers are Terminal's (mo's), so the offer never names mo, though mo is
     // on standby (the app's account, pat, in use) and the least used by its last week; the menus' best is the same
     do {
@@ -2717,14 +2719,14 @@ do {
         let codeRow: (StandbyAccount) -> Bool = { v.isCodeRow(id: $0.seat?.account, email: $0.seat?.email ?? $0.email) }
         let lines = SwitchMenu.lines(q.listed(by: v), notOffered: codeRow, now: t0)
         check(v.codeRow == mo.email && AccountBook.best(q.listed(by: v).standby, now: t0)?.id == "kmo"
-              && q.fullOffer(view: v, now: t0)?.key == AccountEntry.switchKey("qb", "kq")
+              && SwitchOffer.fullOffer(for: q, view: v, now: t0)?.key == AccountEntry.switchKey("qb", "kq")
               && SwitchMenu.best(lines)?.key == AccountEntry.switchKey("qb", "kq") && lines.contains { $0.key == AccountEntry.switchKey("qb", "kmo") },
-              "the split, Terminal's account (mo) full: the offer and the menus' best are quinn, never mo (still listed): \(q.fullOffer(view: v, now: t0)?.key ?? "none")")
+              "the split, Terminal's account (mo) full: the offer and the menus' best are quinn, never mo (still listed): \(SwitchOffer.fullOffer(for: q, view: v, now: t0)?.key ?? "none")")
     }
     var onlyMo = e; onlyMo.standby = [e.standby[0]]
-    check(onlyMo.fullOffer() == nil, "only the account in use on standby: no offer anywhere")
+    check(SwitchOffer.fullOffer(for: onlyMo) == nil, "only the account in use on standby: no offer anywhere")
     var byAddress = e; byAddress.standby = [StandbyAccount(email: "lee@example.com", id: "klee")]
-    check(byAddress.fullOffer() == nil, "an account remembered by its address only is never offered")
+    check(SwitchOffer.fullOffer(for: byAddress) == nil, "an account remembered by its address only is never offered")
     r.stop()
 
     // the alerts act only on numbers that may act (the Headline): a reading confirmed 10 minutes after it was read (its
@@ -3096,7 +3098,7 @@ do {
     var standbyRec = StatusRecord(state: "ok"); standbyRec.loginEmail = u2.email; standbyRec.weekly = 77; standbyRec.updatedAt = now
     _ = Store.writeStatus("card~k2", standbyRec)
     let withStandby = card(rec(week: 100, weekIn: 3 * 3600), nil, "standby")
-    let trays = withStandby.row.entry.listed(by: withStandby.row.view).cardTrays().map(\.offer.standby.label)
+    let trays = CardTray.trays(for: withStandby.row.entry.listed(by: withStandby.row.view)).map(\.offer.standby.label)
     check(withStandby.row.limits.allSatisfy { $0.p != 77 } && trays == [u2.email!] && trays.allSatisfy { !$0.contains("%") },
           "standby: never the standby's numbers on the card; Switch account lists it by address only: \(trays)")
     Store.removeStatus("card~k2")
@@ -3439,7 +3441,7 @@ MainActor.assumeIsolated {
     // the full-limit offer: the own account is offered once and stays switchable (it is the profile's way back); the move
     // words are one string for every surface
     var onlyOwn = e; onlyOwn.standby = [k1]
-    let ownOffer = onlyOwn.fullOffer(view: AccountView.of(Store.status(for: onlyOwn, now: now)), now: now)
+    let ownOffer = SwitchOffer.fullOffer(for: onlyOwn, view: AccountView.of(Store.status(for: onlyOwn, now: now)), now: now)
     check(ownOffer?.key == backKey && ownOffer?.standby.seat != nil && SwitchOffer.moveBackWords == "move Claude Code back here",
           "fullOffer in a clash: the own account offered once, switchable")
     // the move-back's words: the Switch page says cat stays with its own profile and never calls it a standby account

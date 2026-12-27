@@ -157,10 +157,10 @@ struct CardTray: Identifiable {
     var id: String { offer.key }
 }
 
-extension AccountEntry {
+extension CardTray {
     /// The standby accounts the card's Switch account menu lists, in the order a full limit offers them (AccountBook.offerOrder).
-    func cardTrays(now: Date = Date()) -> [CardTray] {
-        switchOffers(now: now).map { CardTray(offer: $0) }
+    static func trays(for entry: AccountEntry, now: Date = Date()) -> [CardTray] {
+        SwitchOffer.all(for: entry, now: now).map { CardTray(offer: $0) }
     }
 }
 

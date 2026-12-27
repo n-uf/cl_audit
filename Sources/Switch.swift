@@ -8,6 +8,7 @@
 
 import AddressPrivacy
 import Foundation
+import os
 import ProfileCore
 
 /// A standby account the profile could switch to. A standby account isn't read, so it has no limits: only what is
@@ -42,9 +43,9 @@ extension AccountEntry {
     /// Claude Code's own account as a switch target, the finish line: Terminal's account whenever the record says the
     /// Claude app is on another (AccountView.codeRow) and no standby entry is it (then that entry is the target). Always
     /// offered, so the Terminal row's "Sign the Claude app in…" always opens the Switch page: when something the switch
-    /// needs isn't known, the page says what (codeTargetMissing) and the switch refuses to start. Its seat is the folder's
-    /// (the profile's seat) when that is Terminal's account, else none. A switch to it moves the Claude app's sessions to
-    /// it; there is no sign-in to open.
+    /// needs isn't known, the page says what (SwitchOffer.codeTargetMissing) and the switch refuses to start. Its seat is
+    /// the folder's (the profile's seat) when that is Terminal's account, else none. A switch to it moves the Claude app's
+    /// sessions to it; there is no sign-in to open.
     func codeTarget(_ v: AccountView) -> StandbyAccount? {
         guard let code = v.codeRow else { return nil }
         let s = seat.flatMap { v.isCodeSeat($0) ? $0 : nil }
@@ -54,45 +55,55 @@ extension AccountEntry {
         return StandbyAccount(email: s?.email ?? code, seat: s, addedAt: nil, id: Self.codeStandbyID)
     }
 
-    /// What a switch to Terminal's account (codeTarget) still needs to know, in one sentence, or nil when it can go: the
-    /// folder's account with its organisation (the sessions' folder to move to), and the Claude app's own account with
-    /// its organisation (the sessions' folder to move from), not Terminal's. The Switch page says it under the account,
-    /// and the switch refuses with it.
-    func codeTargetMissing(_ v: AccountView) -> String? {
-        // the split ended (a Switch page left open from before): both are on one account, nothing to switch
-        guard v.codeRow != nil else { return Self.oneAccountWords }
-        guard let s = seat, s.organization != nil, v.isCodeSeat(s) else { return Self.codeSeatMissingWords }
-        guard let app = appSeat(v) else { return Self.appSeatMissingWords }
-        return app.same(s) ? Self.sameAccountWords : nil
-    }
+    /// What such a switch may still lack, in words (SwitchOffer.codeTargetMissing).
     static let oneAccountWords = "Both are on one account already. There's nothing to switch."
     static let codeSeatMissingWords = "Terminal's account isn't fully known yet. Refresh now, then try again."
     static let appSeatMissingWords = "The Claude app's account isn't known yet. Open the Claude window once, then try again."
     static let sameAccountWords = "The Claude app is on Terminal's account already. There's nothing to switch."
+}
+
+extension SwitchOffer {
+    private static let login = OSAllocatedUnfairLock<@Sendable (AccountEntry) -> AppSignIn.Login>(initialState: { AppSignIn.cached(for: $0) })
 
     /// How the Claude app's sign-in is read for a profile (its window's account and organisation); checks give their own.
-    nonisolated(unsafe) static var appLogin: (AccountEntry) -> AppSignIn.Login = { AppSignIn.cached(for: $0) }
+    /// The lock guards only which reading is used; the reading itself runs outside it.
+    static var appLogin: @Sendable (AccountEntry) -> AppSignIn.Login {
+        get { login.withLock { $0 } }
+        set { login.withLock { $0 = newValue } }
+    }
 
     /// The Claude app's account as a seat, the sessions' folder its window uses: the app's own sign-in (its account and
     /// organisation, never a standby entry's last organisation), when it is the active account the record names and one of
     /// the profile's standby accounts. nil when any of that isn't known.
-    func appSeat(_ v: AccountView) -> Seat? {
-        let l = Self.appLogin(self)
+    static func appSeat(of e: AccountEntry, view v: AccountView) -> Seat? {
+        let l = appLogin(e)
         guard l.state == .known, let a = l.account, let o = l.org, AccountID.same(v.account, a),
-              let s = standby.first(where: { v.isActive($0) }) else { return nil }
+              let s = e.standby.first(where: { v.isActive($0) }) else { return nil }
         return Seat(account: a, organization: o, email: s.seat?.email ?? s.email)
     }
 
-    /// Its standby accounts in the order a full limit offers them (AccountBook.offerOrder: not known to be full first, the
-    /// least used by its last week, then the most recently in use).
-    func switchOffers(now: Date = Date()) -> [SwitchOffer] {
-        AccountBook.offerOrder(standby, now: now).map { SwitchOffer(profile: id, standby: $0) }
+    /// What a switch to Terminal's account (AccountEntry.codeTarget) still needs to know, in one sentence, or nil when it can
+    /// go: the folder's account with its organisation (the sessions' folder to move to), and the Claude app's own account with
+    /// its organisation (the sessions' folder to move from), not Terminal's. The Switch page says it under the account,
+    /// and the switch refuses with it.
+    static func codeTargetMissing(of e: AccountEntry, view v: AccountView) -> String? {
+        // the split ended (a Switch page left open from before): both are on one account, nothing to switch
+        guard v.codeRow != nil else { return AccountEntry.oneAccountWords }
+        guard let s = e.seat, s.organization != nil, v.isCodeSeat(s) else { return AccountEntry.codeSeatMissingWords }
+        guard let app = appSeat(of: e, view: v) else { return AccountEntry.appSeatMissingWords }
+        return app.same(s) ? AccountEntry.sameAccountWords : nil
     }
 
-    /// AccountBook.best over this entry's standby list as it is (fullOffer gives it the listed one: never the account in
+    /// A profile's standby accounts in the order a full limit offers them (AccountBook.offerOrder: not known to be full first,
+    /// the least used by its last week, then the most recently in use).
+    static func all(for e: AccountEntry, now: Date = Date()) -> [SwitchOffer] {
+        AccountBook.offerOrder(e.standby, now: now).map { SwitchOffer(profile: e.id, standby: $0) }
+    }
+
+    /// AccountBook.best over the entry's standby list as it is (fullOffer gives it the listed one: never the account in
     /// use); private, so no place picks over the raw list again.
-    private func bestOffer(now: Date = Date()) -> SwitchOffer? {
-        AccountBook.best(standby, now: now).map { SwitchOffer(profile: id, standby: $0) }
+    private static func best(for e: AccountEntry, now: Date) -> SwitchOffer? {
+        AccountBook.best(e.standby, now: now).map { SwitchOffer(profile: e.id, standby: $0) }
     }
 
     /// THE offer while a limit is full, for every place that makes one (the full-limit alert; the menus pick
@@ -101,11 +112,11 @@ extension AccountEntry {
     /// only is never it; no numbers are read for it. In the split (a switch waiting for the Claude app too) never Terminal's
     /// own account either: the full numbers are its (standbyRows). `view`: the account answer when the caller has a newer one
     /// than the saved record (the agent's reader, before it saves).
-    func fullOffer(view: AccountView? = nil, now: Date = Date()) -> SwitchOffer? {
-        let v = view ?? AccountView.of(Store.status(for: self, now: now))
-        var e = listed(by: v)
-        e.standby = standbyRows(by: v)
-        return e.bestOffer(now: now)
+    static func fullOffer(for entry: AccountEntry, view: AccountView? = nil, now: Date = Date()) -> SwitchOffer? {
+        let v = view ?? AccountView.of(Store.status(for: entry, now: now))
+        var e = entry.listed(by: v)
+        e.standby = entry.standbyRows(by: v)
+        return best(for: e, now: now)
     }
 }
 

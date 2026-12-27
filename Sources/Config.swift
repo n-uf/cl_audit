@@ -53,7 +53,7 @@ enum DesktopMode: String, Codable, Identifiable {
     /// The window a NEW profile gets: the usual Claude app when it uses ~/.claude (Claude Code's default folder, the one the
     /// usual app shares) and no profile has the usual app yet; its own window otherwise. Called only when a profile is made.
     static func forNew(configDir: String, standardTaken: Bool) -> DesktopMode {
-        !standardTaken && Account.isDefault(configDir: configDir) ? .standard : .separate
+        !standardTaken && FolderKey.canonical(configDir) == FolderKey.canonical("~/.claude") ? .standard : .separate
     }
 
     /// Whether a profile's Claude window has anything kept for turning it back on: always for the usual Claude app; for an
