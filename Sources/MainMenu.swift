@@ -2,15 +2,23 @@
 
 import AppKit
 
+/// What the menus ask of the app. The items name no target: whoever answers these (the app's delegate) is found when one is chosen.
+@objc protocol MainMenuActions {
+    func showSettingsWindow(_ note: Any?)
+    func showUninstall()
+    func showMainScreen()
+    func showLauncher()
+}
+
 /// App and Edit menus, so the settings window gets Quit and copy/paste shortcuts.
 enum MainMenu {
     static func install() {
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
         let app = NSMenu()
-        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettingsWindow), keyEquivalent: ",")
+        app.addItem(withTitle: "Settings…", action: #selector(MainMenuActions.showSettingsWindow), keyEquivalent: ",")
         app.addItem(.separator())
-        app.addItem(withTitle: "Uninstall cl_audit…", action: #selector(AppDelegate.showUninstall), keyEquivalent: "")
+        app.addItem(withTitle: "Uninstall cl_audit…", action: #selector(MainMenuActions.showUninstall), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Quit cl_audit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = app
@@ -28,8 +36,8 @@ enum MainMenu {
 
         let windowItem = NSMenuItem(); main.addItem(windowItem)
         let window = NSMenu(title: "Window")
-        window.addItem(withTitle: "Dashboard", action: #selector(AppDelegate.showMainScreen), keyEquivalent: "0")
-        window.addItem(withTitle: "Launcher", action: #selector(AppDelegate.showLauncher), keyEquivalent: "l")
+        window.addItem(withTitle: "Dashboard", action: #selector(MainMenuActions.showMainScreen), keyEquivalent: "0")
+        window.addItem(withTitle: "Launcher", action: #selector(MainMenuActions.showLauncher), keyEquivalent: "l")
         window.addItem(.separator())
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowItem.submenu = window

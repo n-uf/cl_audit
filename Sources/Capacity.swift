@@ -17,6 +17,17 @@ import Foundation
 import ProfileCore
 
 enum Capacity {
+    /// The person's choices (CapacityOptions.swift): the plan whose full week is 100%, where the card stands, when the menu bar item shows.
+    typealias ComparedPlan = CapacityComparedPlan
+    typealias Placement = CapacityPlacement
+    typealias MenuBarItem = CapacityMenuBarItem
+
+    /// "Ultra = 100% · Max = 50% · Pro = 10%": what each plan's full week is worth, against the compared plan.
+    static func planSizesLine(compared: ComparedPlan) -> String {
+        func percent(_ p: ComparedPlan) -> String { "\(Int((p.weeklyMultiple / compared.weeklyMultiple * 100).rounded()))%" }
+        return "Ultra = \(percent(.ultra)) · Max = \(percent(.max)) · Pro = \(percent(.pro))"
+    }
+
     /// A reading older than this is marked stale (the numbers still count).
     static let staleAfter: TimeInterval = 30 * 60
     /// An account that used less than this much of its week (in percent of its own week) is "full": nothing used this week.

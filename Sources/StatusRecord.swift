@@ -430,11 +430,7 @@ enum OldNumbers {
     static let offline = "offline"
 
     /// "14:02" today, "Mon 14:02" within the week, else "3 Dec 14:02".
-    static func time(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : now.timeIntervalSince(at) < 6 * 86400 ? "EEE HH:mm" : "d MMM HH:mm"
-        return f.string(from: at)
-    }
+    static func time(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String { ClaudeStatus.clock(at, now: now, calendar: calendar) }
 }
 
 /// How old a profile's numbers may be (Core/README.md), from its read interval in minutes: the one formula for every view.

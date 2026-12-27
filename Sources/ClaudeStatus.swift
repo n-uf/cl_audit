@@ -139,8 +139,12 @@ struct ClaudeStatus: Codable, Equatable {
         return nil
     }
 
-    /// "14:10" today, "Mon 14:10" within the week, else "3 Dec 14:10".
-    private static func clock(_ at: Date, now: Date, calendar: Calendar) -> String { OldNumbers.time(at, now: now, calendar: calendar) }
+    /// "14:10" today, "Mon 14:10" within the week, else "3 Dec 14:10" (OldNumbers.time says the numbers' own moments with it too).
+    static func clock(_ at: Date, now: Date, calendar: Calendar) -> String {
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = calendar.isDate(at, inSameDayAs: now) ? "HH:mm" : now.timeIntervalSince(at) < 6 * 86400 ? "EEE HH:mm" : "d MMM HH:mm"
+        return f.string(from: at)
+    }
 
     /// A problem that has ended, kept for 30 minutes so a stall just before isn't a mystery: its title and when the poll saw it end.
     struct Resolved: Codable, Equatable {

@@ -12,7 +12,7 @@ import audit_ui
 // (Agent.swift). A profile's Dock icon is another program, the small AuditIconHost (IconHost/), which cl_audit puts into each profile's
 // Dock icon app (Installer.install); what a click on one shows is the agent's (DockIconPanel.swift).
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
     lazy var manager = ManagerUI()          // the launcher palette and the main screen
     /// When cl_audit last came to the front: a Dock click that did this found its window behind others.
     var activatedAt = Date.distantPast
