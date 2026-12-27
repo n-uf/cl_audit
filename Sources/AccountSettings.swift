@@ -8,9 +8,6 @@ import audit_ui
 import CLUI
 import ProfileCore
 
-/// Changes the profile a page is of, from how it is now (never from an older copy of it).
-typealias EntryEdit = (_ change: (inout AccountEntry) -> Void) -> Void
-
 extension AccountSettings {
     /// `picked`: a standby account selected from the start (renders only).
     init(entry: AccountEntry, edit: @escaping EntryEdit, model: SettingsModel, width: CGFloat = 1280, picked: String? = nil) {
@@ -528,23 +525,7 @@ extension AccountSettings {
         return (active, .plain)
     }
 
-    /// The account the profile's current switch went for: the runner's goal while it has one going or just ended (nil for a
-    /// sign-in again); else (after a restart) the profile's newest switch: when it went to Claude Code's account (`code`,
-    /// id `codeAccount`), linked or still open, that account (the finish line: only the Claude app is left); when it is
-    /// still open and went to another, that one, by the standby entry it names, else by its account ("didn't finish").
-    /// nil otherwise: an older switch never names it, a closed one to another account neither, and a sign-in by hand has
-    /// none. A linked switch says it for a day after it was linked (the resolver's split keeps the same day): after that the
-    /// Claude app left on the other account is no longer "the finish line" of that switch.
-    static func switchTarget(goal: SwitchRunner.Goal?, newest: SwitchReceipt?, standby: [StandbyAccount],
-                             code: String?, codeAccount: String?, now: Date = Date()) -> String? {
-        if let g = goal { return g.standby == nil || g.wantedEmail.isEmpty ? nil : g.wantedEmail }
-        guard let r = newest, r.undone == nil, r.leftAsIs == nil else { return nil }
-        let linkedLately = r.linkedLately(now: now) ?? false
-        if let c = code, let id = codeAccount, AccountID.same(r.to.account, id), linkedLately || r.unfinished { return c }
-        guard r.unfinished else { return nil }
-        let s = standby.first { $0.id == r.standby } ?? standby.first { s in s.seat.map { r.to.same($0) } ?? false }
-        return s.map { $0.seat?.email ?? $0.email }
-    }
+    // (the account a switch went for: switchTarget, SwitchGoal.swift)
 
     /// The Forget… question for a standby account. An alert's text can't blur, so while addresses are hidden it says "hidden
     /// address" and the address itself sits in an accessory view that shows it after a click on it (AddressLabel,

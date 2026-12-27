@@ -90,6 +90,9 @@ enum DesktopMode: String, Codable, Identifiable {
     static func ownWords(_ profile: String) -> String { "\(profile)'s own window, opened from its Dock icon" }
 }
 
+/// Changes the profile a page is of, from how it is now (never from an older copy of it).
+typealias EntryEdit = (_ change: (inout AccountEntry) -> Void) -> Void
+
 struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
     var id: String
     var name: String

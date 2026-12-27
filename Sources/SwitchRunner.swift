@@ -41,16 +41,7 @@ protocol SwitchHost: AnyObject {
 final class SwitchRunner: ObservableObject {
     typealias Phase = SwitchPhase
 
-    /// A switch under way: the account wanted, and the account the folder was on when it began.
-    struct Goal: Equatable {
-        var standby: String?            // the standby account's id; nil: signing in again on the account in use
-        var wantedSeat: Seat?           // nil for an address remembered without a sign-in yet
-        var wantedEmail: String
-        var from: Seat?
-        var started: Date
-        /// Signing in again on the account already in use: the folder's account is the same before and after.
-        var again: Bool { standby == nil && from != nil }
-    }
+    typealias Goal = SwitchGoal
 
     enum Outcome: Equatable { case reached, other(Seat), timedOut }
 

@@ -511,7 +511,7 @@ enum LimitHistory {
     /// Whether Usage history is on (Settings ▸ General ▸ Privacy). The setting is the cl_audit app's: the agent is another
     /// process with its own preferences, so it reads the app's domain. Off: no session file is opened for any jump.
     static var historyOn: () -> Bool = {
-        if ProcessRole.isAgent { return UserDefaults(suiteName: Installer.managerID)?.object(forKey: DashboardPrefs.historyKey) as? Bool ?? true }
+        if ProcessRole.isAgent { return UserDefaults(suiteName: Installer.managerID)?.object(forKey: HistoryPrefs.historyKey) as? Bool ?? true }
         return StatsScanner.enabled
     }
 }

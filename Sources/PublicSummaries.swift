@@ -141,3 +141,49 @@ enum PublicSummaries {
         }
     }
 }
+
+/// widget.json: the look the widgets share, chosen in Settings ▸ General ▸ Widget. The widget draws by it (Widget/WidgetViews.swift).
+struct WidgetLook: Codable, Equatable {
+    enum Plate: String, Codable, CaseIterable, Identifiable {
+        case system, std, black, silver
+        var id: String { rawValue }
+        var title: String { self == .system ? "System" : rawValue.capitalized }
+    }
+    enum Design: String, Codable, CaseIterable, Identifiable {
+        case glow, rings, numbers, segments, pace
+        var id: String { rawValue }
+        var title: String { rawValue.capitalized }
+        var round: Bool { self == .rings || self == .numbers }
+    }
+
+    /// How Pace and Segments draw how much of a limit's window has gone ("Time gone"): the tick across the bar, or a thin bar
+    /// above it. (The widget is its own build, so it has its own copy of the app's TimeGone; the same raw values.)
+    enum TimeGone: String, Codable, CaseIterable, Identifiable {
+        case mark, bar
+        var id: String { rawValue }
+        var title: String { self == .mark ? "Mark" : "Bar" }
+    }
+
+    var plate: Plate = .system
+    var design: Design = .glow
+    var timeGone: TimeGone = .mark
+    /// The Time gone picker was used (`pickTimeGone`). A file that holds a Bar without this was written by a version that saved the
+    /// default Bar whatever was picked: it reads as Mark, the default now, so only a Bar picked since stays Bar.
+    var timeGoneChosen = false
+
+    init(plate: Plate = .system, design: Design = .glow, timeGone: TimeGone = .mark, timeGoneChosen: Bool = false) {
+        self.plate = plate; self.design = design; self.timeGone = timeGone; self.timeGoneChosen = timeGoneChosen
+    }
+
+    /// The picker's choice: the one place that records it.
+    mutating func pickTimeGone(_ t: TimeGone) { timeGone = t; timeGoneChosen = true }
+
+    private enum Keys: String, CodingKey { case plate, design, timeGone, timeGoneChosen }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        plate = (try? c.decodeIfPresent(Plate.self, forKey: .plate)) ?? .system
+        design = (try? c.decodeIfPresent(Design.self, forKey: .design)) ?? .glow
+        timeGoneChosen = (try? c.decodeIfPresent(Bool.self, forKey: .timeGoneChosen)) ?? false
+        timeGone = timeGoneChosen ? (try? c.decodeIfPresent(TimeGone.self, forKey: .timeGone)) ?? .mark : .mark
+    }
+}
