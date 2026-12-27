@@ -40,6 +40,46 @@ import os
 import ProfileCore
 import zlib
 
+// MARK: - what an unpacking watches
+
+/// What every loop that unpacks or copies looks at as it goes, and how far the last one came. (SessionsImport hands these on under its own
+/// name.)
+private enum UnpackWatch {
+    /// How many bytes the last zip's unpacking had written when it ended or was stopped.
+    static var peakUsed: Int64 {
+        get { peakUsedLock.withLock { $0 } }
+        set { peakUsedLock.withLock { $0 = newValue } }
+    }
+    private static let peakUsedLock = OSAllocatedUnfairLock<Int64>(initialState: 0)
+
+    /// cl_audit is quitting: loops that unpack or copy stop at their next step.
+    static var quitting: Bool {
+        get { quittingLock.withLock { $0 } }
+        set { quittingLock.withLock { $0 = newValue } }
+    }
+    private static let quittingLock = OSAllocatedUnfairLock(initialState: false)
+
+    /// A check's seam: what the volume says about its space (a disk that fills, a statfs that fails).
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var spaceSeam: ((String) -> (free: Int64, total: Int64)?)? {
+        get { spaceSeamLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            spaceSeamLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let spaceSeamLock = OSAllocatedUnfairLock<((String) -> (free: Int64, total: Int64)?)?>(uncheckedState: nil)
+
+    /// What the volume under `path` has free, and its size; nil when that can't be told.
+    static func volumeSpace(_ path: String) -> (free: Int64, total: Int64)? {
+        if let s = spaceSeam { return s(path) }
+        var fs = statfs()
+        guard statfs(path, &fs) == 0 else { return nil }
+        return (Int64(fs.f_bavail) * Int64(fs.f_bsize), Int64(fs.f_blocks) * Int64(fs.f_bsize))
+    }
+}
+
 // MARK: - reading a zip's central directory
 
 struct ZipIndex {
@@ -332,11 +372,11 @@ struct ZipIndex {
         let inBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: inCap), outBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: outCap)
         defer { inBuf.deallocate(); outBuf.deallocate() }
         var total: Int64 = 0, sinceRoom: Int64 = 0
-        func alive() throws { if cancel() || SessionsImport.quitting { throw Stop.stopped } }
+        func alive() throws { if cancel() || UnpackWatch.quitting { throw Stop.stopped } }
         func room() throws {
             try alive()
             // (if the disk can't be looked at any more, it is not unpacked on unguarded: it stops)
-            guard let v = SessionsImport.volumeSpace(dest.path) else { throw Stop.refused("The disk can't be looked at any more, so the unpacking stopped; refused.") }
+            guard let v = UnpackWatch.volumeSpace(dest.path) else { throw Stop.refused("The disk can't be looked at any more, so the unpacking stopped; refused.") }
             if v.free < floor { throw Stop.diskFull }
         }
         for e in entries.sorted(by: { $0.offset < $1.offset }) {
@@ -381,7 +421,7 @@ struct ZipIndex {
                 }
                 crc = ZipIndex.crc32(crc, p)
                 written += UInt64(p.count); total += Int64(p.count)
-                SessionsImport.peakUsed = total
+                UnpackWatch.peakUsed = total
             }
             var pos = start, remaining = e.csize
             if e.method == 0 {
@@ -514,10 +554,9 @@ enum SessionsImport {
     /// How many bytes the last zip's unpacking had written when it ended or was stopped (a check reads it: a bomb must stop
     /// at its declared size, so this stays small).
     static var peakUsed: Int64 {
-        get { peakUsedLock.withLock { $0 } }
-        set { peakUsedLock.withLock { $0 = newValue } }
+        get { UnpackWatch.peakUsed }
+        set { UnpackWatch.peakUsed = newValue }
     }
-    private static let peakUsedLock = OSAllocatedUnfairLock<Int64>(initialState: 0)
 
     /// The work folders (unpacking, exporting) of this process that exist now: cl_audit quitting takes them away, images
     /// detached, whatever page they belong to (SettingsModel.leaveArchiveWork, and applicationWillTerminate).
@@ -567,30 +606,18 @@ enum SessionsImport {
 
     /// cl_audit is quitting: loops that unpack or copy stop at their next step.
     static var quitting: Bool {
-        get { quittingLock.withLock { $0 } }
-        set { quittingLock.withLock { $0 = newValue } }
+        get { UnpackWatch.quitting }
+        set { UnpackWatch.quitting = newValue }
     }
-    private static let quittingLock = OSAllocatedUnfairLock(initialState: false)
     /// A check's seam: what the volume says about its space (a disk that fills, a statfs that fails).
-    /// (called and let go outside the lock, as `detach`)
     static var spaceSeam: ((String) -> (free: Int64, total: Int64)?)? {
-        get { spaceSeamLock.withLockUnchecked { $0 } }
-        set {
-            var old = newValue
-            spaceSeamLock.withLockUnchecked { swap(&$0, &old) }
-            withExtendedLifetime(old) {}
-        }
+        get { UnpackWatch.spaceSeam }
+        set { UnpackWatch.spaceSeam = newValue }
     }
-    private static let spaceSeamLock = OSAllocatedUnfairLock<((String) -> (free: Int64, total: Int64)?)?>(uncheckedState: nil)
 
     /// What the volume under `path` has free, and its size; nil when that can't be told (then nothing is unpacked, and an
     /// unpacking that loses it stops: it never runs unguarded).
-    static func volumeSpace(_ path: String) -> (free: Int64, total: Int64)? {
-        if let s = spaceSeam { return s(path) }
-        var fs = statfs()
-        guard statfs(path, &fs) == 0 else { return nil }
-        return (Int64(fs.f_bavail) * Int64(fs.f_bsize), Int64(fs.f_blocks) * Int64(fs.f_bsize))
-    }
+    static func volumeSpace(_ path: String) -> (free: Int64, total: Int64)? { UnpackWatch.volumeSpace(path) }
 
     /// What an unpacking must leave free: from the disk's size only (never from what is free: that would refuse a big import
     /// on a big disk that has room): 2 GB or 1% of the volume, whichever is more, and never more than a quarter of it.

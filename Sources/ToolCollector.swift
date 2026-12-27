@@ -428,6 +428,11 @@ enum ToolProfilesFileState: Equatable, Sendable {
 
 /// Inputs for one-time passive migration into `tools.json`.
 struct ToolMigrationInput: Equatable, Sendable {
+    /// Default profile identity accents in hue order (excluding plain red/green usage-level colors).
+    static let defaultAccentPalette: [String] = [
+        "orange", "yellow", "lime", "teal", "cyan", "blue", "indigo", "purple", "fuchsia", "pink"
+    ]
+
     /// State of `tools.json` (`ToolMigrationPlanner.inspectStoreFileState`); only `.missing` lets migration create it.
     var fileState: ToolProfilesFileState
     /// Candidate Codex folder (e.g. `<home>/.codex`), checked via stat-only `probeCodexFolder`.
@@ -453,7 +458,7 @@ struct ToolMigrationInput: Equatable, Sendable {
         legacyAntigravityPreference: String? = nil,
         dismissedDefaults: [String] = [],
         usedAccents: [String] = [],
-        accentPalette: [String] = ToolMigrationPlanner.defaultAccentPalette
+        accentPalette: [String] = ToolMigrationInput.defaultAccentPalette
     ) {
         self.fileState = fileState
         self.codexFolder = codexFolder
@@ -489,10 +494,8 @@ enum ManualProfileValidationError: Error, Equatable, Hashable, Sendable {
 /// Pure, idempotent planner for one-time passive migration into `tools.json`, passive folder probing,
 /// accent auto-selection, and canonical `(provider, folder)` deduplication.
 enum ToolMigrationPlanner {
-    /// Default profile identity accents in hue order (excluding plain red/green usage-level colors).
-    static let defaultAccentPalette: [String] = [
-        "orange", "yellow", "lime", "teal", "cyan", "blue", "indigo", "purple", "fuchsia", "pink"
-    ]
+    /// The accents a new profile's color is picked from (`ToolMigrationInput.defaultAccentPalette`).
+    static let defaultAccentPalette = ToolMigrationInput.defaultAccentPalette
 
     /// Stat-only passive Codex folder probe.
     ///

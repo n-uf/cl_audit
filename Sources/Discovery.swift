@@ -17,6 +17,9 @@ import ClaudeAuth
 import Foundation
 import ProfileCore
 
+/// The one rule for an id's shape (AccountSources.isUUID, and the ids a sighting's seat needs).
+private func isUUIDShaped(_ s: String) -> Bool { UUID(uuidString: s) != nil }
+
 /// One sighting of an account: where it was seen and what that place says of it, its named fields only.
 struct FoundAccount: Equatable {
     /// Where it was seen.
@@ -62,7 +65,7 @@ struct FoundAccount: Equatable {
 
     /// The seat it names: both ids UUID-shaped (as cl_audit kept its pairs); nil otherwise.
     var seat: SeatID? {
-        guard AccountSources.isUUID(accountID), let o = organizationID, AccountSources.isUUID(o) else { return nil }
+        guard isUUIDShaped(accountID), let o = organizationID, isUUIDShaped(o) else { return nil }
         return SeatID(account: accountID, organization: o)
     }
 
@@ -125,7 +128,7 @@ struct FoundAccounts: Equatable {
 
 enum AccountSources {
     /// A name shaped like a UUID (any case), as Claude names accounts, organisations and sessions.
-    static func isUUID(_ s: String) -> Bool { UUID(uuidString: s) != nil }
+    static func isUUID(_ s: String) -> Bool { isUUIDShaped(s) }
 
     // MARK: Claude Code's records
 

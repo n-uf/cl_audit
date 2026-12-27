@@ -44,6 +44,50 @@ enum CASError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+/// Why a backup was made.
+enum BackupKind: String, Codable { case auto, manual, preSwitch }
+
+/// The names in a backups folder, the same in either format (as SessionsBackup's): which are a backup's or a profile's, and what a folder holds.
+enum BackupNames {
+    static func validID(_ s: String) -> Bool { s.range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"#, options: .regularExpression) != nil }
+
+    static func validProfile(_ s: String) -> Bool {
+        !s.isEmpty && s.utf8.count <= 255 && !s.contains("/") && !s.contains("\0") && !s.hasPrefix(".")
+    }
+
+    /// A profile id as a folder's name is compared: APFS takes the two spellings of an accent, and by default either case, for one.
+    static func key(_ profile: String) -> String { profile.precomposedStringWithCanonicalMapping.lowercased() }
+
+    /// The names in a folder but hidden ones, in order. A folder that can't be read to its end is an error, but for the `noneFor` codes of
+    /// opening it, which say that it holds none.
+    static func entries(_ folder: String, noneFor: Set<Int32> = []) throws -> [String] {
+        let what = "couldn't list the folder \((folder as NSString).lastPathComponent)"
+        var fd: Int32
+        repeat { fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC) } while fd < 0 && errno == EINTR
+        if fd < 0 {
+            let code = errno
+            if noneFor.contains(code) { return [] }
+            throw CASError.failed(what, code)
+        }
+        guard let dir = fdopendir(fd) else { let code = errno; close(fd); throw CASError.failed(what, code) }
+        defer { closedir(dir) }
+        var out: [String] = []
+        while true {
+            errno = 0
+            guard let e = readdir(dir) else {
+                let code = errno
+                guard code == 0 else { throw CASError.failed(what, code) }
+                return out.sorted()
+            }
+            let name = withUnsafePointer(to: &e.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(e.pointee.d_namlen) + 1) { String(cString: $0) } }
+            if !name.hasPrefix(".") { out.append(name) }
+        }
+    }
+
+    /// `entries`, none for a folder that can't be read. Never for what says which blobs are needed (BackupCAS's `list`, `marked`).
+    static func names(_ folder: String) -> [String] { (try? entries(folder)) ?? [] }
+}
+
 final class BackupCAS {
     static let version = 2
     static let folderName = "v2", retiredName = ".retired"
@@ -51,7 +95,7 @@ final class BackupCAS {
     static let chunkSize = 4 << 20
     private static let manifestFile = "manifest.json", maxManifest = 512 << 20
 
-    enum Kind: String, Codable { case auto, manual, preSwitch }
+    typealias Kind = BackupKind
     enum Codec: String, Codable { case raw, lzfse }
 
     struct Chunk: Codable, Hashable {
@@ -155,16 +199,11 @@ final class BackupCAS {
         }
     }
 
-    // MARK: names (as SessionsBackup's: a backup's name is the same in either format)
+    // MARK: names (BackupNames)
 
-    static func validID(_ s: String) -> Bool { s.range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"#, options: .regularExpression) != nil }
-
-    static func validProfile(_ s: String) -> Bool {
-        !s.isEmpty && s.utf8.count <= 255 && !s.contains("/") && !s.contains("\0") && !s.hasPrefix(".")
-    }
-
-    /// A profile id as a folder's name is compared: APFS takes the two spellings of an accent, and by default either case, for one.
-    static func key(_ profile: String) -> String { profile.precomposedStringWithCanonicalMapping.lowercased() }
+    static func validID(_ s: String) -> Bool { BackupNames.validID(s) }
+    static func validProfile(_ s: String) -> Bool { BackupNames.validProfile(s) }
+    static func key(_ profile: String) -> String { BackupNames.key(profile) }
 
     static func validPath(_ rel: String) -> Bool {
         !rel.isEmpty && rel.utf8.split(separator: 0x2F, omittingEmptySubsequences: false).allSatisfy {
@@ -327,34 +366,10 @@ final class BackupCAS {
         return out
     }
 
-    /// The names in a folder but hidden ones, in order. A folder that can't be read to its end is an error, but for the `noneFor` codes of
-    /// opening it, which say that it holds none.
-    static func entries(_ folder: String, noneFor: Set<Int32> = []) throws -> [String] {
-        let what = "couldn't list the folder \((folder as NSString).lastPathComponent)"
-        var fd: Int32
-        repeat { fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC) } while fd < 0 && errno == EINTR
-        if fd < 0 {
-            let code = errno
-            if noneFor.contains(code) { return [] }
-            throw CASError.failed(what, code)
-        }
-        guard let dir = fdopendir(fd) else { let code = errno; close(fd); throw CASError.failed(what, code) }
-        defer { closedir(dir) }
-        var out: [String] = []
-        while true {
-            errno = 0
-            guard let e = readdir(dir) else {
-                let code = errno
-                guard code == 0 else { throw CASError.failed(what, code) }
-                return out.sorted()
-            }
-            let name = withUnsafePointer(to: &e.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(e.pointee.d_namlen) + 1) { String(cString: $0) } }
-            if !name.hasPrefix(".") { out.append(name) }
-        }
-    }
-
-    /// `entries`, none for a folder that can't be read. Never for what says which blobs are needed (`list`, `marked`).
-    static func names(_ folder: String) -> [String] { (try? entries(folder)) ?? [] }
+    /// The names in a folder (BackupNames): `entries` throws where one can't be read, `names` then says none, so never for what says which
+    /// blobs are needed (`list`, `marked`).
+    static func entries(_ folder: String, noneFor: Set<Int32> = []) throws -> [String] { try BackupNames.entries(folder, noneFor: noneFor) }
+    static func names(_ folder: String) -> [String] { BackupNames.names(folder) }
 
     /// A new backup's manifest in place, once everything it names is on the disk.
     private func publish(_ m: Manifest) throws -> Manifest {
@@ -1026,7 +1041,7 @@ struct LegacyBackup: Equatable {
     var profile: String
     var id: String
     var createdAt: Date
-    var kind: BackupCAS.Kind
+    var kind: BackupKind
     var folder: String
 
     private struct File: Decodable {
@@ -1035,11 +1050,11 @@ struct LegacyBackup: Equatable {
     }
 
     init?(profile: String, id: String, place: URL) {
-        guard BackupCAS.validProfile(profile), BackupCAS.validID(id) else { return nil }
+        guard BackupNames.validProfile(profile), BackupNames.validID(id) else { return nil }
         let folder = place.appendingPathComponent("\(profile)/\(id)").path
         let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
         guard let data = try? Folder(folder).read("backup.json", max: 256 << 20), let f = try? d.decode(File.self, from: data),
-              f.id == id, BackupCAS.key(f.profile) == BackupCAS.key(profile) else { return nil }
+              f.id == id, BackupNames.key(f.profile) == BackupNames.key(profile) else { return nil }
         self.profile = profile; self.id = id; self.folder = folder
         createdAt = f.created
         // (an imported one was the person's own doing, as a manual one: neither is ever swept)
@@ -1048,7 +1063,7 @@ struct LegacyBackup: Equatable {
 
     /// Those in a backups folder, oldest first.
     static func all(_ place: URL) -> [LegacyBackup] {
-        BackupCAS.names(place.path).flatMap { p in BackupCAS.names(place.path + "/" + p).compactMap { LegacyBackup(profile: p, id: $0, place: place) } }
+        BackupNames.names(place.path).flatMap { p in BackupNames.names(place.path + "/" + p).compactMap { LegacyBackup(profile: p, id: $0, place: place) } }
             .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 }

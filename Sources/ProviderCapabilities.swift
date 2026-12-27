@@ -72,68 +72,72 @@ struct ToolDynamicCodingKey: CodingKey {
     }
 }
 
-/// Provider identity for a managed profile.
-///
-/// Unknown future provider strings decode and re-encode losslessly via `.unsupported(String)`
-/// so downgrading or sharing `tools.json` across versions never fails decode or drops entries.
-enum ProviderKind: Hashable, Codable, Sendable, CustomStringConvertible {
-    case claude
-    case codex
-    case antigravity
-    case unsupported(String)
+typealias ProviderKind = ProviderCapabilities.Kind
 
-    init(rawValue: String) {
-        switch rawValue {
-        case "claude": self = .claude
-        case "codex": self = .codex
-        case "antigravity": self = .antigravity
-        default: self = .unsupported(rawValue)
+extension ProviderCapabilities {
+    /// Provider identity for a managed profile, with what that provider can do (`capabilities`).
+    ///
+    /// Unknown future provider strings decode and re-encode losslessly via `.unsupported(String)`
+    /// so downgrading or sharing `tools.json` across versions never fails decode or drops entries.
+    enum Kind: Hashable, Codable, Sendable, CustomStringConvertible {
+        case claude
+        case codex
+        case antigravity
+        case unsupported(String)
+
+        init(rawValue: String) {
+            switch rawValue {
+            case "claude": self = .claude
+            case "codex": self = .codex
+            case "antigravity": self = .antigravity
+            default: self = .unsupported(rawValue)
+            }
         }
-    }
 
-    var rawValue: String {
-        switch self {
-        case .claude: return "claude"
-        case .codex: return "codex"
-        case .antigravity: return "antigravity"
-        case .unsupported(let raw): return raw
+        var rawValue: String {
+            switch self {
+            case .claude: return "claude"
+            case .codex: return "codex"
+            case .antigravity: return "antigravity"
+            case .unsupported(let raw): return raw
+            }
         }
-    }
 
-    var description: String { rawValue }
+        var description: String { rawValue }
 
-    /// Whether this build natively understands this provider.
-    var isKnown: Bool {
-        switch self {
-        case .claude, .codex, .antigravity: return true
-        case .unsupported: return false
+        /// Whether this build natively understands this provider.
+        var isKnown: Bool {
+            switch self {
+            case .claude, .codex, .antigravity: return true
+            case .unsupported: return false
+            }
         }
-    }
 
-    var isClaude: Bool { self == .claude }
+        var isClaude: Bool { self == .claude }
 
-    var displayName: String {
-        switch self {
-        case .claude: return "Claude"
-        case .codex: return "Codex"
-        case .antigravity: return "Antigravity"
-        case .unsupported(let raw): return raw.isEmpty ? "Unknown" : raw
+        var displayName: String {
+            switch self {
+            case .claude: return "Claude"
+            case .codex: return "Codex"
+            case .antigravity: return "Antigravity"
+            case .unsupported(let raw): return raw.isEmpty ? "Unknown" : raw
+            }
         }
-    }
 
-    var capabilities: ProviderCapabilities {
-        ProviderCapabilities.forProvider(self)
-    }
+        var capabilities: ProviderCapabilities {
+            ProviderCapabilities.forProvider(self)
+        }
 
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = try container.decode(String.self)
-        self.init(rawValue: raw)
-    }
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            self.init(rawValue: raw)
+        }
 
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
     }
 }
 
@@ -273,7 +277,7 @@ enum BadgeSymbolAllowlist {
 /// Declarative provider capability matrix gating Settings cards, collector behavior,
 /// poll bounds, compact 2-slot projection defaults, and Claude-only exclusions.
 struct ProviderCapabilities: Equatable, Sendable {
-    let provider: ProviderKind
+    let provider: Kind
 
     /// Title of the provider's source settings card (`"Claude Code"`, `"Codex"`, `"Antigravity"`, …).
     let sourceCardTitle: String
@@ -371,7 +375,7 @@ struct ProviderCapabilities: Equatable, Sendable {
         Set(ClaudeOnlyFeature.allCases.filter(excludes))
     }
 
-    static func forProvider(_ provider: ProviderKind) -> ProviderCapabilities {
+    static func forProvider(_ provider: Kind) -> ProviderCapabilities {
         switch provider {
         case .claude:
             return ProviderCapabilities(
