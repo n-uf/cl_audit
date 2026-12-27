@@ -4,6 +4,7 @@
 // What earlier versions left in that cache is removed as cl_audit and its agent start. (`scripts/static-gates.sh net` keeps the shared
 // session out of the app.)
 
+import AgentUsageDirect
 import Darwin
 import Foundation
 
@@ -23,6 +24,19 @@ enum DirectTransport {
         c.timeoutIntervalForResource = 30
         return c
     }()
+
+    /// A request to one of Anthropic's sign-in endpoints ("usage", "profile"), with the sign-in's token: no cache, no cookies.
+    static func oauthRequest(_ path: String, _ credential: DirectCredential) -> URLRequest {
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/\(path)")!)
+        credential.withAccessToken { req.setValue("Bearer \($0)", forHTTPHeaderField: "Authorization") }
+        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("usage-dock/0.1", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 20
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.httpShouldHandleCookies = false
+        return req
+    }
 
     /// Only https on the very host and port that were asked: the token never follows a redirect elsewhere.
     static func shouldFollowRedirect(from original: URL?, to next: URL?) -> Bool {

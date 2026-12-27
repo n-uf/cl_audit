@@ -19,15 +19,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings measured after splitting the headless ClaudeCLI from the
-# interactive ClaudeLogin, handing AuthReturn the sign-in window's liveness,
-# matching Claude windows in Processes instead of Launcher, and making
-# AddressSettings a leaf and DashboardPrefs independent of its settings page.
+# Ratchet ceilings measured after taking the root value types out of cycles:
+# AccountEntry no longer names the switch offers, card trays or the Claude app's
+# sign-in, TileColor holds its own palette instead of asking Painter,
+# DesktopMode and PluginProfile no longer name Account and AccountEntry, and
+# DirectTransport builds the sign-in requests instead of UsageReader.
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
 CEILING_FILE_SCC = 87
-CEILING_TYPE_SCC = 19
-CEILING_NONISOLATED_UNSAFE = 121
+CEILING_TYPE_SCC = 15
+CEILING_NONISOLATED_UNSAFE = 120
 
 TYPE_DECL_KEYWORDS = frozenset(
     {"struct", "enum", "class", "actor", "protocol", "typealias"}

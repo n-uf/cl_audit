@@ -15,7 +15,7 @@ extension DockTileMenu {
     /// agent's to do, are left out and the menu says so.
     static func rows(_ e: AccountEntry, _ show: ProfileShow, windowOpen: Bool, agentRuns: Bool = true, appRunning: Bool = false,
                      header: Bool = true, now: Date = Date()) -> [Row] {
-        let p = PluginProfile(e)
+        let p = e.pluginProfile
         return header ? dockRows(p, windowOpen: windowOpen, agentRuns: agentRuns, appRunning: appRunning)
                : actions(p, after: accounts(e, show, actions: agentRuns, now: now), windowOpen: windowOpen, agentRuns: agentRuns,
                          appRunning: appRunning)
@@ -23,7 +23,7 @@ extension DockTileMenu {
 
     /// A Dock menu's rows for the app's entry (DockTileMenu.dockRows over its PluginProfile).
     static func dockRows(_ e: AccountEntry, windowOpen: Bool, agentRuns: Bool = true, appRunning: Bool = false) -> [Row] {
-        dockRows(PluginProfile(e), windowOpen: windowOpen, agentRuns: agentRuns, appRunning: appRunning)
+        dockRows(e.pluginProfile, windowOpen: windowOpen, agentRuns: agentRuns, appRunning: appRunning)
     }
 
     /// The menu bar menu's accounts: the one in use ticked (with why its numbers aren't fresh, problemLine), in the split

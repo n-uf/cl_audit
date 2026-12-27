@@ -461,7 +461,7 @@ do {
         // the Dock icons: none for a disabled profile, whatever its own switch says; its pin goes and is not taken for its switch
         for e in list {
             check(e.runs.dockIcon == e.enabled && e.runs.window == e.enabled && !(e.usageOnly) && !e.iconHidden, "\(what): \(e.id)'s Dock icon runs \(e.enabled ? "" : "not ")")
-            check(PluginProfile.load(e.id) == PluginProfile(e), "\(what): the Dock tile reads \(e.id) as the app does")
+            check(PluginProfile.load(e.id) == e.pluginProfile, "\(what): the Dock tile reads \(e.id) as the app does")
             var follow = DockFollow()
             let other = [DockManager.tile(URL(fileURLWithPath: "/Applications/Other.app"))]
             let followed = (1...3).flatMap { _ in follow.look([e], settled: [e.id], pins: other) }

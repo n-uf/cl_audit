@@ -101,7 +101,7 @@ enum SwitchEngine {
         // the finish line: Claude Code's folder is on the target already (a switch made elsewhere) while the Claude app is on
         // another account: the sessions move from the Claude app's account
         var finishLine = false
-        if from.same(to), let app = e.appSeat(AccountView.of(Store.status(for: e))), !app.same(to) { from = app; finishLine = true }
+        if from.same(to), let app = SwitchOffer.appSeat(of: e, view: AccountView.of(Store.status(for: e))), !app.same(to) { from = app; finishLine = true }
         // the ids name folders: only real ids (never a path)
         guard [from.account, from.organization!, to.account, to.organization!].allSatisfy(ClaudeFiles.isUUID) else {
             return .failure(.notReady("An account id isn't one Claude would use; nothing is moved."))

@@ -1634,7 +1634,7 @@ do {
     let noView = AccountView.of(nil)
 
     // the card: the trays in the order a full limit offers them; the best is the first that can be switched to and has room
-    let trays = cm.cardTrays(now: now)
+    let trays = CardTray.trays(for: cm, now: now)
     check(trays.map(\.id) == ["cm~k3", "cm~k2", "cm~k4"], "card trays: room first, then the one that left full, then the address without a sign-in")
     // Retired (26.11.32): standby accounts left the card, with the card's preselected tray (cardBest) and its selection rule
     // (TrayPick); the trays are the card's Switch account menu's order now, and its best is SwitchMenu.best below ("the best is
@@ -1642,13 +1642,13 @@ do {
     #if RETIRED_ONEFOLDER
     check(cm.cardBest(trays, now: now) == "cm~k3", "full: the one with room is preselected")
     var allFull = cm; allFull.standby = [k2, k4]
-    check(allFull.cardBest(allFull.cardTrays(now: now), now: now) == nil, "full and no standby account has room: nothing preselected")
+    check(allFull.cardBest(CardTray.trays(for: allFull, now: now), now: now) == nil, "full and no standby account has room: nothing preselected")
     #endif
     var reset = cm; reset.standby = [k4, k2]; reset.standby[1].lastWeekResets = now.addingTimeInterval(-60)
-    check(reset.cardTrays(now: now).map(\.id) == ["cm~k2", "cm~k4"],
+    check(CardTray.trays(for: reset, now: now).map(\.id) == ["cm~k2", "cm~k4"],
           "a week that started again since it left: no longer known full, offered first")
     var none = cm; none.standby = []
-    check(none.cardTrays(now: now).isEmpty, "no standby accounts: no trays")
+    check(CardTray.trays(for: none, now: now).isEmpty, "no standby accounts: no trays")
     check(trays.first?.offer.lineWords(now: now) == "Ultra · last used 2 h ago" && trays.last?.offer.lineWords(now: now) == "on standby",
           "a tray's line: its plan and when it was last in use, else 'on standby' (never a level: it isn't read)")
 

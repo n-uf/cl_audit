@@ -12,7 +12,7 @@ extension ColourOption {
 extension TileColor {
     /// The colours its swatch shows: one, or the levels' for by usage.
     var swatch: [NSColor] {
-        self == .usage ? [Painter.green, Painter.amber, Painter.red, Painter.crimson] : [color(fiveHour: nil, stale: false)]
+        self == .usage ? Self.usageSwatches : [color(fiveHour: nil, stale: false)]
     }
 }
 

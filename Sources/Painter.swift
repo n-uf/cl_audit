@@ -114,7 +114,7 @@ enum TileColor: String, CaseIterable, Codable, Identifiable {
     /// The fixed colour; for `usage`, the colour of the given 5-hour level.
     func color(fiveHour: Double?, stale: Bool) -> NSColor {
         switch self {
-        case .orange: return Painter.orange
+        case .orange: return Self.hex(0xd97757)
         case .yellow: return Self.hex(0xeab308)
         case .lime: return Self.hex(0x84cc16)
         case .cyan: return Self.hex(0x06b6d4)
@@ -125,7 +125,24 @@ enum TileColor: String, CaseIterable, Codable, Identifiable {
         case .teal: return Self.hex(0x14b8a6)
         case .pink: return Self.hex(0xec4899)
         case .graphite: return Self.hex(0x3f3f46)
-        case .usage: return Painter.color(fiveHour, stale: stale)
+        case .usage: return Self.usageColor(fiveHour, stale: stale)
+        }
+    }
+
+    /// The levels' colours, in order: what `usage` goes through as a limit fills up.
+    static let usageSwatches: [NSColor] = [LevelPalette.nsColor(.green), LevelPalette.nsColor(.amber), LevelPalette.nsColor(.red), LevelPalette.nsColor(.crimson)]
+
+    /// A limit's colour: its level (ProfileCore's Level: crimson from the 95 the person reads), in the panels' colours.
+    static func usageColor(_ p: Double?, stale: Bool) -> NSColor { LevelPalette.nsColor(usageTone(p, stale: stale)) }
+
+    /// A limit's level as the palette names it.
+    static func usageTone(_ p: Double?, stale: Bool) -> LevelTone {
+        switch Level.of(p, stale: stale) {
+        case .none: return .grey
+        case .green: return .green
+        case .amber: return .amber
+        case .red: return .red
+        case .crimson: return .crimson
         }
     }
 
@@ -170,22 +187,12 @@ enum Painter {
     static let grey = LevelPalette.nsColor(.grey)
     static let tileBg = NSColor(srgbRed: 0x1c/255, green: 0x1c/255, blue: 0x1f/255, alpha: 1)
     static let track = NSColor(srgbRed: 0x3f/255, green: 0x3f/255, blue: 0x46/255, alpha: 1)
-    static let orange = NSColor(srgbRed: 0xd9/255, green: 0x77/255, blue: 0x57/255, alpha: 1)
+    static let orange = TileColor.orange.color(fiveHour: nil, stale: false)
     static let faint = NSColor(srgbRed: 0x9c/255, green: 0xa3/255, blue: 0xaf/255, alpha: 1)
 
-    /// A limit's colour: its level (ProfileCore's Level: crimson from the 95 the person reads), in the panels' colours.
-    static func color(_ p: Double?, stale: Bool) -> NSColor { LevelPalette.nsColor(tone(p, stale: stale)) }
-
-    /// A limit's level as the palette names it.
-    static func tone(_ p: Double?, stale: Bool) -> LevelTone {
-        switch Level.of(p, stale: stale) {
-        case .none: return .grey
-        case .green: return .green
-        case .amber: return .amber
-        case .red: return .red
-        case .crimson: return .crimson
-        }
-    }
+    /// A limit's colour and its level as the palette names it (TileColor's, the one rule).
+    static func color(_ p: Double?, stale: Bool) -> NSColor { TileColor.usageColor(p, stale: stale) }
+    static func tone(_ p: Double?, stale: Bool) -> LevelTone { TileColor.usageTone(p, stale: stale) }
 
     static func pct(_ p: Double?) -> String { p.map { "\(Int($0.rounded()))%" } ?? "–" }
 
