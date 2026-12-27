@@ -22,6 +22,7 @@
 // (the record kept here names what to put back).
 
 import Foundation
+import os
 import ProfileCore
 
 enum DefaultProfile {
@@ -69,7 +70,16 @@ enum DefaultProfile {
     }
 
     /// The prefs the offer's "Not now" is kept in (UserDefaults; a check replaces it).
-    nonisolated(unsafe) static var prefs: PrefStore = UserDefaults.standard
+    static var prefs: PrefStore {
+        get { prefsHeld.withLockUnchecked { $0 } }
+        set {
+            let old = prefsHeld.withLockUnchecked { held -> PrefStore in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let prefsHeld = OSAllocatedUnfairLock<PrefStore>(uncheckedState: UserDefaults.standard)
     static let dismissedKey = "defaultProfileOfferDismissed"
     static var dismissed: Bool {
         get { (prefs.int(forKey: dismissedKey) ?? 0) != 0 }

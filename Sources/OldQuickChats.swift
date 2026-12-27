@@ -8,6 +8,7 @@
 
 import AppKit
 import audit_ui
+import os
 
 enum OldQuickChats {
     /// The quick chat's own folder: its work folders, one per profile, and its settings.json.
@@ -15,7 +16,18 @@ enum OldQuickChats {
     static let tidiedKey = "oldQuickChatsTidied"
 
     /// How a folder goes to the Trash (never deleted outright). Checks give their own throwaway one, never the real Trash.
-    nonisolated(unsafe) static var toTrash: (URL) -> Bool = { (try? FileManager.default.trashItem(at: $0, resultingItemURL: nil)) != nil }
+    static var toTrash: (URL) -> Bool {
+        get { trashHeld.withLockUnchecked { $0 } }
+        set {
+            let old = trashHeld.withLockUnchecked { held -> (URL) -> Bool in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let trashHeld = OSAllocatedUnfairLock<(URL) -> Bool>(uncheckedState: {
+        (try? FileManager.default.trashItem(at: $0, resultingItemURL: nil)) != nil
+    })
 
     /// Claude Code's name for a project folder: every character but an ASCII letter or digit becomes "-".
     static func projectKey(_ path: String) -> String {

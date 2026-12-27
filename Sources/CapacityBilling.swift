@@ -31,6 +31,9 @@
 import AgentUsageDirect
 import audit_ui
 import Foundation
+#if CL_AUDIT_CHECKS
+import os
+#endif
 import ProfileCore
 
 @MainActor final class CapacityBilling {
@@ -41,7 +44,16 @@ import ProfileCore
         return CapacityBilling(gather: { sample })
     }()
     /// The profiles the shared one reads in a check build (sample accounts a check or a picture sets; none by default).
-    nonisolated(unsafe) static var sample: [Capacity.ProfileInput] = []
+    nonisolated static var sample: [Capacity.ProfileInput] {
+        get { sampleHeld.withLockUnchecked { $0 } }
+        set {
+            let old = sampleHeld.withLockUnchecked { held -> [Capacity.ProfileInput] in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    nonisolated private static let sampleHeld = OSAllocatedUnfairLock<[Capacity.ProfileInput]>(uncheckedState: [])
     #else
     static let shared: CapacityBilling = {
         let c = CapacityBilling(background: true, register: SubscriptionRegisterStore(folder: Store.folder.appendingPathComponent("billing", isDirectory: true)))

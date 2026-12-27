@@ -33,6 +33,7 @@
 
 import CryptoKit
 import Foundation
+import os
 
 /// Claude Code's name for a project folder under <Claude Code folder>/projects.
 enum ProjectName {
@@ -71,10 +72,19 @@ enum SessionsRepoint {
     static let worktreeFields: [String] = ["worktreePath", "worktreeName", "worktreeLazy", "branch", "sourceBranch", "keptDirtyWorktree"]
 
     /// A check's seam: whether a folder is on this Mac (a real folder).
-    nonisolated(unsafe) static var folderHere: (String) -> Bool = { path in
+    static var folderHere: (String) -> Bool {
+        get { folderHereHeld.withLockUnchecked { $0 } }
+        set {
+            let old = folderHereHeld.withLockUnchecked { held -> (String) -> Bool in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let folderHereHeld = OSAllocatedUnfairLock<(String) -> Bool>(uncheckedState: { path in
         var st = stat()
         return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
-    }
+    })
 
     // MARK: paths
 

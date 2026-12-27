@@ -32,6 +32,7 @@
 
 import CryptoKit
 import Foundation
+import os
 import ProfileCore
 
 struct RestoreError: Error, CustomStringConvertible {
@@ -159,7 +160,16 @@ enum SessionsRestore {
 
     /// A check's seam: the session ids Claude Code processes were started with (nil: it couldn't be told). Limits: a session
     /// resumed from its own picker, or with --continue, isn't named there; the transcript's age covers it (`recent`).
-    nonisolated(unsafe) static var runningSessions: () -> Set<String>? = { Processes.sessionsOnCommandLines() }
+    static var runningSessions: () -> Set<String>? {
+        get { runningHeld.withLockUnchecked { $0 } }
+        set {
+            let old = runningHeld.withLockUnchecked { held -> () -> Set<String>? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let runningHeld = OSAllocatedUnfairLock<() -> Set<String>?>(uncheckedState: { Processes.sessionsOnCommandLines() })
     /// A transcript changed in the last two minutes counts as held (a session resumed without its id on the command line).
     static let recent: TimeInterval = 120
 

@@ -10,6 +10,7 @@
 
 import Foundation
 import Network
+import os
 
 struct SignInHealth {
     enum Lost: Equatable { case signedOut, expired }
@@ -68,10 +69,11 @@ struct SignInHealth {
 /// Whether the Mac is online now, as the system's network path says it (started at first use; until its first word, not
 /// online).
 enum Online {
-    nonisolated(unsafe) private static let monitor: NWPathMonitor = {
+    private static let monitor: OSAllocatedUnfairLock<NWPathMonitor> = {
         let m = NWPathMonitor()
         m.start(queue: DispatchQueue(label: "cl_audit.online", qos: .utility))
-        return m
+        return OSAllocatedUnfairLock(uncheckedState: m)
     }()
-    static var now: Bool { monitor.currentPath.status == .satisfied }
+    // (the path is read outside the lock)
+    static var now: Bool { monitor.withLockUnchecked { $0 }.currentPath.status == .satisfied }
 }

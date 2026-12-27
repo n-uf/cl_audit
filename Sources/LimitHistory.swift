@@ -10,6 +10,7 @@
 //  4. Spike: the week rising `spikePoints` or more within an hour, once per spike (UsageReader.noteLimitHistory sends it).
 
 import Foundation
+import os
 import ProfileCore
 
 /// The two limits a snapshot keeps.
@@ -361,7 +362,18 @@ enum LimitHistory {
     }
 
     /// Where the replies come from: Stats.swift's scanner. A check's seam (the session files are real files).
-    nonisolated(unsafe) static var repliesSource: (AccountEntry, Date) -> [Reply] = { historyOn() ? StatsScanner.replies(for: [$0], since: $1) : [] }
+    static var repliesSource: (AccountEntry, Date) -> [Reply] {
+        get { repliesHeld.withLockUnchecked { $0 } }
+        set {
+            let old = repliesHeld.withLockUnchecked { held -> (AccountEntry, Date) -> [Reply] in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let repliesHeld = OSAllocatedUnfairLock<(AccountEntry, Date) -> [Reply]>(uncheckedState: {
+        historyOn() ? StatsScanner.replies(for: [$0], since: $1) : []
+    })
 
     /// A reply's session: its id, or nil when the line gave none (no session figures from replies that don't know theirs).
     static func sessionID(_ r: Reply) -> String? { r.session.isEmpty ? nil : r.session }

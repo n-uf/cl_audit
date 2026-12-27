@@ -30,7 +30,16 @@ enum FolderGuard {
 
     /// The check's seam: told of every launch the guard lets through ("renew", "logout", "login", …, and the folder); its
     /// answer decides whether the launch goes on (a check answers false: nothing starts).
-    nonisolated(unsafe) static var launchSeam: ((_ what: String, _ configDir: String) -> Bool)?
+    static var launchSeam: ((_ what: String, _ configDir: String) -> Bool)? {
+        get { launchHeld.withLockUnchecked { $0 } }
+        set {
+            let old = launchHeld.withLockUnchecked { held -> ((_ what: String, _ configDir: String) -> Bool)? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let launchHeld = OSAllocatedUnfairLock<((_ what: String, _ configDir: String) -> Bool)?>(uncheckedState: nil)
 
     /// The guard, then the seam: true when the launch may go on.
     static func mayLaunch(_ what: String, _ configDir: String, creating: Bool = false) -> Bool {

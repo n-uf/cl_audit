@@ -9,6 +9,7 @@
 // counts as a change.
 
 import Foundation
+import os
 
 final class SignInFiles {
     private var sources: [String: DispatchSourceFileSystemObject] = [:]
@@ -18,7 +19,11 @@ final class SignInFiles {
     private var wanted: Set<String> = []
     private var retry: Timer?
     /// How often a folder not there (or let go) is looked for again.
-    nonisolated(unsafe) static var retryEvery: TimeInterval = 5
+    static var retryEvery: TimeInterval {
+        get { retryEveryHeld.withLock { $0 } }
+        set { retryEveryHeld.withLock { $0 = newValue } }
+    }
+    private static let retryEveryHeld = OSAllocatedUnfairLock<TimeInterval>(initialState: 5)
 
     init(onChange: @escaping () -> Void) { self.onChange = onChange }
 

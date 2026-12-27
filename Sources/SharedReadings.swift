@@ -70,7 +70,16 @@ final class SharedReadings: Sendable {
 
 #if CL_AUDIT_CHECKS
     /// A check build shares nothing unless a check gives it folders of its own.
-    nonisolated(unsafe) static var live: SharedReadings?
+    static var live: SharedReadings? {
+        get { liveHeld.withLockUnchecked { $0 } }
+        set {
+            let old = liveHeld.withLockUnchecked { held -> SharedReadings? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let liveHeld = OSAllocatedUnfairLock<SharedReadings?>(uncheckedState: nil)
 #else
     /// The agent's own. (The window reads through it too: it never publishes a Claude reading, only the agent has a reader.)
     static let live: SharedReadings? = SharedReadings(owner: Store.folder, peers: peerRoots(), gate: AppGate.writers)

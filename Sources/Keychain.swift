@@ -13,6 +13,7 @@
 import AgentUsageDirect
 import ClaudeAuth
 import Foundation
+import os
 import ProfileCore
 import Runs
 
@@ -115,7 +116,16 @@ enum KeychainSignIn {
     static func read(_ account: Account) -> DirectSignIn { read(account.authFolder, tool: runSecurity) }
 
     /// The check's seam: what runs `security` for a profile (arguments in, exit status and output out).
-    nonisolated(unsafe) static var runSecurity: Tool = system
+    static var runSecurity: Tool {
+        get { securityHeld.withLockUnchecked { $0 } }
+        set {
+            let old = securityHeld.withLockUnchecked { held -> Tool in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let securityHeld = OSAllocatedUnfairLock<Tool>(uncheckedState: system)
 
     /// The real tool: /usr/bin/security, its output kept in memory only; a locked Keychain can keep it waiting, so after
     /// `timeout` seconds it is stopped and the read counts as refused.

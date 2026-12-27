@@ -31,6 +31,7 @@
 import audit_ui
 import CLUI
 import Foundation
+import os
 import ProfileCore
 
 enum SessionsMove {
@@ -42,7 +43,16 @@ enum SessionsMove {
 
     /// Where the General settings are read and written (a check's seam: a suite in a throwaway home keeps them in memory). The backup
     /// settings go through BackupPrefs.store, as the backups do.
-    nonisolated(unsafe) static var prefs: PrefStore = UserDefaults.standard
+    static var prefs: PrefStore {
+        get { prefsHeld.withLockUnchecked { $0 } }
+        set {
+            let old = prefsHeld.withLockUnchecked { held -> PrefStore in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let prefsHeld = OSAllocatedUnfairLock<PrefStore>(uncheckedState: UserDefaults.standard)
 
     // MARK: - what the file holds, checked
 
