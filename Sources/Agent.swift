@@ -46,7 +46,7 @@ enum Agent {
     static var markURL: URL { AppPlaces.agentMarkURL }
 
     /// This process is the agent.
-    static var isAgent: Bool { Bundle.main.bundleIdentifier == bundleID }
+    static var isAgent: Bool { ProcessRole.isAgent }
 
     /// The helper inside a cl_audit.app.
     static func helperURL(in app: URL = Bundle.main.bundleURL) -> URL {

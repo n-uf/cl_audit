@@ -48,8 +48,8 @@ final class SharedReadings: Sendable {
     /// How the app names a record's source (the refresh key's tip: "numbers from Claude Code").
     static func words(_ source: UsageSource) -> String {
         switch source {
-        case .subscriptionAPI: return UsageReader.endpointSource
-        case .claudeCode: return UsageReader.claudeSource
+        case .subscriptionAPI: return UsageSourceName.endpoint
+        case .claudeCode: return UsageSourceName.claude
         case let s where s.rawValue == "status_line": return "Claude Code's status line"
         default: return source.rawValue
         }
@@ -182,7 +182,7 @@ final class SharedReadings: Sendable {
     /// Writes a direct reading of cl_audit's own under its seat, and says so. True when it was written.
     @discardableResult
     func publishNow(_ u: Usage, seat: Seat, key: String, creditsRead: Bool) async -> Bool {
-        guard u.source == UsageReader.endpointSource, let mine = await seatKey(seat) else { return false }
+        guard u.source == UsageSourceName.endpoint, let mine = await seatKey(seat) else { return false }
         guard let proof = await proven(key), proof.seat == mine else { reportUsage("not shared: whose the sign-in is isn't confirmed"); return false }
         // (credits carried on from an older reading keep that one's time: they are not this one's to publish)
         guard var record = u.direct.record(for: mine, withCredits: creditsRead, producerVersion: Self.producer) else { return false }
@@ -394,7 +394,7 @@ final class SharedReadings: Sendable {
         }
         let five = plan(UsageWindow.fiveHour), week = plan(UsageWindow.weekly).flatMap { $0.usedPercent == nil ? nil : $0 }
         guard let at = [five, week].compactMap({ $0?.observedAt.date }).min() else { return nil }
-        var u = Usage(fetchedAt: at, source: UsageReader.claudeSource)
+        var u = Usage(fetchedAt: at, source: UsageSourceName.claude)
         u.noFiveHour = five?.state == .inapplicable
         u.fiveHour = u.noFiveHour ? nil : five.map { $0.usedPercent ?? 0 }; u.fiveHourResets = five?.resetsAt?.date
         u.weekly = week?.usedPercent; u.weeklyResets = week?.resetsAt?.date
