@@ -1,7 +1,7 @@
 // Menu bar: each profile can have its own icon in the menu bar, exactly like its Dock icon: switched on and styled in
 // that profile's settings (Menu bar card), drawn by the agent (it runs whatever is open, quit or hidden, so the icons
 // work with no Dock icons at all), each with its own menu. They stand in the profile order, left to right, and that
-// order wins over a ⌘-drag (ProfileOrder.swift: MenuBarOrder).
+// order wins over a ⌘-drag (MenuBarOrder.swift).
 //
 // An icon is one of six styles (two bars, a ring, a number, with or without the number), in the level colours, the
 // system's own (drawn the way macOS draws its icons: white or black, dimmed on an inactive screen), the Mac's accent
@@ -347,7 +347,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         let order = MenuBarOrder.sequence(profiles: profileIDs, capacity: anyProfile && (capacity.map { $0.mode != .off } ?? false))
         // the icons follow the profile order (cl_audit's tile bar), which wins over a ⌘-drag: a new icon or a new
         // order puts them all up again under new names, which macOS has no place for, so they line up in the order;
-        // so does an icon seen out of order on a later look (ProfileOrder.swift: MenuBarOrder). Never while the user
+        // so does an icon seen out of order on a later look (MenuBarOrder.swift). Never while the user
         // is at the menu bar: the next look does it.
         var again = false
         if !busy {

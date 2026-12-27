@@ -3488,7 +3488,8 @@ do {
         }
         check(calls("SignInWindow.sweepAtStart()", in: "applicationDidFinishLaunching") && calls("SignInWindow.stopForQuit()", in: "applicationWillTerminate"),
               "stage G: Terminal's kept profiles are swept at the settings app's start and quit (SignInWindow.sweepAtStart, stopForQuit)")
-        let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "MenuBarItems.swift", "Launcher.swift", "OpenClaude.swift", "LauncherModel.swift", "ManagerUI.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
+        let others = ["DockIconPanel.swift", "Agent.swift", "AgentDelegate.swift", "MenuBar.swift", "MenuBarItems.swift", "Launcher.swift", "OpenClaude.swift", "LauncherModel.swift", "LauncherTypes.swift", "ManagerUI.swift",
+                      "SwitchRunner.swift", "FirstRun.swift", "FirstRunLogic.swift", "DefaultProfileRunner.swift"]
         check(others.allSatisfy { f in !lines(f).contains { $0.contains("SignInWindow") } },
               "stage G: the agent and the sign-ins left on ClaudeLogin.openLogin (menus, launcher, the switch, first run, the default profile) don't use the sign-in window")
         check(lines("Uninstall.swift").contains { $0.contains("SignInWindow.sweepNow()") }, "stage G: Uninstall sweeps Terminal's kept profiles before it removes the work folder")
@@ -3588,7 +3589,7 @@ do {
     if let c = uninstall.range(of: "WaitingOnYou.cleanUp"), let f = uninstall.range(of: "AccountRemoval.deleteFolders(e"), let s = uninstall.range(of: "folder: Store.folder, places:") {
         check(c.lowerBound < f.lowerBound && c.lowerBound < s.lowerBound, "waiting: Uninstall takes the entries out before the folders and cl_audit's own folder go")
     } else { check(false, "waiting: Uninstall's steps found") }
-    check(text("Removal.swift").contains("Waiting on you: cl_audit's helper in its Claude Code settings"), "waiting: the Remove sheet lists it under what always goes")
+    check(text("RemovalWatch.swift").contains("Waiting on you: cl_audit's helper in its Claude Code settings"), "waiting: the Remove sheet lists it under what always goes")
     check(text("IconApp.swift").contains("$0.waiting.map { $0.notify != .off }"), "waiting: the settings app asks for notifications at launch when Waiting on you notifies")
 }
 
