@@ -16,10 +16,9 @@ import Foundation
 import UserNotifications
 
 enum SwitchWaiting {
-    static let showButton = "Show switch"
-    static let cancelButton = "Cancel switch"
-    /// Every waiting alert's id starts with this (the clean-up at launch and quit finds them by it).
-    static let idPrefix = "switchwaiting."
+    static let showButton = SwitchAlert.showButton
+    static let cancelButton = SwitchAlert.cancelButton
+    static let idPrefix = WaitingAlert.idPrefix
     /// A step must have been seen on this many looks in a row, or have lasted this long, before it alerts.
     static let settledLooks = 2
     static let settledAfter: TimeInterval = 4
@@ -27,7 +26,7 @@ enum SwitchWaiting {
     /// A switch waiting at one step: which (the Switch page's key) and where.
     struct Step: Equatable {
         let key: String
-        let phase: SwitchRunner.Phase
+        let phase: SwitchPhase
     }
 
     /// A switch that waits for the operator now, with what its alert needs.
@@ -38,15 +37,15 @@ enum SwitchWaiting {
     }
 
     /// The phase that waits for the operator: Claude Code's sign-in.
-    static func waits(_ p: SwitchRunner.Phase) -> Bool { p == .waiting }
+    static func waits(_ p: SwitchPhase) -> Bool { p == .waiting }
 
     /// Cancel switch: only while the sign-in is waited for.
-    static func canCancel(_ p: SwitchRunner.Phase) -> Bool { p == .waiting }
+    static func canCancel(_ p: SwitchPhase) -> Bool { p == .waiting }
 
-    static func category(_ p: SwitchRunner.Phase) -> String { SwitchAlert.waitingCategory }
+    static func category(_ p: SwitchPhase) -> String { SwitchAlert.waitingCategory }
 
     /// The alert's words: never an address or any part of one, only the profile's name.
-    static func words(profile name: String, phase: SwitchRunner.Phase) -> (title: String, body: String)? {
+    static func words(profile name: String, phase: SwitchPhase) -> (title: String, body: String)? {
         guard phase == .waiting else { return nil }
         return ("Claude \(name.isEmpty ? "New profile" : name): the switch is waiting for you",
                 "Finish Claude Code's sign-in in Terminal and the browser. cl_audit checks the account when it's done.")
@@ -129,6 +128,8 @@ enum SwitchWaiting {
 
 /// One alert to hand to the notification center.
 struct WaitingAlert: Equatable {
+    /// Every waiting alert's id starts with this (the clean-up at launch and quit finds them by it).
+    static let idPrefix = "switchwaiting."
     let id: String
     let title: String
     let body: String
@@ -180,7 +181,7 @@ final class WaitingDelivery {
     func clearAll(wait: Bool) {
         let done = DispatchSemaphore(value: 0)
         queue.async { [self] in
-            center.removeAll(prefix: SwitchWaiting.idPrefix)
+            center.removeAll(prefix: WaitingAlert.idPrefix)
             done.signal()
         }
         // at quit: 2 s at most, however slow the notification service is (the next launch clears what is left)

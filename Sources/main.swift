@@ -49,7 +49,7 @@ if args.count >= 2, args[1] == "--sync" {
     }
     DockWriter.inline = true             // the Dock is changed before this run ends
     guard let list = Store.loadChecked() else { print("The profiles file can't be read; nothing changed."); exit(1) }
-    let log = Installer.sync(list)
+    let log = DockIconSync.sync(list)
     print(log.isEmpty ? "icons are up to date" : log.joined(separator: "\n"))
     print(Agent.ensureRunning())
     // macOS redraws placed widgets only when their app asks (or on its own schedule, which can take hours): after an

@@ -13,6 +13,13 @@ import AppKit
 import Combine
 import UniformTypeIdentifiers
 
+/// What an export asks of the window it runs in, and tells it (SettingsModel).
+protocol ExportHost: AnyObject {
+    var accounts: [AccountEntry] { get }
+    /// What the profiles' backups and restores show is looked at again.
+    func forgetRestore()
+}
+
 /// One Export page's state. Counting (what there is, which sessions hold keys) happens off the main thread when the page opens
 /// and when "From" changes; nothing is written until the key is pressed and the Save panel says where.
 final class ExportRunner: ObservableObject {
@@ -30,7 +37,7 @@ final class ExportRunner: ObservableObject {
     }
 
     let profile: String
-    private weak var model: SettingsModel?
+    private weak var model: (any ExportHost)?
     @Published var source: Source = .now { didSet { if source != oldValue { refresh() } } }
     @Published var keys: SessionsExport.Keys = .leaveOut { didSet { if keys != oldValue { refreshSide() } } }
     /// Claude Code's setup (CLAUDE.md, skills, agents, commands …) goes in: on by default.
@@ -66,7 +73,7 @@ final class ExportRunner: ObservableObject {
     private var stopFlag = false
     private var frozen = false
 
-    init(profile: String, model: SettingsModel) {
+    init(profile: String, model: any ExportHost) {
         self.profile = profile; self.model = model
         reloadBackups()
     }

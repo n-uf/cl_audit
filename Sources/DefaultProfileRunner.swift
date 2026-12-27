@@ -14,7 +14,22 @@
 
 import AppKit
 import Combine
+import os
 import ProfileCore
+
+/// What the move asks of the window it runs in, and tells it (SettingsModel): a restore's, and the profile list it changes.
+protocol DefaultProfileHost: RestoreHost {
+    var accounts: [AccountEntry] { get set }
+    /// The `claude` to sign in with; nil: there is none, and `noClaudeWhy` says why.
+    func requireClaude() -> String?
+    var noClaudeWhy: String { get }
+    func restoreRunner(_ k: RestoreKey) -> RestoreRunner
+    /// Saves the list and makes the Dock icon apps follow it.
+    func apply(then done: (() -> Void)?)
+    func remove(_ id: String)
+    /// The sheet that asks before a profile is removed.
+    func askRemove(_ id: String)
+}
 
 final class DefaultProfileRunner: ObservableObject {
     enum Phase: Equatable {
@@ -29,7 +44,7 @@ final class DefaultProfileRunner: ObservableObject {
     }
 
     let situation: DefaultProfile.Situation
-    private weak var model: SettingsModel?
+    private weak var model: (any DefaultProfileHost)?
     @Published private(set) var phase: Phase = .ready
     @Published private(set) var note: String?
     @Published private(set) var inner: RestoreRunner?
@@ -44,7 +59,7 @@ final class DefaultProfileRunner: ObservableObject {
     private var seatAtAsk: Seat?
     private var signInStarted: Date?
 
-    init(situation: DefaultProfile.Situation, model: SettingsModel) {
+    init(situation: DefaultProfile.Situation, model: any DefaultProfileHost) {
         self.situation = situation; self.model = model
         targetID = situation.kind == .windowOnly ? situation.old.id : situation.target?.id
     }
@@ -199,7 +214,11 @@ final class DefaultProfileRunner: ObservableObject {
     private var stalledKeys: Set<String> = []
 
     /// Checks only: false leaves every Claude window alone (a check on a Mac that has Claude open must never quit it).
-    nonisolated(unsafe) static var closesWindows = true
+    static var closesWindows: Bool {
+        get { closing.withLock { $0 } }
+        set { closing.withLock { $0 = newValue } }
+    }
+    private static let closing = OSAllocatedUnfairLock(initialState: true)
 
     private func closeWindows() {
         guard Self.closesWindows, let id = targetID else { return }
@@ -296,7 +315,7 @@ final class DefaultProfileRunner: ObservableObject {
         }
         DefaultProfile.save(r)
         record = r
-        m.apply()
+        m.apply(then: nil)
         holds.forEach { $0.release() }      // the restore claims the usual window itself (the holds still know what they closed)
         // a Mac whose usual app never ran has no data folder yet: an empty one, so the entries have somewhere to go
         try? FileManager.default.createDirectory(atPath: expand(FolderKey.standardDataDir), withIntermediateDirectories: true)
@@ -340,7 +359,7 @@ final class DefaultProfileRunner: ObservableObject {
         case .failed(let why):
             if phase == .moving { fail(why) }
         case .undone:
-            if phase != .undone { phase = .undone; model?.defaultMoveUndone(r.id) }
+            if phase != .undone { phase = .undone; model?.defaultMoveUndone(r.id, quiet: false) }
         default: break
         }
         objectWillChange.send()
@@ -449,7 +468,7 @@ final class DefaultProfileRunner: ObservableObject {
         e.leftoverFolders = Self.leftovers(of: old, into: e)
         m.accounts[ti] = e
         m.remove(old.id)
-        m.apply()
+        m.apply(then: nil)
         if var r = record { r.oldHandled = "standby"; record = r; DefaultProfile.save(r) }
         oldHandled = true
         note = "\(old.name)'s account now stands by on \(e.name), signed out. \(tilde(expand(old.configDir))) stays exactly as it is, with its sessions and settings."
@@ -473,36 +492,4 @@ final class DefaultProfileRunner: ObservableObject {
     }
 
     deinit { timer?.invalidate() }
-}
-
-extension SettingsModel {
-    /// The restore of a default-profile move was undone (or never started): the window kind and link go back, the profile the
-    /// move made goes. Everything else about the profile is as it is.
-    func defaultMoveUndone(_ recordID: String, quiet: Bool = false) {
-        guard var r = DefaultProfile.all().first(where: { $0.id == recordID }), r.undone == nil, r.leftAsIs == nil else { return }
-        if DefaultProfile.undoRefusal(r) != nil { return }
-        // files were written and the restore wasn't undone: the window kind stays with them (Finish or Undo on the restore's page)
-        if let rc = DefaultProfile.restoreFor(r), rc.undone == nil { return }
-        if let i = accounts.firstIndex(where: { $0.id == r.profile }) {
-            if r.created { accounts.remove(at: i); refreshFirstRun(); if selection == r.profile { selection = accounts.first?.id } }
-            else { accounts[i] = DefaultProfile.reverted(accounts[i], r) }
-        }
-        r.undone = Date()
-        DefaultProfile.save(r)
-        apply()
-        if !quiet { message = "Undid the move to the default profile" }
-    }
-
-    /// "Leave it as it is" on the card "The move stopped" (DefaultProfile.leaveAsIs): refused while the move runs; a Restore
-    /// page kept on its restore then shows it left. Its words go in the message line (the card goes with the open move).
-    func defaultMoveLeft(_ recordID: String) {
-        if let d = defaultProfile, d.underWay { message = "The move to the default profile is under way. Wait for it to end."; return }
-        let rc = DefaultProfile.all().first { $0.id == recordID }.flatMap(DefaultProfile.restoreFor)?.id
-        do {
-            let words = try DefaultProfile.leaveAsIs(recordID)
-            if let rc { restoreLeft(rc) }
-            if !words.isEmpty { message = words }
-        } catch { message = PlainWords.why(error) }
-        objectWillChange.send()
-    }
 }

@@ -28,7 +28,7 @@ enum AuthReturn {
     static let accountsCard = "accounts-card"
 
     /// After the sign-in ended: 2 minutes. The result lines stay 10 s ("Signed in.") or 90 s (anything else) in the box
-    /// (SettingsModel.signInLineLife) and the agent confirms the account within seconds; a person back from the browser, or one
+    /// (SignInLine.life) and the agent confirms the account within seconds; a person back from the browser, or one
     /// who double-clicks the Dock icon twice, is well inside it, while a Dock click a few minutes later is a plain one.
     static let grace: TimeInterval = 120
     /// A sign-in that never reports its end is pending for at most this long from its start: the sign-in window's own timeout

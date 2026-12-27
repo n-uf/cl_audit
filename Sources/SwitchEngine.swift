@@ -44,6 +44,7 @@
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import Foundation
+import os
 import ProfileCore
 
 /// What a switch would do, read without changing anything.
@@ -259,12 +260,17 @@ enum SwitchEngine {
 
     /// Called once a switch is settled (linked, undone, or left as it is), with its receipt: the app and the agent open the
     /// profile's Claude window again here when the switch closed it (ClaudeWindow.afterSwitch). Nothing by default (the checks).
-    nonisolated(unsafe) static var settled: (SwitchReceipt) -> Void = { _ in }
+    /// The lock guards only which reopening is used; it runs outside it.
+    static var settled: (SwitchReceipt) -> Void {
+        get { onSettled.withLockUnchecked { $0 } }
+        set { onSettled.withLockUnchecked { $0 = newValue } }
+    }
+    private static let onSettled = OSAllocatedUnfairLock<(SwitchReceipt) -> Void>(uncheckedState: { _ in })
 
     /// The unsettled switch that closed this window, if any: it moved sessions that aren't linked yet, so the Claude app must
     /// not run on them; the window stays closed until the switch is settled (Launcher.openClaude asks this).
     static func keepsClosed(_ account: Account) -> SwitchReceipt? {
-        let key = Launcher.dataDirKey(of: account)
+        let key = Processes.dataDirKey(of: account)
         return SwitchLedger.keepsClosed { FolderKey.canonical($0) == key }
     }
 
@@ -339,7 +345,7 @@ enum SwitchEngine {
     /// window during Undo, and another run on it is refused.
     @discardableResult
     static func undoHolding(_ id: String, account: Account, windowClosed: () -> Bool) throws -> SwitchReceipt {
-        let window = Launcher.dataDirKey(of: account), profile = SwitchLedger.store.load(id)?.profile ?? "", name = "undo-\(id)"
+        let window = Processes.dataDirKey(of: account), profile = SwitchLedger.store.load(id)?.profile ?? "", name = "undo-\(id)"
         guard SwitchMarker.claim(window, profile: profile, standby: name) else {
             throw SwitchError.busy("Another run on the profile's Claude window is under way (a restore, an import or a switch).")
         }
@@ -398,70 +404,4 @@ enum SwitchEngine {
     }
 
     // (one writer at a time: cl_audit's lock and claude-transplant's, Flows.takeLock)
-}
-
-/// A run that holds one Claude window (by its data folder) closed while it writes the window's files: a restore, an
-/// import's re-point, the default-profile move. Meanwhile no window opener starts that window (Launcher.openClaude: the
-/// Dock icon, the menu bar, the agent's rules and reopening after a Claude update), and a second run on it is refused. It
-/// holds only while the cl_audit that wrote it runs: the same process id, still running cl_audit's program (a crashed
-/// cl_audit whose id another program got holds nothing). Stale marks go at cl_audit's start and on reading. (`standby`
-/// names the run: "restore-…", "repoint-…", "default-…"; a switch of 26.11.13 and earlier put a standby account's id there.)
-enum SwitchMarker {
-    struct Mark: Codable, Equatable { var pid: Int32; var exe: String; var profile: String; var standby: String; var started: Date }
-
-    static func url(_ window: String) -> URL { SwitchLedger.root.appendingPathComponent("active-\(Account.sha8(window)).json") }
-
-    private static func read(_ file: URL) -> Mark? {
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? Data(contentsOf: file)).flatMap { try? dec.decode(Mark.self, from: $0) }
-    }
-
-    /// Whether the cl_audit that wrote a mark still runs.
-    static func live(_ m: Mark) -> Bool { Processes.executable(of: m.pid) == m.exe }
-
-    /// The mark on a window, if the cl_audit that wrote it still runs; a stale one is taken away.
-    static func current(_ window: String) -> Mark? {
-        guard FileManager.default.fileExists(atPath: url(window).path) else { return nil }
-        guard let m = read(url(window)), live(m) else { try? FileManager.default.removeItem(at: url(window)); return nil }
-        return m
-    }
-
-    /// Every mark whose cl_audit still runs, on any window.
-    static func all() -> [Mark] {
-        ((try? FileManager.default.contentsOfDirectory(at: SwitchLedger.root, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.lastPathComponent.hasPrefix("active-") && $0.pathExtension == "json" }.compactMap(read).filter(live)
-    }
-
-    /// Takes away every mark whose cl_audit is gone (at cl_audit's start).
-    static func sweep() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: SwitchLedger.root, includingPropertiesForKeys: nil)) ?? []
-        for f in files where f.lastPathComponent.hasPrefix("active-") && f.pathExtension == "json" {
-            if read(f).map(live) != true { try? FileManager.default.removeItem(at: f) }
-        }
-    }
-
-    /// Marks the window for this run; false when another run on it (another profile or run, or another cl_audit) holds it.
-    static func claim(_ window: String, profile: String, standby: String) -> Bool {
-        if let m = current(window), m.pid != getpid() || m.profile != profile || m.standby != standby { return false }
-        guard let exe = Processes.executable(of: getpid()) else { return false }
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? FileManager.default.createDirectory(at: SwitchLedger.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard let d = try? enc.encode(Mark(pid: getpid(), exe: exe, profile: profile, standby: standby, started: Date())) else { return false }
-        return (try? d.write(to: url(window), options: .atomic)) != nil
-    }
-
-    /// Takes this cl_audit's mark off the window.
-    /// With `profile` and `standby`, only a mark that is exactly that one: one run finishing never takes away another's
-    /// mark, though both are this process's.
-    static func release(_ window: String, profile: String? = nil, standby: String? = nil) {
-        if let m = read(url(window)) {
-            if m.pid != getpid(), live(m) { return }
-            if let profile, let standby, m.profile != profile || m.standby != standby { return }
-        }
-        try? FileManager.default.removeItem(at: url(window))
-    }
-
-    /// The run that keeps this account's window closed now, if any.
-    static func blocking(_ account: Account) -> Mark? { current(Launcher.dataDirKey(of: account)) }
-    static func blocks(_ account: Account) -> Bool { blocking(account) != nil }
 }

@@ -23,20 +23,23 @@
 
 import AppKit
 import audit_ui
+import os
 import ProfileCore
 
+/// What a switch asks of the window it runs in, and tells it (SettingsModel). The runner knows no more of it than this.
+protocol SwitchHost: AnyObject {
+    var accounts: [AccountEntry] { get }
+    /// The `claude` to sign in with; nil: there is none, `noClaudeWhy` says why and the window shows what to do.
+    func requireClaude() -> String?
+    var noClaudeWhy: String { get }
+    /// The profiles follow the accounts their folders are on now.
+    func noteAccounts()
+    /// The profile is answered again now (its switch ended on an account).
+    func resolveNow(_ id: String)
+}
+
 final class SwitchRunner: ObservableObject {
-    enum Phase: Equatable {
-        case ready
-        case closing                    // the profile's Claude window was asked to quit; waiting for it (at most 45 s)
-        case moving                     // the backup, then the window's sessions and tasks move to the account wanted
-        case waiting                    // Terminal shows Claude Code's sign-in; the folder is looked at every 2 s
-        case reached                    // the folder is on the account wanted
-        case other(String)              // the folder is on another account: its address
-        case timedOut                   // no sign-in came in 10 minutes
-        case failed(String)             // it couldn't start or the move stopped: why
-        case undone                     // Undo put the moved sessions back
-    }
+    typealias Phase = SwitchPhase
 
     /// A switch under way: the account wanted, and the account the folder was on when it began.
     struct Goal: Equatable {
@@ -60,14 +63,18 @@ final class SwitchRunner: ObservableObject {
         didSet { if phase != oldValue { endedLineGone = false; endedLineGeneration += 1 } }
     }
     /// A sign-in again that ended on the result asked for (againLine's timed lines): Settings' line is for a while only, as
-    /// long as the sign-in window's own lines (SettingsModel.signInLineLife.signedIn), then this turns true.
+    /// long as the sign-in window's own lines (SignInLine.life.signedIn), then this turns true.
     @Published private(set) var endedLineGone = false
     private var endedLineGeneration = 0
     /// Runs the ended line's going after so many seconds: the main queue's timer. The checks keep the work and run it
-    /// themselves, so no wall clock decides what they see.
-    nonisolated(unsafe) static var later: (TimeInterval, @escaping () -> Void) -> Void = { seconds, work in
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    /// themselves, so no wall clock decides what they see. The lock guards only which timer is used.
+    static var later: (TimeInterval, @escaping () -> Void) -> Void {
+        get { timing.withLockUnchecked { $0 } }
+        set { timing.withLockUnchecked { $0 = newValue } }
     }
+    private static let timing = OSAllocatedUnfairLock<(TimeInterval, @escaping () -> Void) -> Void>(uncheckedState: { seconds, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    })
     /// The account a sign-in again ended on (.other) is the one it was asked for: the in-use box's address, the Claude app's.
     private(set) var otherIsAsked = false
 
@@ -194,13 +201,13 @@ final class SwitchRunner: ObservableObject {
 
     /// It stopped: where, and why.
     private func fail(_ at: FailedStep, _ why: String) { failedStep = at; phase = .failed(why) }
-    private weak var model: SettingsModel?
+    private weak var model: (any SwitchHost)?
     private var timer: Timer?
     /// This switch's hold on the profile's Claude window (ClaudeWindow.swift): its mark, its close, and reopening it.
     private var hold: WindowHold?
     private let reads = DispatchQueue(label: "cl_audit.switch-reads", qos: .utility)
 
-    init(profile: String, model: SettingsModel) {
+    init(profile: String, model: any SwitchHost) {
         self.profile = profile; self.model = model
     }
 
@@ -623,7 +630,7 @@ final class SwitchRunner: ObservableObject {
         // a sign-in again that ended on the result asked for: its line goes after a while (never a stale one)
         if againLine?.timed == true {
             let generation = endedLineGeneration
-            Self.later(SettingsModel.signInLineLife.signedIn) { [weak self] in
+            Self.later(SignInLine.life.signedIn) { [weak self] in
                 guard let self, self.endedLineGeneration == generation else { return }
                 self.endedLineGone = true
             }

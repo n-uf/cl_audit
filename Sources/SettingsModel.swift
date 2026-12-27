@@ -8,10 +8,11 @@ import audit_ui
 import ClaudeAuth
 import CLUI
 import Combine
+import os
 import ProfileCore
 import WidgetKit
 
-final class SettingsModel: ObservableObject {
+final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost, DefaultProfileHost {
     @Published var accounts: [AccountEntry] { didSet { scheduleSave() } }
     @Published var selection: String? {
         didSet {
@@ -336,6 +337,36 @@ final class SettingsModel: ObservableObject {
         selection = Self.defaultProfileID
     }
 
+    /// The restore of a default-profile move was undone (or never started): the window kind and link go back, the profile the
+    /// move made goes. Everything else about the profile is as it is.
+    func defaultMoveUndone(_ recordID: String, quiet: Bool = false) {
+        guard var r = DefaultProfile.all().first(where: { $0.id == recordID }), r.undone == nil, r.leftAsIs == nil else { return }
+        if DefaultProfile.undoRefusal(r) != nil { return }
+        // files were written and the restore wasn't undone: the window kind stays with them (Finish or Undo on the restore's page)
+        if let rc = DefaultProfile.restoreFor(r), rc.undone == nil { return }
+        if let i = accounts.firstIndex(where: { $0.id == r.profile }) {
+            if r.created { accounts.remove(at: i); refreshFirstRun(); if selection == r.profile { selection = accounts.first?.id } }
+            else { accounts[i] = DefaultProfile.reverted(accounts[i], r) }
+        }
+        r.undone = Date()
+        DefaultProfile.save(r)
+        apply()
+        if !quiet { message = "Undid the move to the default profile" }
+    }
+
+    /// "Leave it as it is" on the card "The move stopped" (DefaultProfile.leaveAsIs): refused while the move runs; a Restore
+    /// page kept on its restore then shows it left. Its words go in the message line (the card goes with the open move).
+    func defaultMoveLeft(_ recordID: String) {
+        if let d = defaultProfile, d.underWay { message = "The move to the default profile is under way. Wait for it to end."; return }
+        let rc = DefaultProfile.all().first { $0.id == recordID }.flatMap(DefaultProfile.restoreFor)?.id
+        do {
+            let words = try DefaultProfile.leaveAsIs(recordID)
+            if let rc { restoreLeft(rc) }
+            if !words.isEmpty { message = words }
+        } catch { message = PlainWords.why(error) }
+        objectWillChange.send()
+    }
+
     /// The Switch page (Switch.swift): which profile and which of its standby accounts ("<profile>~<id>").
     @Published var switching: String?
     static let switchID = "__switch__"
@@ -389,7 +420,7 @@ final class SettingsModel: ObservableObject {
             // every line is only for a while, never a stale one: the box's own lines say who is signed in and what the agent
             // found (the agent confirms the account on its own within seconds; "Signed in." goes first, the rest after a minute)
             if let said {
-                let life = said.kind == .signedIn ? Self.signInLineLife.signedIn : Self.signInLineLife.other
+                let life = said.kind == .signedIn ? SignInLine.life.signedIn : SignInLine.life.other
                 DispatchQueue.main.asyncAfter(deadline: .now() + life) { [weak self] in
                     guard let self, self.signInGenerations[id] == generation, case .said? = self.signIns[id] else { return }
                     self.signIns[id] = nil
@@ -398,9 +429,6 @@ final class SettingsModel: ObservableObject {
             }
         }
     }
-
-    /// How long a sign-in window's line stays in the in-use box (seconds): "Signed in." and any other (a check shortens them).
-    nonisolated(unsafe) static var signInLineLife: (signedIn: TimeInterval, other: TimeInterval) = (10, 90)
 
     /// Cancel on "Signing in": the window and its login end, the line goes.
     func cancelSignIn(_ id: String) {
@@ -537,7 +565,13 @@ final class SettingsModel: ObservableObject {
     private var importRunners: [String: ImportRunner] = [:]
 
     /// The model the Export and Import pages belong to, for cl_audit quitting (applicationWillTerminate).
-    nonisolated(unsafe) static weak var current: SettingsModel?
+    /// Held weakly: a window's model that is gone is no one's.
+    private(set) static var current: SettingsModel? {
+        get { shown.withLockUnchecked { $0.model } }
+        set { shown.withLockUnchecked { $0.model = newValue } }
+    }
+    private struct Shown { weak var model: SettingsModel? }
+    private static let shown = OSAllocatedUnfairLock(uncheckedState: Shown())
 
     /// cl_audit is quitting: every page lets go of its password and is told to stop; nothing is removed here. What was unpacked goes
     /// in SessionsImport.shutDown (off the main thread, two seconds at most; the next launch's sweep takes the rest), which also
@@ -789,7 +823,7 @@ final class SettingsModel: ObservableObject {
 
     func askRemove(_ id: String) { pendingRemoval = accounts.first { $0.id == id } }
 
-    /// Drops the account and applies at once: Installer.sync quits and deletes its icon app and everything macOS
+    /// Drops the account and applies at once: DockIconSync.sync quits and deletes its icon app and everything macOS
     /// keeps for it. Then its Terminal scripts go and, if asked, its folders (signed out first). Other changes
     /// waiting for Apply are applied with it.
     func removeAccount(_ e: AccountEntry, deleteFolders: Bool) {
@@ -989,10 +1023,19 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Checks only: false saves the list and installs nothing (no icon apps, no Dock).
-    nonisolated(unsafe) static var applyInstalls = true
+    static var applyInstalls: Bool {
+        get { installing.withLockUnchecked { $0.on } }
+        set { installing.withLockUnchecked { $0.on = newValue } }
+    }
     /// Makes the Dock icon apps follow the list just saved, and says what it did. A check that lets it install gives a stand-in: no
     /// check touches /Applications.
-    nonisolated(unsafe) static var install: ([AccountEntry]) -> [String] = { Installer.sync($0) }
+    static var install: ([AccountEntry]) -> [String] {
+        get { installing.withLockUnchecked { $0.run } }
+        set { installing.withLockUnchecked { $0.run = newValue } }
+    }
+    /// The lock guards only whether and how it installs; the installing itself runs outside it.
+    private struct Installing { var on = true; var run: ([AccountEntry]) -> [String] = { DockIconSync.sync($0) } }
+    private static let installing = OSAllocatedUnfairLock(uncheckedState: Installing())
 
     func apply(then done: (() -> Void)? = nil) {
         guard problem == nil else { return }

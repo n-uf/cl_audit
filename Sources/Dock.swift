@@ -48,17 +48,14 @@ final class DockPrefs: ObservableObject {
 }
 
 enum DockManager {
-    static let dock = "com.apple.dock" as CFString
-    static let key = "persistent-apps" as CFString
-
-    /// The Dock's pinned apps; [] when it has none, nil when its list can't be read (missing, or not a list of tiles), which says nothing
-    /// about what is in the Dock.
-    static func pins() -> [[String: Any]]? { readPins() }
+    // (the list itself and how it is read are DockWriter's)
+    /// The Dock's pinned apps; [] when it has none, nil when its list can't be read (DockWriter.pins).
+    static func pins() -> [[String: Any]]? { DockWriter.pins() }
 
     /// Reads the list. A check's seam.
-    nonisolated(unsafe) static var readPins: () -> [[String: Any]]? = {
-        CFPreferencesAppSynchronize(dock)
-        return CFPreferencesCopyAppValue(key, dock) as? [[String: Any]]
+    static var readPins: () -> [[String: Any]]? {
+        get { DockWriter.readPins }
+        set { DockWriter.readPins = newValue }
     }
 
     static func path(_ tile: [String: Any]) -> String? {
@@ -73,12 +70,8 @@ enum DockManager {
     static var claudeURL: URL { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Launcher.claudeBundleID) ?? URL(fileURLWithPath: "/Applications/Claude.app") }
     static var settingsURL: URL { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Installer.managerID) ?? Bundle.main.bundleURL }
 
-    /// A new pin for an app (what `defaults write … persistent-apps -array-add` would add).
-    static func tile(_ url: URL) -> [String: Any] {
-        ["tile-type": "file-tile",
-         "tile-data": ["file-label": url.deletingPathExtension().lastPathComponent,
-                       "file-data": ["_CFURLString": url.absoluteString, "_CFURLStringType": 15]]]
-    }
+    /// A new pin for an app (DockWriter.tile).
+    static func tile(_ url: URL) -> [String: Any] { DockWriter.tile(url) }
 
     /// The profile id of a pinned cl_audit icon app (from its Info.plist), or nil.
     static func iconAppID(_ p: String) -> String? {

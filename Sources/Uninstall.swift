@@ -133,7 +133,7 @@ enum Uninstall {
         }
         // 4. what macOS keeps for the Dock icon apps (the apps themselves go to the Trash with the data, step 6)
         for (url, id) in apps {
-            Installer.run(AccountRemoval.lsregister, ["-u", url.path])
+            Installer.run(Installer.lsregister, ["-u", url.path])
             AccountRemoval.purgeFiles(id)
         }
         for id in AccountRemoval.orphanIDs(keeping: []) { AccountRemoval.purgeFiles(id) }

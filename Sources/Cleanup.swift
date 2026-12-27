@@ -57,7 +57,7 @@ enum Cleanup {
                 if !dry {
                     quit(url)
                     try? fm.removeItem(at: url)
-                    Installer.run(AccountRemoval.lsregister, ["-u", url.path])
+                    Installer.run(Installer.lsregister, ["-u", url.path])
                     AccountRemoval.purgeFiles(id)
                 }
                 removed.append("\(name): the Dock icon app of a removed profile")
@@ -65,7 +65,7 @@ enum Cleanup {
                 if !dry {
                     quit(url)                 // only this copy (the profile's own app shares its bundle id)
                     try? fm.removeItem(at: url)
-                    Installer.run(AccountRemoval.lsregister, ["-u", url.path])
+                    Installer.run(Installer.lsregister, ["-u", url.path])
                 }
                 removed.append("\(name): a second copy of a profile's Dock icon app")
             }
