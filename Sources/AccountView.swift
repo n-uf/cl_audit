@@ -4,19 +4,6 @@
 import Foundation
 import ProfileCore
 
-extension ResolvedAccount {
-    /// The one line of state as a surface says it now: `line`, else, when the numbers are another account's, "Usage: Claude Code
-    /// on" and Claude Code's account (hidden while addresses are hidden: AddressSettings.words). `blur`: a test override.
-    func lineText(blur: Bool? = nil) -> String? {
-        if let line { return line }
-        // the split's sentence (Store.shown marks it, `splitLine`): built here from the accounts the record names, so no record
-        // holds a sentence with an address in it
-        if splitLine == true { return SplitUsage.of(self, switched: switchWaits == true).line(blur: blur) }
-        guard codeUsageLine == true, let name = codeName else { return nil }
-        return Self.usageOnPrefix + AddressSettings.words(name, blur: blur)
-    }
-}
-
 /// The split's words: the Claude app (the account in use) on one account, Claude Code, whose sign-in reads the numbers, on
 /// another. Whether a record is the split is ProfileCore's one rule (Headline.split over the record's owner, which the
 /// headline answer and the one value carry); this only says it. Then nothing headline shows Claude Code's numbers as the
@@ -109,8 +96,20 @@ struct AccountView: Equatable {
     /// `codeAccount`, one seat (a personal plan and a Team seat share the account id).
     var codeOrganization: String? = nil
 
-    /// The one line of state, built now (ResolvedAccount.lineText: an address in it follows Show emails as it is at this read).
-    var line: String? { resolved?.lineText() }
+    /// The one line of state, built now (AccountView.lineText: an address in it follows Show emails as it is at this read).
+    var line: String? { resolved.flatMap { AccountView.lineText($0) } }
+
+    /// The one line of state of answer `r` as a surface says it now: its `line`, else, when the numbers are another account's,
+    /// "Usage: Claude Code on" and Claude Code's account (hidden while addresses are hidden: AddressSettings.words). `blur`: a
+    /// test override.
+    static func lineText(_ r: ResolvedAccount, blur: Bool? = nil) -> String? {
+        if let line = r.line { return line }
+        // the split's sentence (Store.shown marks it, `splitLine`): built here from the accounts the record names, so no record
+        // holds a sentence with an address in it
+        if r.splitLine == true { return SplitUsage.of(r, switched: r.switchWaits == true).line(blur: blur) }
+        guard r.codeUsageLine == true, let name = r.codeName else { return nil }
+        return ResolvedAccount.usageOnPrefix + AddressSettings.words(name, blur: blur)
+    }
 
     static func of(_ s: StatusRecord?) -> AccountView {
         guard let s else { return AccountView(label: nil, numbersOwner: nil, lit: false) }

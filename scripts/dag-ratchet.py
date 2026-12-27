@@ -19,23 +19,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings measured after taking the settings model and the Dock icon
-# installer out of type cycles: each runner asks its window through a small host
-# protocol of its own, the waiting alert reads SwitchPhase, and DockIconSync
-# stands above Installer, AccountRemoval and DockManager. SwitchMarker,
-# LegacyCleanup and what opens Claude (OpenClaude) have files of their own, so
-# the readers and engines no longer reach the screens.
-# Then the flows on a profile's sessions (backup, side files, re-point, restore,
-# the default-profile move) were laid one above the other, over SessionsSupport,
-# SessionsPathRules, FlowGate and SessionsReceipts; the capacity card, the stats
-# and the shared readings left their cycles too, and so did the agent, the
-# settings model and the dashboard's model with what they share (AgentDelegate,
-# LauncherTypes, FirstRunLogic, RemovalWatch, MenuBarOrder have files of their
-# own). What is left is around the profiles' store, their folders and the switch.
-# No nonisolated(unsafe) is left, and none comes back.
-# Lower the other two as cycles are removed; never raise any.
-CEILING_FILE_SCC = 23
-CEILING_TYPE_SCC = 4
+# Ratchet ceilings, at their floor: the files of Sources/ and their top-level
+# types form a DAG (a largest component of 1 is no cycle at all), and there is no
+# nonisolated(unsafe). Never raise any. A new cycle is broken where it appears:
+# move the shared value to a file or type of its own below both sides, or ask
+# upward through a small protocol.
+CEILING_FILE_SCC = 1
+CEILING_TYPE_SCC = 1
 CEILING_NONISOLATED_UNSAFE = 0
 
 TYPE_DECL_KEYWORDS = frozenset(

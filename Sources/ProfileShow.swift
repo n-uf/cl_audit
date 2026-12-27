@@ -39,7 +39,7 @@ struct ProfileShow {
         let view = AccountView.of(shown)
         let r = raw.resolved
         var d = ProfileDisplay.make(raw.headline(now: now, ages: ages), read: Usage.of(raw), sign: sign, otherAccount: raw.mismatch,
-                                    inUse: view.lit, note: r?.lineText(), splitTo: r?.email.flatMap { $0.contains("@") ? $0 : nil }, ages: ages, now: now)
+                                    inUse: view.lit, note: r.flatMap { AccountView.lineText($0) }, splitTo: r?.email.flatMap { $0.contains("@") ? $0 : nil }, ages: ages, now: now)
         // a record from before the resolver has no line to say it in (Store.shown neither): no "account not confirmed" there
         if r == nil, d.line == .unconfirmed { d.line = nil }
         return ProfileShow(entry: e, display: d, record: shown, view: view, splitWords: SplitUsage.words(raw, d.split))
@@ -111,11 +111,11 @@ struct ProfileShow {
         // age line and the key say it instead. A switch waiting for the app keeps its words: they stay true)
         case .split:
             if display.sign == .signedOut || display.sign == .expired, splitWords?.switched != true { return nil }
-            return (short ? splitWords?.shortLine : splitWords?.line) ?? record?.resolved?.lineText()
+            return (short ? splitWords?.shortLine : splitWords?.line) ?? record?.resolved.flatMap { AccountView.lineText($0) }
         case .given(let s):
             // "Usage: Claude Code on <address>": `display` holds the sentence as it was when the value was made, so it is built
             // again now from the record's fact (Show emails may have changed since); any other given line has no address
-            if let r = record?.resolved, r.line == nil, r.codeUsageLine == true, let now = r.lineText() { return now }
+            if let r = record?.resolved, r.line == nil, r.codeUsageLine == true, let now = AccountView.lineText(r) { return now }
             return s
         }
     }
