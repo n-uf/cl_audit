@@ -69,7 +69,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.prohibited)
         agentLog.log("agent \(self.myBuild, privacy: .public) started, pid \(getpid()), \(Bundle.main.bundlePath, privacy: .public)")
         // a switch the agent sees settled (linkReached) opens the window it closed, behind what the person is doing
-        SwitchEngine.settled = { ClaudeWindow.afterSwitch($0, activate: false) }
+        SwitchLink.settled = { ClaudeWindow.afterSwitch($0, activate: false) }
         DispatchQueue.global(qos: .utility).async {
             Store.tightenStatus()              // records from before they were owner only
             PublicSummariesWriter.start()            // what the widget reads
@@ -348,8 +348,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// when something changed, under the profiles file's lock (Store.edit reads it fresh); every cl_audit takes it in.
     func noteAccounts() {
         guard let list = Store.loadChecked() else { return }
-        // a switch whose profile reached its account is linked, whoever saw the sign-in (SwitchEngine.linkReached)
-        SwitchEngine.linkReached(ActiveProfiles.enabled(list), signedIn: { Account.signedInSeat(configDir: $0) })
+        // a switch whose profile reached its account is linked, whoever saw the sign-in (SwitchLink.linkReached)
+        SwitchLink.linkReached(ActiveProfiles.enabled(list), signedIn: { Account.signedInSeat(configDir: $0) })
         guard FolderRules.noteAccounts(list) != list else { return }
         do { _ = try Store.edit { FolderRules.noteAccounts($0) } }
         catch { agentLog.error("agent: the account a folder is signed in to couldn't be noted: \(PlainWords.why(error), privacy: .public)") }

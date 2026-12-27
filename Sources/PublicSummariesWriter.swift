@@ -120,7 +120,7 @@ enum PublicSummariesWriter {
     // MARK: files
 
     /// `data` as the file `name` of public-summaries/ in `base`: whole, 0600, over whatever had the name (a link is replaced, never followed).
-    static func write(_ data: Data, as name: String, base: URL) throws { try made(PublicSummaries.folder(in: base).path).replace(name, data) }
+    static func write(_ data: Data, as name: String, base: URL) throws { try PublicSummariesFolder.write(data, as: name, base: base) }
 
     /// The plain file `name` of public-summaries/ in `base` removed. Nothing is done when the folder is a link or isn't there, when the name
     /// isn't one of a file in it, or when a link or a folder has the name (neither was written here, and the widget reads neither).
@@ -168,15 +168,9 @@ enum PublicSummariesWriter {
         try folder.replace(name, data)
     }
 
-    /// The folder at `path`, made when there is none, its owner's only; a link in its place is refused.
-    private static func made(_ path: String) throws -> Folder {
-        if mkdir(path, 0o700) != 0, errno != EEXIST { throw FSError(.make, (path as NSString).lastPathComponent) }
-        let f = try Folder(path)
-        guard fchmod(f.descriptor, 0o700) == 0 else { throw FSError(.make, (path as NSString).lastPathComponent) }
-        return f
-    }
+    private static func made(_ path: String) throws -> Folder { try PublicSummariesFolder.made(path) }
 
-    /// The folder `name` in the open folder `parent`, likewise: made and opened there, whatever the parent's path leads to by now.
+    /// The folder `name` in the open folder `parent`, as `PublicSummariesFolder.made` does: made and opened there, whatever the parent's path leads to by now.
     private static func made(_ name: String, in parent: Folder) throws -> Folder {
         guard plainName(name) else { throw FSError(.name, name, EINVAL) }
         if mkdirat(parent.descriptor, name, 0o700) != 0, errno != EEXIST { throw FSError(.make, name) }
@@ -218,6 +212,21 @@ extension WidgetLook {
     func save(base: URL = AppPlaces.folder) throws {
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        try PublicSummariesWriter.write(enc.encode(self), as: PublicSummaries.lookName, base: base)
+        try PublicSummariesFolder.write(enc.encode(self), as: PublicSummaries.lookName, base: base)
+    }
+}
+
+/// The folder itself: made when there is none, never through a link, and one file put in it whole. What the writer and the look's own save
+/// both stand on.
+enum PublicSummariesFolder {
+    /// `data` as the file `name` of public-summaries/ in `base`: whole, 0600, over whatever had the name (a link is replaced, never followed).
+    static func write(_ data: Data, as name: String, base: URL) throws { try made(PublicSummaries.folder(in: base).path).replace(name, data) }
+
+    /// The folder at `path`, made when there is none, its owner's only; a link in its place is refused.
+    static func made(_ path: String) throws -> Folder {
+        if mkdir(path, 0o700) != 0, errno != EEXIST { throw FSError(.make, (path as NSString).lastPathComponent) }
+        let f = try Folder(path)
+        guard fchmod(f.descriptor, 0o700) == 0 else { throw FSError(.make, (path as NSString).lastPathComponent) }
+        return f
     }
 }
