@@ -11,7 +11,7 @@ import Foundation
 import ProfileCore
 
 /// What a reader last saw for a profile. No secrets.
-struct StatusRecord: Codable, Equatable {
+struct StatusRecord: Codable, Equatable, Sendable {
     var loginEmail: String?
     var expectedEmail: String?
     var state: String

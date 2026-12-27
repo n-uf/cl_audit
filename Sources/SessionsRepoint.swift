@@ -324,7 +324,7 @@ enum SessionsRepoint {
         var folder: String
     }
 
-    static func validID(_ s: String) -> Bool { SessionsSupport.validReceiptID(s) }
+    @Sendable static func validID(_ s: String) -> Bool { SessionsSupport.validReceiptID(s) }
 
     /// The re-points' receipts: repoints/<id>/receipt.json, with saved/ beside it (the old files and entries), read under 64 MB.
     static var store: ReceiptStore<Receipt> {

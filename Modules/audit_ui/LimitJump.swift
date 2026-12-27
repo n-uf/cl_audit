@@ -7,8 +7,8 @@ import AppKit
 import SwiftUI
 
 /// What the line and its drivers say, all as words and shares (the app builds it from the record's jump).
-public struct LimitJumpInfo: Equatable {
-    public struct Share: Equatable {
+public struct LimitJumpInfo: Equatable, Sendable {
+    public struct Share: Equatable, Sendable {
         public var name: String
         public var share: Double          // 0…1 of the tokens in that time
         public init(name: String, share: Double) { self.name = name; self.share = share }

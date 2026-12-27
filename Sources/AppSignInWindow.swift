@@ -2,13 +2,13 @@
 // app running come from the app (the running apps through Processes); the files are read by AppSignIn.
 
 import AppKit
+import os
 import ProfileCore
 
 extension AppSignIn {
     /// `current(for:)` kept a few seconds per profile (the log grows all the time; a screen asks on every tick), and read
     /// again at once when the data folder's config.json changes or the window starts or quits.
-    private static var memo: [String: (key: String, at: Date, login: Login)] = [:]
-    private static let memoLock = NSLock()
+    private static let memo = OSAllocatedUnfairLock(uncheckedState: [String: (key: String, at: Date, login: Login)]())
 
     static func cached(for e: AccountEntry, now: Date = Date()) -> Login {
         let dir = e.desktop == .standard ? expand(FolderKey.standardDataDir) : (Account(e).claudeUserDataDir ?? "")
@@ -16,12 +16,12 @@ extension AppSignIn {
         let running = Processes.claudeApps().filter { !$0.isTerminated }
             .map { "\($0.processIdentifier)" }.sorted().joined(separator: ",")
         let key = "\(e.claudeWindow)|\(dir)|\(cfg?.timeIntervalSince1970 ?? 0)|\(running)"
-        memoLock.lock()
-        let hit = memo[e.id]
-        memoLock.unlock()
+        let id = e.id
+        let hit = memo.withLockUnchecked { $0[id] }
         if let h = hit, h.key == key, now.timeIntervalSince(h.at) < 10 { return h.login }
         let l = current(for: e)
-        memoLock.lock(); memo[e.id] = (key, now, l); memoLock.unlock()
+        let old = memo.withLockUnchecked { $0.updateValue((key, now, l), forKey: id) }
+        withExtendedLifetime(old) {}
         return l
     }
 

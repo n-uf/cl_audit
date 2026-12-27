@@ -8,7 +8,7 @@ import CLUI
 import SwiftUI
 
 /// One jump of the week as a row of the card: when, how far the bar moved, what ran, and the drivers behind it.
-public struct LimitStepRow: Identifiable, Equatable {
+public struct LimitStepRow: Identifiable, Equatable, Sendable {
     public let id: String
     /// "Thu 13:10 – 14:20"
     public var when: String

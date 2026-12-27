@@ -471,6 +471,8 @@ struct LastUsed<Value> {
     private mutating func touch(_ key: String) { keys.removeAll { $0 == key }; keys.append(key) }
 }
 
+extension LastUsed: Sendable where Value: Sendable {}
+
 /// One piece of work at a time, in the order asked.
 actor InTurn {
     private var last: Task<Void, Never>?

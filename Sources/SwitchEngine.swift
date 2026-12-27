@@ -47,7 +47,7 @@ import Foundation
 import ProfileCore
 
 /// What a switch would do, read without changing anything.
-struct SwitchPlan: Equatable {
+struct SwitchPlan: Equatable, Sendable {
     var profile: String
     var standby: String
     var dataDir: String                 // the window's data folder (expanded)

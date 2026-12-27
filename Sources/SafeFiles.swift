@@ -226,8 +226,8 @@ enum ReceiptOrder {
 /// it) or flat (`<root>/<id>.json`). Saved whole as pretty-printed JSON with sorted keys and ISO 8601 dates, replaced atomically
 /// (the format every receipt has always had: old receipts load, and these load in older versions), plus the key `firstSavedNs`
 /// (ReceiptOrder) on a receipt this version first saved.
-struct ReceiptStore<R: StoredReceipt> {
-    enum Layout: Equatable {
+struct ReceiptStore<R: StoredReceipt>: Sendable {
+    enum Layout: Equatable, Sendable {
         case folders(file: String)
         case flat
     }
@@ -243,7 +243,7 @@ struct ReceiptStore<R: StoredReceipt> {
     /// Read under this cap, never through a link (nil: read as it is).
     var readCap: Int? = nil
     /// Which ids may be read (a name in the root that isn't one is never a receipt).
-    var validID: (String) -> Bool = { _ in true }
+    var validID: @Sendable (String) -> Bool = { _ in true }
     /// A receipt read must carry the id it was read by.
     var idMustMatch = false
     /// The journal beside the receipt, in its folder (`.folders` only).
@@ -369,6 +369,8 @@ struct ReceiptStore<R: StoredReceipt> {
         return Journal<E>.events(folder(id).appendingPathComponent(journalFile)) ?? []
     }
 }
+
+extension ReceiptStore.Ordered: Sendable where R: Sendable {}
 
 // MARK: the one lock
 

@@ -42,7 +42,7 @@ enum SecretScan {
         let kind: Secret
         let prefix: [UInt8]
         /// Given the bytes and the index right after the prefix: whether what follows is the rest of a key.
-        let accept: (UnsafeBufferPointer<UInt8>, Int) -> Bool
+        let accept: @Sendable (UnsafeBufferPointer<UInt8>, Int) -> Bool
     }
 
     private static func alnum(_ c: UInt8) -> Bool { (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) }

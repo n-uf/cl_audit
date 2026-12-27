@@ -421,7 +421,7 @@ enum SessionsMove {
         var caution: String? = nil          // what taking it would do (fewer backups kept: older ones go at the next backup)
     }
 
-    struct Plan: Equatable {
+    struct Plan: Equatable, Sendable {
         var move = false
         var fingerprinted = false
         var create: [Made] = []
@@ -554,7 +554,7 @@ enum SessionsMove {
         var settled = false
     }
 
-    struct Receipt: Equatable, StoredReceipt {
+    struct Receipt: Equatable, StoredReceipt, Sendable {
         var id: String
         var started: Date
         var file: String                    // the export file's name
@@ -570,7 +570,7 @@ enum SessionsMove {
     }
 
     static var root: URL { Store.folder.appendingPathComponent("moves") }
-    static func validReceiptID(_ s: String) -> Bool { SessionsBackup.validID(s) }
+    @Sendable static func validReceiptID(_ s: String) -> Bool { SessionsBackup.validID(s) }
 
     /// The move imports' receipts: moves/<id>/move.json, owner only (`store.list()`: every one, newest first).
     static var store: ReceiptStore<Receipt> {

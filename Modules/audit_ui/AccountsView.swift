@@ -155,7 +155,7 @@ enum InUseLook {
 public struct BoxNote: View {
     /// Muted: a fact. Info: a fact worth noticing that needs nothing (another profile has this account too), in a calm
     /// cyan, never the links' colour or STANDBY's teal. Caution: needs a look. Danger: doesn't work.
-    public enum Tone { case muted, info, caution, danger }
+    public enum Tone: Sendable { case muted, info, caution, danger }
     public let text: String
     public var size: CGFloat
     public var tone: Tone

@@ -76,7 +76,7 @@ final class SwitchAccountMenu: NSObject {
     func pop(from view: NSView) {
         let m = menu()
         withExtendedLifetime(self) {
-            m.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view)
+            _ = m.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view)
         }
     }
 }

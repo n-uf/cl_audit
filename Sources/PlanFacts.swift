@@ -13,7 +13,7 @@
 
 import Foundation
 
-struct PlanFacts: Equatable {
+struct PlanFacts: Equatable, Sendable {
     /// organization.organization_type ("claude_max", "claude_pro", "claude_team", "claude_enterprise", …).
     var orgType: String?
     /// organization.rate_limit_tier ("default_claude_max_20x", …).

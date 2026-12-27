@@ -8,7 +8,7 @@ import SwiftUI
 // MARK: - Values
 
 /// The period the charts show.
-public enum StatsRange: String, CaseIterable, Identifiable {
+public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
     case day, week, month
     public var id: String { rawValue }
     public var title: String { self == .day ? "24 h" : self == .week ? "7 d" : "30 d" }
@@ -30,7 +30,7 @@ public enum StatsFormat {
 }
 
 /// A profile's tokens in one bucket of the chart.
-public struct TokenBar: Equatable {
+public struct TokenBar: Equatable, Sendable {
     public let bucket: Date          // day (or hour for 24 h)
     public let account: String
     public let tokens: Int
@@ -475,12 +475,12 @@ struct ShareList: View {
 // MARK: - The launcher's dashboard card
 
 /// The last 7 days in a nutshell: tokens per day per profile, and the totals.
-public struct WeekValue: Equatable {
-    public struct Part: Equatable {
+public struct WeekValue: Equatable, Sendable {
+    public struct Part: Equatable, Sendable {
         public let account: String, tokens: Int
         public init(account: String, tokens: Int) { self.account = account; self.tokens = tokens }
     }
-    public struct Day: Equatable, Identifiable {
+    public struct Day: Equatable, Identifiable, Sendable {
         public let id: Date, parts: [Part], total: Int
         public init(id: Date, parts: [Part], total: Int) { self.id = id; self.parts = parts; self.total = total }
     }

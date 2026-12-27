@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import os
 
 enum ClaudeStatusSetting {
     static let key = "showClaudeStatus"
@@ -16,9 +17,9 @@ enum ClaudeStatusSetting {
 
     #if CL_AUDIT_CHECKS
     /// A check build keeps it in memory: no suite reads or writes the operator's own setting.
-    static var memory = true
-    static var on: Bool { memory }
-    static func set(_ on: Bool) { memory = on }
+    private static let memory = OSAllocatedUnfairLock(initialState: true)
+    static var on: Bool { memory.withLock { $0 } }
+    static func set(_ on: Bool) { memory.withLock { $0 = on } }
     #else
     private static let defaults: UserDefaults = {
         Bundle.main.bundleIdentifier == ManagerOpen.appID ? .standard : (UserDefaults(suiteName: ManagerOpen.appID) ?? .standard)

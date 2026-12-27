@@ -4,6 +4,7 @@
 
 import AppKit
 import audit_ui
+import os
 
 enum AppIconStyle: String, CaseIterable, Identifiable {
     case panel, stack, meter, levels, knob, monogram
@@ -148,7 +149,11 @@ enum AppIcon {
     // MARK: helpers (64-unit space, y down; angles from 12 o'clock, clockwise)
 
     /// Pixels per unit of the icon being drawn: glows and shadows are in pixels.
-    static var unit: CGFloat = 1
+    static var unit: CGFloat {
+        get { unitHeld.withLock { $0 } }
+        set { unitHeld.withLock { $0 = newValue } }
+    }
+    private static let unitHeld = OSAllocatedUnfairLock<CGFloat>(initialState: 1)
     static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
     static func rr(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat) -> CGPath {

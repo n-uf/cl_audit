@@ -42,7 +42,7 @@ protocol TransferRecord {
 }
 
 /// The record of one switch, in cl_audit's folder (switches/<id>/receipt.json), saved before and after every step.
-struct SwitchReceipt: StoredReceipt, Equatable {
+struct SwitchReceipt: StoredReceipt, Equatable, Sendable {
     var id: String
     var profile: String
     var standby: String

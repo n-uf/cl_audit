@@ -2,7 +2,7 @@
 // are the agent's (the full limit) and SwitchWaiting.swift's.
 
 import Foundation
-import UserNotifications
+@preconcurrency import UserNotifications
 
 /// An alert with a Switch account… button: one category for every alert (its words name no account), and the target
 /// rides along in the alert's userInfo.

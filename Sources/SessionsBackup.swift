@@ -169,7 +169,7 @@ enum SessionsBackup {
     }
 
     /// What a backup is made from.
-    struct Source {
+    struct Source: Sendable {
         var profile: String
         var dataDir: String                 // the window's data folder (expanded); "" when the profile has none
         var codeDir: String                 // the Claude Code folder (expanded)
@@ -239,17 +239,17 @@ enum SessionsBackup {
 
     /// The names newID gave in this run: the last `cap` of them (a clash needs the same second, so older ones don't matter).
     private enum Issued {
-        private static let lock = NSLock()
-        private static var taken = Set<String>()
-        private static var order: [String] = []
+        private struct Names { var taken = Set<String>(); var order: [String] = [] }
+        private static let names = OSAllocatedUnfairLock(initialState: Names())
         private static let cap = 4096
         /// True when `id` wasn't given before; it counts as given from now on.
         static func take(_ id: String) -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            guard taken.insert(id).inserted else { return false }
-            order.append(id)
-            if order.count > cap { taken.remove(order.removeFirst()) }
-            return true
+            names.withLock { n in
+                guard n.taken.insert(id).inserted else { return false }
+                n.order.append(id)
+                if n.order.count > cap { n.taken.remove(n.order.removeFirst()) }
+                return true
+            }
         }
     }
 
@@ -439,10 +439,9 @@ enum SessionsBackup {
 
     /// `kept`, remembered per profile: shown at once, counted again in the background by whoever shows it.
     enum KeptCache {
-        private static let lock = NSLock()
-        private static var cached: [String: Kept] = [:]
-        static func get(_ profile: String) -> Kept? { lock.lock(); defer { lock.unlock() }; return cached[profile] }
-        static func set(_ profile: String, _ k: Kept) { lock.lock(); cached[profile] = k; lock.unlock() }
+        private static let cached = OSAllocatedUnfairLock(initialState: [String: Kept]())
+        static func get(_ profile: String) -> Kept? { cached.withLock { $0[profile] } }
+        static func set(_ profile: String, _ k: Kept) { cached.withLock { $0[profile] = k } }
     }
 
     // MARK: making one

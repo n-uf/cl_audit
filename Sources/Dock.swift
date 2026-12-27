@@ -141,12 +141,16 @@ enum DockManager {
 
     // (what the pins look like, and the card that shows them: DockPictures.swift)
 
-    private static var icons: [String: NSImage] = [:]
+    private static let icons = OSAllocatedUnfairLock(uncheckedState: [String: NSImage]())
     static func icon(_ url: URL) -> NSImage {
-        if let i = icons[url.path] { return i }
-        let i = NSWorkspace.shared.icon(forFile: url.path)
-        icons[url.path] = i
-        return i
+        let path = url.path
+        if let i = icons.withLockUnchecked({ $0[path] }) { return i }
+        let i = NSWorkspace.shared.icon(forFile: path)         // (asked outside the lock: the first answer kept is the one given)
+        return icons.withLockUnchecked { kept in
+            if let first = kept[path] { return first }
+            kept[path] = i
+            return i
+        }
     }
 
     /// Pins cl_audit looks after: its icon apps and Claude.

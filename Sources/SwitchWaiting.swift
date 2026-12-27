@@ -13,7 +13,8 @@
 // an account, by its address or any part of it.
 
 import Foundation
-import UserNotifications
+import os
+@preconcurrency import UserNotifications
 
 enum SwitchWaiting {
     static let showButton = SwitchAlert.showButton
@@ -105,7 +106,17 @@ enum SwitchWaiting {
     }
 
     /// Tests only: takes the alerts instead of macOS.
-    static var sink: ((Event) -> Void)?
+    /// (Copied out of its lock and called outside it.)
+    static var sink: ((Event) -> Void)? {
+        get { sinkHeld.withLockUnchecked { $0 } }
+        set {
+            let old = sinkHeld.withLockUnchecked { held -> ((Event) -> Void)? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let sinkHeld = OSAllocatedUnfairLock<((Event) -> Void)?>(uncheckedState: nil)
     /// What the real alerts go through (the app's own notification center).
     static let delivery = WaitingDelivery(center: SystemWaitingCenter())
 

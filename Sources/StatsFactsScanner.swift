@@ -16,6 +16,7 @@
 // no message text is kept.
 
 import Foundation
+import os
 
 enum StatsFactsScanner {
     /// What one session file has given so far.
@@ -51,19 +52,27 @@ enum StatsFactsScanner {
     }
     /// `identity`: the file's own identity (its inode): another one is another file, read from the start.
     private struct Cached { let mtime: Date; let size: Int; let identity: NSObject?; let digest: FileDigest }
-    private static var cache: [String: Cached] = [:]
-    private static var zone = ""            // the time zone the digests are bucketed in
-    private static var epoch = 0            // forget() bumps it: a scan under way then keeps nothing
-    private static let lock = NSLock()
+    private struct State {
+        var cache: [String: Cached] = [:]
+        var zone = ""                       // the time zone the digests are bucketed in
+        var epoch = 0                       // forget() bumps it: a scan under way then keeps nothing
+        var filesRead = 0
+        var linesRead = 0
+    }
+    /// What is kept between scans. What leaves the cache is let go of once the lock is free.
+    private static let state = OSAllocatedUnfairLock(uncheckedState: State())
     /// For the checks: the files read (in whole or from a stop) and the lines looked at since the start.
-    private(set) static var filesRead = 0
-    private(set) static var linesRead = 0
+    static var filesRead: Int { state.withLockUnchecked { $0.filesRead } }
+    static var linesRead: Int { state.withLockUnchecked { $0.linesRead } }
     /// The digests kept now (for the checks).
-    static var kept: Int { lock.lock(); defer { lock.unlock() }; return cache.count }
+    static var kept: Int { state.withLockUnchecked { $0.cache.count } }
 
     /// Usage history turned off: every digest goes.
     static func forget() {
-        lock.lock(); cache = [:]; epoch += 1; lock.unlock()
+        let old = state.withLockUnchecked { s -> [String: Cached] in
+            let was = s.cache; s.cache = [:]; s.epoch += 1; return was
+        }
+        withExtendedLifetime(old) {}
     }
 
     /// Made at the first look (`days`), before a file is read: from then on StatsScanner.forget lets the digests go too. (Turned off
@@ -77,10 +86,12 @@ enum StatsFactsScanner {
         _ = forgottenWithTheRest
         let cal = StatsFactsCompute.gregorian(calendar)
         let zoneID = cal.timeZone.identifier
-        lock.lock()
-        if zone != zoneID { cache = [:]; zone = zoneID }
-        let started = epoch
-        lock.unlock()
+        let (started, otherZone) = state.withLockUnchecked { s -> (Int, [String: Cached]) in
+            var was: [String: Cached] = [:]
+            if s.zone != zoneID { was = s.cache; s.cache = [:]; s.zone = zoneID }
+            return (s.epoch, was)
+        }
+        withExtendedLifetime(otherZone) {}
         guard StatsScanner.enabled else { return [:] }
         var out: [String: [Int: FactsDay]] = [:]
         var live = Set<String>()
@@ -97,7 +108,7 @@ enum StatsFactsScanner {
                     let identity = v.fileResourceIdentifier as? NSObject
                     let key = r.id + "|" + f.path
                     live.insert(key)
-                    lock.lock(); let hit = cache[key], stop = epoch != started; lock.unlock()
+                    let (hit, stop) = state.withLockUnchecked { ($0.cache[key], $0.epoch != started) }
                     if stop { return [:] }                                   // turned off meanwhile
                     let d: FileDigest
                     if let hit, hit.mtime == mtime, hit.size == size, hit.identity == identity {
@@ -108,10 +119,12 @@ enum StatsFactsScanner {
                         d = StatsScanner.underScanLock {
                             read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: r.id, after: before, calendar: cal)
                         }
-                        lock.lock()
-                        if epoch == started && zone == zoneID { cache[key] = Cached(mtime: mtime, size: size, identity: identity, digest: d) }
-                        filesRead += 1
-                        lock.unlock()
+                        let kept = Cached(mtime: mtime, size: size, identity: identity, digest: d)
+                        let old = state.withLockUnchecked { s -> Cached? in
+                            s.filesRead += 1
+                            return s.epoch == started && s.zone == zoneID ? s.cache.updateValue(kept, forKey: key) : nil
+                        }
+                        withExtendedLifetime(old) {}
                     }
                     for (day, v) in d.days { mine[day, default: FactsDay()].merge(v) }
                 }
@@ -121,15 +134,17 @@ enum StatsFactsScanner {
         // files that are gone (Claude Code's clean-up) lose their digests, for the accounts looked at; so do those of a profile
         // that is no more (when the caller says which there are)
         let ids = Set(roots.map(\.id))
-        lock.lock()
-        if epoch == started {
-            cache = cache.filter {
+        let unpruned = state.withLockUnchecked { s -> [String: Cached] in
+            guard s.epoch == started else { return [:] }
+            let was = s.cache
+            s.cache = was.filter {
                 let account = String($0.key.split(separator: "|", maxSplits: 1).first ?? "")
                 if let existing, !existing.contains(account) { return false }
                 return live.contains($0.key) || !ids.contains(account)
             }
+            return was
         }
-        lock.unlock()
+        withExtendedLifetime(unpruned) {}
         return out
     }
 
@@ -161,7 +176,7 @@ enum StatsFactsScanner {
         d.offset = start - data.startIndex
         d.last = StatsScanner.sample(data, before: d.offset)
         d.session = session
-        lock.lock(); linesRead += lines; lock.unlock()
+        state.withLockUnchecked { $0.linesRead += lines }
         return d
     }
 

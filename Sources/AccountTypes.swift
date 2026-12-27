@@ -93,7 +93,7 @@ enum DesktopMode: String, Codable, Identifiable {
 /// Changes the profile a page is of, from how it is now (never from an older copy of it).
 typealias EntryEdit = (_ change: (inout AccountEntry) -> Void) -> Void
 
-struct AccountEntry: Codable, Identifiable, Equatable, Hashable {
+struct AccountEntry: Codable, Identifiable, Equatable, Hashable, Sendable {
     var id: String
     var name: String
     var label: String
@@ -384,7 +384,7 @@ struct ConfigFile: Codable {
     }
 }
 
-struct FolderChoice: Hashable {
+struct FolderChoice: Hashable, Sendable {
     var path: String       // as stored, with ~
     var detail: String?    // e.g. the account e-mail
     var title: String { detail.map { "\(path)  ·  \(AddressSettings.words($0))" } ?? path }

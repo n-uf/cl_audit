@@ -2,6 +2,7 @@
 // Code sessions of this Mac, and the look a click makes. (How folders are compared: FolderKey.swift; whose folder is whose: FolderRules.swift.)
 
 import AppKit
+import os
 
 enum ClaudeRuns {
     /// Quits the Claude desktop apps (their Code-tab sessions end with them).
@@ -59,7 +60,11 @@ final class RunsMonitor: ObservableObject {
     func stop() { timer?.invalidate(); timer = nil }
 
     /// Offscreen renders: what counts as running, instead of this Mac's real Claude processes.
-    static var preview: [ClaudeRun]? = nil
+    static var preview: [ClaudeRun]? {
+        get { previewHeld.withLock { $0 } }
+        set { previewHeld.withLock { $0 = newValue } }
+    }
+    private static let previewHeld = OSAllocatedUnfairLock<[ClaudeRun]?>(initialState: nil)
 
     /// The look started last: an older look's answer, landing after it, is dropped (`apply`), so a stale "none runs" never
     /// overwrites a newer "couldn't check".

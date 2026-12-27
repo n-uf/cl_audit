@@ -36,9 +36,12 @@ enum StatsScanner {
     static func sample(_ data: Data, before offset: Int) -> Data {
         Data([UInt8](data[(data.startIndex + max(0, offset - 64))..<(data.startIndex + offset)]))
     }
-    private static var cache: [String: Cached] = [:]
-    private static var epoch = 0                // forget() bumps it: a scan under way then keeps nothing
-    private static let lock = NSLock()
+    private struct State {
+        var cache: [String: Cached] = [:]
+        var epoch = 0                           // forget() bumps it: a scan under way then keeps nothing
+    }
+    /// What is kept between scans. What leaves the cache is let go of once the lock is free.
+    private static let state = OSAllocatedUnfairLock(uncheckedState: State())
     /// One scan at a time (the dashboard, the launcher's week, the CSV): the next one finds what the last one read.
     private static let scanLock = NSLock()
 
@@ -47,7 +50,10 @@ enum StatsScanner {
 
     /// Usage history turned off: everything read so far goes, here and wherever else it was kept (`alsoForget`), before this returns.
     static func forget() {
-        lock.lock(); cache = [:]; epoch += 1; lock.unlock()
+        let old = state.withLockUnchecked { s -> [String: Cached] in
+            let was = s.cache; s.cache = [:]; s.epoch += 1; return was
+        }
+        withExtendedLifetime(old) {}
         let others = forgetters.withLockUnchecked { $0 }       // (copied out of their lock before they run)
         for f in others { f() }
     }
@@ -67,7 +73,7 @@ enum StatsScanner {
     /// All replies of the given accounts since `since` (none while Usage history is off). Call off the main thread.
     static func replies(for entries: [AccountEntry], since: Date) -> [Reply] {
         scanLock.lock(); defer { scanLock.unlock() }
-        lock.lock(); let started = epoch; lock.unlock()        // before `enabled`: turned off after this, it stops below
+        let started = state.withLockUnchecked { $0.epoch }     // before `enabled`: turned off after this, it stops below
         guard enabled else { return [] }
         var out: [Reply] = []
         let fm = FileManager.default
@@ -82,7 +88,7 @@ enum StatsScanner {
                     let size = v.fileSize ?? 0
                     let identity = v.fileResourceIdentifier as? NSObject
                     let key = e.id + "|" + f.path
-                    lock.lock(); let hit = cache[key], stop = epoch != started; lock.unlock()
+                    let (hit, stop) = state.withLockUnchecked { ($0.cache[key], $0.epoch != started) }
                     if stop { return [] }                                    // turned off meanwhile
                     let p: Progress
                     if let hit, hit.mtime == mtime, hit.size == size, hit.identity == identity {
@@ -91,7 +97,9 @@ enum StatsScanner {
                         // another file in the same place (another identity) is read from the start, whatever its first bytes
                         let before = hit.flatMap { $0.identity == identity ? $0.progress : nil }
                         p = read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: e.id, after: before)
-                        lock.lock(); if epoch == started { cache[key] = Cached(mtime: mtime, size: size, identity: identity, progress: p) }; lock.unlock()
+                        let kept = Cached(mtime: mtime, size: size, identity: identity, progress: p)
+                        let old = state.withLockUnchecked { s in s.epoch == started ? s.cache.updateValue(kept, forKey: key) : nil }
+                        withExtendedLifetime(old) {}
                     }
                     out.append(contentsOf: p.replies.lazy.filter { $0.date >= since })
                     out.append(contentsOf: p.tail.lazy.filter { $0.date >= since })

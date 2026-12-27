@@ -111,7 +111,7 @@ enum SessionsSupport {
 
     /// A receipt's id: when, a short random part, whose (SwitchLedger's form).
     static func receiptID(_ d: Date, _ profile: String) -> String { SwitchLedger.receiptID(d, profile) }
-    static func validReceiptID(_ s: String) -> Bool { plainName(s) && !s.hasPrefix(".") && s.range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}-.+$"#, options: .regularExpression) != nil }
+    @Sendable static func validReceiptID(_ s: String) -> Bool { plainName(s) && !s.hasPrefix(".") && s.range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}-.+$"#, options: .regularExpression) != nil }
 
     // MARK: the sessions that run
 

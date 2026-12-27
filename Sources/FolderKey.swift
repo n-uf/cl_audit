@@ -53,7 +53,7 @@ enum FolderKey {
 // MARK: - What's running
 
 /// A Claude desktop app or Claude Code session that is running now.
-struct ClaudeRun: Identifiable, Equatable {
+struct ClaudeRun: Identifiable, Equatable, Sendable {
     enum Kind: Equatable { case desktop, codeTab, terminal }
     let id: pid_t
     let kind: Kind

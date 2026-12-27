@@ -5,7 +5,7 @@
 // calls `AddressPrivacy.shared.apply(blur:)`.
 
 import AddressPrivacy
-import Foundation
+@preconcurrency import Foundation
 
 /// Where the booleans live: UserDefaults (any suite) conforms; a check passes a dictionary of its own.
 protocol AddressPrefs: AnyObject {

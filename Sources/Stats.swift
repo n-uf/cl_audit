@@ -97,7 +97,7 @@ final class StatsModel: ObservableObject {
         return rows
     }
 
-    private struct Result {
+    private struct Result: Sendable {
         var bars: [TokenBar]; var heat: [[[String: Int]]]; var days: [Date]; var tokens: Int
         var byProject: [String: (Int, String)]; var byModel: [String: (Int, String)]; var bySurface: [String: (Int, String)]
     }

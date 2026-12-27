@@ -164,16 +164,20 @@ enum LimitHistory {
 
     // The agent's reader keeps each profile's list in memory (read once, then added to) and has it written on one serial
     // utility queue: a reading costs no file work on the main thread, and only the newest list per profile is written.
-    private static let lock = NSLock()
-    private static var cache: [String: [LimitSnapshot]] = [:]
-    private static var pending: [String: [LimitSnapshot]] = [:]
+    private struct Held {
+        var cache: [String: [LimitSnapshot]] = [:]
+        var pending: [String: [LimitSnapshot]] = [:]
+    }
+    // (a list replaced or removed in either is let go of once the lock is free)
+    private static let held = OSAllocatedUnfairLock(initialState: Held())
     private static let writer = DispatchQueue(label: "local.usage-n-uf.limit-history", qos: .utility)
     private static func key(_ id: String, _ folder: URL) -> String { folder.path + "|" + id }
 
     /// A profile's snapshots, oldest first: what the agent holds in memory, else the file (none when there is none, it is
     /// larger than `maxFileBytes`, a link or not ours; a record dated after `now` + 5 minutes is dropped).
     static func load(_ id: String, in folder: URL = defaultFolder, now: Date = Date()) -> [LimitSnapshot] {
-        lock.lock(); let hit = cache[key(id, folder)]; lock.unlock()
+        let k = key(id, folder)
+        let hit = held.withLock { $0.cache[k] }
         return hit ?? readFile(id, in: folder, now: now)
     }
 
@@ -196,28 +200,30 @@ enum LimitHistory {
 
     /// The profile's list in memory: at once when it is there; else read on the writer queue (waited for), and kept.
     private static func loaded(_ id: String, in folder: URL, now: Date) -> [LimitSnapshot] {
-        lock.lock(); let hit = cache[key(id, folder)]; lock.unlock()
+        let k = key(id, folder)
+        let hit = held.withLock { $0.cache[k] }
         return hit ?? writer.sync { ensureLoaded(id, in: folder, now: now) }
     }
 
     /// On the writer queue only.
     private static func ensureLoaded(_ id: String, in folder: URL, now: Date) -> [LimitSnapshot] {
         let k = key(id, folder)
-        lock.lock(); let hit = cache[k]; lock.unlock()
-        if let hit { return hit }
+        if let hit = held.withLock({ $0.cache[k] }) { return hit }
         let read = readFile(id, in: folder, now: now)
-        lock.lock(); defer { lock.unlock() }
-        if let raced = cache[k] { return raced }
-        cache[k] = read
-        return read
+        return held.withLock { h in
+            if let raced = h.cache[k] { return raced }
+            h.cache[k] = read
+            return read
+        }
     }
 
     /// Has `list` written (on the writer queue, whole, never over a newer one asked for meanwhile).
     private static func schedule(_ list: [LimitSnapshot], id: String, folder: URL) {
         let k = key(id, folder)
-        lock.lock(); pending[k] = list; lock.unlock()
+        let old = held.withLock { $0.pending.updateValue(list, forKey: k) }
+        withExtendedLifetime(old) {}
         writer.async {
-            lock.lock(); let l = pending.removeValue(forKey: k); lock.unlock()
+            let l = held.withLock { $0.pending.removeValue(forKey: k) }
             if let l { writeFile(l, id: id, folder: folder) }
         }
     }
@@ -247,7 +253,8 @@ enum LimitHistory {
     /// A removed profile's history goes with it (memory and file).
     static func forget(_ id: String, in folder: URL = defaultFolder) {
         let k = key(id, folder)
-        lock.lock(); cache[k] = nil; pending[k] = nil; lock.unlock()
+        let old = held.withLock { h in (h.cache.removeValue(forKey: k), h.pending.removeValue(forKey: k)) }
+        withExtendedLifetime(old) {}
         writer.sync { _ = unlink(folder.appendingPathComponent(fileName(id)).path) }
     }
 
@@ -299,14 +306,17 @@ enum LimitHistory {
         if let newest = before.last, s.at < newest.at { return nil }
         let list = adding(s, to: before)
         let k = key(id, folder)
-        lock.lock(); cache[k] = list; lock.unlock()
+        let old = held.withLock { $0.cache.updateValue(list, forKey: k) }
+        withExtendedLifetime(old) {}
         schedule(list, id: id, folder: folder)
         return spike(list, lastSpike: lastSpike, now: now)
     }
 
     /// Replaces a profile's history (the checks; the reader only ever adds).
     static func save(_ list: [LimitSnapshot], for id: String, in folder: URL = defaultFolder) {
-        lock.lock(); cache[key(id, folder)] = list; lock.unlock()
+        let k = key(id, folder)
+        let old = held.withLock { $0.cache.updateValue(list, forKey: k) }
+        withExtendedLifetime(old) {}
         schedule(list, id: id, folder: folder)
     }
 
@@ -510,10 +520,19 @@ enum LimitHistory {
 
     /// Whether Usage history is on (Settings ▸ General ▸ Privacy). The setting is the cl_audit app's: the agent is another
     /// process with its own preferences, so it reads the app's domain. Off: no session file is opened for any jump.
-    static var historyOn: () -> Bool = {
+    static var historyOn: () -> Bool {
+        get { historyOnHeld.withLockUnchecked { $0 } }
+        set {
+            let old = historyOnHeld.withLockUnchecked { held -> () -> Bool in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let historyOnHeld = OSAllocatedUnfairLock<() -> Bool>(uncheckedState: {
         if ProcessRole.isAgent { return UserDefaults(suiteName: Installer.managerID)?.object(forKey: HistoryPrefs.historyKey) as? Bool ?? true }
         return StatsScanner.enabled
-    }
+    })
 }
 
 extension JumpMark {

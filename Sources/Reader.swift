@@ -22,7 +22,7 @@ import ClaudeHooks
 import os
 import ProfileCore
 import Runs
-import UserNotifications
+@preconcurrency import UserNotifications
 
 final class UsageReader {
     private(set) var entry: AccountEntry
