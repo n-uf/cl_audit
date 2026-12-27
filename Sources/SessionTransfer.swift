@@ -24,20 +24,12 @@
 //   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import Foundation
+#if CL_AUDIT_TESTING
 import os
+#endif
 import ProfileCore
 
-/// One step a transfer writes down (the switch's receipt keeps them).
-typealias TransferStep = SwitchReceipt.Step
-
-/// The record a transfer writes its steps and problems into, saved by its caller before and after every step.
-protocol TransferRecord {
-    var steps: [TransferStep] { get set }
-    var problems: [String] { get set }
-    var tasksMoved: Int? { get set }
-}
-
-extension SwitchReceipt: TransferRecord {}
+// (a step a transfer writes down, TransferStep, and the record it writes them into, TransferRecord: SwitchReceipt.swift)
 
 enum SessionTransfer {
     /// The two accounts' folders of one window data folder, and the Claude Code folder whose transcripts the sessions have.
