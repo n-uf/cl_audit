@@ -67,9 +67,11 @@ extension Uninstall {
     private static let flowsLock = OSAllocatedUnfairLock<FlowLock.Held?>(uncheckedState: nil)
 
     /// Takes that lock, or says why an uninstall can't start now: a backup, export, restore, import, move or switch is under way (here or
-    /// in another process), or it can't be told. Nothing is touched then.
-    static func holdFlows() -> String? {
+    /// in another process), or it can't be told. Nothing is touched then. With nothing at the data folder and no Claude folder to
+    /// delete (`deleteConfig`, `deleteWindow`), no lock is taken: its file lies in that folder, and taking it would make the folder again.
+    static func holdFlows(deleteConfig: Set<String> = [], deleteWindow: Set<String> = []) -> String? {
         guard flows == nil else { return nil }
+        if deleteConfig.isEmpty, deleteWindow.isEmpty, Installer.isAbsent(Store.folder) { return nil }
         do { flows = try Flows.takeLock(); return nil }
         catch { return PlainWords.why(error) + " Nothing was uninstalled." }
     }

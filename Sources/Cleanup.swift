@@ -89,12 +89,12 @@ enum Cleanup {
         let now = DockWriter.backend.read()          // (nil: it can't be read, and nothing in it is touched)
         let n = now.map { $0.pinned.filter(stale).count + $0.recent.filter(stale).count } ?? 0
         if n > 0 {
-            let label = "\(n) Dock entr\(n == 1 ? "y" : "ies") of apps that are gone"
-            let ok = dry || DockWriter.updateNow("clean-up: \(label)") { l in
+            let summary = "\(n) Dock entr\(n == 1 ? "y" : "ies") of apps that are gone"
+            let ok = dry || DockWriter.updateNow("clean-up: \(summary)") { l in
                 l.pinned.removeAll(where: stale)
                 l.recent.removeAll(where: stale)
             }
-            if ok { removed.append(label) }
+            if ok { removed.append(summary) }
         }
         // 5. Terminal scripts it wrote (sign-in, open in Terminal), older than a day
         let tmp = fm.temporaryDirectory

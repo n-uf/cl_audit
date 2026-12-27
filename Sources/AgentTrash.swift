@@ -31,9 +31,9 @@ enum AgentTrash {
         var stopped = false
         cleaning: while answer == .move {
             guard gone() else { answer = .cameBack; break }
-            let lock: FlowLock.Held
+            let lock: FlowLock.Held?
             // (sessions being moved or copied: the data stays until that is done)
-            do { lock = try FlowGate.takeLock() } catch { answer = refused(refusal(error), gone: gone); continue }
+            do { lock = try takeFlowLockIfNeeded() } catch { answer = refused(refusal(error), gone: gone); continue }
             // (only now that nothing holds the clean-up back, and before a file goes: no late write makes the data folder again)
             if !stopped { stopped = true; before(); closeWriters() }
             guard let program = program(in: app) else {
@@ -41,7 +41,7 @@ enum AgentTrash {
                 moveOwn()
                 break
             }
-            lock.release()                       // (that program takes it for itself)
+            lock?.release()                      // (that program takes it for itself)
             switch outcome(of: AppTrash.waited { await offMain { uninstall(program) } }) {
             case .done: break cleaning
             case .refused(let why): answer = refused(why, gone: gone)
@@ -60,6 +60,12 @@ enum AgentTrash {
         }
         Agent.unregister(inside: app)
         exit(0)
+    }
+
+    /// The flows' lock for the clean-up, or nil when nothing is at `folder`, the data folder: the lock's file lies in it, and taking
+    /// the lock would make the folder again (another try, after the folder went to the Trash).
+    static func takeFlowLockIfNeeded(folder: URL = Store.folder, take: () throws -> FlowLock.Held = FlowGate.takeLock) throws -> FlowLock.Held? {
+        Installer.isAbsent(folder) ? nil : try take()
     }
 
     // MARK: the questions

@@ -4,7 +4,7 @@
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/removal/home (Checks/run.sh sets and guards it). The Trash is a folder of
 // this home (Uninstall.toTrash's stand-in): nothing of the person's is touched, no agent is stopped, and `Uninstall.run` runs only while the
-// flows' lock refuses it (7c).
+// flows' lock refuses it (7c), and once at the very end with no data folder, a stand-in Dock and a stand-in folder of Dock icon apps (12).
 import AppKit
 import AppLifecycle
 import Foundation
@@ -357,6 +357,36 @@ do {
     Uninstall.flows?.release(); Uninstall.flows = nil
 }
 
+// MARK: 7d. no data folder: no lock is taken, which would make it again
+do {
+    var taken = 0
+    func take() throws -> FlowLock.Held { taken += 1; return try FlowGate.takeLock() }
+    try? fm.removeItem(at: Store.folder)
+    do {
+        let lock = try AgentTrash.takeFlowLockIfNeeded(take: take)
+        check(lock == nil && taken == 0 && Installer.isAbsent(Store.folder), "the agent, with no data folder: no lock is taken and the folder isn't made")
+        lock?.release()
+        let real = try AgentTrash.takeFlowLockIfNeeded()
+        check(real == nil && Installer.isAbsent(Store.folder), "…nor with the real lock")
+        real?.release()
+    } catch { check(false, "the agent, with no data folder: nothing to refuse it (\(error))") }
+    check(Uninstall.holdFlows() == nil && Uninstall.flows == nil && Installer.isAbsent(Store.folder), "an uninstall with no data folder and no folder of Claude's to delete takes none either")
+    for (config, window) in [(Set(["work"]), Set<String>()), (Set<String>(), Set(["work"]))] {
+        check(Uninstall.holdFlows(deleteConfig: config, deleteWindow: window) == nil && Uninstall.flows != nil, "…with one to delete, it takes the lock")
+        Uninstall.flows?.release(); Uninstall.flows = nil
+        try? fm.removeItem(at: Store.folder)
+    }
+    // the folder there: the lock is asked for, and its refusal is passed on
+    put(Store.folder.path + "/accounts.json", "{}")
+    let running = try! Flows.takeLock()
+    do {
+        try AgentTrash.takeFlowLockIfNeeded(take: take)?.release()
+        check(false, "the agent, with a data folder and a flow under way: refused")
+    } catch SwitchError.busy { check(taken == 1, "the agent, with a data folder: it takes the lock, and says when a flow is under way") }
+    catch { check(false, "refused as busy, not \(error)") }
+    running.release()
+}
+
 // MARK: 8. the wiring, by its text
 do {
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
@@ -372,7 +402,7 @@ do {
         guard let s = u.range(of: start), let a = u.range(of: first, range: s.upperBound..<u.endIndex), let b = u.range(of: then, range: s.upperBound..<u.endIndex) else { return false }
         return a.lowerBound < b.lowerBound
     }
-    check(comes("holdFlows()", before: "DataRemoval([", after: "static func run(") && comes("holdFlows()", before: ".terminate()", after: "static func commandLine(")
+    check(comes("holdFlows(", before: "DataRemoval([", after: "static func run(") && comes("holdFlows(", before: ".terminate()", after: "static func commandLine(")
           && comes("holdFlows()", before: "before()", after: "a.runModal()"), "no way to uninstall starts anything before it holds the flows' lock")
     for f in ["Agent.swift", "AgentDelegate.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
         check(!text(f).contains("urlForApplication(withBundleIdentifier: Installer.managerID)"), "\(f) never asks LaunchServices where cl_audit is")
@@ -392,7 +422,7 @@ do {
         let at = marks.map { t.range(of: $0)?.lowerBound }
         return !at.contains(nil) && zip(at, at.dropFirst()).allSatisfy { $0! < $1! }
     }
-    check(order(["FlowGate.takeLock()", "before(); closeWriters()", "moveOwn()", "lock.release()", "uninstall(program)"]), "the agent: the lock, then its own writers stopped, then the clean-up")
+    check(order(["takeFlowLockIfNeeded()", "before(); closeWriters()", "moveOwn()", "lock?.release()", "uninstall(program)"]), "the agent: the lock, then its own writers stopped, then the clean-up")
     let main = text("main.swift")
     check(main.contains("if let why = Uninstall.holdFlows() { print(why); exit(2) }") && main.contains("trash: nil, claude: nil, agentWaits: true") && u.contains("if !agentWaits {\n            if Bundle.main.bundleIdentifier == Installer.managerID { try? Agent.service.unregister() }"),
           "--uninstall-trash: refused is 2, and the agent that waits for it is neither unregistered nor stopped")
@@ -1014,6 +1044,30 @@ do {
         put(Store.configURL.path, "{ not json")
         check(AgentRules.removeUnlessWanted(id, app) == .wanted && there(app.path), "nor is it taken away on a file that can't be read")
     }
+}
+
+// MARK: 12. the clean-up once more, the data folder already gone (last: it closes this process's writers for good)
+do {
+    let apps = URL(fileURLWithPath: home + "/LeftApps")
+    let left = apps.appendingPathComponent("cl_audit Left.app"), id = "removal-left-\(getpid())"
+    try? fm.removeItem(at: apps)
+    try! fm.createDirectory(at: left.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+    (["CFBundleIdentifier": "\(Installer.managerID).\(id)", "UsageAccountID": id] as NSDictionary)
+        .write(to: left.appendingPathComponent("Contents/Info.plist"), atomically: true)
+    Installer.appsFolder = apps
+    DockWriter.backend = DockWriter.Backend(read: { DockWriter.Lists(pinned: [], recent: []) }, write: { _ in }, restart: {})
+    try? fm.removeItem(at: Store.folder)
+    emptyBin(); refuse = [left.lastPathComponent]          // (something is left, so no preference of anyone's is removed)
+    // (`run` goes on to the real steps: only with the backups at their own place, which is inside the data folder)
+    if Uninstall.backupsPlace() == BackupPrefs.defaultPlace {
+        let r = Uninstall.run(deleteConfig: [], deleteWindow: [], trash: nil, claude: nil, agentWaits: true, log: { _ in })
+        let data = r.items.filter { $0.url == Store.folder }
+        check(r.refused == nil && data.map(\.outcome) == [.absent], "the data folder already gone: run goes through and says it wasn't there (\(data.map(\.outcome)))")
+        check(r.failed.map(\.url.lastPathComponent) == [left.lastPathComponent], "…and what is still there is tried again")
+        check(Uninstall.flows == nil && Installer.isAbsent(Store.folder) && !there(bin + "/" + Store.folder.lastPathComponent),
+              "…without making the folder again, or putting a second one in the Trash")
+    } else { check(false, "a backups folder is chosen in this home: run isn't tried") }
+    refuse = []
 }
 
 print(failed == 0 ? "removal: \(passed) checks passed" : "removal: \(failed) FAILED, \(passed) passed")

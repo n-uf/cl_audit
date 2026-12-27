@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The UI guard's checks (scripts/ui-guard.sh, the module lint): the real tree passes with no view type and no SwiftUI file in
-# Sources/; in a temporary copy each planted SwiftUI view, AppKit view, panel or menu, extension conformance and SwiftUI import
+# Sources/ or Agent/; in a temporary copy each planted SwiftUI view, AppKit view, panel or menu, extension conformance and SwiftUI import
 # fails with the plain message, whichever file it lands in; what is no view passes; a list of allowed views can't come back; the
 # answer is the same whether or not main still has the old list; and the UI module's import lint refuses a planted UserDefaults,
 # FileManager, `.shared`, `import Runs` and an unlisted import, and accepts the real module. No compile, no app, nothing outside
@@ -16,14 +16,15 @@ fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-fresh() {   # a copy of what the guard reads: Sources/, the UI module and the scripts
+fresh() {   # a copy of what the guard reads: Sources/, Agent/, the UI module and the scripts
   rm -rf "$work"; mkdir -p "$work/scripts" "$work/$(dirname "$ui_module_dir")"
   cp -R "$repo/Sources" "$work/Sources"
+  cp -R "$repo/Agent" "$work/Agent"
   cp -R "$repo/$ui_module_dir" "$work/$ui_module_dir"
   cp "$repo"/scripts/ui-guard.sh "$repo"/scripts/ui-module.sh "$repo"/scripts/swift-scan.awk "$work/scripts/"
 }
 guard() { "$work/scripts/ui-guard.sh" --root "$work" "$@"; }
-message="New UI goes in $ui_module_dir/ (module $ui_module_name), not Sources/. See CLAUDE.md."
+message="New UI goes in $ui_module_dir/ (module $ui_module_name), not Sources/ or Agent/. See CLAUDE.md."
 # planted NAME FILE TYPE...: the guard fails with the message and names every TYPE in FILE
 planted() {
   local name="$1" file="$2" out rc ok=1 t; shift 2
@@ -37,6 +38,8 @@ quiet() { local out; if out="$(guard 2>&1)"; then pass "$1"; else fail "$1: $out
 # an app file the checks plant in (any would do: none has a view)
 app_file="Sources/Settings.swift"
 [ -f "$repo/$app_file" ] || { echo "FAIL no $app_file to try the guard on"; exit 1; }
+agent_file="Agent/AgentMain.swift"
+[ -f "$repo/$agent_file" ] || { echo "FAIL no $agent_file to try the guard on"; exit 1; }
 
 # 1. the real tree passes, and holds nothing
 real="$("$repo/scripts/ui-guard.sh" 2>&1)"; rc=$?
@@ -80,6 +83,20 @@ fresh; printf 'import SwiftUI\nstruct LinkedModView: View { var body: some View 
 ln -s "$work/LinkedModTarget.swift" "$work/$ui_module_dir/Linked.swift"
 out="$(guard 2>&1)"; rc=$?
 if [ "$rc" != 0 ] && grep -q "symlinks are not allowed" <<< "$out"; then pass "a symlinked Swift file in the UI module fails"; else fail "symlink in UI module: rc=$rc out=$out"; fi
+fresh; rm -rf "${work:?}/Agent"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no Agent/" <<< "$out"; then pass "a missing Agent/ fails"; else fail "missing Agent/: rc=$rc out=$out"; fi
+fresh; find "$work/Agent" -type f -name '*.swift' -delete
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "no .swift file in .*/Agent$" <<< "$out"; then pass "an Agent/ with 0 Swift files fails"; else fail "empty Agent/: rc=$rc out=$out"; fi
+fresh; printf 'import AppKit\nfinal class LinkedAgentView: NSView {}\n' > "$work/LinkedAgentTarget.swift"
+ln -s "$work/LinkedAgentTarget.swift" "$work/Agent/Linked.swift"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -q "symlinks are not allowed in .*/Agent:" <<< "$out"; then pass "a symlinked Swift file in Agent/ fails"; else fail "symlink in Agent/: rc=$rc out=$out"; fi
+fresh; chmod 000 "$work/$agent_file"
+out="$(guard 2>&1)"; rc=$?
+chmod 644 "$work/$agent_file"
+if [ "$rc" != 0 ] && grep -q "can't read .*/$agent_file" <<< "$out"; then pass "an unreadable Swift file in Agent/ fails"; else fail "unreadable Agent/ file: rc=$rc out=$out"; fi
 
 # 2. SwiftUI views: in a new file, in an app file that imports no SwiftUI, in a folder below Sources/
 fresh
@@ -101,6 +118,16 @@ fresh
 mkdir -p "$work/Sources/Deeper"
 printf 'import SwiftUI\nstruct PlantedDeep: View { var body: some View { Text("x") } }\n' > "$work/Sources/Deeper/Planted.swift"
 planted "a view in a folder below Sources/ fails" Sources/Deeper/Planted.swift PlantedDeep
+fresh
+printf 'import SwiftUI\nstruct PlantedAgentBadge: View { var body: some View { Text("x") } }\n' > "$work/Agent/PlantedView.swift"
+planted "a planted SwiftUI view in Agent/ fails with the message" Agent/PlantedView.swift PlantedAgentBadge
+out="$(guard --list)"
+if [ "$out" = $'Agent/PlantedView.swift\nAgent/PlantedView.swift PlantedAgentBadge' ]; then pass "--list names it and its file"; else fail "--list on a planted view in Agent/: $out"; fi
+fresh
+printf 'import SwiftUI\nlet plantedAgentValue = 1\n' > "$work/Agent/PlantedForm.swift"
+out="$(guard 2>&1)"; rc=$?
+if [ "$rc" != 0 ] && grep -qF "$message" <<< "$out" && grep -q "Agent/PlantedForm.swift imports SwiftUI" <<< "$out" && [ "$(guard --list)" = "Agent/PlantedForm.swift" ]; then
+  pass "a planted \`import SwiftUI\` in Agent/ fails, and --list names the file"; else fail "SwiftUI import in Agent/: rc=$rc out=$out"; fi
 
 # 3. AppKit: a subclass of a view, panel, window, menu, control or layer, and of one of the module's own classes or of an alias
 fresh
@@ -200,12 +227,12 @@ guard --update-baseline > /dev/null 2>&1; rc=$?
 if [ "$rc" = 64 ] && [ ! -e "$work/scripts/ui-legacy.txt" ]; then pass "--update-baseline is no option any more and writes nothing"; else fail "--update-baseline: rc=$rc"; fi
 
 # 8. the answer is the branch's own: with a main that still has the list, with one that has none, with no main and with a ref that isn't
-#    there (scratch git repositories: Sources/, the module and the scripts of the real tree)
+#    there (scratch git repositories: Sources/, Agent/, the module and the scripts of the real tree)
 gr="$work.gitrepo"
 git_() { git -C "$gr" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 for had in 1 0; do
   fresh; rm -rf "$gr"; mkdir -p "$gr"
-  cp -R "$work/Sources" "$work/scripts" "$work/$(dirname "$ui_module_dir")" "$gr/"
+  cp -R "$work/Sources" "$work/Agent" "$work/scripts" "$work/$(dirname "$ui_module_dir")" "$gr/"
   if [ "$had" = 1 ]; then
     printf 'file Sources/PlantedOld.swift\ntype Sources/PlantedOld.swift PlantedOld\n' > "$gr/scripts/ui-legacy.txt"
     printf 'import SwiftUI\nstruct PlantedOld: View { var body: some View { Text("x") } }\n' > "$gr/Sources/PlantedOld.swift"
