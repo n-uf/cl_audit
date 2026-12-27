@@ -271,14 +271,10 @@ enum SessionsBackup {
     private static let hexPoolHeld = OSAllocatedUnfairLock<Int?>(initialState: nil)
     #endif
 
-    static func validID(_ s: String) -> Bool {
-        s.range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$"#, options: .regularExpression) != nil
-    }
-
-    /// A profile id names a folder: any id that is one plain name (Unicode letters are fine).
-    static func validProfile(_ s: String) -> Bool {
-        !s.isEmpty && s.utf8.count <= 255 && !s.contains("/") && !s.contains("\0") && !s.hasPrefix(".")      // also not "." or ".."
-    }
+    /// A backup's id, and a profile id that names a folder: any id that is one plain name (Unicode letters are fine). The store's own rules
+    /// (BackupNames): a name is the same in either format.
+    static func validID(_ s: String) -> Bool { BackupNames.validID(s) }
+    static func validProfile(_ s: String) -> Bool { BackupNames.validProfile(s) }
 
     /// A file that could be (or hold) a sign-in is never taken, whatever folder it is in.
     static func isSignIn(_ name: String) -> Bool {

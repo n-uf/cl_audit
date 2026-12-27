@@ -99,7 +99,7 @@ extension SideFiles {
     /// saved/ beside it (the copies kept for Undo), read under 64 MB.
     static var store: ReceiptStore<Receipt> {
         ReceiptStore(root: root, layout: .folders(file: "receipt.json"), inner: "saved", escapeSlashes: false, fileMode: 0o600, readCap: 64 << 20,
-                     validID: SessionsRestore.validReceiptID, idMustMatch: true)
+                     validID: SessionsSupport.validReceiptID, idMustMatch: true)
     }
     private static func dir(_ id: String) -> URL { store.folder(id) }
     private static func savedDir(_ id: String) -> URL { dir(id).appendingPathComponent("saved") }
@@ -125,7 +125,7 @@ extension SideFiles {
     /// Copies of .claude.json that receipts of the first build of this kept (whole files, with the account block): taken away.
     static func sweepConfigCopies() {
         let fm = FileManager.default
-        for id in ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter(SessionsRestore.validReceiptID) {
+        for id in ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter(SessionsSupport.validReceiptID) {
             let saved = savedDir(id).path
             for n in ((try? fm.contentsOfDirectory(atPath: saved)) ?? []) where n.hasPrefix("claude-json-") && n.hasSuffix(".copy") {
                 unlink((saved as NSString).appendingPathComponent(n))
@@ -159,14 +159,14 @@ extension SideFiles {
         guard fd >= 0 else { return .failed("its copy in the backup is gone") }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int64(st.st_size) == bytes, SessionsRestore.sha(fd: fd) == sha else { return .failed("its copy in the backup isn't what the file said") }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, Int64(st.st_size) == bytes, SessionsSupport.sha(fd: fd) == sha else { return .failed("its copy in the backup isn't what the file said") }
         var x = stat()
         if fstatat(dir, name, &x, AT_SYMLINK_NOFOLLOW) == 0 {
             guard (x.st_mode & S_IFMT) == S_IFREG else { return .differs }
             let e = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
             guard e >= 0 else { return .differs }
             defer { close(e) }
-            return SessionsRestore.sha(fd: e) == sha ? .there : .differs
+            return SessionsSupport.sha(fd: e) == sha ? .there : .differs
         }
         let temp: CreateOnly.Temp
         do { temp = try CreateOnly.Temp(".side-\(UUID().uuidString.prefix(8)).tmp", in: dir) } catch { return .failed(PlainWords.why(error)) }
@@ -199,7 +199,7 @@ extension SideFiles {
         let fd = openat(pfd, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return false }
         var a = stat(), b = stat()
-        let same = fstat(fd, &a) == 0 && (a.st_mode & S_IFMT) == S_IFREG && a.st_nlink == 1 && SessionsRestore.sha(fd: fd) == sha
+        let same = fstat(fd, &a) == 0 && (a.st_mode & S_IFMT) == S_IFREG && a.st_nlink == 1 && SessionsSupport.sha(fd: fd) == sha
         close(fd)
         guard same, fstatat(pfd, leaf, &b, AT_SYMLINK_NOFOLLOW) == 0, a.st_ino == b.st_ino, a.st_dev == b.st_dev else { return false }
         return unlinkat(pfd, leaf, 0) == 0
@@ -231,7 +231,7 @@ extension SideFiles {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink == 1, Int64(st.st_size) <= limit, let d = SessionsRestore.read(fd, size: st.st_size) else { return nil }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink == 1, Int64(st.st_size) <= limit, let d = SessionsSupport.read(fd, size: st.st_size) else { return nil }
         return (d, st)
     }
 
@@ -281,7 +281,7 @@ extension SideFiles {
     /// The config's bytes with `"key": value` added to its `projects` object (made when it has none), every other byte as it was.
     static func spliced(_ b: [UInt8], key: String, value: String) -> Splice {
         guard let members = EntryConnections.top(b) else { return .unreadable("it isn't a JSON object cl_audit can read") }
-        guard let k = SessionsRepoint.jsonString(key) else { return .unreadable("the folder's name can't be written") }
+        guard let k = SessionsPathRules.jsonString(key) else { return .unreadable("the folder's name can't be written") }
         let pair = k + Array(": ".utf8) + Array(value.utf8)
         let proj = members.filter { $0.key == "projects" }
         guard proj.count <= 1 else { return .unreadable("it names projects twice") }
@@ -353,7 +353,7 @@ extension SideFiles {
             guard d.count <= maxHistoryLine, let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
                   (j["sessionId"] as? String)?.lowercased() == session, j["display"] is String else { dropped += 1; continue }
             let old = j["project"] as? String
-            guard let n = SessionsRepoint.edited(d, set: [("project", project(old))], drop: []) else { dropped += 1; continue }
+            guard let n = SessionsPathRules.edited(d, set: [("project", project(old))], drop: []) else { dropped += 1; continue }
             out.append(n)
         }
         return (out, dropped)
@@ -382,8 +382,8 @@ extension SideFiles {
             var s = stat()
             guard fstat(fd, &s) == 0, (s.st_mode & S_IFMT) == S_IFREG, s.st_nlink == 1 else { throw SideError("\(h) isn't a plain file; no prompt history was added.") }
             // the lines already there (read whole, under a lower cap, so Claude Code's lock is held only briefly): none goes in twice
-            guard Int64(s.st_size) <= maxHistoryCheck, let have = SessionsRestore.read(fd, size: s.st_size) else {
-                throw SideError("\(h) is over \(SessionsBackup.sizeWords(maxHistoryCheck)), so it can't be checked quickly for prompts already there; none were added.")
+            guard Int64(s.st_size) <= maxHistoryCheck, let have = SessionsSupport.read(fd, size: s.st_size) else {
+                throw SideError("\(h) is over \(SessionsSupport.sizeWords(maxHistoryCheck)), so it can't be checked quickly for prompts already there; none were added.")
             }
             var seen = Set(have.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) })
             var fresh: [Data] = []
@@ -405,7 +405,7 @@ extension SideFiles {
     /// lock, by a temp file renamed over it. Returns how many weren't found.
     static func removeHistory(_ path: String, lines: [Data]) throws -> Int {
         try withLock(historyLock(path), what: historyWords) {
-            guard let got = readPlain(path, limit: maxHistoryFile) else { throw SideError("\(historyWords) can't be read (a link, or over \(SessionsBackup.sizeWords(maxHistoryFile))); its lines stay.") }
+            guard let got = readPlain(path, limit: maxHistoryFile) else { throw SideError("\(historyWords) can't be read (a link, or over \(SessionsSupport.sizeWords(maxHistoryFile))); its lines stay.") }
             let (d, st) = got
             var want: [Data: Int] = [:]
             for l in lines { want[l, default: 0] += 1 }
@@ -432,7 +432,7 @@ extension SideFiles {
 
     /// Writes the side files the imported backup `b` keeps (nil: it keeps none). `folders`: the sessions re-pointed just now (session →
     /// old folder, picked folder); the others resolve to their recorded folder when it is here, else they wait.
-    static func apply(_ t: SessionsRestore.Target, _ b: SessionsRestore.Backup, kinds: Kinds, restore: String?, folders: [String: Folder] = [:],
+    static func apply(_ t: SessionsTarget, _ b: SessionsBackupRef, kinds: Kinds, restore: String?, folders: [String: Folder] = [:],
                       windowClosed: () -> Bool, now: Date = Date()) throws -> Receipt? {
         sweepConfigCopies()
         guard let part = stashed(b), !part.sessions.isEmpty || !part.trust.isEmpty else { return nil }
@@ -440,16 +440,16 @@ extension SideFiles {
         let lock: FlowLock.Held
         do { lock = try Flows.takeLock() } catch { throw SideError("\(error)") }
         defer { lock.release() }
-        var r = Receipt(id: SessionsRestore.receiptID(now, t.profile) + "-side", profile: t.profile, codeDir: t.codeDir, dataDir: t.dataDir, restore: restore, started: now, kinds: kinds)
+        var r = Receipt(id: SessionsSupport.receiptID(now, t.profile) + "-side", profile: t.profile, codeDir: t.codeDir, dataDir: t.dataDir, restore: restore, started: now, kinds: kinds)
         try store.save(r)
         let projects = (t.codeDir as NSString).appendingPathComponent("projects")
-        guard let tree = SessionsRestore.Tree(path: t.codeDir) else { throw SideError("\(tilde(t.codeDir)) can't be opened; no side files were written.") }
-        let byCli = SessionsRepoint.entries(dataDir: t.dataDir)
+        guard let tree = SessionsSupport.Tree(path: t.codeDir) else { throw SideError("\(tilde(t.codeDir)) can't be opened; no side files were written.") }
+        let byCli = SessionsPathRules.entries(dataDir: t.dataDir)
         var lines: [(session: String, data: Data)] = []
         var trustAdd: [(session: String, key: String, value: String, mcp: Bool)] = []
         for s in part.sessions {
             let label = s.title.map { "“\($0)”" } ?? "Session \(s.id.prefix(8))"
-            guard let found = SessionsRepoint.locate(s.id, projects: projects) else {
+            guard let found = SessionsPathRules.locate(s.id, projects: projects) else {
                 if !(s.tasks.isEmpty && s.plan == nil && s.history == nil && s.rewind.isEmpty) { r.problems.append("\(label): its conversation isn't in this profile, so its side files weren't written.") }
                 continue
             }
@@ -490,11 +490,11 @@ extension SideFiles {
             guard hasHistory || !trusts.isEmpty else { continue }
             var folder: Folder?
             if let f = folders[s.id] { folder = f }
-            else if let now = SessionsRepoint.session(id: s.id, project: found.project, transcript: found.path, entries: byCli[s.id] ?? []), now.here {
-                folder = (SessionsRepoint.projectFolder(of: s.cwd), now.folder)
+            else if let now = SessionsPathRules.session(id: s.id, project: found.project, transcript: found.path, entries: byCli[s.id] ?? []), now.here {
+                folder = (SessionsSupport.projectFolder(of: s.cwd), now.folder)
             }
             guard let f = folder else {
-                var w = Waiting(session: s.id, title: s.title, from: SessionsRepoint.projectFolder(of: s.cwd), historyLines: s.historyLines, trust: trusts, mcp: kinds.mcp,
+                var w = Waiting(session: s.id, title: s.title, from: SessionsSupport.projectFolder(of: s.cwd), historyLines: s.historyLines, trust: trusts, mcp: kinds.mcp,
                                 why: "its folder isn't on this Mac yet")
                 if hasHistory, let h = s.history, let d = SafeFiles.readPlain(stashPath(b, h), max: Int(maxHistoryBytes)), SwitchLedger.sha(d) == h.sha {
                     let name = "waiting-\(s.id).jsonl"
@@ -527,9 +527,9 @@ extension SideFiles {
     /// How a carried history line's `project` becomes this Mac's: inside the old folder → the same place under the new one (when that is a
     /// folder here), anything else → the session's folder here.
     static func projectMap(_ f: Folder) -> (String?) -> String {
-        let map = SessionsRepoint.mapper(folder: f.from, picked: f.to, dropped: [])
+        let map = SessionsPathRules.mapper(folder: f.from, picked: f.to, dropped: [])
         return { old in
-            guard let o = old, let m = f.from == f.to ? (SessionsRepoint.inside(o, f.from) ? o : nil) : map(o), SessionsRepoint.folderHere(m) else { return f.to }
+            guard let o = old, let m = f.from == f.to ? (SessionsPathRules.inside(o, f.from) ? o : nil) : map(o), SessionsPathRules.folderHere(m) else { return f.to }
             return m
         }
     }
@@ -542,7 +542,7 @@ extension SideFiles {
     static func trustEntry(_ tr: Trust, _ f: Folder, mcp: Bool, label: String) -> TrustEntry {
         guard let key = trustKey(tr.key, f) else { return .refused("\(label): the trust kept for \(tilde(tr.key)) is for a folder above its project, so it isn't carried over.") }
         if broad(key) { return .refused("\(label): trust for \(tilde(key)) would cover everything in it (it is the top of the disk, /Users or your home folder, or holds it), so it isn't added.") }
-        guard SessionsRepoint.folderHere(key) else { return .skip }
+        guard SessionsPathRules.folderHere(key) else { return .skip }
         guard let v = entryJSON(tr, mcp: mcp) else { return .refused("\(label): the trust kept for \(tilde(key)) holds something that can't be written as Claude Code's settings, so it isn't added.") }
         return .write(key, v)
     }
@@ -557,9 +557,9 @@ extension SideFiles {
 
     /// A carried trust key on this Mac: inside the old folder → its place under the new one; a folder above the project → nil.
     static func trustKey(_ key: String, _ f: Folder) -> String? {
-        guard SessionsRepoint.inside(key, f.from) else { return nil }
+        guard SessionsPathRules.inside(key, f.from) else { return nil }
         if f.from == f.to { return key }
-        return SessionsRepoint.mapper(folder: f.from, picked: f.to, dropped: [])(key)
+        return SessionsPathRules.mapper(folder: f.from, picked: f.to, dropped: [])(key)
     }
 
     /// history.jsonl and .claude.json, under the shared-file rules: no Claude Code process for this folder, the window closed.
@@ -619,7 +619,7 @@ extension SideFiles {
                 do {
                     try withLock(cfg + ".lock", what: settingsWords) {
                         let t0 = Date()
-                        guard let got = readPlain(cfg, limit: Int64(maxConfig)) else { throw SideError("Trust wasn't written, because \(settingsWords) is over \(SessionsBackup.sizeWords(Int64(maxConfig))) or can't be read.") }
+                        guard let got = readPlain(cfg, limit: Int64(maxConfig)) else { throw SideError("Trust wasn't written, because \(settingsWords) is over \(SessionsSupport.sizeWords(Int64(maxConfig))) or can't be read.") }
                         let (d, rst) = got
                         let n: Data
                         switch spliced([UInt8](d), key: tr.key, value: tr.value) {
@@ -650,7 +650,7 @@ extension SideFiles {
     /// A session picked later (Sessions ▸ Folder not here, or an import's Pick): its waiting history lines and trust are written now, into
     /// the receipt that kept them (so the import's Undo still takes them back). `picked`: session → (old folder, picked folder).
     @discardableResult
-    static func applyPending(_ t: SessionsRestore.Target, picked: [String: Folder], pick: String, windowClosed: () -> Bool) -> [String] {
+    static func applyPending(_ t: SessionsTarget, picked: [String: Folder], pick: String, windowClosed: () -> Bool) -> [String] {
         sweepConfigCopies()
         var problems: [String] = []
         for var r in store.list() where r.profile == t.profile && r.undone == nil && r.waiting.contains(where: { picked[$0.session] != nil && $0.pick == nil }) {
@@ -778,8 +778,8 @@ extension SideFiles {
     /// lines they kept for Undo. A session still waiting for its folder keeps only its own lines and trust, in its receipt, until it is
     /// picked or that receipt is undone.
     /// (The restore receipt's profile and backup id are checked first: one that isn't a plain name removes nothing.)
-    static func retire(restore id: String, backup b: SessionsRestore.Backup) {
-        guard SessionsRestore.validReceiptID(id), SessionsBackup.validProfile(b.profile), SessionsBackup.validID(b.id) else { return }
+    static func retire(restore id: String, backup b: SessionsBackupRef) {
+        guard SessionsSupport.validReceiptID(id), BackupNames.validProfile(b.profile), BackupNames.validID(b.id) else { return }
         let fm = FileManager.default
         // (its own folder: a backup that still has a stash is never taken into compact storage, StorageWork.movable)
         let stash = b.own.appendingPathComponent(dirName)
@@ -793,7 +793,7 @@ extension SideFiles {
             let sfd = open(savedDir(r.id).path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
             guard sfd >= 0 else { continue }
             defer { close(sfd) }
-            for n in ((try? fm.contentsOfDirectory(atPath: savedDir(r.id).path)) ?? []) where !keep.contains(n) && SessionsRestore.plainName(n) { unlinkat(sfd, n, 0) }
+            for n in ((try? fm.contentsOfDirectory(atPath: savedDir(r.id).path)) ?? []) where !keep.contains(n) && SessionsSupport.plainName(n) { unlinkat(sfd, n, 0) }
         }
     }
 
@@ -808,7 +808,7 @@ extension SideFiles {
 enum SideWords {
     /// "3 typed prompts": a non-breaking space, so a line never breaks between a number and its noun.
     static func n(_ k: Int, _ one: String, _ many: String) -> String { "\(k)\u{00A0}\(k == 1 ? one : many)" }
-    static func size(_ b: Int64) -> String { SessionsBackup.sizeWords(b) }
+    static func size(_ b: Int64) -> String { SessionsSupport.sizeWords(b) }
 
     /// Export: "1 task list · 1 plan · 41 typed prompts (2 pasted texts) · trust and allowed tools for 2 folders"
     static func carried(_ p: SideFiles.Preview, kinds: SideFiles.Kinds) -> String {

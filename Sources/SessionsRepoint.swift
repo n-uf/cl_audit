@@ -33,7 +33,6 @@
 
 import CryptoKit
 import Foundation
-import os
 
 /// Claude Code's name for a project folder under <Claude Code folder>/projects.
 enum ProjectName {
@@ -73,76 +72,30 @@ enum SessionsRepoint {
 
     /// A check's seam: whether a folder is on this Mac (a real folder).
     static var folderHere: (String) -> Bool {
-        get { folderHereHeld.withLockUnchecked { $0 } }
-        set {
-            let old = folderHereHeld.withLockUnchecked { held -> (String) -> Bool in
-                let was = held; held = newValue; return was
-            }
-            withExtendedLifetime(old) {}        // (let go of once the lock is free)
-        }
+        get { SessionsPathRules.folderHere }
+        set { SessionsPathRules.folderHere = newValue }
     }
-    private static let folderHereHeld = OSAllocatedUnfairLock<(String) -> Bool>(uncheckedState: { path in
-        var st = stat()
-        return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
-    })
 
     // MARK: paths
 
-    /// A path that can be used as a folder, and the project folder a recorded cwd belongs to (SessionsSupport).
+    /// A path that can be used as a folder, and the project folder a recorded cwd belongs to (SessionsSupport); a path inside a folder, and
+    /// the worktree a recorded cwd is in (SessionsPathRules).
     static func clean(_ p: String) -> Bool { SessionsSupport.clean(p) }
     static func projectFolder(of cwd: String) -> String { SessionsSupport.projectFolder(of: cwd) }
+    static func inside(_ p: String, _ folder: String) -> Bool { SessionsPathRules.inside(p, folder) }
+    static func worktreeFolder(of cwd: String) -> String? { SessionsPathRules.worktreeFolder(of: cwd) }
 
-    static func inside(_ p: String, _ folder: String) -> Bool { p == folder || p.hasPrefix(folder == "/" ? "/" : folder + "/") }
+    // MARK: what a session is (SessionsPathRules, over what SessionsSupport reads)
 
-    /// The worktree folder a recorded cwd is in (<project>/.claude/worktrees/<name>), or nil.
-    static func worktreeFolder(of cwd: String) -> String? {
-        guard let r = cwd.range(of: "/.claude/worktrees/") else { return nil }
-        let rest = cwd[r.upperBound...]
-        guard let name = rest.split(separator: "/").first, !name.isEmpty else { return nil }
-        return String(cwd[..<r.upperBound]) + name
-    }
-
-    // MARK: what a session is
-
-    struct Session: Equatable, Identifiable {
-        var id: String                      // Claude Code's session id, lower case
-        var title: String?                  // the Code-tab entry's title, one plain line
-        var project: String                 // the transcript's folder name under projects
-        var transcript: String              // where the transcript is (absolute)
-        var recorded: String                // the cwd its transcript names first
-        var folder: String                  // its project folder: the entry's originCwd, else the recorded cwd without a worktree's tail
-        var worktree: String?               // the entry's worktreePath, or the recorded cwd's worktree
-        var entries: [String] = []          // the Code-tab entries that run it (absolute paths)
-        var here: Bool                      // the folder is on this Mac
-    }
-
-    /// One Code-tab entry, read and checked, and the first cwd a transcript names (SessionsSupport).
+    typealias Session = SessionsPathRules.Session
     typealias EntryFacts = SessionsSupport.EntryFacts
     static func entryFacts(_ d: Data) -> EntryFacts? { SessionsSupport.entryFacts(d) }
     static func recordedCwd(_ transcript: String) -> String? { SessionsSupport.recordedCwd(transcript) }
-
     static func session(id: String, project: String, transcript: String, entries: [(path: String, facts: EntryFacts)]) -> Session? {
-        guard let rec = recordedCwd(transcript) else { return nil }
-        let origin = entries.compactMap(\.facts.originCwd).first
-        let folder = origin ?? projectFolder(of: rec)
-        let wt = entries.compactMap(\.facts.worktreePath).first ?? worktreeFolder(of: rec)
-        return Session(id: id, title: entries.compactMap(\.facts.title).first, project: project, transcript: transcript, recorded: rec, folder: folder,
-                       worktree: wt, entries: entries.map(\.path), here: folderHere(folder))
+        SessionsPathRules.session(id: id, project: project, transcript: transcript, entries: entries)
     }
-
-    /// The Code-tab entries of a window's data folder, by the session they run (links never followed).
-    static func entries(dataDir: String) -> [String: [(path: String, facts: EntryFacts)]] {
-        guard !dataDir.isEmpty else { return [:] }
-        var out: [String: [(path: String, facts: EntryFacts)]] = [:]
-        let w = SessionsSupport.WindowNow.read(dataDir)
-        for (_, paths) in w.entries {
-            for p in paths {
-                guard let d = SafeFiles.readPlain(p, max: maxEntry), let f = entryFacts(d) else { continue }
-                out[f.cli, default: []].append((p, f))
-            }
-        }
-        return out
-    }
+    static func entries(dataDir: String) -> [String: [(path: String, facts: EntryFacts)]] { SessionsPathRules.entries(dataDir: dataDir) }
+    static func locate(_ id: String, projects: String) -> (project: String, path: String)? { SessionsPathRules.locate(id, projects: projects) }
 
     /// The sessions a staged backup would add (an import's preview): the transcripts the plan writes, with the entries it writes.
     static func staged(_ p: some StagedFiles, backup: SessionsBackupRef) -> [Session] {
@@ -197,10 +150,7 @@ enum SessionsRepoint {
     // MARK: rewriting a line
 
     /// A JSON string as it is written (slashes as they are).
-    static func jsonString(_ s: String) -> [UInt8]? {
-        guard let d = try? JSONSerialization.data(withJSONObject: [s], options: [.withoutEscapingSlashes]), d.count >= 2 else { return nil }
-        return Array(d.dropFirst().dropLast())
-    }
+    static func jsonString(_ s: String) -> [UInt8]? { SessionsPathRules.jsonString(s) }
 
     /// The line with each top-level "cwd" that `map` changes rewritten, every other byte as it was; nil: unchanged (not a JSON object,
     /// no such cwd, or nothing to change). `line` is without its newline.
@@ -288,56 +238,15 @@ enum SessionsRepoint {
         }
     }
 
-    /// How a session's recorded paths are mapped to the picked folder: a path in a dropped worktree becomes the picked folder; a path in
-    /// the old project folder keeps its place under the picked one; anything else stays (nil). A path that isn't clean is never used.
+    /// How a session's recorded paths are mapped to the picked folder (SessionsPathRules).
     static func mapper(folder: String, picked: String, dropped: [String]) -> (String) -> String? {
-        return { v in
-            guard clean(v) else { return nil }
-            if dropped.contains(where: { inside(v, $0) }) { return picked }
-            guard inside(v, folder) else { return nil }
-            let rest = v.dropFirst(folder == "/" ? 0 : folder.count)
-            return rest.isEmpty ? picked : (picked == "/" ? String(rest) : picked + rest)
-        }
+        SessionsPathRules.mapper(folder: folder, picked: picked, dropped: dropped)
     }
 
     // MARK: an entry
 
-    /// The entry with its members set or dropped, every other byte as it was; nil: it isn't a UTF-8 JSON object, or the result isn't one.
-    /// `set` keys that aren't there are added at the end.
-    static func edited(_ d: Data, set: [(String, String)], drop: Set<String>) -> Data? {
-        let b = [UInt8](d)
-        guard let members = top(b) else { return nil }
-        var values: [String: [UInt8]] = [:]
-        for (k, v) in set { guard let e = jsonString(v) else { return nil }; values[k] = e }
-        var pieces: [[UInt8]] = []
-        var seen = Set<String>()
-        for m in members {
-            if drop.contains(m.key) { continue }
-            if let v = values[m.key] { pieces.append(Array(b[m.start..<m.value]) + v); seen.insert(m.key) }
-            else { pieces.append(Array(b[m.start..<m.end])) }
-        }
-        for (k, _) in set where !seen.contains(k) {
-            guard let key = jsonString(k), let v = values[k] else { return nil }
-            pieces.append(key + Array(":".utf8) + v)
-        }
-        let sep: [UInt8] = members.count >= 2 ? Array(b[members[0].end..<members[1].start]) : [0x2C]
-        var out: [UInt8]
-        if members.isEmpty {
-            guard let close = b.lastIndex(of: 0x7D) else { return nil }
-            out = Array(b[0..<close])
-            for (n, p) in pieces.enumerated() { if n > 0 { out += [0x2C] }; out += p }
-            out += b[close...]
-        } else {
-            out = Array(b[0..<members[0].start])
-            for (n, p) in pieces.enumerated() { if n > 0 { out += sep }; out += p }
-            out += b[members[members.count - 1].end...]
-        }
-        let r = Data(out)
-        guard (try? JSONSerialization.jsonObject(with: r)) is [String: Any] else { return nil }
-        return r
-    }
-
-    private static func top(_ b: [UInt8]) -> [(key: String, start: Int, value: Int, end: Int)]? { EntryConnections.top(b) }
+    /// The entry with its members set or dropped, every other byte as it was (SessionsPathRules).
+    static func edited(_ d: Data, set: [(String, String)], drop: Set<String>) -> Data? { SessionsPathRules.edited(d, set: set, drop: drop) }
 
     /// What a re-point does to an entry: (the new bytes, the fields it dropped). nil: it can't be read as an entry.
     static func entryRepointed(_ d: Data, folder: String, picked: String, map: (String) -> String?, here: (String) -> Bool) -> (data: Data, dropped: [String])? {
@@ -485,16 +394,6 @@ enum SessionsRepoint {
         if r.empty { r.refused = true }
         try store.save(r)
         return r
-    }
-
-    static func locate(_ id: String, projects: String) -> (project: String, path: String)? {
-        let fm = FileManager.default
-        for p in ((try? fm.contentsOfDirectory(atPath: projects)) ?? []).sorted() where SessionsSupport.plainName(p) && !p.hasPrefix(".") {
-            let path = (projects as NSString).appendingPathComponent(p) + "/" + id + ".jsonl"
-            var st = stat()
-            if lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG { return (p, path) }
-        }
-        return nil
     }
 
     /// One session: checks, then the new files, the entries, and last the old files parked and taken away.
