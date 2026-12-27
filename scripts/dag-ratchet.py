@@ -19,16 +19,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings measured after taking the root value types out of cycles:
-# AccountEntry no longer names the switch offers, card trays or the Claude app's
-# sign-in, TileColor holds its own palette instead of asking Painter,
-# DesktopMode and PluginProfile no longer name Account and AccountEntry, and
-# DirectTransport builds the sign-in requests instead of UsageReader.
+# Ratchet ceilings measured after taking what the export and the import share out
+# of SessionsExport: ExportCommon holds the tool runner, fingerprints and the
+# small readers and names no engine, ExportManifest holds export.json, so the
+# import, the restore, the repoint and the side files no longer name
+# SessionsExport. Reply and MenuBarPlace are plain values outside the file cycle.
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
-CEILING_FILE_SCC = 87
-CEILING_TYPE_SCC = 15
-CEILING_NONISOLATED_UNSAFE = 120
+CEILING_FILE_SCC = 86
+CEILING_TYPE_SCC = 10
+CEILING_NONISOLATED_UNSAFE = 117
 
 TYPE_DECL_KEYWORDS = frozenset(
     {"struct", "enum", "class", "actor", "protocol", "typealias"}

@@ -137,7 +137,7 @@ enum SessionsRepoint {
 
     /// The first cwd a transcript names (its first 64 KB), when it is a clean path.
     static func recordedCwd(_ transcript: String) -> String? {
-        guard let c = SessionsExport.cwd(inTranscript: transcript), clean(c) else { return nil }
+        guard let c = ExportCommon.cwd(inTranscript: transcript), clean(c) else { return nil }
         return c
     }
 

@@ -142,11 +142,8 @@ enum MenuBarOrder {
     private static let roundKey = "menuBarProfileOrderRound"
     private static let rightmostKey = "menuBarNewIconsRightmost"
 
-    /// Where an icon stands: its screen (an index into NSScreen.screens) and its left edge.
-    struct Place: Equatable {
-        var screen: Int
-        var minX: CGFloat
-    }
+    /// Where an icon stands (MenuBarSlots.swift).
+    typealias Place = MenuBarPlace
 
     /// The order the icons are put up in: the profiles with a menu bar icon, in profile order, then the Capacity item (CapacityBarItem.id)
     /// when it is on. It always stands after the last profile's icon, whenever the icons are put up again, and it takes no place among the

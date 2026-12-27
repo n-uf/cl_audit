@@ -74,7 +74,7 @@ private enum Descriptors {
 // MARK: - Fingerprint
 
 enum IconHostIntegrity {
-    /// What a bundle is made of, as lowercase hex SHA-256. (Not `Fingerprint`: that is an export's, SessionsExport.swift.)
+    /// What a bundle is made of, as lowercase hex SHA-256. (Not `Fingerprint`: that is an export's, ExportCommon.swift.)
     struct BundleFingerprint: Equatable, Codable, Sendable {
         /// Of the program's bytes.
         let executableSHA256: String

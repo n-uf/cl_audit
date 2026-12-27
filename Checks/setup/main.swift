@@ -277,6 +277,17 @@ MainActor.assumeIsolated {
         check(Images.said(Tool.Output(status: 35, out: "", err: " \n", cancelled: false)) == "hdiutil gave no reason, status 35" && Images.passes("hdiutil gave no reason, status 35")
               && Images.said(Tool.Output(status: 1, out: "", err: "hdiutil: attach failed - Authentication error\n", cancelled: false)) == "hdiutil: attach failed - Authentication error",
               "images: no word is said the way the app says it, and is a busy moment")
+        // the import's first look at an image (hdiutil isencrypted): a busy moment is said as one, so it is tried again; a file that is no
+        // disk image is said as that, once
+        func looked(_ status: Int32, _ err: String) -> String? { SessionsImport.isEncryptedError(Tool.Output(status: status, out: "", err: err, cancelled: false)) }
+        let unstarted = SessionsImport.isEncryptedError(nil), wordless = looked(1, ""), busyLook = looked(1, "hdiutil: isencrypted failed - Resource busy\n")
+        let noImage = looked(1, "hdiutil: isencrypted failed - image not recognized\n")
+        check(looked(0, "") == nil, "import (image): an answer from isencrypted is no error")
+        check(unstarted.map(Images.passes) == true, "import (image): isencrypted that couldn't start is a busy moment: \(unstarted ?? "nil")")
+        check(wordless.map(Images.passes) == true, "import (image): …one that failed without a word too: \(wordless ?? "nil")")
+        check(busyLook.map(Images.passes) == true, "import (image): …and one that said Resource busy: \(busyLook ?? "nil")")
+        check(noImage == "That isn't a disk image macOS can read." && noImage.map(Images.passes) == false,
+              "import (image): a file that is no disk image is refused as one, not tried again: \(noImage ?? "nil")")
         try? fm.removeItem(atPath: image)
 
         // the app's own import, whose hdiutil fails without a word: it says so, and is asked again like any busy moment
