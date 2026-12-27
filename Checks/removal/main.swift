@@ -341,12 +341,12 @@ do {
     }
     check(comes("holdFlows()", before: "DataRemoval([", after: "static func run(") && comes("holdFlows()", before: ".terminate()", after: "static func commandLine(")
           && comes("holdFlows()", before: "before()", after: "a.runModal()"), "no way to uninstall starts anything before it holds the flows' lock")
-    for f in ["Agent.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
+    for f in ["Agent.swift", "AgentDelegate.swift", "IconApp.swift", "TrashWatch.swift", "UninstallData.swift", "Uninstall.swift"] {
         check(!text(f).contains("urlForApplication(withBundleIdentifier: Installer.managerID)"), "\(f) never asks LaunchServices where cl_audit is")
     }
     // (the wait's clock is the kit's, tried in 1) the question comes from the run loop: asked inside the watcher's block of the main queue,
     // the clean-up would wait for ever for work that needs that queue
-    let agent = text("Agent.swift")
+    let agent = text("AgentDelegate.swift")
     check(agent.contains("RunLoop.main.perform { [weak self] in self?.askAboutTrash() }") && agent.components(separatedBy: "askAboutTrash()").count == 3, "the agent asks from the run loop, and from nowhere else")
     check(u.contains("Move Data to Trash") && u.contains("Keep Data") && u.contains("NSApp.abortModal()"), "the question has its two answers and takes itself back")
 }
