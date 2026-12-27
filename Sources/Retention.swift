@@ -39,6 +39,7 @@
 // server cache as Claude Code reads them by default, and assumes the clean-up runs (the safe side: it never hides a deletion).
 
 import Foundation
+import os
 
 struct Retention: Equatable {
     /// `cleanupPeriodDays` as it applies: the managed value, else settings.json's (30 when it says nothing, can't be read or
@@ -431,10 +432,29 @@ enum ManagedSettings {
     enum Doc { case absent, bad, content([String: Any]) }
 
     // The seams of the checks: where the sources are. The program never writes to any of them.
-    nonisolated(unsafe) static var fileDir = "/Library/Application Support/ClaudeCode"
-    nonisolated(unsafe) static var mdmDir = "/Library/Managed Preferences"
-    nonisolated(unsafe) static var mdmUser = NSUserName()
-    nonisolated(unsafe) static var useServerCache = true
+    private struct Places {
+        var fileDir = "/Library/Application Support/ClaudeCode"
+        var mdmDir = "/Library/Managed Preferences"
+        var mdmUser = NSUserName()
+        var useServerCache = true
+    }
+    private static let places = OSAllocatedUnfairLock(initialState: Places())
+    static var fileDir: String {
+        get { places.withLock { $0.fileDir } }
+        set { places.withLock { $0.fileDir = newValue } }
+    }
+    static var mdmDir: String {
+        get { places.withLock { $0.mdmDir } }
+        set { places.withLock { $0.mdmDir = newValue } }
+    }
+    static var mdmUser: String {
+        get { places.withLock { $0.mdmUser } }
+        set { places.withLock { $0.mdmUser = newValue } }
+    }
+    static var useServerCache: Bool {
+        get { places.withLock { $0.useServerCache } }
+        set { places.withLock { $0.useServerCache = newValue } }
+    }
 
     static let domain = "com.anthropic.claudecode"
     static let maxBytes = 2 * 1024 * 1024, maxServerBytes = 8 * 1024 * 1024

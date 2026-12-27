@@ -9,6 +9,7 @@ import ClaudeAuth
 import Foundation
 import ProfileCore
 import Runs
+import os
 
 /// The icon never refreshes a login itself. When asked to, it runs Claude Code once with a one-line
 /// prompt; Claude Code renews its own login as part of that call and stores it as usual.
@@ -31,7 +32,11 @@ enum ClaudeCLI {
     #if CL_AUDIT_TESTING
     /// The processes processLoginState looks through, for a check (a hand-made table, or none: can't be read). A seam only a test
     /// build has (-D CL_AUDIT_TESTING): the shipped app always reads the kernel's table.
-    nonisolated(unsafe) static var loginTableSeam: (() -> [ProcessTable.Entry]?)?
+    static var loginTableSeam: (() -> [ProcessTable.Entry]?)? {
+        get { loginTableHeld.withLockUnchecked { $0 } }
+        set { loginTableHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let loginTableHeld = OSAllocatedUnfairLock<(() -> [ProcessTable.Entry]?)?>(uncheckedState: nil)
     // (a seam that returns nil stays nil, the table that can't be read; only a missing seam reads the kernel's)
     private static func loginTable() -> [ProcessTable.Entry]? {
         if let seam = loginTableSeam { return seam() }
@@ -104,13 +109,22 @@ enum ClaudeCLI {
 
     /// The check's seam: opens a login script in Terminal (a check records the script and never opens one). `open` runs in
     /// cl_audit's own working folder and environment, waited for without a limit; one that can't start is a failure too.
-    nonisolated(unsafe) static var openTerminal: (URL) -> Bool = {
+    /// (Like every seam here it is copied out of its lock before it runs.)
+    static var openTerminal: (URL) -> Bool {
+        get { openTerminalHeld.withLockUnchecked { $0 } }
+        set { openTerminalHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let openTerminalHeld = OSAllocatedUnfairLock<(URL) -> Bool>(uncheckedState: {
         Runs.Runner.run(Runs.Program("/usr/bin/open", ["-a", "Terminal", $0.path], folder: .inherited, timeout: .infinity,
                                      grace: 0.2, killAfterGrace: false))?.status == 0
-    }
+    })
 
     /// The check's seam: replaces running `claude auth logout` (a check records the call and signs nothing out).
-    nonisolated(unsafe) static var logoutSeam: ((_ claude: String, _ configDir: String) -> Bool)?
+    static var logoutSeam: ((_ claude: String, _ configDir: String) -> Bool)? {
+        get { logoutHeld.withLockUnchecked { $0 } }
+        set { logoutHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let logoutHeld = OSAllocatedUnfairLock<((_ claude: String, _ configDir: String) -> Bool)?>(uncheckedState: nil)
 
     /// Signs out the Claude Code login of a settings folder (`claude auth logout`, ClaudeAuth's signOut), which also
     /// removes its Keychain item. The default folder runs with CLAUDE_CONFIG_DIR unset (AuthFolder.environment). Blocks

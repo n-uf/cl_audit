@@ -11,6 +11,7 @@
 //   BackupCAS.migrate is given it.
 
 import Foundation
+import os
 
 extension SessionsBackup {
     /// The store of a backups place, nil when it has none (or a newer cl_audit's: its backups aren't listed, and nothing is written there).
@@ -74,8 +75,7 @@ extension SessionsBackup {
     /// A backup.json read from the store, for as long as the store's own record of the backup is the same file: reading one goes through
     /// the whole record, and the pages list the backups often.
     private struct Read { var number: UInt64, size: Int64, changed: timespec, manifest: Manifest }
-    private static let readLock = NSLock()
-    nonisolated(unsafe) private static var read: [String: Read] = [:]
+    private static let read = OSAllocatedUnfairLock(uncheckedState: [String: Read]())
 
     static func listStored(profile: String, place: URL) -> [Manifest] {
         guard let store = store(place), let ids = try? store.ids(profile) else { return [] }
@@ -90,12 +90,13 @@ extension SessionsBackup {
     private static func loadStored(_ profile: String, _ id: String, _ store: BackupCAS) -> Manifest? {
         var st = stat()
         guard let path = try? store.manifestPath(profile, id), lstat(path, &st) == 0 else { return nil }
-        readLock.lock(); let held = read[path]; readLock.unlock()
-        if let r = held, r.number == st.st_ino, r.size == st.st_size, r.changed.tv_sec == st.st_mtimespec.tv_sec, r.changed.tv_nsec == st.st_mtimespec.tv_nsec { return r.manifest }
+        if let r = read.withLockUnchecked({ $0[path] }), r.number == st.st_ino, r.size == st.st_size, r.changed.tv_sec == st.st_mtimespec.tv_sec, r.changed.tv_nsec == st.st_mtimespec.tv_nsec { return r.manifest }
         guard let data = try? store.contents(profile, id, "backup.json", max: 256 << 20), let m = decoded(data, profile, id) else { return nil }
-        readLock.lock(); defer { readLock.unlock() }
-        if read.count > 500 { read = [:] }
-        read[path] = Read(number: st.st_ino, size: st.st_size, changed: st.st_mtimespec, manifest: m)
+        let new = Read(number: st.st_ino, size: st.st_size, changed: st.st_mtimespec, manifest: m)
+        read.withLockUnchecked {
+            if $0.count > 500 { $0 = [:] }
+            $0[path] = new
+        }
         return m
     }
 
@@ -104,9 +105,32 @@ extension SessionsBackup {
     /// The backups unpacked now: the last one for a while after it was asked for (a preview looks at one again and again), any other for as
     /// long as a reader holds it.
     private final class Weak { weak var it: BackupCAS.Unpacked?; init(_ u: BackupCAS.Unpacked) { it = u } }
-    private static let unpackLock = NSLock()
-    nonisolated(unsafe) private static var open: [String: Weak] = [:]
-    nonisolated(unsafe) private static var last: (key: String, it: BackupCAS.Unpacked, asked: Date)?
+    private struct Views {
+        var open: [String: Weak] = [:]
+        var last: (key: String, it: BackupCAS.Unpacked, asked: Date)?
+        /// The one timer that looks whether the last one can go is under way: another backup asked for starts no second.
+        var letsGo = false
+        #if CL_AUDIT_TESTING
+        var timersSet = 0
+        #endif
+
+        /// Takes the last one out. Whoever gets it lets go of it with the lock free: the end of an unpacked backup clears its folder away.
+        mutating func takeLast() -> BackupCAS.Unpacked? {
+            defer { last = nil }
+            return last?.it
+        }
+
+        /// The last one, taken out, when nobody asked for it for so long.
+        mutating func takeIdle(_ idle: TimeInterval) -> BackupCAS.Unpacked? {
+            guard let l = last, Date().timeIntervalSince(l.asked) >= idle else { return nil }
+            return takeLast()
+        }
+    }
+    /// Held for a look or a change only, never while a disk is read or written.
+    private static let views = OSAllocatedUnfairLock(uncheckedState: Views())
+    /// One backup is unpacked at a time, and whoever asks for the same one, or clears it away, waits for that: the disk's work is done in
+    /// this queue's turn, on the asker's own thread. Never asked for from inside itself.
+    private static let unpacking = DispatchQueue(label: "cl_audit.backup.unpacking")
     /// How long the last one stays after it was last asked for: a cold one takes real room.
     static let unpackedStays: TimeInterval = 600
 
@@ -117,63 +141,74 @@ extension SessionsBackup {
     static func unpacked(profile: String, id: String, place: URL) throws -> BackupCAS.Unpacked? {
         guard !FileManager.default.fileExists(atPath: folder(profile: profile, place: place).appendingPathComponent(id).path),
               stored(profile: profile, id: id, place: place) == true else { return nil }
-        unpackLock.lock(); defer { unpackLock.unlock() }
-        let key = unpackKey(profile, id, place), it: BackupCAS.Unpacked
-        if let u = open[key]?.it { it = u } else {
-            guard let store = try BackupCAS.existing(place) else { return nil }
-            last = nil                                      // (its room first)
-            it = try store.unpack(profile, id)
-            open = open.filter { $0.value.it != nil }
-            open[key] = Weak(it)
+        return try unpacking.sync {
+            let key = unpackKey(profile, id, place), it: BackupCAS.Unpacked
+            if let u = views.withLockUnchecked({ $0.open[key]?.it }) { it = u } else {
+                guard let store = try BackupCAS.existing(place) else { return nil }
+                _ = views.withLockUnchecked { $0.takeLast() }           // (its room first)
+                it = try store.unpack(profile, id)
+            }
+            // (`others`: what is still unpacked, held until the lock is free, so none of them ends under it)
+            let (starts, others) = views.withLockUnchecked { v -> (Bool, [BackupCAS.Unpacked]) in
+                let others = v.open.values.compactMap(\.it) + [v.takeLast()].compactMap { $0 }
+                v.open = v.open.filter { $0.value.it != nil }
+                v.open[key] = Weak(it)
+                v.last = (key, it, Date())
+                defer { v.letsGo = true }
+                return (!v.letsGo, others)
+            }
+            withExtendedLifetime(others) {}
+            if starts { letGoLater() }
+            return it
         }
-        last = (key, it, Date())
-        if !letsGo { letsGo = true; letGoLater() }
-        return it
     }
 
     /// Lets go of the last one once nobody asked for it for so long; true: there is none any more.
     @discardableResult
     static func letGo(idle: TimeInterval) -> Bool {
-        unpackLock.lock(); defer { unpackLock.unlock() }
-        return dropIdle(idle)
-    }
-
-    /// (with the lock held)
-    private static func dropIdle(_ idle: TimeInterval) -> Bool {
-        if let l = last, Date().timeIntervalSince(l.asked) >= idle { last = nil }
-        return last == nil
+        unpacking.sync {
+            _ = views.withLockUnchecked { $0.takeIdle(idle) }
+            return views.withLockUnchecked { $0.last == nil }
+        }
     }
 
     /// Lets go of the last one unpacked from a place, whichever it is, unless a reader holds it: before anything is cleared away there, as
     /// what is unpacked keeps its contents. It is unpacked again when it is asked for again.
     static func letGo(place: URL) {
-        unpackLock.lock(); defer { unpackLock.unlock() }
-        if last?.key.hasPrefix(FolderKey.canonical(place.path) + "\0") == true { last = nil }
+        unpacking.sync {
+            let here = FolderKey.canonical(place.path) + "\0"
+            _ = views.withLockUnchecked { v in v.last?.key.hasPrefix(here) == true ? v.takeLast() : nil }
+        }
     }
 
-    /// The one timer that looks whether the last one can go is under way (kept with the lock held): another backup asked for starts no second.
-    nonisolated(unsafe) private static var letsGo = false
     #if CL_AUDIT_TESTING
-    /// How often one was set, for a check.
-    nonisolated(unsafe) private(set) static var timersSet = 0
+    /// How often the timer that looks whether the last one can go was set, for a check.
+    static var timersSet: Int { views.withLockUnchecked { $0.timersSet } }
     #endif
 
-    /// (with the lock held)
+    /// Sets that timer (`letsGo` is true from before this until it finds nothing left).
     private static func letGoLater() {
         #if CL_AUDIT_TESTING
-        timersSet += 1
+        views.withLockUnchecked { $0.timersSet += 1 }
         #endif
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + unpackedStays / 2) {
-            unpackLock.lock(); defer { unpackLock.unlock() }
-            if dropIdle(unpackedStays) { letsGo = false } else { letGoLater() }
+            unpacking.sync {
+                _ = views.withLockUnchecked { $0.takeIdle(unpackedStays) }
+                // (whether one is left and `letsGo` in one step)
+                let again = views.withLockUnchecked { v -> Bool in v.letsGo = v.last != nil; return v.letsGo }
+                if again { letGoLater() }
+            }
         }
     }
 
     private static func forgetUnpacked(profile: String, id: String, place: URL) {
-        unpackLock.lock(); defer { unpackLock.unlock() }
-        let key = unpackKey(profile, id, place)
-        if last?.key == key { last = nil }
-        open[key] = nil
+        unpacking.sync {
+            let key = unpackKey(profile, id, place)
+            _ = views.withLockUnchecked { v -> BackupCAS.Unpacked? in
+                v.open[key] = nil
+                return v.last?.key == key ? v.takeLast() : nil
+            }
+        }
     }
 
     // MARK: what stays, whatever is swept

@@ -254,14 +254,18 @@ enum Processes {
     /// The Claude app's instances, as AppKit lists them (one that is ending may still be among them).
     static func claudeApps() -> [NSRunningApplication] {
 #if CL_AUDIT_CHECKS
-        if let claudeAppsSeam { return claudeAppsSeam() }
+        if let seam = claudeAppsSeam { return seam() }
 #endif
         return NSRunningApplication.runningApplications(withBundleIdentifier: Handover.claudeID)
     }
 
 #if CL_AUDIT_CHECKS
     /// A check's stand-in for them, so that none looks for (or finds) the real app.
-    nonisolated(unsafe) static var claudeAppsSeam: (() -> [NSRunningApplication])?
+    static var claudeAppsSeam: (() -> [NSRunningApplication])? {
+        get { claudeAppsHeld.withLockUnchecked { $0 } }
+        set { claudeAppsHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let claudeAppsHeld = OSAllocatedUnfairLock<(() -> [NSRunningApplication])?>(uncheckedState: nil)
 #endif
 
     /// The data folder a running Claude desktop app was started with (nil = the standard window), as one
@@ -524,27 +528,35 @@ enum Processes {
 
     private static let environmentLog = Logger(subsystem: "local.usage-n-uf", category: "processes")
     private static let environmentQueue = DispatchQueue(label: "cl_audit.processes.environment", qos: .utility)
-    nonisolated(unsafe) private static var environmentTimer: DispatchSourceTimer?
-    nonisolated(unsafe) private static var lastEnvironmentLine: String?
-    nonisolated(unsafe) private static var environmentReads = 0
+    /// The diagnostic's timer, the line last logged and how often the table was read.
+    private struct EnvironmentWatch {
+        var timer: DispatchSourceTimer?
+        var lastLine: String?
+        var reads = 0
+    }
+    private static let environmentWatch = OSAllocatedUnfairLock(uncheckedState: EnvironmentWatch())
 
     /// The agent's diagnostic: the table read off the main thread now and every `seconds`, `reads` times in all (the first few
     /// minutes after the agent starts; `--probe-processes` answers later), its line logged (subsystem local.usage-n-uf,
     /// category processes) the first time and whenever it changes. Once per process.
     static func watchEnvironment(every seconds: TimeInterval = 60, reads: Int = 5) {
         environmentQueue.async {
-            guard environmentTimer == nil else { return }
+            // (the queue is serial, so nothing sets the timer between this look and the line that does)
+            guard environmentWatch.withLockUnchecked({ $0.timer == nil }) else { return }
             let t = DispatchSource.makeTimerSource(queue: environmentQueue)
             t.schedule(deadline: .now(), repeating: seconds, leeway: .seconds(5))
             t.setEventHandler {
-                environmentReads += 1
-                if environmentReads >= reads { t.cancel() }                // the timer stays set: it never starts again
+                let done = environmentWatch.withLockUnchecked { $0.reads += 1; return $0.reads }
+                if done >= reads { t.cancel() }                // the timer stays set: it never starts again
                 let line = environmentLine(table())
-                guard line != lastEnvironmentLine else { return }
-                lastEnvironmentLine = line
+                let changed = environmentWatch.withLockUnchecked { w -> Bool in
+                    defer { w.lastLine = line }
+                    return w.lastLine != line
+                }
+                guard changed else { return }
                 environmentLog.log("\(line, privacy: .public)")
             }
-            environmentTimer = t
+            environmentWatch.withLockUnchecked { $0.timer = t }
             t.resume()
         }
     }
