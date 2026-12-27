@@ -229,13 +229,29 @@ enum AuthReturnStore {
 // MARK: - the app's side
 
 extension AuthReturn {
-    /// The settings app's window state (ManagerUI sets it); nil in a process with no window.
-    nonisolated(unsafe) static var windowState: (() -> WindowState?)?
+    /// The settings app's window state (ManagerUI sets it); nil in a process with no window. The lock guards only which reading is
+    /// used; the reading itself runs outside it, and one replaced is let go of outside it too.
+    static var windowState: (() -> WindowState?)? {
+        get { windowReader.withLockUnchecked { $0 } }
+        set {
+            let old = windowReader.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let windowReader = OSAllocatedUnfairLock<(() -> WindowState?)?>(uncheckedState: nil)
 
     /// The profile whose folder this is (by the saved profiles), for the page a sign-in started outside the window returns to.
-    nonisolated(unsafe) static var ownerOf: (String) -> String? = { dir in
-        FolderRules.configOwner(dir, among: Store.load())?.id
+    /// Guarded as `windowState` is.
+    static var ownerOf: (String) -> String? {
+        get { ownerFinder.withLockUnchecked { $0 } }
+        set {
+            let old = ownerFinder.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}
+        }
     }
+    private static let ownerFinder = OSAllocatedUnfairLock<(String) -> String?>(uncheckedState: { dir in
+        FolderRules.configOwner(dir, among: Store.load())?.id
+    })
 
     /// What a start leaves: made on the thread that starts the sign-in (the window state is the main thread's).
     struct Start {

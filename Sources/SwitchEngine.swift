@@ -263,7 +263,10 @@ enum SwitchEngine {
     /// The lock guards only which reopening is used; it runs outside it.
     static var settled: (SwitchReceipt) -> Void {
         get { onSettled.withLockUnchecked { $0 } }
-        set { onSettled.withLockUnchecked { $0 = newValue } }
+        set {
+            let old = onSettled.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}                    // (let go of once the lock is free)
+        }
     }
     private static let onSettled = OSAllocatedUnfairLock<(SwitchReceipt) -> Void>(uncheckedState: { _ in })
 

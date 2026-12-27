@@ -13,6 +13,7 @@ import AppKit
 import AppLifecycle
 import audit_ui
 import Combine
+import os
 
 enum Uninstall {
     /// What always goes, in words.
@@ -64,7 +65,7 @@ enum Uninstall {
                     log: @escaping (String) -> Void = { print($0) }) -> Report {
         // (before anything stops, closes or goes)
         if let why = holdFlows() { log(why); return Report(refused: why) }
-        nonisolated(unsafe) var report = Report()        // (written by the one step below, read after it)
+        let report = OSAllocatedUnfairLock<Report>(uncheckedState: Report())        // (written by the one step below, read after it)
         // (the removal closes the gate of this process's own writers, lets what they are writing end, and only then takes its steps, in
         // order: no late write makes the data folder again)
         let done = waited {
@@ -75,12 +76,14 @@ enum Uninstall {
                     await OtherProducts.shared.close()
                 },
                 .init("cl_audit and its data") {
-                    report = await offMain { remove(deleteConfig: deleteConfig, deleteWindow: deleteWindow, trash: app, claude: claude, log: log) }
+                    let made = await offMain { remove(deleteConfig: deleteConfig, deleteWindow: deleteWindow, trash: app, claude: claude, log: log) }
+                    let old = report.withLockUnchecked { state in let was = state; state = made; return was }
+                    withExtendedLifetime(old) {}
                 },
             ]).run(gate: AppGate.writers)
         }
         for l in done.lines where l.outcome != .done { log("  \(l.name): \(l.outcome)") }
-        return report
+        return report.withLockUnchecked { $0 }
     }
 
     /// Blocks until `work` is done. On the main thread its run loop goes on meanwhile, as something in the work may need it: call it there
@@ -89,12 +92,17 @@ enum Uninstall {
     static func waited<T>(_ work: @escaping () async -> T) -> T {
         let ended = DispatchGroup()
         ended.enter()
-        nonisolated(unsafe) var out: T?
-        Task.detached { out = await work(); ended.leave() }
+        let out = OSAllocatedUnfairLock<T?>(uncheckedState: nil)
+        Task.detached {
+            let value = await work()
+            let old = out.withLockUnchecked { state in let was = state; state = value; return was }
+            withExtendedLifetime(old) {}
+            ended.leave()
+        }
         if Thread.isMainThread {
             while ended.wait(timeout: .now()) == .timedOut { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
         } else { ended.wait() }
-        return out!
+        return out.withLockUnchecked { state in let value = state; state = nil; return value }!
     }
 
     /// The steps after this process's own writers have stopped.

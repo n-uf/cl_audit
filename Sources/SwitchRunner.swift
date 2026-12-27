@@ -70,7 +70,10 @@ final class SwitchRunner: ObservableObject {
     /// themselves, so no wall clock decides what they see. The lock guards only which timer is used.
     static var later: (TimeInterval, @escaping () -> Void) -> Void {
         get { timing.withLockUnchecked { $0 } }
-        set { timing.withLockUnchecked { $0 = newValue } }
+        set {
+            let old = timing.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}                    // (let go of once the lock is free)
+        }
     }
     private static let timing = OSAllocatedUnfairLock<(TimeInterval, @escaping () -> Void) -> Void>(uncheckedState: { seconds, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)

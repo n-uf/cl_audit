@@ -111,7 +111,10 @@ enum DockWriter {
     /// Reads the list. A check's seam. The lock guards only which reading is used; the reading itself runs outside it.
     static var readPins: () -> [[String: Any]]? {
         get { pinsReader.withLockUnchecked { $0 } }
-        set { pinsReader.withLockUnchecked { $0 = newValue } }
+        set {
+            let old = pinsReader.withLockUnchecked { now in let was = now; now = newValue; return was }
+            withExtendedLifetime(old) {}                    // (let go of once the lock is free)
+        }
     }
     private static let pinsReader = OSAllocatedUnfairLock<() -> [[String: Any]]?>(uncheckedState: {
         CFPreferencesAppSynchronize(domain)
