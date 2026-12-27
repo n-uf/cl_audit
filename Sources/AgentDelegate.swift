@@ -382,7 +382,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private var away: Bool { trash.isActive || askingAboutTrash }
 
     /// This program is in a Trash (or its file is gone, once it was seen there) and no cl_audit stands in Applications.
-    private var gone: Bool { (Uninstall.currentExecutablePath().map(Uninstall.inTrash) ?? away) && !TrashWatch.installed() }
+    private var gone: Bool { (AppTrash.currentExecutablePath().map(AppTrash.inTrash) ?? away) && !TrashWatch.installed() }
 
     /// Away from here on. The lease is given back, so that no Dock icon's menu offers what would not be done (DockTile.agentRuns); the socket
     /// goes on answering, "away". (Not private: Checks/docktile asks it.)
@@ -394,7 +394,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             guard answer == .ask else { self.backFromTrash(); return }
             self.askingAboutTrash = true
             // (from the run loop, not from this block of the main queue: while a block of it runs no other does, and the clean-up waits for
-            // some, Uninstall.waited)
+            // some, AppTrash.waited)
             RunLoop.main.perform { [weak self] in self?.askAboutTrash() }
         }
     }
@@ -407,8 +407,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private func askAboutTrash() {
         // (still here after it: cl_audit came back while the question stood)
         defer { askingAboutTrash = false; backFromTrash() }
-        let app = Uninstall.currentExecutablePath().flatMap { $0.components(separatedBy: "/Contents/").first }.map { URL(fileURLWithPath: $0) }
-        Uninstall.offerTrashCleanup(app: app, gone: { [weak self] in self?.gone ?? false }, before: { [weak self] in self?.stopEverything() })
+        let app = AppTrash.currentExecutablePath().flatMap { $0.components(separatedBy: "/Contents/").first }.map { URL(fileURLWithPath: $0) }
+        AgentTrash.offerTrashCleanup(app: app, gone: { [weak self] in self?.gone ?? false }, before: { [weak self] in self?.stopEverything() })
         NSApp.setActivationPolicy(.prohibited)
     }
 
@@ -427,7 +427,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     func tick() {
         guard !away else { return }
         // (a new copy beside the one in the Trash is no reason to wait: `gone` says no then)
-        if let p = Uninstall.currentExecutablePath(), Uninstall.inTrash(p), gone { waitForTrash(); return }
+        if let p = AppTrash.currentExecutablePath(), AppTrash.inTrash(p), gone { waitForTrash(); return }
         if server != nil { listen() }        // (only once it has begun, and not after stopEverything)
         for id in order { readers[id]?.tick() }
         if Date() >= nextOtherProducts {

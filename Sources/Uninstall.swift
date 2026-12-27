@@ -1,6 +1,6 @@
 // Uninstall: removes cl_audit and everything it made on this Mac. Settings ▸ General ▸ Uninstall cl_audit…, the cl_audit
 // menu, `UsageDock --uninstall [--yes] [--delete-folders=<profile ids>]`, and the self-clean-up when cl_audit.app was
-// moved to the Trash.
+// moved to the Trash, which the agent asks about and runs this program for (`--uninstall-trash`, AgentTrash.swift).
 //
 // Always: the agent and its background item stopped and unregistered; to the Trash, where they can be put back from
 // (UninstallData.swift): every Dock icon app (its pin removed), cl_audit's data folder with its settings, saved usage and
@@ -60,8 +60,10 @@ enum Uninstall {
     /// Does it, in order. Blocks; call off the main thread (or from the command line). `trash`: cl_audit.app to move to
     /// the Trash at the end (nil when it's already there). Returns each thing's outcome and what was kept, in words. While sessions are
     /// being moved or copied it does nothing and says so (Report.refused).
+    /// `agentWaits`: the agent runs this and waits for its end (--uninstall-trash), so it is neither stopped nor unregistered here; it has
+    /// stopped its own writes before, and leaves by its own hand after.
     @discardableResult
-    static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?,
+    static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, agentWaits: Bool = false,
                     log: @escaping (String) -> Void = { print($0) }) -> Report {
         // (before anything stops, closes or goes)
         if let why = holdFlows() { log(why); return Report(refused: why) }
@@ -71,12 +73,12 @@ enum Uninstall {
         let done = waited {
             await DataRemoval([
                 .init("this app's own writers") {
-                    log("Stopping the cl_audit agent")
+                    if !agentWaits { log("Stopping the cl_audit agent") }
                     await SharedReadings.live?.close()
                     await OtherProducts.shared.close()
                 },
                 .init("cl_audit and its data") {
-                    let made = await offMain { remove(deleteConfig: deleteConfig, deleteWindow: deleteWindow, trash: app, claude: claude, log: log) }
+                    let made = await offMain { remove(deleteConfig: deleteConfig, deleteWindow: deleteWindow, trash: app, claude: claude, agentWaits: agentWaits, log: log) }
                     let old = report.withLockUnchecked { state in let was = state; state = made; return was }
                     withExtendedLifetime(old) {}
                 },
@@ -86,39 +88,26 @@ enum Uninstall {
         return report.withLockUnchecked { $0 }
     }
 
-    /// Blocks until `work` is done. On the main thread its run loop goes on meanwhile, as something in the work may need it: call it there
-    /// from the run loop (RunLoop.perform, a timer) or a command line, never inside a block of the main queue, which holds back every other
-    /// block of it and so what the work waits for.
-    static func waited<T>(_ work: @escaping () async -> T) -> T {
-        let ended = DispatchGroup()
-        ended.enter()
-        let out = OSAllocatedUnfairLock<T?>(uncheckedState: nil)
-        Task.detached {
-            let value = await work()
-            let old = out.withLockUnchecked { state in let was = state; state = value; return was }
-            withExtendedLifetime(old) {}
-            ended.leave()
-        }
-        if Thread.isMainThread {
-            while ended.wait(timeout: .now()) == .timedOut { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
-        } else { ended.wait() }
-        return out.withLockUnchecked { state in let value = state; state = nil; return value }!
-    }
+    /// Blocks until `work` is done; on the main thread from the run loop only (AppTrash.waited).
+    static func waited<T>(_ work: @escaping () async -> T) -> T { AppTrash.waited(work) }
 
     /// The steps after this process's own writers have stopped.
-    private static func remove(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, log: (String) -> Void) -> Report {
+    private static func remove(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, agentWaits: Bool, log: (String) -> Void) -> Report {
         let fm = FileManager.default
         let accounts = Store.loadChecked() ?? []
         // (what says where the backups are goes with the preferences)
         let place = backupsPlace()
         // 1. the agent: unregistered (from cl_audit's own program; otherwise launchd is told to stop it) and stopped. The agent itself
-        // (the Trash clean-up) goes on to the end and leaves by its own hand: stopping it here would cut the clean-up short
-        if Bundle.main.bundleIdentifier == Installer.managerID { try? Agent.service.unregister() }
-        else if !Agent.isAgent { Installer.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(Agent.bundleID)"], timeout: 10) }
-        if let m = Agent.readMark(), m.pid != getpid(), kill(m.pid, 0) == 0 {
-            kill(m.pid, SIGTERM)
-            // (it writes its last log before it leaves: waited for, 3 s at most)
-            for _ in 0..<30 where kill(m.pid, 0) == 0 { usleep(100_000) }
+        // (the Trash clean-up), or the one that waits for this program, goes on to the end and leaves by its own hand: stopping it here
+        // would cut the clean-up short (launchd ends what a job started with the job)
+        if !agentWaits {
+            if Bundle.main.bundleIdentifier == Installer.managerID { try? Agent.service.unregister() }
+            else if !Agent.isAgent { Installer.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(Agent.bundleID)"], timeout: 10) }
+            if let m = Agent.readMark(), m.pid != getpid(), kill(m.pid, 0) == 0 {
+                kill(m.pid, SIGTERM)
+                // (it writes its last log before it leaves: waited for, 3 s at most)
+                for _ in 0..<30 where kill(m.pid, 0) == 0 { usleep(100_000) }
+            }
         }
         // 2. the Dock icon apps quit, their Claude windows left alone
         let apps = Installer.installed()
@@ -229,11 +218,8 @@ enum Uninstall {
 
     // MARK: moved to the Trash
 
-    /// Whether a path is inside a Trash (the user's, or a volume's).
-    static func inTrash(_ path: String) -> Bool { path.contains("/.Trash/") || path.contains("/.Trashes/") }
-
-    /// This program's real place now (macOS follows a moved app; Bundle.main keeps the place it started from).
-    static func currentExecutablePath() -> String? { Processes.executable(of: getpid()) }
+    static func inTrash(_ path: String) -> Bool { AppTrash.inTrash(path) }
+    static func currentExecutablePath() -> String? { AppTrash.currentExecutablePath() }
 
     /// cl_audit.app is in the Trash (`app`: seen from the agent, which runs inside it) or gone (nil: seen from a Dock icon app), and has
     /// stayed away for TrashWatch's wait: asks whether its data goes too. The question takes itself back when the app returns

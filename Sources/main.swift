@@ -16,6 +16,7 @@ import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, 
 //                                are allowed; with a switch key, a "Switch account…" button that opens the Switch page
 //                                (back: "Switch back…" and "Stay")
 //   --uninstall [--yes] [--delete-folders=ID,ID]   list what Uninstall removes, or (--yes) do it
+//   --uninstall-trash            (run by the agent, once the person said so) cl_audit.app is in the Trash: its data goes there too
 //   --waiting-alert ID TITLE THREAD sound|silent   (run by the agent) one Waiting on you notification
 //   --waiting-clear ID...        (run by the agent) Waiting on you notifications taken back
 //   --measure-storage            what cl_audit's data takes on the disk, by category, as JSON (StorageMeasure.swift): sums only,
@@ -188,6 +189,17 @@ if args.count >= 3, args[1] == "--waiting-clear" {
 if args.count >= 2, args[1] == "--uninstall" {
     // what Uninstall removes; --yes does it; --delete-folders=<profile ids> adds those profiles' folders
     exit(Uninstall.commandLine(args))
+}
+
+if args.count >= 2, args[1] == "--uninstall-trash" {
+    // cl_audit.app is in the Trash and the person chose Move Data to Trash (AgentTrash.swift): the agent, whose program can't tell the
+    // backups, runs this and waits for it. No Claude folder goes. Exit 0 all of it is in the Trash, 2 a flow on the sessions is under way
+    // and nothing was touched, 1 something is left; all that is printed is why, for the person.
+    if let why = Uninstall.holdFlows() { print(why); exit(2) }
+    let report = Uninstall.run(deleteConfig: [], deleteWindow: [], trash: nil, claude: nil, agentWaits: true,
+                               log: { agentLog.log("trash clean-up: \($0, privacy: .public)") })
+    if let problem = report.problem { print(problem) }
+    exit(report.complete ? 0 : 1)
 }
 
 if args.count >= 2, args[1] == "--cleanup" {
