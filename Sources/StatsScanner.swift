@@ -99,7 +99,7 @@ enum StatsScanner {
                         p = read((try? Data(contentsOf: f, options: .alwaysMapped)) ?? Data(), account: e.id, after: before)
                         let kept = Cached(mtime: mtime, size: size, identity: identity, progress: p)
                         let old = state.withLockUnchecked { s in s.epoch == started ? s.cache.updateValue(kept, forKey: key) : nil }
-                        withExtendedLifetime(old) {}
+                        withExtendedLifetime((old, kept)) {}
                     }
                     out.append(contentsOf: p.replies.lazy.filter { $0.date >= since })
                     out.append(contentsOf: p.tail.lazy.filter { $0.date >= since })
