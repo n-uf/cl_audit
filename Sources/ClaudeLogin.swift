@@ -4,6 +4,7 @@
 
 import AppKit
 import ClaudeAuth
+import os
 import ProfileCore
 
 enum ClaudeLogin {
@@ -99,7 +100,16 @@ enum ClaudeLogin {
     }
 
     /// The check's seam: replaces the alert of the agent's surfaces (a check records the line).
-    nonisolated(unsafe) static var goneSeam: ((String) -> Void)?
+    static var goneSeam: ((String) -> Void)? {
+        get { goneHeld.withLockUnchecked { $0 } }
+        set {
+            let old = goneHeld.withLockUnchecked { held -> ((String) -> Void)? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let goneHeld = OSAllocatedUnfairLock<((String) -> Void)?>(uncheckedState: nil)
 
     /// The agent's surfaces have no line of their own: an alert, like the one for a missing Claude Code.
     static func tellGone(_ line: String) {

@@ -4,6 +4,7 @@
 import AddressPrivacy
 import AppKit
 import audit_ui
+import os
 import ProfileCore
 
 /// Items that can be shared from ~/.claude by linking them into a new folder.
@@ -512,7 +513,11 @@ enum NewAccountSetup {
         return true
     }
     /// How long Cancel waits for the window to quit (a check's seam).
-    nonisolated(unsafe) static var discardWait: TimeInterval = 4
+    static var discardWait: TimeInterval {
+        get { discardWaitHeld.withLock { $0 } }
+        set { discardWaitHeld.withLock { $0 = newValue } }
+    }
+    private static let discardWaitHeld = OSAllocatedUnfairLock<TimeInterval>(initialState: 4)
     static let windowKept = "The window didn't quit; its folders are kept. Quit it, then Cancel again."
 
     /// The window Cancel quits: the one started on the window folder this setup made (by that folder, whatever the draft's name

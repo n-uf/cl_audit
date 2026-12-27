@@ -8,6 +8,7 @@
 // with it) under the root it is given, Journal none (its store makes its folder), FlowLock the folders of the two lock files.
 
 import Foundation
+import os
 import SafeFS
 
 enum SafeFiles {
@@ -201,15 +202,15 @@ protocol StoredReceipt: Codable {
 /// Later saves carry it over from the file; older versions ignore it (JSONDecoder skips keys it doesn't know).
 enum ReceiptOrder {
     static let key = "firstSavedNs"
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var last: Int64 = 0
+    private static let last = OSAllocatedUnfairLock<Int64>(initialState: 0)
 
     /// The next value: now, or one more than the last one given.
     static func next() -> Int64 {
         let now = Int64(clamping: clock_gettime_nsec_np(CLOCK_REALTIME))
-        lock.lock(); defer { lock.unlock() }
-        last = max(now, last + 1)
-        return last
+        return last.withLock { last in
+            last = max(now, last + 1)
+            return last
+        }
     }
 
     struct Key: CodingKey {

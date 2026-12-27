@@ -9,6 +9,7 @@
 // delete it in Keychain Access if they like.
 
 import AppKit
+import os
 
 enum Leftovers {
     /// One folder offered: its path as recorded, the name of the Keychain item that holds its sign-in, and what is in it.
@@ -144,7 +145,18 @@ enum Leftovers {
     }
 
     /// The check's seam: moves a folder to the Trash (recoverable).
-    nonisolated(unsafe) static var toTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    static var toTrash: (URL) throws -> Void {
+        get { trashHeld.withLockUnchecked { $0 } }
+        set {
+            let old = trashHeld.withLockUnchecked { held -> (URL) throws -> Void in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let trashHeld = OSAllocatedUnfairLock<(URL) throws -> Void>(uncheckedState: {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    })
 
     /// Moves the folder to the Trash, checked again first (it may have changed since it was listed). Why not, or nil.
     static func trash(_ f: Folder, among accounts: [AccountEntry]) -> String? {

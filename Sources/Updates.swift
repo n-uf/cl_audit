@@ -26,7 +26,17 @@ final class AppUpdates: ObservableObject, @unchecked Sendable {
 
 #if CL_AUDIT_CHECKS
     /// A check build asks nobody and keeps nothing, unless a check puts one of its own here.
-    nonisolated(unsafe) static var shared = AppUpdates(current: "?", file: nil, isOn: true, gate: LifecycleGate(), ask: { _ in .none })
+    static var shared: AppUpdates {
+        get { sharedHeld.withLockUnchecked { $0 } }
+        set {
+            let old = sharedHeld.withLockUnchecked { held -> AppUpdates in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let sharedHeld = OSAllocatedUnfairLock<AppUpdates>(
+        uncheckedState: AppUpdates(current: "?", file: nil, isOn: true, gate: LifecycleGate(), ask: { _ in .none }))
 #else
     static let shared = AppUpdates(current: DashboardSettings.bundleVersion.version, file: file, isOn: UserDefaults.standard.object(forKey: key) as? Bool ?? true,
                                    gate: AppGate.writers, keep: { UserDefaults.standard.set($0, forKey: key) }, ask: UpdateChecker.github)
