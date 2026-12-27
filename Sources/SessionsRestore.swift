@@ -23,72 +23,22 @@
 //   are left, those a running Claude Code session holds are left alone and listed;
 // - the Claude window must be closed while its files are written, asked again before every one; if it opens the run
 //   stops with what is back kept, and the receipt says so;
-// - one run at a time (Flows.takeLock: cl_audit's own, and claude-transplant's), and none while a switch of the
+// - one run at a time (FlowGate.takeLock: cl_audit's own, and claude-transplant's), and none while a switch of the
 //   profile is unfinished;
 // - a receipt (restores/<id>/receipt.json) and a journal beside it (journal.jsonl, one line appended before a file is
 //   written and one after) say what was put back; Undo takes back exactly that, only files unchanged since, and
 //   finishing a stopped run starts from the same receipt. Leave it as it is closes a stopped run's receipt as it stands,
 //   writing nothing, for when neither can complete.
 
-import CryptoKit
 import Foundation
-import os
 import ProfileCore
 
-struct RestoreError: Error, CustomStringConvertible {
-    let description: String
-    init(_ s: String) { description = s }
-}
-
 enum SessionsRestore {
-    /// Where restores keep their receipts.
-    static var root: URL { Store.folder.appendingPathComponent("restores") }
-
     // MARK: what is restored into, and from
 
-    /// The profile a backup goes to: its window's data folder, its Claude Code folder and the account its window works on.
-    struct Target: Equatable {
-        var profile: String
-        var dataDir: String                 // expanded; "" when the profile has no window of its own
-        var codeDir: String                 // expanded
-        var inUse: SeatID?                  // the account whose folder missing entries go to; nil: none known
-        /// Every account of the profile (in use and standing by): a move's entries and task files go back into their own account's
-        /// folder when it is one of these (SessionsMove.swift).
-        var seats: [SeatID] = []
-
-        init(profile: String, dataDir: String, codeDir: String, inUse: SeatID?, seats: [SeatID] = []) {
-            self.profile = profile
-            self.dataDir = dataDir.isEmpty ? "" : expand(dataDir)
-            self.codeDir = expand(codeDir)
-            func valid(_ s: SeatID) -> Bool { ClaudeFiles.isUUID(s.account) && ClaudeFiles.isUUID(s.organization) }
-            self.inUse = inUse.flatMap { valid($0) ? $0 : nil }
-            self.seats = seats.filter(valid)
-        }
-
-        init(_ e: AccountEntry) {
-            let s = SessionsBackup.Source(e)
-            self.init(profile: e.id, dataDir: s.dataDir, codeDir: s.codeDir, inUse: e.seat.map(SeatID.init), seats: e.seats.map(SeatID.init))
-        }
-
-        /// The folder a move's entry (or task file) from account folder `from` goes to: its own, when that account is the profile's;
-        /// else the account in use's, as for any import.
-        func folder(for from: SeatID, move: Bool) -> SeatID? {
-            if move, seats.contains(where: { $0.sameIgnoringCase(from) }) { return from }
-            return inUse
-        }
-    }
-
-    /// One backup: a profile's folder under a place (General ▸ Backups, or the place a receipt recorded).
-    struct Backup: Equatable {
-        var profile: String
-        var id: String
-        var place: URL
-        /// The folder to read it from: its own, or, for one in compact storage, where it is unpacked now (every file is read once: off the
-        /// main thread). A long reader keeps `unpacked()` meanwhile.
-        var dir: URL { (try? unpacked())?.folder ?? own }
-        /// Its own folder, there or not: what may be changed or taken away.
-        var own: URL { SessionsBackup.folder(profile: profile, place: place).appendingPathComponent(id) }
-    }
+    /// The profile a backup goes to, and the backup (SessionsSupport.swift).
+    typealias Target = SessionsTarget
+    typealias Backup = SessionsBackupRef
 
     // MARK: the plan
 
@@ -158,24 +108,14 @@ enum SessionsRestore {
         var written: Int { count }
     }
 
-    /// A check's seam: the session ids Claude Code processes were started with (nil: it couldn't be told). Limits: a session
-    /// resumed from its own picker, or with --continue, isn't named there; the transcript's age covers it (`recent`).
+    /// Which sessions run now, and how fresh a transcript counts as held (SessionsSupport; `runningSessions` is a check's seam).
     static var runningSessions: () -> Set<String>? {
-        get { runningHeld.withLockUnchecked { $0 } }
-        set {
-            let old = runningHeld.withLockUnchecked { held -> () -> Set<String>? in
-                let was = held; held = newValue; return was
-            }
-            withExtendedLifetime(old) {}        // (let go of once the lock is free)
-        }
+        get { SessionsSupport.runningSessions }
+        set { SessionsSupport.runningSessions = newValue }
     }
-    private static let runningHeld = OSAllocatedUnfairLock<() -> Set<String>?>(uncheckedState: { Processes.sessionsOnCommandLines() })
-    /// A transcript changed in the last two minutes counts as held (a session resumed without its id on the command line).
-    static let recent: TimeInterval = 120
+    static let recent = SessionsSupport.recent
 
-    static func plainName(_ s: String) -> Bool {
-        !s.isEmpty && s != "." && s != ".." && !s.contains("/") && !s.contains("\0") && s.utf8.count <= 255
-    }
+    static func plainName(_ s: String) -> Bool { SessionsSupport.plainName(s) }
 
     /// A path inside a backup as its names, or nil when it is not a plain relative one.
     static func components(_ rel: String) -> [String]? {
@@ -332,7 +272,7 @@ enum SessionsRestore {
                 guard let d = windowData[c.joined(separator: "/")] else { continue }
                 for t in taskList(d) {
                     // (a task's real keys: id, displayName, enabled, cronExpression …: it is shown by its displayName)
-                    if let id = t["id"] as? String { taskNames[id] = SessionsBackup.oneLine((t["displayName"] as? String) ?? (t["name"] as? String) ?? (t["title"] as? String) ?? id, max: 100) }
+                    if let id = t["id"] as? String { taskNames[id] = SessionsSupport.oneLine((t["displayName"] as? String) ?? (t["name"] as? String) ?? (t["title"] as? String) ?? id, max: 100) }
                 }
             }
         }
@@ -469,7 +409,7 @@ enum SessionsRestore {
     static func taskOrigin(_ entry: Data, names: [String: String]) -> String? {
         guard let j = (try? JSONSerialization.jsonObject(with: entry)) as? [String: Any],
               let id = j["scheduledTaskId"] as? String, !id.isEmpty else { return nil }
-        return names[id] ?? SessionsBackup.oneLine(id, max: 100)
+        return names[id] ?? SessionsSupport.oneLine(id, max: 100)
     }
 
     private static func isMemory(_ rel: [String]) -> Bool { rel.count >= 3 && rel[1] == "memory" }
@@ -675,76 +615,9 @@ enum SessionsRestore {
         }
     }
 
-    /// A folder tree's directories, opened one name at a time without following a link (made when asked to).
-    final class Tree {
-        /// `.dir`: the folder's descriptor, which the caller closes.
-        enum Dir { case dir(Int32), absent, blocked }
-        let path: String
-        private let base: Int32
-        private(set) var made: [String] = []        // folders this run made, absolute, in order
-        /// Told the folder's path just before it is made (so a crash leaves it written down) and again if it then wasn't.
-        var willMake: ((String) -> Void)?
-        var madeFailed: ((String) -> Void)?
-
-        /// The top folder itself is opened as given (it is where the user keeps it); nothing below it may be a link.
-        init?(path: String) {
-            let fd = Darwin.open(path, O_RDONLY | O_DIRECTORY)
-            guard fd >= 0 else { return nil }
-            self.path = path; base = fd
-        }
-        deinit { close(base) }
-
-        /// Opened afresh each time (a few openat calls): a long list of projects never holds descriptors open.
-        func dir(_ comps: [String], create: Bool) -> Dir {
-            var cur = dup(base)
-            guard cur >= 0 else { return .blocked }
-            for (i, c) in comps.enumerated() {
-                var f = openat(cur, c, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-                if f < 0 {
-                    let why = errno
-                    guard why == ENOENT else { close(cur); return .blocked }              // a link, a file, or no access
-                    guard create else { close(cur); return .absent }
-                    let abs = (path as NSString).appendingPathComponent(comps[0...i].joined(separator: "/"))
-                    willMake?(abs)
-                    if mkdirat(cur, c, 0o700) == 0 { made.append(abs) }
-                    else {
-                        let e = errno                                                                   // before the callback can change it
-                        madeFailed?(abs)
-                        if e != EEXIST { close(cur); return .blocked }                                  // made meanwhile by someone else: not ours
-                    }
-                    f = openat(cur, c, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-                    guard f >= 0 else { close(cur); return .blocked }
-                }
-                close(cur); cur = f
-            }
-            return .dir(cur)
-        }
-    }
-
-    /// The window's Code-tab list as it is now: entries by name across every account folder, deleted markers by session
-    /// id, which accounts have a task file. Links are never followed.
-    struct WindowNow {
-        var entries: [String: [String]] = [:]       // "local_<id>.json" → the paths (one per account folder that has it)
-        var deleted = Set<String>()                 // session ids (lower case) with a deleted_ marker in any folder
-        var hasTasks = Set<SeatID>()
-
-        static func read(_ dataDir: String) -> WindowNow {
-            var w = WindowNow()
-            let fm = FileManager.default
-            // the account/organisation folders and their entries by ClaudeFiles' rule; the deleted_ markers and the task list beside
-            for s in ClaudeFiles.sessionScopes(dataDir: dataDir) {
-                // names are compared case-insensitively (the Mac's disks ignore case)
-                for e in ClaudeFiles.sessionEntries(in: s.path) { w.entries[e.name.lowercased(), default: []].append((s.path as NSString).appendingPathComponent(e.name)) }
-                for name in ((try? fm.contentsOfDirectory(atPath: s.path)) ?? []).sorted() {
-                    var st = stat()
-                    guard lstat((s.path as NSString).appendingPathComponent(name), &st) == 0 else { continue }
-                    if name.hasPrefix("deleted_") { w.deleted.insert(String(name.dropFirst("deleted_".count)).lowercased()); continue }
-                    if (st.st_mode & S_IFMT) == S_IFREG, name == "scheduled-tasks.json" { w.hasTasks.insert(SeatID(account: s.account, organization: s.organization)) }
-                }
-            }
-            return w
-        }
-    }
+    /// A folder tree opened by descriptors, and the window's Code-tab list as it is now (SessionsSupport).
+    typealias Tree = SessionsSupport.Tree
+    typealias WindowNow = SessionsSupport.WindowNow
 
     /// The Restore page's words for the window's own folders' files to put back: "the Code-tab backlog", or "2 files of the
     /// window's backlog and waiting input" (nil: none).
@@ -757,18 +630,9 @@ enum SessionsRestore {
         return parts.joined(separator: " and ")
     }
 
-    /// Whether two JSON objects hold the same keys and values (the bytes may differ: a dictionary writes its keys in any order).
-    static func sameJSON(_ a: Data, _ b: Data) -> Bool {
-        guard let x = try? JSONSerialization.jsonObject(with: a) as? NSDictionary, let y = try? JSONSerialization.jsonObject(with: b) as? NSDictionary else { return false }
-        return x.isEqual(to: y)
-    }
-
-    static func read(_ fd: Int32, size: off_t) -> Data? {
-        guard size >= 0, size <= 64 << 20 else { return nil }            // an entry or a records file: never huge
-        var data = Data(count: Int(size))
-        let n = data.withUnsafeMutableBytes { pread(fd, $0.baseAddress, Int(size), 0) }
-        return n == Int(size) ? data : nil
-    }
+    static func sameJSON(_ a: Data, _ b: Data) -> Bool { SessionsSupport.sameJSON(a, b) }
+    static func read(_ fd: Int32, size: off_t) -> Data? { SessionsSupport.read(fd, size: size) }
+    static func sha(fd: Int32) -> String? { SessionsSupport.sha(fd: fd) }
 
     enum Cmp { case same, grown, different }
 
@@ -789,154 +653,23 @@ enum SessionsRestore {
         return bsize == asize ? .same : .grown
     }
 
-    static func sha(fd: Int32) -> String? {
-        var h = SHA256()
-        var buf = [UInt8](repeating: 0, count: 1 << 20)
-        var off: off_t = 0
-        while true {
-            let n = pread(fd, &buf, buf.count, off)
-            if n < 0 { return nil }
-            if n == 0 { break }
-            h.update(data: buf[0..<n])
-            off += off_t(n)
-        }
-        return h.finalize().map { String(format: "%02x", $0) }.joined()
-    }
+    // MARK: the receipt (RestoreReceipts, SessionsReceipts.swift)
 
-    // MARK: the receipt
-
-    /// What a run put back, for Undo and for finishing it. The header is receipt.json; the steps are journal.jsonl.
-    struct Receipt: StoredReceipt, Equatable {
-        struct Step: Equatable {
-            enum Kind: String, Codable { case entry, tasks, transcript, file, dir, setup, config }
-            /// A file of the Claude window's (written and taken back only while it is closed).
-            var inWindow: Bool { kind == .entry || kind == .tasks || kind == .config }
-            var kind: Kind
-            var path: String
-            var sha: String?
-            var bytes: Int64
-            var done = false
-            /// An Undo has dealt with it for good: taken back, already gone, or left because it changed since. Only a
-            /// restored transcript a running session held stays unsettled, for the next Undo.
-            var settled = false
-        }
-        var id: String
-        var profile: String
-        var dataDir: String
-        var codeDir: String
-        var backup: String
-        var backupPlace: String
-        var target: SeatID?
-        var started: Date
-        var planned = 0                     // files to write when it started (more when it was finished later)
-        var finished: Date?
-        var undone: Date?
-        /// "Leave it as it is": the person closed it as it stands (nothing written, moved or deleted; Finish and Undo no
-        /// longer apply).
-        var leftAsIs: Date?
-        var stopped: String?                // why it stopped, when it did
-        var problems: [String] = []
-        var sidebar: SidebarPlan?
-        var changed: [String] = []          // there and different: left as they were (capped)
-        var changedCount = 0
-        var inUse: [String] = []
-        var inUseCount = 0
-        var deletedCount = 0
-        var partialCount = 0                // shorter copies of a backup file that were there: left as they were
-        var undoLeft = 0                    // an Undo left this many restored transcripts in place (a session holds them): it is still open
-        var importedFrom: String?           // an import: the export file's name (the receipt is then "Undo last import")
-        var sessionsAdded = 0               // an import: the sessions (transcripts) it added, for the Sessions card
-        var entriesAdded = 0                // an import: the Code-tab entries it added (never counted as sessions)
-        var setupAdded: [String] = []       // Claude Code's setup it added, by unit ("skill foo", "CLAUDE.md"): what Undo takes back, listed
-        var configAdded = false             // it added the window's claude_desktop_config.json (MCP settings)
-        var tasksAdded: [String] = []       // an import: the scheduled tasks it added, paused, by name (turned on in the window; the first 200)
-        var tasksAddedCount = 0             // …all of them
-        var tasksRisky = 0                  // …of them, with permission checks off, approved permissions or a carried mode
-        var steps: [Step] = []              // from the journal
-
-        private enum CodingKeys: String, CodingKey {
-            case id, profile, dataDir, codeDir, backup, backupPlace, target, started, planned, finished, undone, leftAsIs, stopped, problems,
-                 sidebar, changed, changedCount, inUse, inUseCount, deletedCount, partialCount, undoLeft, importedFrom, sessionsAdded, entriesAdded,
-                 setupAdded, configAdded, tasksAdded, tasksAddedCount, tasksRisky
-        }
-
-        /// Wrote something and neither finished, was undone nor was left as it is: Undo applies, and so does finishing it.
-        var unfinished: Bool { undone == nil && finished == nil && leftAsIs == nil && !steps.isEmpty }
-        var back: Int { steps.filter { $0.done && $0.kind != .dir }.count }
-        /// Written down but not marked done and not checked (a window file while the window was open): probably there, and
-        /// Undo takes it back if it is exactly what the step says; not counted in `back`.
-        var unchecked: Int { steps.filter { !$0.done && $0.kind != .dir }.count }
-        /// Window files this receipt still has to answer for: entry and task steps an Undo hasn't settled yet. A second Undo
-        /// with only transcripts left never needs the window.
-        var windowTouched: Bool { steps.contains { $0.inWindow && !$0.settled } }
-    }
-
-    private struct Event: Codable {
-        var op: String                      // intent, done, gone
-        var kind: Receipt.Step.Kind?
-        var path: String
-        var sha: String?
-        var bytes: Int64?
-    }
-
-    static func receiptID(_ d: Date, _ profile: String) -> String { SwitchLedger.receiptID(d, profile) }
-
-    /// The restores' receipts: restores/<id>/receipt.json, the header (`store.load` reads it alone, no journal: enough to tell
-    /// whether a restore is unfinished), and journal.jsonl beside it, the steps (`load` folds them in).
-    static var store: ReceiptStore<Receipt> {
-        ReceiptStore(root: root, layout: .folders(file: "receipt.json"), validID: validReceiptID, idMustMatch: true, journalFile: "journal.jsonl")
-    }
-
-    /// The receipt with its steps (from the journal).
-    static func load(_ id: String) -> Receipt? {
-        guard var r = store.load(id) else { return nil }
-        r.steps = steps(id)
-        return r
-    }
-
-    static func validReceiptID(_ s: String) -> Bool { plainName(s) && !s.hasPrefix(".") && s.range(of: #"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}-.+$"#, options: .regularExpression) != nil }
-
-    private static func steps(_ id: String) -> [Receipt.Step] {
-        var out: [Receipt.Step] = []
-        for e in store.events(id, of: Event.self) {                         // (a line cut short by a crash is skipped)
-            switch e.op {
-            case "intent": out.append(Receipt.Step(kind: e.kind ?? .file, path: e.path, sha: e.sha, bytes: e.bytes ?? 0))
-            case "done": if let i = out.lastIndex(where: { $0.path == e.path }) { out[i].done = true; if let h = e.sha { out[i].sha = h } }
-            case "gone": out.removeAll { $0.path == e.path && !$0.done }
-            case "settled": if let i = out.lastIndex(where: { $0.path == e.path }) { out[i].settled = true }
-            default: break
-            }
-        }
-        return out
-    }
-
-    /// The journal beside a receipt, opened to append (one line written down before each file).
-    private static func openJournal(_ id: String) -> Journal<Event>? { store.journal(id, of: Event.self) }
-
-    /// Every restore, newest first (the store's order: two started in one second in the order they were made).
-    static func receipts() -> [Receipt] {
-        store.list().map(withSteps)
-    }
-
-    /// Restores that wrote something and neither finished, were undone nor were left as they are, newest first (every
-    /// profile's, or one's). Only the headers of the others are read: the journal of a long finished restore is never folded
-    /// for this.
-    static func unfinished(profile: String? = nil) -> [Receipt] {
-        store.list()
-            .filter { $0.finished == nil && $0.undone == nil && $0.leftAsIs == nil && (profile == nil || $0.profile == profile) }
-            .map(withSteps).filter(\.unfinished)
-    }
-
-    /// A header with its steps from the journal (what `load` reads).
-    private static func withSteps(_ h: Receipt) -> Receipt {
-        var r = h
-        r.steps = steps(h.id)
-        return r
-    }
+    typealias Receipt = RestoreReceipts.Receipt
+    private typealias Event = RestoreReceipts.Event
+    static var root: URL { RestoreReceipts.root }
+    static var store: ReceiptStore<Receipt> { RestoreReceipts.store }
+    static func load(_ id: String) -> Receipt? { RestoreReceipts.load(id) }
+    static func receipts() -> [Receipt] { RestoreReceipts.receipts() }
+    static func headers() -> [Receipt] { RestoreReceipts.headers() }
+    static func unfinished(profile: String? = nil) -> [Receipt] { RestoreReceipts.unfinished(profile: profile) }
+    static func receiptID(_ d: Date, _ profile: String) -> String { SessionsSupport.receiptID(d, profile) }
+    static func validReceiptID(_ s: String) -> Bool { SessionsSupport.validReceiptID(s) }
+    private static func openJournal(_ id: String) -> Journal<Event>? { RestoreReceipts.openJournal(id) }
 
     // MARK: whether one may start
 
-    // (Why a restore of this profile may not start: Flows.blocker(profile:except:for: .restoring), another restore that
+    // (Why a restore of this profile may not start: RestoreReceipts.restoreBlocker(profile:except:), another restore that
     // stopped half way. A switch of 26.11.13 and earlier that stopped half way no longer blocks: nothing can finish or undo it
     // now, and the Sessions card says what it left where.)
 
@@ -947,7 +680,7 @@ enum SessionsRestore {
         guard !dataDir.isEmpty, let m = SwitchMarker.current(FolderKey.canonical(dataDir)) else { return nil }
         // exempt: only the mark of the caller itself (each restore runner has its own name, "restore-<id>")
         if let own, m.pid == getpid(), m.profile == profile, m.standby == own { return nil }
-        return "A restore of this Claude window is under way (since \(SessionsBackup.dateWords(m.started))). Wait for it, or undo it."
+        return "A restore of this Claude window is under way (since \(SessionsSupport.dateWords(m.started))). Wait for it, or undo it."
     }
 
     // MARK: paths of a receipt
@@ -959,12 +692,7 @@ enum SessionsRestore {
         return nil
     }
 
-    /// The names of `path` under `base`, each a plain one (no ".", "..", empty).
-    static func relative(_ path: String, under base: String) -> [String]? {
-        guard path.hasPrefix(base + "/") else { return nil }
-        let c = path.dropFirst(base.count + 1).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        return !c.isEmpty && c.allSatisfy(plainName) ? c : nil
-    }
+    static func relative(_ path: String, under base: String) -> [String]? { SessionsSupport.relative(path, under: base) }
 
     /// The first 20 characters of a receipt id (when and a random part): what names its temp files.
     static func tag(_ id: String) -> String { String(id.prefix(20)) }
@@ -1020,9 +748,9 @@ enum SessionsRestore {
                     progress: ((_ done: Int, _ total: Int) -> Void)? = nil,
                     receiptWritten: ((_ id: String) -> Void)? = nil, now: Date = Date()) throws -> Receipt {
         let lock: FlowLock.Held
-        do { lock = try Flows.takeLock() } catch { throw RestoreError("\(error)") }
+        do { lock = try FlowGate.takeLock() } catch { throw RestoreError("\(error)") }
         defer { lock.release() }
-        if let why = Flows.blocker(profile: t.profile, except: continuing, for: .restoring) { throw RestoreError(why) }
+        if let why = RestoreReceipts.restoreBlocker(profile: t.profile, except: continuing) { throw RestoreError(why) }
         var old: Receipt?
         if let cid = continuing {
             guard let o = load(cid), o.profile == t.profile, o.backup == b.id, o.undone == nil, o.leftAsIs == nil else {
@@ -1210,47 +938,10 @@ enum SessionsRestore {
         return out
     }
 
-    /// `.differs`: something is there under the name that isn't the backup's file (or isn't plainly ours): left as it is.
-    enum Cloned { case created(String), exists, differs, failed(String) }
-
-    /// A transcript (or other file of Claude Code's) brought back as a clone of the backup's file, or a real copy when the
-    /// backup is on another volume; the name must be free. What landed is looked at through its own descriptor (a plain
-    /// file, one link, the backup's size, the hash the caller expects); only then does it get the backup's modification
-    /// time, through that descriptor. If it isn't what it should be, it is NEVER deleted by name: a running Claude Code
-    /// session may have appended to it since the clone was made. `.differs` says so.
+    /// A file brought back as a clone (or a real copy) of the backup's, never over one (SessionsSupport).
+    typealias Cloned = SessionsSupport.Cloned
     static func cloneNew(from src: Int32, st: stat, expected: String?, _ dir: Int32, _ name: String, mode: mode_t? = nil) -> Cloned {
-        var landed: Int32
-        // CLONE_NOFOLLOW matters: without it a link standing at the name (even one to nowhere) is followed and the clone is
-        // made where it points (found by a check with a dangling link); with it the name counts as taken (EEXIST)
-        if fclonefileat(src, dir, name, UInt32(CLONE_NOFOLLOW)) == 0 {
-            landed = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-            guard landed >= 0 else { return .differs }
-        } else {
-            let e = errno
-            if e == EEXIST { return .exists }
-            guard e == ENOTSUP || e == EXDEV || e == EINVAL else { return .failed(String(cString: strerror(e))) }
-            landed = CreateOnly.open(name, in: dir, readable: true)
-            guard landed >= 0 else { return errno == EEXIST ? .exists : .failed(String(cString: strerror(errno))) }
-            if fcopyfile(src, landed, nil, copyfile_flags_t(COPYFILE_ALL)) != 0 {
-                // our own, made a moment ago by this descriptor and nothing else: taken away only if the name is still that file
-                var a = stat(), b = stat()
-                if fstat(landed, &a) == 0, fstatat(dir, name, &b, AT_SYMLINK_NOFOLLOW) == 0, a.st_ino == b.st_ino, a.st_dev == b.st_dev { unlinkat(dir, name, 0) }
-                close(landed)
-                return .failed("couldn't copy it")
-            }
-        }
-        defer { close(landed) }
-        if mode != nil, fchmod(landed, 0o600) != 0 { return .differs }       // (setup: nothing for group or other from the first moment; the execute bit only after the look below)
-        var now = stat()
-        guard fstat(landed, &now) == 0, (now.st_mode & S_IFMT) == S_IFREG, now.st_nlink == 1, now.st_size == st.st_size,
-              let hash = sha(fd: landed), expected == nil || hash == expected else { return .differs }
-        // an explicit mode (setup: 0600 or 0700, never setuid/setgid/sticky, nothing for group or other) set on the descriptor of what
-        // this call just made and has now looked at (a plain file, one link, the backup's size and hash), never by name and never
-        // before that look
-        if let mode, mode == 0o600 || mode == 0o700, fchmod(landed, mode) != 0 { return .differs }
-        var times = [st.st_atimespec, st.st_mtimespec]
-        futimens(landed, &times)
-        return .created(hash)
+        SessionsSupport.cloneNew(from: src, st: st, expected: expected, dir, name, mode: mode)
     }
 
     // MARK: Undo
@@ -1263,15 +954,15 @@ enum SessionsRestore {
     @discardableResult
     static func undo(_ id: String, mark: String? = nil, windowClosed: () -> Bool, now: Date = Date()) throws -> Receipt {
         let lock: FlowLock.Held
-        do { lock = try Flows.takeLock() } catch { throw RestoreError("\(error)") }
+        do { lock = try FlowGate.takeLock() } catch { throw RestoreError("\(error)") }
         defer { lock.release() }
         guard var r = load(id) else { throw RestoreError("No receipt for that restore.") }
         guard r.undone == nil else { return r }
         // left as it is: closed as it stands, so Undo no longer applies (as a switch left as it is)
-        if let left = r.leftAsIs { throw RestoreError("It was left as it is on \(SessionsBackup.dateWords(left)), so Undo no longer applies.") }
+        if let left = r.leftAsIs { throw RestoreError("It was left as it is on \(SessionsSupport.dateWords(left)), so Undo no longer applies.") }
         // a default-profile move whose old profile was kept as a standby account or removed: not undone any more
-        if let why = DefaultProfile.undoRefusal(receipt: id) { throw RestoreError(why) }
-        if let why = Flows.blocker(profile: r.profile, except: r.id, for: .restoring) { throw RestoreError(why) }
+        if let why = DefaultMoveReceipts.undoRefusal(receipt: id) { throw RestoreError(why) }
+        if let why = RestoreReceipts.restoreBlocker(profile: r.profile, except: r.id) { throw RestoreError(why) }
         if r.windowTouched {
             if let why = markerBlocker(profile: r.profile, dataDir: r.dataDir, own: mark) { throw RestoreError(why) }
             guard windowClosed() else { throw RestoreError("Quit the profile's Claude window first, then Undo.") }
@@ -1395,14 +1086,14 @@ enum SessionsRestore {
     @discardableResult
     static func leaveAsIs(_ id: String, now: Date = Date()) throws -> String {
         let lock: FlowLock.Held
-        do { lock = try Flows.takeLock() } catch { throw RestoreError("\(error)") }
+        do { lock = try FlowGate.takeLock() } catch { throw RestoreError("\(error)") }
         defer { lock.release() }
         guard let r = load(id), r.unfinished else { return "" }
         if movesRestore(id) {
             throw RestoreError("This restore is the move to the default profile's: finish or undo the move in Settings ▸ General.")
         }
         if !r.dataDir.isEmpty, let m = SwitchMarker.current(FolderKey.canonical(r.dataDir)), m.profile == r.profile, m.standby.hasPrefix("restore-") {
-            throw RestoreError("A restore of this Claude window is under way (since \(SessionsBackup.dateWords(m.started))). Wait for it to end.")
+            throw RestoreError("A restore of this Claude window is under way (since \(SessionsSupport.dateWords(m.started))). Wait for it to end.")
         }
         try closeAsIs(r, now: now)
         // (no count: unchecked window steps and an earlier partial Undo make any number of files there a guess)
@@ -1429,9 +1120,9 @@ enum SessionsRestore {
     }
 
     /// Whether this restore is the move to the default profile's: the one a move's record names, or, for a crash between the
-    /// engine's first write and the record's (attachReceipt), the one an open move finds by its backup (DefaultProfile.restoreFor).
+    /// engine's first write and the record's (attachReceipt), the one an open move finds by its backup (DefaultMoveReceipts.restoreFor).
     static func movesRestore(_ id: String) -> Bool {
-        DefaultProfile.record(forReceipt: id) != nil || DefaultProfile.all().contains { $0.open && DefaultProfile.restoreFor($0)?.id == id }
+        DefaultMoveReceipts.record(forReceipt: id) != nil || DefaultMoveReceipts.all().contains { $0.open && DefaultMoveReceipts.restoreFor($0)?.id == id }
     }
 
     /// What Undo says, once per folder, when the folder a restore wrote into isn't there any more: usually the profile's
@@ -1439,9 +1130,6 @@ enum SessionsRestore {
     static func goneWords(_ folder: String, files n: Int) -> String {
         "\(tilde(folder)) isn't there any more (moved, renamed or not plugged in), so the \(n) \(n == 1 ? "file" : "files") this restore put in it couldn't be checked and \(n == 1 ? "was" : "were") left as \(n == 1 ? "it is" : "they are"). If the folder was moved, they are in its new place: delete them there by hand, or move the folder back and Undo again."
     }
-
-    /// Every restore's header, newest first (no journals read).
-    static func headers() -> [Receipt] { store.list() }
 
     /// The last import of this profile that is finished and not undone (Undo last import, in Settings ▸ the profile ▸
     /// Sessions, opens its page): newest first. One an Undo only half did (a session held some transcripts) still counts.
@@ -1454,7 +1142,7 @@ enum SessionsRestore {
     /// sessions out of the usual app (SessionsCard says so).
     static func carriedOver(_ r: Receipt) -> Bool {
         guard !r.dataDir.isEmpty else { return false }
-        return DefaultProfile.all().contains {
+        return DefaultMoveReceipts.all().contains {
             $0.profile == r.profile && $0.receipt != nil && $0.undone == nil && !$0.oldDataDir.isEmpty && $0.started > r.started
                 && FolderKey.canonical($0.oldDataDir) == FolderKey.canonical(r.dataDir)
         }
@@ -1477,62 +1165,28 @@ enum SessionsRestore {
 
     // MARK: old receipts
 
-    /// Finished, undone and left-as-it-is restores' receipts go when their backup is gone or after 30 days, whichever first.
-    /// One that wrote something and neither finished, was undone nor was left as it is is never taken away; nor one started
-    /// in the last hour (it may be running).
-    static func prune(profile: String? = nil, now: Date = Date()) {
-        let fm = FileManager.default
-        for n in store.ids() {
-            guard let h = store.load(n), profile == nil || h.profile == profile else { continue }
-            if h.finished == nil && h.undone == nil && h.leftAsIs == nil {
-                if !(load(n)?.steps.isEmpty ?? true) || now.timeIntervalSince(h.started) < 3600 { continue }
-            }
-            // half undone: Undo again still has files to take back (it needs no backup); not once it was left as it is
-            if h.undone == nil, h.leftAsIs == nil, h.undoLeft > 0 { continue }
-            let end = h.finished ?? h.undone ?? h.leftAsIs ?? h.started
-            // gone only when the place can be looked at (its folder for this profile, or the store there) and the backup isn't in either
-            // form: a place on a disk that isn't plugged in says nothing
-            let backupGone = backupThere(profile: h.profile, backup: h.backup, place: h.backupPlace) == false
-            if backupGone || now.timeIntervalSince(end) > 30 * 86400 {
-                // (an import's side files go with it: SessionsSideApply.swift)
-                if h.importedFrom != nil { SideFiles.retire(restore: n, backup: Backup(profile: h.profile, id: h.backup, place: URL(fileURLWithPath: h.backupPlace))) }
-                try? fm.removeItem(at: store.folder(n))
-            }
-        }
-    }
-
+    /// The receipts of restores whose backup is gone, or 30 days old (SessionsBackup.pruneRestores, which a backup's own deletion runs
+    /// too).
+    static func prune(profile: String? = nil, now: Date = Date()) { SessionsBackup.pruneRestores(profile: profile, now: now) }
 }
 
-/// A receipt written by an earlier build has fewer keys: every one that has a default is read if present, else defaulted
-/// (the synthesized decoding would fail on the first missing one, and an unreadable header drops the receipt).
-extension SessionsRestore.Receipt {
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(id: try c.decode(String.self, forKey: .id), profile: try c.decode(String.self, forKey: .profile),
-                  dataDir: try c.decode(String.self, forKey: .dataDir), codeDir: try c.decode(String.self, forKey: .codeDir),
-                  backup: try c.decode(String.self, forKey: .backup), backupPlace: try c.decode(String.self, forKey: .backupPlace),
-                  target: try c.decodeIfPresent(SeatID.self, forKey: .target), started: try c.decode(Date.self, forKey: .started))
-        planned = try c.decodeIfPresent(Int.self, forKey: .planned) ?? 0
-        finished = try c.decodeIfPresent(Date.self, forKey: .finished)
-        undone = try c.decodeIfPresent(Date.self, forKey: .undone)
-        leftAsIs = try c.decodeIfPresent(Date.self, forKey: .leftAsIs)
-        stopped = try c.decodeIfPresent(String.self, forKey: .stopped)
-        problems = try c.decodeIfPresent([String].self, forKey: .problems) ?? []
-        sidebar = try c.decodeIfPresent(SidebarPlan.self, forKey: .sidebar)
-        changed = try c.decodeIfPresent([String].self, forKey: .changed) ?? []
-        changedCount = try c.decodeIfPresent(Int.self, forKey: .changedCount) ?? 0
-        inUse = try c.decodeIfPresent([String].self, forKey: .inUse) ?? []
-        inUseCount = try c.decodeIfPresent(Int.self, forKey: .inUseCount) ?? 0
-        deletedCount = try c.decodeIfPresent(Int.self, forKey: .deletedCount) ?? 0
-        partialCount = try c.decodeIfPresent(Int.self, forKey: .partialCount) ?? 0
-        undoLeft = try c.decodeIfPresent(Int.self, forKey: .undoLeft) ?? 0
-        importedFrom = try c.decodeIfPresent(String.self, forKey: .importedFrom)
-        sessionsAdded = try c.decodeIfPresent(Int.self, forKey: .sessionsAdded) ?? 0
-        entriesAdded = try c.decodeIfPresent(Int.self, forKey: .entriesAdded) ?? 0
-        setupAdded = try c.decodeIfPresent([String].self, forKey: .setupAdded) ?? []
-        configAdded = try c.decodeIfPresent(Bool.self, forKey: .configAdded) ?? false
-        tasksAdded = try c.decodeIfPresent([String].self, forKey: .tasksAdded) ?? []
-        tasksAddedCount = try c.decodeIfPresent(Int.self, forKey: .tasksAddedCount) ?? tasksAdded.count
-        tasksRisky = try c.decodeIfPresent(Int.self, forKey: .tasksRisky) ?? 0
+extension SessionsRestore.Target {
+    init(_ e: AccountEntry) {
+        let s = SessionsBackup.Source(e)
+        self.init(profile: e.id, dataDir: s.dataDir, codeDir: s.codeDir, inUse: e.seat.map(SeatID.init), seats: e.seats.map(SeatID.init))
     }
+}
+
+extension SessionsRestore.Plan: StagedFiles {
+    /// What a re-point asks of the plan (SessionsRepoint.staged).
+    var stagedEntries: [[String]] { entries.map(\.rel) }
+    var stagedTranscripts: [[String]] { transcripts.map(\.rel) }
+}
+
+extension SessionsRestore.Plan {
+    /// Restore and Import show the Would be deleted row only when something is to say.
+    var showsWouldDelete: Bool { tally.shows }
+    /// Keep for 90 days can help: some of the transcripts would be kept by it.
+    var canKeepLonger: Bool { tally.canKeepLonger }
+    var wouldDeleteWords: String { tally.words(retention) }
 }
