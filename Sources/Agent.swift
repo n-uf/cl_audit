@@ -1,5 +1,7 @@
-// The cl_audit agent: a small helper inside cl_audit.app (Contents/Library/LoginItems/cl_audit Agent.app), the same
-// program in a third role, and cl_audit's one login item. It has no window and no Dock icon.
+// The cl_audit agent: a small helper inside cl_audit.app (Contents/Library/LoginItems/cl_audit Agent.app), and cl_audit's
+// one login item. It has no window and no Dock icon. Its program is its own (Agent/AgentMain.swift): the sources it needs of
+// the app's and no more (scripts/agent-program.sh), under the name the launcher starts, UsageDock. What only the app's
+// program can do (alerts, widgets, Uninstall) it runs that one for, by its command-line modes (main.swift).
 //
 // It reads the usage for every enabled profile (one UsageReader each, Reader.swift, on the profile's own interval), checks the
 // account, renews the sign-in and sends every alert, as "cl_audit". It saves what it sees to status/<id>.json, which

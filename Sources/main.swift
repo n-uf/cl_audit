@@ -239,7 +239,8 @@ if args.count >= 2, args[1] == "--agent-unregister" {
     do { try Agent.service.unregister(); print("unregistered"); exit(0) } catch { print("couldn't unregister: \(error.localizedDescription)"); exit(1) }
 }
 
-// Two roles: the agent (the helper inside cl_audit.app) and cl_audit itself. (A profile's Dock icon is another program: IconHost/.)
+// cl_audit itself. (The agent, the helper inside cl_audit.app, has a program of its own, Agent/AgentMain.swift; run as the agent all the same,
+// this one does its work. A profile's Dock icon is another program too: IconHost/.)
 // What earlier versions left in the URL cache goes first; the command-line modes above have ended by now, so they never touch it.
 DirectTransport.purgeLegacyURLCaches()
 let app = NSApplication.shared

@@ -31,7 +31,7 @@ gate_launcher() { scripts/launcher-pin.sh --source; }
 gate_package() { scripts/package.sh --check; }
 
 gate_net() {
-  local folders=(Sources Modules DockTile IconHost Widget) f hits st
+  local folders=(Sources Modules DockTile IconHost Widget Agent) f hits st
   # (a folder that is gone is no pass, and macOS's grep doesn't always say so in its exit code)
   for f in "${folders[@]}"; do [ -d "$f" ] || { echo "net: no folder $f"; return 1; }; done
   hits="$(grep -rnE --include='*.swift' 'URLSession\.shared|URLSessionConfiguration\.default' "${folders[@]}")"; st=$?

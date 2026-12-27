@@ -2149,7 +2149,8 @@ originals set aside for it are categories of their own (`backupsCompact`, `backu
 and no name, path, id or address is printed.
 
 The program is built without its symbols; `build.sh` leaves them in `build/UsageDock.dSYM` (not in the app), which reads a
-crash report of that very build (`atos -o`).
+crash report of that very build (`atos -o`). The background agent is a smaller program of its own (`Agent/`,
+`scripts/agent-program.sh`), with its symbols in `build/UsageDock-agent.dSYM`.
 
 The usage endpoint is not publicly documented and may change.
 

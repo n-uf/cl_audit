@@ -8,6 +8,9 @@
 # WHAT: usage         agent-usage's library and cl_kit's modules over it (_au_*, AgentUsageExchange, AgentUsageDirect)
 #       swiftui       SwiftUI, linked or used
 #       charts        Charts, linked or used
+#       widgetkit     WidgetKit, linked or used
+#       sessions      what moves, backs up, exports, imports or restores sessions, the settings' model, compact storage's keeper, Uninstall's sheet
+#                     (names of the app's own types: only a file read with its symbol file can show them)
 #       keychain      Security.framework, its functions, or the path of /usr/bin/security
 #       runs          cl_kit's Runs, posix_spawn, or NSTask (what starts programs)
 #       auth          cl_kit's ClaudeAuth (what reads a sign-in)
@@ -35,6 +38,9 @@ isolated() {
       usage) said="agent-usage"; found="$(grep -E '^_au_|18AgentUsageExchange|16AgentUsageDirect' <<< "$syms" || true)" ;;
       swiftui) said="SwiftUI"; found="$(grep -E '/SwiftUI(Core)?\.framework/' <<< "$libs" || true; grep -E '7SwiftUI' <<< "$syms" || true)" ;;
       charts) said="Charts"; found="$(grep -F '/Charts.framework/' <<< "$libs" || true; grep -E '\$s6Charts' <<< "$syms" || true)" ;;
+      widgetkit) said="WidgetKit"; found="$(grep -F '/WidgetKit.framework/' <<< "$libs" || true; grep -F '9WidgetKit' <<< "$syms" || true)" ;;
+      sessions) said="sessions, settings or Uninstall code"
+        found="$(grep -E 'SessionsBackup|SessionsRestore|SessionsImport|SessionsExport|SessionsRepoint|BackupCAS|SwitchEngine|SettingsModel|StorageKeeper|UninstallUI' <<< "$syms" || true)" ;;
       keychain) said="Keychain or Security"
         found="$(grep -F '/Security.framework/' <<< "$libs" || true; grep -E '^_(Sec[A-Z]|kSec[A-Z])|SecItem|SecKeychain' <<< "$syms" || true; grep -F '/usr/bin/security' <<< "$text" || true)" ;;
       runs) said="Runs"; found="$(grep -E '\$s4Runs|posix_spawn|NSTask' <<< "$syms" || true)" ;;
