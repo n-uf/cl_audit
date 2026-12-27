@@ -124,7 +124,7 @@ enum StatsFactsScanner {
                             s.filesRead += 1
                             return s.epoch == started && s.zone == zoneID ? s.cache.updateValue(kept, forKey: key) : nil
                         }
-                        withExtendedLifetime(old) {}
+                        withExtendedLifetime((old, kept)) {}
                     }
                     for (day, v) in d.days { mine[day, default: FactsDay()].merge(v) }
                 }

@@ -146,11 +146,13 @@ enum DockManager {
         let path = url.path
         if let i = icons.withLockUnchecked({ $0[path] }) { return i }
         let i = NSWorkspace.shared.icon(forFile: path)         // (asked outside the lock: the first answer kept is the one given)
-        return icons.withLockUnchecked { kept in
+        let result = icons.withLockUnchecked { kept in
             if let first = kept[path] { return first }
             kept[path] = i
             return i
         }
+        withExtendedLifetime(i) {}                             // (a losing image is released after the lock, never inside it)
+        return result
     }
 
     /// Pins cl_audit looks after: its icon apps and Claude.

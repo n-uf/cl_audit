@@ -184,12 +184,15 @@ enum AccountList {
     private static let namesMemo = OSAllocatedUnfairLock<(at: Date, names: [String: String])?>(initialState: nil)
     static func names(now: Date = Date()) -> [String: String] {
         if let m = namesMemo.withLock({ $0 }), now.timeIntervalSince(m.at) < 60 { return m.names }
-        // (the files are read outside the lock: two askers at once may both read them, and the last one's answer is kept)
+        // (the files are read outside the lock: two askers at once may both read them, and the newer-stamped answer is kept)
         let home = NSHomeDirectory()
         var l = FoundAccounts(records(AccountSources.homeRecordFiles(home: home)))
         l.add(records(AccountSources.folderRecordFiles(folder("~/.claude", home: home))))
         let names = l.emails
-        namesMemo.withLock { $0 = (now, names) }
+        namesMemo.withLock {
+            if let cur = $0, cur.at > now { return }
+            $0 = (now, names)
+        }
         return names
     }
 }
