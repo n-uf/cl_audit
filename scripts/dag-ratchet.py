@@ -27,14 +27,16 @@ from typing import Any
 # the readers and engines no longer reach the screens.
 # Then the flows on a profile's sessions (backup, side files, re-point, restore,
 # the default-profile move) were laid one above the other, over SessionsSupport,
-# FlowGate and SessionsReceipts; the capacity card, the stats and the shared
-# readings left their cycles too. Of the flows' types, four still refer to each
-# other, only through the SideFiles extension in SessionsSideApply.swift.
-# Lower these as cycles and nonisolated(unsafe) occurrences are removed;
-# never raise them.
+# SessionsPathRules, FlowGate and SessionsReceipts; the capacity card, the stats
+# and the shared readings left their cycles too, and so did the agent, the
+# settings model and the dashboard's model with what they share (AgentDelegate,
+# LauncherTypes, FirstRunLogic, RemovalWatch, MenuBarOrder have files of their
+# own). What is left is around the profiles' store, their folders and the switch.
+# No nonisolated(unsafe) is left, and none comes back.
+# Lower the other two as cycles are removed; never raise any.
 CEILING_FILE_SCC = 23
 CEILING_TYPE_SCC = 4
-CEILING_NONISOLATED_UNSAFE = 36
+CEILING_NONISOLATED_UNSAFE = 0
 
 TYPE_DECL_KEYWORDS = frozenset(
     {"struct", "enum", "class", "actor", "protocol", "typealias"}
