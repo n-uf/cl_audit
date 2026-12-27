@@ -145,7 +145,7 @@ extension SessionsBackup {
             let key = unpackKey(profile, id, place), it: BackupCAS.Unpacked
             if let u = views.withLockUnchecked({ $0.open[key]?.it }) { it = u } else {
                 guard let store = try BackupCAS.existing(place) else { return nil }
-                _ = views.withLockUnchecked { $0.takeLast() }           // (its room first)
+                withExtendedLifetime(views.withLockUnchecked { $0.takeLast() }) {}          // (its room first)
                 it = try store.unpack(profile, id)
             }
             // (`others`: what is still unpacked, held until the lock is free, so none of them ends under it)
@@ -167,7 +167,7 @@ extension SessionsBackup {
     @discardableResult
     static func letGo(idle: TimeInterval) -> Bool {
         unpacking.sync {
-            _ = views.withLockUnchecked { $0.takeIdle(idle) }
+            withExtendedLifetime(views.withLockUnchecked { $0.takeIdle(idle) }) {}
             return views.withLockUnchecked { $0.last == nil }
         }
     }
@@ -177,7 +177,7 @@ extension SessionsBackup {
     static func letGo(place: URL) {
         unpacking.sync {
             let here = FolderKey.canonical(place.path) + "\0"
-            _ = views.withLockUnchecked { v in v.last?.key.hasPrefix(here) == true ? v.takeLast() : nil }
+            withExtendedLifetime(views.withLockUnchecked { v in v.last?.key.hasPrefix(here) == true ? v.takeLast() : nil }) {}
         }
     }
 
@@ -193,7 +193,7 @@ extension SessionsBackup {
         #endif
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + unpackedStays / 2) {
             unpacking.sync {
-                _ = views.withLockUnchecked { $0.takeIdle(unpackedStays) }
+                withExtendedLifetime(views.withLockUnchecked { $0.takeIdle(unpackedStays) }) {}
                 // (whether one is left and `letsGo` in one step)
                 let again = views.withLockUnchecked { v -> Bool in v.letsGo = v.last != nil; return v.letsGo }
                 if again { letGoLater() }
@@ -204,10 +204,10 @@ extension SessionsBackup {
     private static func forgetUnpacked(profile: String, id: String, place: URL) {
         unpacking.sync {
             let key = unpackKey(profile, id, place)
-            _ = views.withLockUnchecked { v -> BackupCAS.Unpacked? in
+            withExtendedLifetime(views.withLockUnchecked { v -> BackupCAS.Unpacked? in
                 v.open[key] = nil
                 return v.last?.key == key ? v.takeLast() : nil
-            }
+            }) {}
         }
     }
 
