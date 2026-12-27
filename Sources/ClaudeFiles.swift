@@ -80,24 +80,21 @@ enum ClaudeFiles {
         // (the status-change time too: an edit in place that keeps the size and puts the date back still changes it)
         let key = Stamp(size: Int64(st.st_size), sec: Int(st.st_mtimespec.tv_sec), nsec: Int(st.st_mtimespec.tv_nsec), inode: UInt64(st.st_ino),
                         csec: Int(st.st_ctimespec.tv_sec), cnsec: Int(st.st_ctimespec.tv_nsec))
-        lock.lock()
-        if let c = memo[path], c.stamp == key { lock.unlock(); return c.record }
-        lock.unlock()
+        if let c = seen.with({ $0.memo[path] }), c.stamp == key { return c.record }
         let root = SafeFiles.readPlain(path, max: recordMax, followsLink: true)
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         let r = (root?["oauthAccount"] as? [String: Any]).map(Record.init)
-        lock.lock()
-        memo[path] = (key, r); if memo.count > 256 { memo.removeAll() }
-        // a sign-in seen: the seat the file names (its account and organisation) changed since this process last read it
-        // (signed in, switched, signed in to another account or another organisation of it; not the first read). Only a read
-        // that parsed counts: a file caught mid-write, cut off or unreadable says nothing about who is signed in, so a blip
-        // never passes for a sign-out and a sign-in back
-        if root != nil {
+        seen.with { s in
+            s.memo[path] = (key, r); if s.memo.count > 256 { s.memo.removeAll() }
+            // a sign-in seen: the seat the file names (its account and organisation) changed since this process last read it
+            // (signed in, switched, signed in to another account or another organisation of it; not the first read). Only a read
+            // that parsed counts: a file caught mid-write, cut off or unreadable says nothing about who is signed in, so a blip
+            // never passes for a sign-out and a sign-in back
+            guard root != nil else { return }
             let seat = r?.accountUuid.flatMap { $0.isEmpty ? nil : ($0 + "|" + (r?.organizationUuid ?? "")).lowercased() }
-            if let before = seats[path], before != seat, seat != nil { signIns[path] = Date() }
-            seats[path] = .some(seat)
+            if let before = s.seats[path], before != seat, seat != nil { s.signIns[path] = Date() }
+            s.seats[path] = .some(seat)
         }
-        lock.unlock()
         return r
     }
 
@@ -105,10 +102,7 @@ enum ClaudeFiles {
     /// It is when cl_audit saw the change (at a read of the record, which may come after Claude Code wrote it), and it is kept
     /// in memory only: a relaunched process starts with none. The week reset's gate takes it as `notBefore`
     /// (WeekReset.lastSignIn).
-    static func signInSeen(_ path: String) -> Date? {
-        lock.lock(); defer { lock.unlock() }
-        return signIns[path]
-    }
+    static func signInSeen(_ path: String) -> Date? { seen.with { $0.signIns[path] } }
 
     /// The record in one file as ClaudeAuth's one folder reader parses it (FolderRecordReader's `parse`: the oauthAccount
     /// block's string fields), so Claude Code's account (Account.records) is read here too, with the same bounds and cache.
@@ -129,12 +123,24 @@ enum ClaudeFiles {
     }
 
     private struct Stamp: Equatable { var size: Int64; var sec: Int; var nsec: Int; var inode: UInt64; var csec: Int; var cnsec: Int }
-    nonisolated(unsafe) private static var memo: [String: (stamp: Stamp, record: Record?)] = [:]
-    /// The seat ("account|organisation", lower-cased) each record named at this process's last good read of it (nil inside:
-    /// none named), and when one changed.
-    nonisolated(unsafe) private static var seats: [String: String?] = [:]
-    nonisolated(unsafe) private static var signIns: [String: Date] = [:]
-    private static let lock = NSLock()
+    /// What this process remembers of the records it read, reached only with the lock held (no file is read meanwhile). An NSLock, not
+    /// os's lock: this file imports Foundation and ProfileCore only.
+    private final class Seen: @unchecked Sendable {
+        struct State {
+            var memo: [String: (stamp: Stamp, record: Record?)] = [:]
+            /// The seat ("account|organisation", lower-cased) each record named at this process's last good read of it (nil inside:
+            /// none named), and when one changed.
+            var seats: [String: String?] = [:]
+            var signIns: [String: Date] = [:]
+        }
+        private let lock = NSLock()
+        private var state = State()
+        func with<T>(_ body: (inout State) -> T) -> T {
+            lock.lock(); defer { lock.unlock() }
+            return body(&state)
+        }
+    }
+    private static let seen = Seen()
 
     // MARK: the Claude app's sessions (claude-code-sessions/<account>/<organisation>/local_<id>.json)
 

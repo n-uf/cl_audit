@@ -36,6 +36,7 @@
 import audit_ui
 import Foundation
 import ProfileCore
+import os
 
 struct BackupError: Error, CustomStringConvertible {
     let description: String
@@ -224,7 +225,7 @@ enum SessionsBackup {
     /// backup is made (a switch's receipt). The form stays the one `validID` reads: older backups list, sort and age out as before.
     static func newID(_ d: Date = Date()) -> String {
         #if CL_AUDIT_TESTING
-        if !nextIDs.isEmpty { return nextIDs.removeFirst() }
+        if let id = nextIDsHeld.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { return id }
         #endif
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmmss"
         let stamp = f.string(from: d)
@@ -260,11 +261,19 @@ enum SessionsBackup {
     #if CL_AUDIT_TESTING
     /// A check's seam: newID returns these first, whatever it gave before (as another process, or an earlier run, would). Only a
     /// test build (compiled with -D CL_AUDIT_TESTING) has it.
-    nonisolated(unsafe) static var nextIDs: [String] = []
+    static var nextIDs: [String] {
+        get { nextIDsHeld.withLock { $0 } }
+        set { nextIDsHeld.withLock { $0 = newValue } }
+    }
+    private static let nextIDsHeld = OSAllocatedUnfairLock(initialState: [String]())
     /// A check's seam: newID's random part is drawn from this many values (0000, 0001 …), so its draws repeat often, as 4 hex
     /// characters do over many backups (0 or less counts as 1). Keep it above the number of names a check asks for in one
     /// second: once every value of that second is taken, newID looks for a free one for ever.
-    nonisolated(unsafe) static var hexPool: Int? = nil
+    static var hexPool: Int? {
+        get { hexPoolHeld.withLock { $0 } }
+        set { hexPoolHeld.withLock { $0 = newValue } }
+    }
+    private static let hexPoolHeld = OSAllocatedUnfairLock<Int?>(initialState: nil)
     #endif
 
     static func validID(_ s: String) -> Bool {
@@ -1247,7 +1256,12 @@ final class MemoryPrefs: PrefStore {
 /// store, so a background thread needs no instance.
 final class BackupPrefs: ObservableObject {
     static let shared = BackupPrefs()
-    nonisolated(unsafe) static var store: PrefStore = UserDefaults.standard
+    /// (Copied out of its lock before it is asked: a store has a lock of its own.)
+    static var store: PrefStore {
+        get { storeHeld.withLockUnchecked { $0 } }
+        set { storeHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let storeHeld = OSAllocatedUnfairLock<PrefStore>(uncheckedState: UserDefaults.standard)
     static let placeKey = "backupsPlace", lastKey = "backupsKeepLast", daysKey = "backupsKeepDays"
     static let defaultLast = 3, defaultDays = 30
 
@@ -1284,15 +1298,15 @@ final class BackupPrefs: ObservableObject {
     }
 
     /// `FolderKey.canonical` resolves links on disk: said once per place, not on every draw of General (an unmounted network folder
-    /// would stall the page).
-    private static let canonLock = NSLock()
-    nonisolated(unsafe) private static var canonCache: [String: String] = [:]
+    /// would stall the page). The lock isn't held meanwhile: two that ask at once for a new place may both look.
+    private static let canonCache = OSAllocatedUnfairLock(initialState: [String: String]())
     private static func canon(_ place: String) -> String {
-        canonLock.lock(); defer { canonLock.unlock() }
-        if let c = canonCache[place] { return c }
+        if let c = canonCache.withLock({ $0[place] }) { return c }
         let c = FolderKey.canonical(place)
-        if canonCache.count > 200 { canonCache = [:] }
-        canonCache[place] = c
+        canonCache.withLock {
+            if $0.count > 200 { $0 = [:] }
+            $0[place] = c
+        }
         return c
     }
 
@@ -1334,7 +1348,12 @@ enum CodeCleanup {
     static let key = "cleanupPeriodDays"
     static let standard = 30
     /// A check's seam: runs just before the swap, to change the file at the worst moment.
-    nonisolated(unsafe) static var beforeSwap: (() -> Void)?
+    /// (Copied out of its lock before it runs.)
+    static var beforeSwap: (() -> Void)? {
+        get { beforeSwapHeld.withLockUnchecked { $0 } }
+        set { beforeSwapHeld.withLockUnchecked { $0 = newValue } }
+    }
+    private static let beforeSwapHeld = OSAllocatedUnfairLock<(() -> Void)?>(uncheckedState: nil)
     static let byHand = "settings.json has a form cl_audit doesn't edit; set cleanupPeriodDays there by hand."
 
     static func file(_ codeDir: String) -> String { (expand(codeDir) as NSString).appendingPathComponent("settings.json") }
