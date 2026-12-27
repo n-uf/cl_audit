@@ -10,6 +10,7 @@
 
 import ClaudeAuth
 import Foundation
+import os
 import ProfileCore
 
 extension WeekReset {
@@ -77,13 +78,26 @@ extension WeekReset {
     }
 
     /// The check's seam: what asks the agent to read a profile's usage now (object: its id).
-    nonisolated(unsafe) static var askRead: (String) -> Void = { id in
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var askRead: (String) -> Void {
+        get { askReadLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            askReadLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let askReadLock = OSAllocatedUnfairLock<(String) -> Void>(uncheckedState: { id in
         DistributedNotificationCenter.default().postNotificationName(Installer.refreshAllNote, object: id, userInfo: nil,
                                                                      deliverImmediately: true)
-    }
+    })
 
     /// How often the end mark is looked for, and for how long (a run left open longer is read on the usual schedule).
-    nonisolated(unsafe) static var lookEvery: TimeInterval = 3
+    static var lookEvery: TimeInterval {
+        get { lookEveryLock.withLock { $0 } }
+        set { lookEveryLock.withLock { $0 = newValue } }
+    }
+    private static let lookEveryLock = OSAllocatedUnfairLock<TimeInterval>(initialState: 3)
     static let lookFor: TimeInterval = 30 * 60
 
     /// Opens it for the profile, from any of cl_audit's processes (the app, a Dock icon app, the agent): Terminal on the
@@ -101,7 +115,17 @@ extension WeekReset {
     }
 
     /// The marks waited for, by profile id: one wait per profile (a second open starts it again).
-    nonisolated(unsafe) private static var waits: [String: Timer] = [:]
+    private static let waits = OSAllocatedUnfairLock<[String: Timer]>(uncheckedState: [:])
+
+    /// Puts `timer` in the profile's place (nil: none is left there) and stops the one it had, outside the lock.
+    private static func setWait(_ id: String, _ timer: Timer?) {
+        let old = waits.withLockUnchecked { all -> Timer? in
+            let was = all[id]
+            all[id] = timer
+            return was
+        }
+        withExtendedLifetime(old) { old?.invalidate() }
+    }
 
     /// Waits for the end mark on the main run loop: found, it goes and the profile's usage is read now.
     static func watch(_ id: String, mark: URL, now: Date = Date()) {
@@ -109,19 +133,16 @@ extension WeekReset {
         let look = { (t: Timer) in
             if FileManager.default.fileExists(atPath: mark.path) {
                 try? FileManager.default.removeItem(at: mark)
-                t.invalidate(); waits[id] = nil
+                t.invalidate(); setWait(id, nil)
                 askRead(id)
             } else if Date() > until {
-                t.invalidate(); waits[id] = nil
+                t.invalidate(); setWait(id, nil)
             }
         }
-        let start = {
-            waits[id]?.invalidate()
-            waits[id] = Timer.scheduledTimer(withTimeInterval: lookEvery, repeats: true, block: look)
-        }
+        let start = { setWait(id, Timer.scheduledTimer(withTimeInterval: lookEvery, repeats: true, block: look)) }
         if Thread.isMainThread { start() } else { DispatchQueue.main.async(execute: start) }
     }
 
     /// A profile's end mark is waited for now (for checking).
-    static func waiting(_ id: String) -> Bool { waits[id] != nil }
+    static func waiting(_ id: String) -> Bool { waits.withLockUnchecked { $0[id] != nil } }
 }

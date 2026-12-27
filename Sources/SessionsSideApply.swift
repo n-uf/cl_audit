@@ -15,6 +15,7 @@
 // the trust key only while it is still the entry written; what changed since stays and is said.
 
 import Foundation
+import os
 
 extension SideFiles {
     struct SideError: Error, CustomStringConvertible { let description: String; init(_ s: String) { description = s } }
@@ -81,7 +82,16 @@ extension SideFiles {
 
     /// Whether a Claude Code process runs for this Claude Code folder (nil: it couldn't be told, so nothing shared is written).
     /// Its default: Processes.codeRuns, read from the kernel (the Claude app itself isn't Claude Code; the Claude Code it starts is).
-    nonisolated(unsafe) static var codeRunning: (String) -> Bool? = { codeDir in Processes.codeRuns(codeDir: codeDir) }
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var codeRunning: (String) -> Bool? {
+        get { codeRunningLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            codeRunningLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let codeRunningLock = OSAllocatedUnfairLock<(String) -> Bool?>(uncheckedState: { codeDir in Processes.codeRuns(codeDir: codeDir) })
 
     // MARK: the receipt
 
@@ -99,7 +109,11 @@ extension SideFiles {
     static let historyWords = "Claude Code's prompt history file"
     /// How long one hold of Claude Code's lock may last before cl_audit gives up instead of writing (Claude Code's own lock goes stale
     /// at 10 s and may then be taken over).
-    nonisolated(unsafe) static var lockBudget: TimeInterval = 4
+    static var lockBudget: TimeInterval {
+        get { lockBudgetLock.withLock { $0 } }
+        set { lockBudgetLock.withLock { $0 = newValue } }
+    }
+    private static let lockBudgetLock = OSAllocatedUnfairLock<TimeInterval>(initialState: 4)
 
     /// Claude Code reads <its folder>/.config.json instead of .claude.json when that older file is there and not empty (its program
     /// text): then the file cl_audit would change isn't the one it reads.

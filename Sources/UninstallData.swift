@@ -6,6 +6,7 @@
 // the compact storage there and the originals set aside for it. The chosen folder itself, anything else in it and anything behind a link stay.
 
 import Foundation
+import os
 
 extension Uninstall {
     /// One thing Uninstall was to take away, and what came of it.
@@ -53,7 +54,16 @@ extension Uninstall {
     /// The lock every flow that moves or copies sessions takes (Flows), once an uninstall has it: kept until this process ends, which it
     /// does after an uninstall, another try included. What such a flow is writing, and what it needs to be undone, lies in the data
     /// folder: it never goes to the Trash under one, and none starts while it goes.
-    nonisolated(unsafe) static var flows: FlowLock.Held?
+    /// (the one replaced is let go outside the unfair lock: that closes its file)
+    static var flows: FlowLock.Held? {
+        get { flowsLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            flowsLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let flowsLock = OSAllocatedUnfairLock<FlowLock.Held?>(uncheckedState: nil)
 
     /// Takes that lock, or says why an uninstall can't start now: a backup, export, restore, import, move or switch is under way (here or
     /// in another process), or it can't be told. Nothing is touched then.
@@ -64,7 +74,16 @@ extension Uninstall {
     }
 
     /// Moves one thing to the Trash. A check gives its own: none touches the person's.
-    nonisolated(unsafe) static var toTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var toTrash: (URL) throws -> Void {
+        get { toTrashLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            toTrashLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let toTrashLock = OSAllocatedUnfairLock<(URL) throws -> Void>(uncheckedState: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
 
     /// `url` to the Trash (a link itself, never what it points at); looked at again afterwards, so "moved" means it is gone from here.
     static func trash(_ url: URL, _ what: String) -> Item {

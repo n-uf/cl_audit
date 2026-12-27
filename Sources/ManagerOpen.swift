@@ -3,6 +3,9 @@
 // of the app's other code. (Installer has the app's names for these.)
 
 import AppKit
+#if CL_AUDIT_CHECKS
+import os
+#endif
 
 enum ManagerOpen {
     /// cl_audit.app's bundle identifier; its Dock icon apps' start with it and a dot.
@@ -43,7 +46,16 @@ enum ManagerOpen {
 
 #if CL_AUDIT_CHECKS
     /// A check's stand-in for the open: the note, its object, and the app in whose place cl_audit would come (nil: this one's).
-    nonisolated(unsafe) static var openSeam: ((Notification.Name, String?, NSRunningApplication?) -> Void)?
+    /// (a copy is handed out, so it runs outside the lock, and the one replaced is let go outside it too)
+    static var openSeam: ((Notification.Name, String?, NSRunningApplication?) -> Void)? {
+        get { openSeamLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            openSeamLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let openSeamLock = OSAllocatedUnfairLock<((Notification.Name, String?, NSRunningApplication?) -> Void)?>(uncheckedState: nil)
 #endif
 
     /// `front`: the app in front, when it isn't this one: it has handed over to cl_audit already (Handover).
@@ -97,7 +109,16 @@ enum Handover {
 
 #if CL_AUDIT_CHECKS
     /// A check's stand-in for bringing an app forward: the app, and the one in whose place (nil: this one's, which hands over first).
-    nonisolated(unsafe) static var bringSeam: ((NSRunningApplication, NSRunningApplication?) -> Void)?
+    /// (called and let go outside the lock, as ManagerOpen.openSeam)
+    static var bringSeam: ((NSRunningApplication, NSRunningApplication?) -> Void)? {
+        get { bringSeamLock.withLockUnchecked { $0 } }
+        set {
+            var old = newValue
+            bringSeamLock.withLockUnchecked { swap(&$0, &old) }
+            withExtendedLifetime(old) {}
+        }
+    }
+    private static let bringSeamLock = OSAllocatedUnfairLock<((NSRunningApplication, NSRunningApplication?) -> Void)?>(uncheckedState: nil)
 #endif
 
     /// Brings `app` forward in the place of `front`, which has handed over to it already; nil: in this app's, which does so now.
