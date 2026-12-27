@@ -73,6 +73,34 @@ private enum Descriptors {
 
 // MARK: - Fingerprint
 
+/// Why a bundle has no fingerprint. The texts name the part of the bundle ("Contents/MacOS"), never a whole path. (A type of its own, which
+/// names no other: the errors of the swap and the property list's form have it too, without reaching back to who reads the bundle.)
+enum IconHostReadError: Error, Equatable, CustomStringConvertible {
+    case invalidExecutableName
+    case invalidBundlePath
+    case missing(String)
+    case symlinkRefused(String)
+    case notDirectory(String)
+    case notRegularFile(String)
+    case tooLarge(String, limit: Int)
+    case unreadable(String, Int32)
+    case malformedPlist(String)
+
+    var description: String {
+        switch self {
+        case .invalidExecutableName: return "the program's name isn't a plain file name"
+        case .invalidBundlePath: return "the bundle's path isn't an absolute file path"
+        case .missing(let part): return "\(part) is missing"
+        case .symlinkRefused(let part): return "\(part) is a symbolic link"
+        case .notDirectory(let part): return "\(part) isn't a folder"
+        case .notRegularFile(let part): return "\(part) isn't a regular file"
+        case .tooLarge(let part, let limit): return "\(part) is over \(limit) bytes"
+        case .unreadable(let part, let code): return "\(part) can't be read: \(String(cString: strerror(code)))"
+        case .malformedPlist(let why): return "Info.plist: \(why)"
+        }
+    }
+}
+
 enum IconHostIntegrity {
     /// What a bundle is made of, as lowercase hex SHA-256. (Not `Fingerprint`: that is an export's, ExportCommon.swift.)
     struct BundleFingerprint: Equatable, Codable, Sendable {
@@ -82,32 +110,7 @@ enum IconHostIntegrity {
         let plistSHA256: String
     }
 
-    /// Why a bundle has no fingerprint. The texts name the part of the bundle ("Contents/MacOS"), never a whole path.
-    enum ReadError: Error, Equatable, CustomStringConvertible {
-        case invalidExecutableName
-        case invalidBundlePath
-        case missing(String)
-        case symlinkRefused(String)
-        case notDirectory(String)
-        case notRegularFile(String)
-        case tooLarge(String, limit: Int)
-        case unreadable(String, Int32)
-        case malformedPlist(String)
-
-        var description: String {
-            switch self {
-            case .invalidExecutableName: return "the program's name isn't a plain file name"
-            case .invalidBundlePath: return "the bundle's path isn't an absolute file path"
-            case .missing(let part): return "\(part) is missing"
-            case .symlinkRefused(let part): return "\(part) is a symbolic link"
-            case .notDirectory(let part): return "\(part) isn't a folder"
-            case .notRegularFile(let part): return "\(part) isn't a regular file"
-            case .tooLarge(let part, let limit): return "\(part) is over \(limit) bytes"
-            case .unreadable(let part, let code): return "\(part) can't be read: \(String(cString: strerror(code)))"
-            case .malformedPlist(let why): return "Info.plist: \(why)"
-            }
-        }
-    }
+    typealias ReadError = IconHostReadError
 
     static let maxExecutableBytes = 16 * 1024 * 1024
     static let maxPlistBytes = 256 * 1024
@@ -235,7 +238,7 @@ private struct CanonicalPlist {
     static let maxBytes = 8 * 1024 * 1024
 
     mutating func add(_ value: AnyObject, depth: Int) throws {
-        guard depth < Self.maxDepth else { throw IconHostIntegrity.ReadError.malformedPlist("nested too deep") }
+        guard depth < Self.maxDepth else { throw IconHostReadError.malformedPlist("nested too deep") }
         switch CFGetTypeID(value) {
         case CFDictionaryGetTypeID():
             guard let dict = value as? NSDictionary else { throw unsupported }
@@ -288,7 +291,7 @@ private struct CanonicalPlist {
         }
     }
 
-    private var unsupported: IconHostIntegrity.ReadError { .malformedPlist("a value of a type no Info.plist has") }
+    private var unsupported: IconHostReadError { .malformedPlist("a value of a type no Info.plist has") }
 
     /// A number's bits, the same for -0.0 and 0.0 (Foundation writes both as 0.0 in XML, but not in binary) and for every NaN.
     private static func bits(_ value: Double) -> UInt64 { (value.isNaN ? Double.nan : (value + 0.0)).bitPattern }
@@ -307,7 +310,7 @@ private struct CanonicalPlist {
 
     /// `length`: the content's bytes, or how many values follow. Refused before anything is copied when it would go over the bound.
     private mutating func head(_ type: Unicode.Scalar, _ length: Int) throws {
-        guard bytes.count + 9 + length <= Self.maxBytes else { throw IconHostIntegrity.ReadError.malformedPlist("too large when unfolded") }
+        guard bytes.count + 9 + length <= Self.maxBytes else { throw IconHostReadError.malformedPlist("too large when unfolded") }
         bytes.append(UInt8(ascii: type))
         word(UInt64(length))
     }
@@ -328,7 +331,7 @@ enum BundleSwapError: Error, Equatable, CustomStringConvertible {
     case invalidPath
     /// The staged bundle and the destination are one, or one is inside the other.
     case overlappingPaths
-    case stagedUnreadable(IconHostIntegrity.ReadError)
+    case stagedUnreadable(IconHostReadError)
     /// The staged bundle isn't the one expected.
     case stagedMismatch
     /// `verify` said no.
