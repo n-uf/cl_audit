@@ -1,5 +1,5 @@
 // Reply: one assistant reply as the usage history keeps it: when, by whom, with which model, and its token counts (never its text).
-// Read from the session files by Stats.swift; priced, counted and joined by Pricing, StatsFacts and LimitHistory. A leaf: values only.
+// Read from the session files by StatsScanner.swift; priced, counted and joined by Pricing, StatsFacts and LimitHistory. A leaf: values only.
 
 import Foundation
 
