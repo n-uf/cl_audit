@@ -21,6 +21,7 @@ import AgentUsageDirect
 import audit_ui
 import ClaudeAuth
 import Foundation
+import os
 import ProfileCore
 import Runs
 
@@ -39,18 +40,34 @@ enum SignInWindow {
         var startGrace: TimeInterval = 25
         var lateSweep: TimeInterval = 6
     }
-    nonisolated(unsafe) static var timing = Timing()
+    private static let timingState = OSAllocatedUnfairLock(uncheckedState: Timing())
+    static var timing: Timing {
+        get { timingState.withLockUnchecked { $0 } }
+        set { timingState.withLockUnchecked { $0 = newValue } }
+    }
     /// Where the sign-in lock is taken (every app's: ~/Library/Caches/n-uf).
-    nonisolated(unsafe) static var locks = ClaudeSignIn.sharedLocks
+    private static let locksState = OSAllocatedUnfairLock<URL>(initialState: ClaudeSignIn.sharedLocks)
+    static var locks: URL {
+        get { locksState.withLock { $0 } }
+        set { locksState.withLock { $0 = newValue } }
+    }
     /// Terminal's kept profiles: the real preferences, unless a check hands in its own. Never the real ones under a check's home
     /// (Checks/.work/…: cfprefsd writes the real file whatever CFFIXED_USER_HOME says), where it reads nothing and writes nothing.
-    nonisolated(unsafe) static var terminalProfiles: TerminalProfiles =
-        NSHomeDirectory().contains("/Checks/.work/") ? TerminalProfiles(read: { nil }, write: { _ in }) : .system
+    private static let terminalProfilesState = OSAllocatedUnfairLock<TerminalProfiles>(uncheckedState:
+        NSHomeDirectory().contains("/Checks/.work/") ? TerminalProfiles(read: { nil }, write: { _ in }) : .system)
+    static var terminalProfiles: TerminalProfiles {
+        get { terminalProfilesState.withLockUnchecked { $0 } }
+        set { terminalProfilesState.withLockUnchecked { $0 = newValue } }
+    }
     #if CL_AUDIT_TESTING
     /// The processes ClaudeSignIn's login guard looks through, for a check that must not depend on what else runs on this Mac
     /// (another session's stand-in `claude auth login` whose folder can't be told refuses every sign-in). A seam only a test
     /// build has (-D CL_AUDIT_TESTING): the shipped app always reads the kernel's table.
-    nonisolated(unsafe) static var processTable: (() -> [ProcessTable.Entry]?)?
+    private static let processTableState = OSAllocatedUnfairLock<(() -> [ProcessTable.Entry]?)?>(uncheckedState: nil)
+    static var processTable: (() -> [ProcessTable.Entry]?)? {
+        get { processTableState.withLockUnchecked { $0 } }
+        set { processTableState.withLockUnchecked { $0 = newValue } }
+    }
     #endif
     private static var guardTable: () -> [ProcessTable.Entry]? {
         #if CL_AUDIT_TESTING
@@ -59,7 +76,11 @@ enum SignInWindow {
         return { ProcessTable.settledTable() }
     }
     /// Replaces the app's verified word (a check never asks the Keychain or Anthropic).
-    nonisolated(unsafe) static var wordSeam: ClaudeSignIn.Confirm?
+    private static let wordSeamState = OSAllocatedUnfairLock<ClaudeSignIn.Confirm?>(uncheckedState: nil)
+    static var wordSeam: ClaudeSignIn.Confirm? {
+        get { wordSeamState.withLockUnchecked { $0 } }
+        set { wordSeamState.withLockUnchecked { $0 = newValue } }
+    }
 
     // MARK: how a sign-in ended
 
@@ -102,8 +123,8 @@ enum SignInWindow {
         var cancelled = false
         init(profile: String, folder: String, run: ClaudeSignIn) { self.profile = profile; self.folder = folder; self.run = run }
     }
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var active: Active?
+    /// The app's sign-in now, and the lock its `cancelled` is read and set under. Its run is started and stopped outside the lock.
+    private static let active = OSAllocatedUnfairLock<Active?>(uncheckedState: nil)
 
     /// The folder a sign-in is for: the picked profile's own, expanded, and nothing else. Pure. nil (refused) when:
     /// - the profile names no folder (an empty one would fall back to ~/.claude), or one that isn't an absolute path or
@@ -161,11 +182,14 @@ enum SignInWindow {
                                locks: locks, poll: t.poll, processTable: guardTable)
         let mine = Active(profile: profile.id, folder: dir, run: run)
         AuthReturn.followWindow { runs(on: $0) }          // (before it is the active one: a look never misses it)
-        lock.lock(); active = mine; lock.unlock()
+        active.withLockUnchecked { $0 = mine }
         // the person leaves for the browser: the page this was started from is where cl_audit lands on their way back (AuthReturn)
         AuthReturn.begin(AuthReturn.start(folder: account.configDir, origin: .window))
         run.start(onState: onState) { outcome in
-            lock.lock(); if active === mine { active = nil }; let cancelled = mine.cancelled; lock.unlock()
+            let cancelled = active.withLockUnchecked { now -> Bool in
+                if now === mine { now = nil }
+                return mine.cancelled
+            }
             let end = End(outcome, cancelled: cancelled)
             switch end {
             case .replaced: break                                      // another sign-in started: its pending return is the one kept
@@ -194,29 +218,29 @@ enum SignInWindow {
 
     /// This app's sign-in window is open (or being opened) on this folder: another sign-in there waits for it.
     static func runs(on configDir: String) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard let a = active else { return false }
-        return FolderKey.canonical(a.folder) == FolderKey.canonical(configDir)
+        // (the folders are compared outside the lock: their canonical form asks the disk)
+        guard let folder = active.withLockUnchecked({ $0?.folder }) else { return false }
+        return FolderKey.canonical(folder) == FolderKey.canonical(configDir)
     }
 
     /// This app's sign-in window is open for this profile.
     static func runs(profile id: String) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return active?.profile == id
+        active.withLockUnchecked { $0?.profile == id }
     }
 
     /// cl_audit is quitting: the app's sign-in ends (window and login) and Terminal's kept profiles of cl_audit's sign-ins go.
     static func stopForQuit() {
-        lock.lock(); let a = active; a?.cancelled = true; lock.unlock()
+        let a = active.withLockUnchecked { now -> Active? in now?.cancelled = true; return now }
         a?.run.stopNow()
         sweepNow()
     }
 
     private static func take(profile id: String) -> Active? {
-        lock.lock(); defer { lock.unlock() }
-        guard let a = active, a.profile == id else { return nil }
-        a.cancelled = true
-        return a
+        active.withLockUnchecked { now in
+            guard let a = now, a.profile == id else { return nil }
+            a.cancelled = true
+            return a
+        }
     }
 
     /// The app is starting: Terminal's kept profiles of earlier sign-ins go (off the main thread). Nothing is read of

@@ -12,6 +12,7 @@
 // Main thread only.
 
 import AppKit
+import os
 
 enum ClaudeWindow {
     /// One running instance of a window: its pid and when it started (a pid alone can be reused).
@@ -32,7 +33,12 @@ enum ClaudeWindow {
             open: { a, activate in Launcher.openClaude(a, activate: activate) },
             isRunning: { i in Processes.runs(i.pid) && Processes.startTime(of: i.pid) == i.started })
     }
-    nonisolated(unsafe) static var seams = Seams.real
+    /// (Copied out of the lock and called outside it: a seam may set the seams itself.)
+    private static let seamsState = OSAllocatedUnfairLock<Seams>(uncheckedState: .real)
+    static var seams: Seams {
+        get { seamsState.withLockUnchecked { $0 } }
+        set { seamsState.withLockUnchecked { $0 = newValue } }
+    }
 
     /// The window's instances now.
     static func instances(_ a: Account) -> [Instance] { seams.find(a) }
@@ -78,8 +84,16 @@ enum ClaudeWindow {
         }
         DispatchQueue.main.async { attempt() }
     }
-    nonisolated(unsafe) static var reopenWait: TimeInterval = 600
-    nonisolated(unsafe) static var reopenEvery: TimeInterval = 0.5
+    private static let reopenWaitState = OSAllocatedUnfairLock<TimeInterval>(initialState: 600)
+    static var reopenWait: TimeInterval {
+        get { reopenWaitState.withLock { $0 } }
+        set { reopenWaitState.withLock { $0 = newValue } }
+    }
+    private static let reopenEveryState = OSAllocatedUnfairLock<TimeInterval>(initialState: 0.5)
+    static var reopenEvery: TimeInterval {
+        get { reopenEveryState.withLock { $0 } }
+        set { reopenEveryState.withLock { $0 = newValue } }
+    }
 
     /// Asks the window to quit and waits up to `seconds` for it to close; whether it did. Blocks: off the main thread only.
     static func quitAndWait(_ a: Account, seconds: TimeInterval) -> Bool {
@@ -104,9 +118,21 @@ final class WindowHold {
     private var timer: Timer?
     private var watch: Timer?
     /// How often the window is looked at while it closes, and how long until it counts as stalled (a check's seam).
-    nonisolated(unsafe) static var every: TimeInterval = 0.5
-    nonisolated(unsafe) static var stallAfter: TimeInterval = 45
-    nonisolated(unsafe) static var lateCloseFor: TimeInterval = 60
+    private static let everyState = OSAllocatedUnfairLock<TimeInterval>(initialState: 0.5)
+    static var every: TimeInterval {
+        get { everyState.withLock { $0 } }
+        set { everyState.withLock { $0 = newValue } }
+    }
+    private static let stallAfterState = OSAllocatedUnfairLock<TimeInterval>(initialState: 45)
+    static var stallAfter: TimeInterval {
+        get { stallAfterState.withLock { $0 } }
+        set { stallAfterState.withLock { $0 = newValue } }
+    }
+    private static let lateCloseForState = OSAllocatedUnfairLock<TimeInterval>(initialState: 60)
+    static var lateCloseFor: TimeInterval {
+        get { lateCloseForState.withLock { $0 } }
+        set { lateCloseForState.withLock { $0 = newValue } }
+    }
 
     init(_ e: AccountEntry, profile: String, run: String) {
         account = Account(e); reopens = e.claudeWindow; key = Launcher.dataDirKey(of: account)
