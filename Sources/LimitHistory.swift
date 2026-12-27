@@ -511,7 +511,7 @@ enum LimitHistory {
     /// Whether Usage history is on (Settings ▸ General ▸ Privacy). The setting is the cl_audit app's: the agent is another
     /// process with its own preferences, so it reads the app's domain. Off: no session file is opened for any jump.
     static var historyOn: () -> Bool = {
-        if Agent.isAgent { return UserDefaults(suiteName: Installer.managerID)?.object(forKey: DashboardPrefs.historyKey) as? Bool ?? true }
+        if ProcessRole.isAgent { return UserDefaults(suiteName: Installer.managerID)?.object(forKey: DashboardPrefs.historyKey) as? Bool ?? true }
         return StatsScanner.enabled
     }
 }
@@ -557,7 +557,7 @@ final class LimitMarker {
             // every reply it read: nothing else in the agent scans, so nothing is lost; the app's own scanner is another process)
             let d = LimitHistory.drivers(limit: .week, from: run.from, to: run.to, snapshots: list,
                                          replies: on ? LimitHistory.repliesSource(entry, run.from) : [], account: entry.id)
-            if on && Agent.isAgent { StatsScanner.forget() }
+            if on && ProcessRole.isAgent { StatsScanner.forget() }
             DispatchQueue.main.async {
                 guard let self, gen == self.generation, var cur = self.marks else { return }
                 cur.jump = JumpMark(d, run: run, historyOff: !on)

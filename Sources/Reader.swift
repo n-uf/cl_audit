@@ -44,11 +44,9 @@ final class UsageReader {
     private var signIn = SignInWatch()
     private var planName: String?                // Claude's own name for the plan ("Ultra"), from that same .claude.json
 
-    /// How the usage endpoint's numbers name their source.
-    static let endpointSource = "Anthropic"
-    /// How the numbers Claude Code gave (the second channel, when the direct read failed) name their source: what the
-    /// refresh button's tip shows ("numbers from Claude Code").
-    static let claudeSource = "Claude Code"
+    /// How the numbers name their source: the usage endpoint's, and Claude Code's (UsageSourceName).
+    static let endpointSource = UsageSourceName.endpoint
+    static let claudeSource = UsageSourceName.claude
 
     var id: String { entry.id }
     private var expectedEmail: String? { account.expectedEmail() }
@@ -1245,7 +1243,17 @@ final class UsageReader {
 #endif
 
     /// Tests only: takes the alerts instead of macOS (id, title, body, thread).
-    static var testPoster: ((String, String, String, String, String?) -> Int32)?    // (…, thread, switch key)
+    /// (Copied out of its lock before it runs.)
+    static var testPoster: ((String, String, String, String, String?) -> Int32)? {  // (…, thread, switch key)
+        get { testPosterHeld.withLockUnchecked { $0 } }
+        set {
+            let old = testPosterHeld.withLockUnchecked { held -> ((String, String, String, String, String?) -> Int32)? in
+                let was = held; held = newValue; return was
+            }
+            withExtendedLifetime(old) {}        // (let go of once the lock is free)
+        }
+    }
+    private static let testPosterHeld = OSAllocatedUnfairLock<((String, String, String, String, String?) -> Int32)?>(uncheckedState: nil)
 
     /// Hands one alert to cl_audit's own program (UsageDock --post-alert). 0 sent, 2 not allowed, else failed. With a
     /// switch offer, the alert has its Switch account… button.
