@@ -54,7 +54,8 @@ extension Uninstall {
     /// The lock every flow that moves or copies sessions takes (Flows), once an uninstall has it: kept until this process ends, which it
     /// does after an uninstall, another try included. What such a flow is writing, and what it needs to be undone, lies in the data
     /// folder: it never goes to the Trash under one, and none starts while it goes.
-    /// (the one replaced is let go outside the unfair lock: that closes its file)
+    /// (the one replaced is let go outside the unfair lock, so its FlowLock isn't freed under it. That alone closes no file: `Held` is a
+    /// struct with no deinit, whose files stay open and locked until its `release()`)
     static var flows: FlowLock.Held? {
         get { flowsLock.withLockUnchecked { $0 } }
         set {

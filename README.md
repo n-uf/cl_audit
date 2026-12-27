@@ -2182,7 +2182,7 @@ build a product that competes with cl_audit.
 ### Credits
 
 How cl_audit finds a profile's accounts (`Sources/AccountList.swift`), reads the Claude app's account
-(`Sources/AppSignIn.swift`) and moves the window's sessions on a switch (`Sources/SwitchEngine.swift`, `Sources/SwitchLedger.swift`) is adapted from
+(`Sources/AppSignIn.swift`) and moves the window's sessions on a switch (`Sources/SwitchEngine.swift`, `Sources/SwitchLedger.swift`, `Sources/SwitchReceipt.swift`, `Sources/SwitchFiles.swift`) is adapted from
 [claude-transplant](https://github.com/vitaliyhayda/claude-transplant) 4.2.1, Copyright (c) 2026 Vitaliy Hayda, under the
 MIT License: "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights
