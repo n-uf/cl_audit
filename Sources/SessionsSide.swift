@@ -190,7 +190,7 @@ enum SideFiles {
         var carry: [UInt8] = []
         var off: off_t = 0
         var found: String?
-        while off < off_t(SessionsRepoint.maxTranscript) {
+        while off < off_t(SessionsSupport.maxTranscript) {
             let n = pread(fd, &buf, buf.count, off)
             if n <= 0 { break }
             off += off_t(n)
@@ -260,7 +260,7 @@ enum SideFiles {
     static func sessions(projectsDir: String) -> [SessionRef] {
         let fm = FileManager.default
         var out: [SessionRef] = []
-        for p in ((try? fm.contentsOfDirectory(atPath: projectsDir)) ?? []).sorted() where SessionsRestore.plainName(p) && !p.hasPrefix(".") {
+        for p in ((try? fm.contentsOfDirectory(atPath: projectsDir)) ?? []).sorted() where SessionsSupport.plainName(p) && !p.hasPrefix(".") {
             let dir = (projectsDir as NSString).appendingPathComponent(p)
             var st = stat()
             guard lstat(dir, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
@@ -268,7 +268,7 @@ enum SideFiles {
                 let id = String(leaf.dropLast(6)).lowercased()
                 guard validID(id), !out.contains(where: { $0.id == id }) else { continue }
                 let path = (dir as NSString).appendingPathComponent(leaf)
-                guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, let cwd = SessionsRepoint.recordedCwd(path) else { continue }
+                guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, let cwd = SessionsSupport.recordedCwd(path) else { continue }
                 out.append(SessionRef(id: id, cwd: cwd, transcript: path))
                 if out.count >= maxSessions { return out }
             }
@@ -317,7 +317,7 @@ enum SideFiles {
             let file = "\(dirName)/\(dir)/\(seq)"
             guard let sideDir else { return Item(name: name, file: file, bytes: bytes, sha: "", mode: mode) }
             let dst = sideDir.appendingPathComponent("\(seq)").path
-            switch SessionsBackup.copyOne(src, dst, single: true) {
+            switch SessionsSupport.copyOne(src, dst, single: true) {
             case .cloned, .copied: break
             default: leftOut("A Rewind backup couldn't be copied; it was left out."); return nil
             }
@@ -336,7 +336,7 @@ enum SideFiles {
             let path = (codeDir as NSString).appendingPathComponent("history.jsonl")
             if let r = historyLines(path, sessions: ids, cancel: cancel) {
                 lines = r.lines
-                if r.capped { leftOut("history.jsonl is over \(SessionsBackup.sizeWords(maxHistoryFile)); only its first \(SessionsBackup.sizeWords(maxHistoryFile)) were read.") }
+                if r.capped { leftOut("history.jsonl is over \(SessionsSupport.sizeWords(maxHistoryFile)); only its first \(SessionsSupport.sizeWords(maxHistoryFile)) were read.") }
                 if r.long > 0 { leftOut("\(r.long) prompt history \(r.long == 1 ? "line is" : "lines are") over 1 MB and \(r.long == 1 ? "was" : "were") left out.") }
             }
         }
@@ -376,7 +376,7 @@ enum SideFiles {
                 var kept: [Data] = []
                 for l in ls {
                     if hit("the prompt history of \(label)", SecretScan.scan(l)) { continue }
-                    if historyTotal + Int64(l.count + 1) > maxHistoryBytes { leftOut("Prompt history over \(SessionsBackup.sizeWords(maxHistoryBytes)) was left out."); break }
+                    if historyTotal + Int64(l.count + 1) > maxHistoryBytes { leftOut("Prompt history over \(SessionsSupport.sizeWords(maxHistoryBytes)) was left out."); break }
                     historyTotal += Int64(l.count + 1)
                     kept.append(l)
                 }
@@ -395,7 +395,7 @@ enum SideFiles {
                         guard (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= maxPaste, let d = SafeFiles.readPlain(p, max: maxPaste) else { leftOut("A pasted text over 8 MB was left out."); continue }
                         guard pasteHash(d) == h else { leftOut("A pasted text whose name isn't the hash of its text was left out."); continue }
                         if hit("a pasted text in the prompt history of \(label)", SecretScan.scan(d)) { continue }
-                        guard pasteTotal + Int64(d.count) <= maxPastes else { leftOut("Pasted texts over \(SessionsBackup.sizeWords(maxPastes)) were left out."); break }
+                        guard pasteTotal + Int64(d.count) <= maxPastes else { leftOut("Pasted texts over \(SessionsSupport.sizeWords(maxPastes)) were left out."); break }
                         pasteTotal += Int64(d.count)
                         if let it = put(h, d) { s.pastes.append(it); pv.pastes += 1; pv.pasteBytes += it.bytes }
                     }
@@ -412,8 +412,8 @@ enum SideFiles {
                     if names.count > maxRewindFiles { leftOut("Rewind for \(label) has over \(maxRewindFiles) backups; only the first \(maxRewindFiles) were taken.") }
                     for f in names.prefix(maxRewindFiles) {
                         if cancel() { return nil }
-                        guard f.bytes <= maxRewindFile else { leftOut("A Rewind backup over \(SessionsBackup.sizeWords(maxRewindFile)) was left out."); continue }
-                        guard rewindTotal + f.bytes <= maxRewind else { leftOut("Rewind backups over \(SessionsBackup.sizeWords(maxRewind)) in all were left out."); break }
+                        guard f.bytes <= maxRewindFile else { leftOut("A Rewind backup over \(SessionsSupport.sizeWords(maxRewindFile)) was left out."); continue }
+                        guard rewindTotal + f.bytes <= maxRewind else { leftOut("Rewind backups over \(SessionsSupport.sizeWords(maxRewind)) in all were left out."); break }
                         let path = fdir + "/" + f.name
                         guard let kinds = SecretScan.scan(path: path, cancel: cancel) else { if cancel() { return nil }; leftOut("A Rewind copy couldn't be searched for keys, so it was left out."); continue }
                         if hit("Rewind's copies of the files \(label) edited", kinds) { continue }
@@ -437,7 +437,7 @@ enum SideFiles {
             case .success(let projects):
                 for ref in refs.prefix(maxSessions) {
                     var keysFor: [String] = []
-                    for k in [ref.cwd, SessionsRepoint.projectFolder(of: ref.cwd)] where !keysFor.contains(k) && projects[k] != nil && keysFor.count < maxKeys { keysFor.append(k) }
+                    for k in [ref.cwd, SessionsSupport.projectFolder(of: ref.cwd)] where !keysFor.contains(k) && projects[k] != nil && keysFor.count < maxKeys { keysFor.append(k) }
                     for k in keysFor {
                         guard !part.trust.contains(where: { $0.session == ref.id && $0.key == k }), let v = projects[k] as? [String: Any] else { continue }
                         guard let t = trust(of: v, session: ref.id, key: k) else { continue }
@@ -467,7 +467,7 @@ enum SideFiles {
             t.allowedTools = Array(tools.compactMap { $0 as? String }.filter { $0.utf8.count <= 4096 && !$0.unicodeScalars.contains { $0.value < 0x20 } }.prefix(maxTools))
         }
         var mcp: [String: Any] = [:]
-        if let servers = v["mcpServers"] as? [String: Any], !servers.isEmpty { mcp["mcpServers"] = servers; t.mcpServers = servers.keys.sorted().map { SessionsBackup.oneLine($0, max: 80) } }
+        if let servers = v["mcpServers"] as? [String: Any], !servers.isEmpty { mcp["mcpServers"] = servers; t.mcpServers = servers.keys.sorted().map { SessionsSupport.oneLine($0, max: 80) } }
         for k in ["enabledMcpjsonServers", "disabledMcpjsonServers"] {
             if let a = v[k] as? [Any] { let s = a.compactMap { $0 as? String }.filter { $0.utf8.count <= 256 }; if !s.isEmpty { mcp[k] = Array(s.prefix(200)) } }
         }
@@ -491,7 +491,7 @@ enum SideFiles {
         var st = stat()
         guard lstat(path, &st) == 0 else { return .failure(ConfigProblem("Claude Code's settings file for this profile isn't there, so no folder's trust is carried.")) }
         guard (st.st_mode & S_IFMT) == S_IFREG else { return .failure(ConfigProblem("Claude Code's settings file for this profile is a link or isn't a plain file, so it isn't read.")) }
-        guard st.st_size <= maxConfig, let d = SafeFiles.readPlain(path, max: maxConfig) else { return .failure(ConfigProblem("Claude Code's settings file for this profile is over \(SessionsBackup.sizeWords(Int64(maxConfig))), so it isn't read.")) }
+        guard st.st_size <= maxConfig, let d = SafeFiles.readPlain(path, max: maxConfig) else { return .failure(ConfigProblem("Claude Code's settings file for this profile is over \(SessionsSupport.sizeWords(Int64(maxConfig))), so it isn't read.")) }
         guard let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return .failure(ConfigProblem("Claude Code's settings file for this profile can't be read, so no trust is carried.")) }
         return .success((j["projects"] as? [String: Any]) ?? [:])
     }
@@ -579,8 +579,8 @@ enum SideFiles {
             var ids = Set<String>()
             p.sessions = Array(p.sessions.prefix(maxSessions)).compactMap { s0 in
                 var s = s0
-                guard validID(s.id), ids.insert(s.id).inserted, SessionsRepoint.clean(s.cwd) else { dropped += 1; return nil }
-                s.title = s.title.map { SessionsBackup.oneLine($0, max: 80) }
+                guard validID(s.id), ids.insert(s.id).inserted, SessionsSupport.clean(s.cwd) else { dropped += 1; return nil }
+                s.title = s.title.map { SessionsSupport.oneLine($0, max: 80) }
                 let t0 = s.tasks.count, r0 = s.rewind.count, p0 = s.pastes.count
                 s.tasks = Array(s.tasks.prefix(maxTaskFiles)).filter { ok($0, validTaskName, cap: Int64(maxTaskFile)) }
                 if let pl = s.plan, !ok(pl, validSlug, cap: Int64(maxPlan)) { s.plan = nil; dropped += 1 }
@@ -595,17 +595,17 @@ enum SideFiles {
             }
             p.trust = Array(p.trust.prefix(maxSessions * maxKeys)).compactMap { t0 in
                 var t = t0
-                guard ids.contains(t.session), SessionsRepoint.clean(t.key), t.key != "/" else { dropped += 1; return nil }
+                guard ids.contains(t.session), SessionsSupport.clean(t.key), t.key != "/" else { dropped += 1; return nil }
                 t.allowedTools = Array(t.allowedTools.prefix(maxTools)).filter { $0.utf8.count <= 4096 && !$0.unicodeScalars.contains { $0.value < 0x20 } }
                 if let m = t.mcp {
                     guard m.utf8.count <= maxEntry, let j = (try? JSONSerialization.jsonObject(with: Data(m.utf8))) as? [String: Any], JSONSerialization.isValidJSONObject(j),
                           Set(j.keys).isSubset(of: ["mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"]) else { t.mcp = nil; t.mcpServers = []; dropped += 1; return t }
-                    t.mcpServers = ((j["mcpServers"] as? [String: Any])?.keys.sorted() ?? []).map { SessionsBackup.oneLine($0, max: 80) }
+                    t.mcpServers = ((j["mcpServers"] as? [String: Any])?.keys.sorted() ?? []).map { SessionsSupport.oneLine($0, max: 80) }
                 } else { t.mcpServers = [] }
                 return t
             }
-            p.leftOut = Array(p.leftOut.prefix(50)).map { SessionsBackup.oneLine($0, max: 240) }
-            p.hits = Array(p.hits.prefix(200)).map { Hit(what: SessionsBackup.oneLine($0.what, max: 160), kinds: Array($0.kinds.prefix(20)), kept: $0.kept) }
+            p.leftOut = Array(p.leftOut.prefix(50)).map { SessionsSupport.oneLine($0, max: 240) }
+            p.hits = Array(p.hits.prefix(200)).map { Hit(what: SessionsSupport.oneLine($0.what, max: 160), kinds: Array($0.kinds.prefix(20)), kept: $0.kept) }
             if dropped > 0 { p.leftOut.append("\(dropped) side \(dropped == 1 ? "file or entry" : "files or entries") in the file didn't look like Claude Code's and \(dropped == 1 ? "was" : "were") left out.") }
             return p
         }
@@ -635,7 +635,7 @@ enum SideFiles {
             let leaf = String(it.file.dropFirst(prefix.count))
             n.file = "\(dirName)/\(leaf)"
             let to = (dst as NSString).appendingPathComponent(leaf)
-            switch SessionsBackup.copyOne(tree.appendingPathComponent(it.file).path, to, single: true) {
+            switch SessionsSupport.copyOne(tree.appendingPathComponent(it.file).path, to, single: true) {
             case .cloned, .copied: break
             default: throw ArchiveError("A side file of the export couldn't be kept with the backup.")
             }
@@ -660,14 +660,14 @@ enum SideFiles {
         var out: [String: String] = [:]
         guard let walk = FileManager.default.enumerator(atPath: windowDir) else { return out }
         for case let rel as String in walk where (rel as NSString).lastPathComponent.hasPrefix("local_") && rel.hasSuffix(".json") {
-            guard let d = SafeFiles.readPlain((windowDir as NSString).appendingPathComponent(rel), max: SessionsRepoint.maxEntry), let f = SessionsRepoint.entryFacts(d), let t = f.title else { continue }
+            guard let d = SafeFiles.readPlain((windowDir as NSString).appendingPathComponent(rel), max: SessionsSupport.maxEntry), let f = SessionsSupport.entryFacts(d), let t = f.title else { continue }
             out[f.cli] = t
         }
         return out
     }
 
     /// The side files kept with an imported backup, read back (untrusted, like the image): nil when it has none.
-    static func stashed(_ b: SessionsRestore.Backup) -> Part? {
+    static func stashed(_ b: SessionsBackupRef) -> Part? {
         let dir = b.dir.appendingPathComponent(dirName).path
         guard let d = SafeFiles.readPlain((dir as NSString).appendingPathComponent(fileName), max: maxManifest),
               let raw = try? JSONDecoder().decode(File.self, from: d), raw.parts.count == 1 else { return nil }
@@ -684,7 +684,7 @@ enum SideFiles {
     }
 
     /// The path of a stashed item's file.
-    static func stashPath(_ b: SessionsRestore.Backup, _ it: Item) -> String {
+    static func stashPath(_ b: SessionsBackupRef, _ it: Item) -> String {
         let leaf = (it.file as NSString).lastPathComponent
         return b.dir.appendingPathComponent("\(dirName)/\(leaf)").path
     }
@@ -725,7 +725,7 @@ enum SideFiles {
         }
         pl.trust = Set(p.trust.filter { $0.trusted || !$0.allowedTools.isEmpty }.map(\.key)).count
         pl.mcpServers = p.trust.reduce(0) { $0 + $1.mcpServers.count }
-        for t in p.trust { for x in t.allowedTools where !pl.tools.contains(x) { pl.tools.append(SessionsBackup.oneLine(x, max: 60)) } }
+        for t in p.trust { for x in t.allowedTools where !pl.tools.contains(x) { pl.tools.append(SessionsSupport.oneLine(x, max: 60)) } }
         pl.leftOut = p.leftOut; pl.hits = p.hits
         return pl
     }

@@ -38,11 +38,6 @@ import Foundation
 import ProfileCore
 import os
 
-struct BackupError: Error, CustomStringConvertible {
-    let description: String
-    init(_ s: String) { description = s }
-}
-
 enum SessionsBackup {
     enum Kind: Codable, Equatable {
         case beforeSwitch(String)           // the switch's receipt id
@@ -672,7 +667,7 @@ enum SessionsBackup {
                        keepLast: Int = BackupPrefs.keepLast, keepDays: Int = BackupPrefs.keepDays,
                        windowClosed: () -> Bool = { true }) throws -> Manifest {
         let lock: FlowLock.Held
-        do { lock = try Flows.takeLock() } catch { throw BackupError("\(error)") }
+        do { lock = try FlowGate.takeLock() } catch { throw BackupError("\(error)") }
         defer { lock.release() }
         let m = try make(s, kind: .manual, window: window, transcripts: transcripts, place: place)
         if window, !windowClosed() {
@@ -683,30 +678,9 @@ enum SessionsBackup {
         return m
     }
 
-    enum Copied { case cloned, copied, gone, failed(String) }
-
-    /// One file: cloned, else (another volume, or a file system without clones) copied for real. It is opened without
-    /// following links and looked at through that open file (a plain file; with `single`, one with no other hard link),
-    /// then cloned or copied from that file itself, so a link swapped in after it was looked at is never followed: the
-    /// file is left out (.gone). Never over a file.
-    static func copyOne(_ src: String, _ dst: String, single: Bool) -> Copied {
-        let fd = open(src, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return .gone }                              // gone, or a link now
-        defer { close(fd) }
-        var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, !(single && st.st_nlink > 1) else { return .gone }
-        if fclonefileat(fd, AT_FDCWD, dst, 0) == 0 { return .cloned }
-        var e = errno
-        if e == ENOTSUP || e == EXDEV || e == EINVAL {
-            let out = CreateOnly.open(dst)
-            guard out >= 0 else { return .failed(String(cString: strerror(errno))) }
-            defer { close(out) }
-            if fcopyfile(fd, out, nil, copyfile_flags_t(COPYFILE_ALL)) == 0 { return .copied }
-            e = errno
-            unlink(dst)
-        }
-        return .failed(String(cString: strerror(e)))
-    }
+    /// One file, cloned or copied, never over one and never through a link (SessionsSupport).
+    typealias Copied = SessionsSupport.Copied
+    static func copyOne(_ src: String, _ dst: String, single: Bool) -> Copied { SessionsSupport.copyOne(src, dst, single: single) }
 
     private static func put(_ data: Data, _ rel: String, in partial: URL, _ dirFor: (String) throws -> String) throws {
         let path = try dirFor(rel)
@@ -1011,14 +985,8 @@ enum SessionsBackup {
         }
     }
 
-    /// Text from a file shown on a page as one plain line: no control characters (a newline would fake another line), no bidi or
-    /// direction marks (they would turn a line around), no line or paragraph separators; cut to `max` characters.
-    static func oneLine(_ s: String, max: Int) -> String {
-        // (also zero-width characters and tag characters: they show nothing and only pad or disguise a name)
-        let bidi: Set<UInt32> = [0x061C, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2060, 0x2066, 0x2067, 0x2068, 0x2069, 0x2028, 0x2029, 0xFEFF]
-        let kept = s.unicodeScalars.filter { u in !(u.value < 32 || (0x7F...0x9F).contains(u.value) || bidi.contains(u.value) || (0xE0000...0xE007F).contains(u.value)) }
-        return String(String.UnicodeScalarView(kept.prefix(max)))
-    }
+    /// Text from a file shown on a page as one plain line (SessionsSupport).
+    static func oneLine(_ s: String, max: Int) -> String { SessionsSupport.oneLine(s, max: max) }
 
     // MARK: listing, deleting, pruning
 
@@ -1046,7 +1014,7 @@ enum SessionsBackup {
         let here = FolderKey.canonical(place.path)
         var refs: [(id: String, place: String)] = []
         for r in SwitchLedger.receipts(profile: profile) { if let b = r.backup, let p = r.backupPlace { refs.append((b, p)) } }
-        for r in SessionsRestore.headers() where r.profile == profile { refs.append((r.backup, r.backupPlace)) }
+        for r in RestoreReceipts.headers() where r.profile == profile { refs.append((r.backup, r.backupPlace)) }
         var seen = Set<String>(), out: [(manifest: Manifest, place: String)] = []
         for ref in refs where FolderKey.canonical(ref.place) != here {
             guard seen.insert(FolderKey.canonical(ref.place) + "/" + ref.id).inserted,
@@ -1084,7 +1052,7 @@ enum SessionsBackup {
             if r.profile == profile, r.unfinished, let b = r.backup, r.backupPlace.map({ FolderKey.canonical($0) == here }) ?? true { ids.insert(b) }
         }
         // a restore that stopped half way finishes from its backup
-        for r in SessionsRestore.unfinished(profile: profile) where FolderKey.canonical(r.backupPlace) == here { ids.insert(r.backup) }
+        for r in RestoreReceipts.unfinished(profile: profile) where FolderKey.canonical(r.backupPlace) == here { ids.insert(r.backup) }
         return (ids, unreadable)
     }
 
@@ -1104,7 +1072,14 @@ enum SessionsBackup {
         let dir = folder(profile: profile, place: place).appendingPathComponent(id)
         do { if mode(dir.path) != nil { try FileManager.default.removeItem(at: dir) } }
         catch { throw BackupError("The backup couldn't be deleted (\(PlainWords.why(error))).") }
-        SessionsRestore.prune(profile: profile)             // the receipts of restores from it go too
+        pruneRestores(profile: profile)             // the receipts of restores from it go too
+    }
+
+    /// The receipts of finished restores whose backup is gone, or 30 days old, go (RestoreReceipts.prune), and with an import's its side
+    /// files (SideFiles.retire): what was kept beside its backup for an Undo that can't be any more.
+    static func pruneRestores(profile: String? = nil, now: Date = Date()) {
+        RestoreReceipts.prune(profile: profile, now: now, backupExists: { there(profile: $0, id: $1, place: $2) },
+                              onRetire: { SideFiles.retire(restore: $0, backup: $1) })
     }
 
     /// Takes away a backup this run just made and no receipt names yet (the switch stopped before anything moved).
@@ -1137,16 +1112,15 @@ enum SessionsBackup {
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
             }
         }
-        SessionsRestore.prune(profile: profile, now: now)   // and the receipts of finished restores whose backup is gone, or 30 days old
+        pruneRestores(profile: profile, now: now)   // and the receipts of finished restores whose backup is gone, or 30 days old
         return gone
     }
 
     // MARK: words
 
     /// A number and its unit never split over two lines.
-    static func tight(_ s: String) -> String { s.replacingOccurrences(of: " ", with: "\u{00A0}") }
-
-    static func sizeWords(_ bytes: Int64) -> String { tight(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) }
+    static func tight(_ s: String) -> String { SessionsSupport.tight(s) }
+    static func sizeWords(_ bytes: Int64) -> String { SessionsSupport.sizeWords(bytes) }
 
     /// "3 s", "under 1 s", "1 min 5 s"
     static func secondsWords(_ s: Double) -> String {
@@ -1156,11 +1130,7 @@ enum SessionsBackup {
     }
 
     /// "5 Nov 18:40" (with the year when it isn't this one); day, month and time stay together.
-    static func dateWords(_ d: Date, now: Date = Date()) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = Calendar.current.component(.year, from: d) == Calendar.current.component(.year, from: now) ? "d MMM HH:mm" : "d MMM yyyy HH:mm"
-        return tight(f.string(from: d))
-    }
+    static func dateWords(_ d: Date, now: Date = Date()) -> String { SessionsSupport.dateWords(d, now: now) }
 
     /// "Before switch to ultra-2 · 5 Nov 18:40", "Manual · 2 Nov 09:12". The switch's target is named from the receipt's
     /// own record when `target` is given (receipts name accounts by id only).
@@ -1231,18 +1201,7 @@ enum SessionsBackup {
 
 // MARK: - General ▸ Backups: where they go and how many are kept
 
-/// Where the preferences live: the app's (UserDefaults), or, in a check, a dictionary (UserDefaults writes to the real
-/// ~/Library/Preferences whatever the throwaway home is).
-protocol PrefStore: AnyObject {
-    func string(forKey: String) -> String?
-    func int(forKey: String) -> Int?
-    func set(_ value: Any?, forKey: String)
-    /// The value as stored (a Bool, a number, a string), nil when none is.
-    func object(forKey: String) -> Any?
-}
-extension UserDefaults: PrefStore {
-    func int(forKey key: String) -> Int? { object(forKey: key) as? Int }
-}
+/// A check's preferences, kept in memory (PrefStore says why).
 final class MemoryPrefs: PrefStore {
     private var d: [String: Any] = [:]
     private let lock = NSLock()
@@ -1338,420 +1297,4 @@ final class BackupPrefs: ObservableObject {
     var placeWords: String { place.isEmpty ? "cl_audit's folder ▸ backups" : place }
 }
 
-// MARK: - Claude Code's own clean-up: how long it keeps its transcripts
-
-/// `cleanupPeriodDays` in <Claude Code folder>/settings.json (Claude Code deletes the transcripts of sessions from the
-/// terminal after that many days; 30 when it isn't set; ones from the Claude window it keeps, see Retention.swift).
-/// settings.json is the operator's: it is only ever changed by replacing that one number
-/// (or adding the key to a file that has the usual form), and anything else is refused with the file left as it was.
-enum CodeCleanup {
-    static let key = "cleanupPeriodDays"
-    static let standard = 30
-    /// A check's seam: runs just before the swap, to change the file at the worst moment.
-    /// (Copied out of its lock before it runs.)
-    static var beforeSwap: (() -> Void)? {
-        get { beforeSwapHeld.withLockUnchecked { $0 } }
-        set { beforeSwapHeld.withLockUnchecked { $0 = newValue } }
-    }
-    private static let beforeSwapHeld = OSAllocatedUnfairLock<(() -> Void)?>(uncheckedState: nil)
-    static let byHand = "settings.json has a form cl_audit doesn't edit; set cleanupPeriodDays there by hand."
-
-    static func file(_ codeDir: String) -> String { (expand(codeDir) as NSString).appendingPathComponent("settings.json") }
-
-    /// What the file says: the days (30 when there is no file or no key), or why it isn't known (a file that can't be
-    /// read or isn't a JSON object, a value that isn't a whole number).
-    static func read(codeDir: String) -> (days: Int?, problem: String?) {
-        let s = userState(codeDir: codeDir)
-        return (s.problem == nil ? (s.days ?? standard) : nil, s.problem)
-    }
-
-    static func days(codeDir: String) -> Int? { read(codeDir: codeDir).days }
-
-    /// A JSON value that is a whole number of days, 1 or more (not true, not a string, not a fraction: 30 and 30.0 are the
-    /// same to Claude Code, whose zod `int()` takes both); with `zero`, 0 too (desktopSessionCleanupPeriodDays: 0 is no cap).
-    /// Any size up to 2^53−1 (zod's safe integers): a huge number is valid to Claude Code, so it must be here too.
-    static let maxWhole = 9_007_199_254_740_991.0
-    static func whole(_ v: Any?, zero: Bool = false) -> Int? {
-        guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
-        let d = n.doubleValue
-        guard d.isFinite, d == d.rounded(), d >= (zero ? 0 : 1), d <= maxWhole else { return nil }
-        return Int(d)
-    }
-
-    // MARK: sessions from the Claude window (read only; the organisation's managed settings are ManagedSettings in Retention.swift)
-
-    static let desktopKey = "desktopSessionCleanupPeriodDays"
-
-    /// What the user's own settings.json holds about the two keys (Claude Code ignores desktopSessionCleanupPeriodDays in
-    /// project and local settings). A key that is there but isn't a whole number is `…Invalid`; a file that can't be read or
-    /// isn't a JSON object is `unreadable`. Claude Code skips its clean-up in both cases (Retention.swift).
-    /// The file is read bounded (2 MiB), without blocking, and only when it is a plain file. One that isn't there (a link to
-    /// nowhere included: Claude Code takes ENOENT as no file) and one that isn't a plain file (a folder, a FIFO) say nothing:
-    /// the defaults apply.
-    struct UserState: Equatable {
-        var days: Int?                      // cleanupPeriodDays; nil: not there, or invalid
-        var daysPresent = false, daysInvalid = false
-        var desktop: Int?                   // desktopSessionCleanupPeriodDays (0: no cap); nil: not there, or invalid
-        var desktopPresent = false, desktopInvalid = false
-        var unreadable = false
-        /// Why cleanupPeriodDays can't be told from the file (unreadable, not an object, an invalid value); nil: it can.
-        var problem: String?
-    }
-
-    static let maxSettingsBytes = 2 * 1024 * 1024
-
-    static func userState(codeDir: String) -> UserState {
-        var s = UserState()
-        let d: Data
-        switch ManagedSettings.raw(file(codeDir), max: maxSettingsBytes) {
-        case .absent, .irregular: return s
-        case .bad: s.unreadable = true; s.problem = "settings.json can't be read."; return s
-        case .data(let x): d = x
-        }
-        let j: [String: Any]
-        switch parse(d) {
-        case .blank: return s
-        case .invalid, .notObject: s.unreadable = true; s.problem = "settings.json isn't a JSON object."; return s
-        case .object(let o): j = o
-        }
-        if let v = j[key] {
-            s.daysPresent = true
-            if let n = whole(v) { s.days = n } else { s.daysInvalid = true; s.problem = "cleanupPeriodDays in settings.json isn't a valid number." }
-        }
-        if let v = j[desktopKey] { s.desktopPresent = true; if let n = whole(v, zero: true) { s.desktop = n } else { s.desktopInvalid = true } }
-        return s
-    }
-
-    // MARK: reading a settings file the way Claude Code does
-
-    /// The text Claude Code reads from a settings file's bytes (2.1.326, the same for settings.json, managed-settings.json,
-    /// managed-settings.d/*.json and remote-settings.json): UTF-16LE when the file starts with FF FE, else UTF-8, nothing
-    /// else detected (`Buffer.toString`). Decoded as Bun does, never refused: a bad UTF-8 sequence is U+FFFD, a trailing odd
-    /// byte of UTF-16LE is dropped, a byte order mark is kept (U+FEFF; `parse` drops one). A bad UTF-16 pair is U+FFFD here
-    /// where JavaScript keeps the lone half: the same to JSON.parse (valid in a string, invalid outside one).
-    static func text(_ data: Data) -> String {
-        let b = [UInt8](data)
-        guard b.count >= 2, b[0] == 0xFF, b[1] == 0xFE else { return String(decoding: b, as: UTF8.self) }
-        let units = stride(from: 0, to: b.count / 2 * 2, by: 2).map { UInt16(b[$0]) | UInt16(b[$0 + 1]) << 8 }
-        return String(decoding: units, as: UTF16.self)
-    }
-
-    /// JavaScript's `trim()` whitespace: blank text is an empty settings document to Claude Code (`e.trim()===""`).
-    /// U+FEFF is in it, U+0085 isn't.
-    private static func jsSpace(_ u: Unicode.Scalar) -> Bool {
-        switch u.value {
-        case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: return true
-        default: return false
-        }
-    }
-
-    static func isBlank(_ d: Data) -> Bool { text(d).unicodeScalars.allSatisfy(jsSpace) }
-
-    /// A settings document as Claude Code reads it: blank, not JSON to JSON.parse, JSON but not an object, or the object.
-    enum Parsed { case blank, invalid, notObject, object([String: Any]) }
-
-    /// `text`, blank as above, then one leading U+FEFF dropped and `JSON.parse` (Claude Code's `JSON.parse(Ss(e))`).
-    /// Foundation's parser isn't asked whether the text is JSON: it differs from JSON.parse (it takes a trailing comma and
-    /// guesses UTF-16 and UTF-32; it refuses a \ud800 escape, a number too big for a double, more than 512 levels). `valid`
-    /// decides, and the object is its top-level members as JSON.parse keeps them: a name written twice holds its LAST value,
-    /// names compared with their escapes decoded. A value Foundation can't read (a lone surrogate, 1e400, deep nesting)
-    /// stands as a string, which is invalid for the day counts and, for a policy helper, names one (the safe side).
-    static func parse(_ data: Data) -> Parsed {
-        let t = text(data)
-        if t.unicodeScalars.allSatisfy(jsSpace) { return .blank }
-        var scalars = t.unicodeScalars[...]
-        if scalars.first == "\u{FEFF}" { scalars = scalars.dropFirst() }
-        let body = String(String.UnicodeScalarView(scalars))
-        let b = Array(body.utf8)
-        guard valid(b) else { return .invalid }
-        guard b.first(where: { ![0x20, 0x09, 0x0A, 0x0D].contains($0) }) == 0x7B else { return .notObject }
-        var out: [String: Any] = [:]
-        for m in scanKeys(body).members {
-            out[m.name] = (try? JSONSerialization.jsonObject(with: Data(body[m.value].utf8), options: .fragmentsAllowed)) ?? "unreadable"
-        }
-        return .object(out)
-    }
-
-    /// Whether JSON.parse takes these bytes (UTF-8 text) as one JSON value: ECMA-404's grammar, whitespace only space, tab,
-    /// LF and CR, no trailing comma, no comment, no depth limit. Outside strings JSON is ASCII, so any other byte there is
-    /// refused; in a string any character from U+0020 on is taken except " and \ (an escape: \" \\ \/ \b \f \n \r \t or
-    /// \u and four hex digits, a lone surrogate included).
-    /// No depth limit, as JavaScriptCore's JSON.parse: macOS 27.3's JSC (22626.1.12.11.4, its jsc) takes arrays and objects
-    /// nested 2^26 levels deep, far past the deepest file the size caps let through (8 MiB: about 4 million levels).
-    /// Claude Code 2.1.326 runs Bun 1.4.4 on oven-sh's fork of the same engine; that build itself wasn't asked. A bound here
-    /// would be the unsafe side: a settings.json called unreadable is counted with 30 days while Claude Code uses its own.
-    static func valid(_ b: [UInt8]) -> Bool {
-        var i = 0
-        var open: [UInt8] = []                                   // the containers around i: { or [
-        func space() { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
-        func hex(_ c: UInt8) -> Bool { (0x30...0x39).contains(c) || (0x41...0x46).contains(c) || (0x61...0x66).contains(c) }
-        func digits() -> Bool {
-            let s = i
-            while i < b.count, (0x30...0x39).contains(b[i]) { i += 1 }
-            return i > s
-        }
-        func string() -> Bool {                                  // at "
-            i += 1
-            while i < b.count {
-                let c = b[i]
-                if c == 0x22 { i += 1; return true }
-                if c < 0x20 { return false }
-                if c == 0x5C {
-                    guard i + 1 < b.count else { return false }
-                    let e = b[i + 1]
-                    if e == 0x75 {
-                        guard i + 5 < b.count, (i + 2...i + 5).allSatisfy({ hex(b[$0]) }) else { return false }
-                        i += 6
-                    } else if [0x22, 0x5C, 0x2F, 0x62, 0x66, 0x6E, 0x72, 0x74].contains(e) {
-                        i += 2
-                    } else { return false }
-                } else { i += 1 }
-            }
-            return false
-        }
-        func number() -> Bool {
-            if b[i] == 0x2D { i += 1 }
-            guard i < b.count else { return false }
-            if b[i] == 0x30 { i += 1 } else if (0x31...0x39).contains(b[i]) { _ = digits() } else { return false }
-            if i < b.count, b[i] == 0x2E { i += 1; guard digits() else { return false } }
-            if i < b.count, b[i] == 0x65 || b[i] == 0x45 {
-                i += 1
-                if i < b.count, b[i] == 0x2B || b[i] == 0x2D { i += 1 }
-                guard digits() else { return false }
-            }
-            return true
-        }
-        func word(_ w: String) -> Bool {
-            let u = Array(w.utf8)
-            guard i + u.count <= b.count, Array(b[i..<i + u.count]) == u else { return false }
-            i += u.count
-            return true
-        }
-        func member() -> Bool {                                  // "name" : , ready for the value
-            space()
-            guard i < b.count, b[i] == 0x22, string() else { return false }
-            space()
-            guard i < b.count, b[i] == 0x3A else { return false }
-            i += 1
-            return true
-        }
-        var wantValue = true
-        while true {
-            space()
-            if wantValue {
-                guard i < b.count else { return false }
-                switch b[i] {
-                case 0x7B:
-                    i += 1; space()
-                    if i < b.count, b[i] == 0x7D { i += 1; wantValue = false; continue }
-                    open.append(0x7B)
-                    guard member() else { return false }
-                case 0x5B:
-                    i += 1; space()
-                    if i < b.count, b[i] == 0x5D { i += 1; wantValue = false; continue }
-                    open.append(0x5B)
-                case 0x22: guard string() else { return false }; wantValue = false
-                case 0x2D, 0x30...0x39: guard number() else { return false }; wantValue = false
-                case 0x74: guard word("true") else { return false }; wantValue = false
-                case 0x66: guard word("false") else { return false }; wantValue = false
-                case 0x6E: guard word("null") else { return false }; wantValue = false
-                default: return false
-                }
-            } else {
-                guard let top = open.last else { return i == b.count }
-                guard i < b.count else { return false }
-                if b[i] == 0x2C {
-                    i += 1
-                    if top == 0x7B { guard member() else { return false } }
-                    wantValue = true
-                } else if b[i] == (top == 0x7B ? 0x7D : 0x5D) {
-                    i += 1
-                    open.removeLast()
-                } else { return false }
-            }
-        }
-    }
-
-    /// Writes the days, keeping everything else byte for byte. A settings.json that is a link is written where it points
-    /// (a link to nowhere is refused). The file is replaced atomically and keeps its permissions; if it changed since it
-    /// was read, nothing is written. It is made when the folder is there and it isn't (never over a file that appeared
-    /// meanwhile); a folder that isn't there is never made. Throws why not, with the file left as it was.
-    static func set(_ days: Int, codeDir: String) throws {
-        let fm = FileManager.default
-        let dir = expand(codeDir)
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else { throw BackupError("The Claude Code folder isn't there.") }
-        let link = file(codeDir)
-        var st = stat()
-        var target = link
-        var before: Data?
-        var stamp: (ino: UInt64, sec: Int, nsec: Int, size: Int64)?
-        if lstat(link, &st) == 0 {
-            if (st.st_mode & S_IFMT) == S_IFLNK {
-                guard let real = realpath(link, nil) else { throw BackupError("settings.json is a link to nowhere; it is left as it is.") }
-                target = String(cString: real); free(real)
-            }
-            var ts = stat()
-            guard stat(target, &ts) == 0, (ts.st_mode & S_IFMT) == S_IFREG else { throw BackupError("settings.json isn't a plain file; it is left as it is.") }
-            guard let d = fm.contents(atPath: target) else { throw BackupError("settings.json can't be read; it is left as it is.") }
-            before = d
-            stamp = (UInt64(ts.st_ino), ts.st_mtimespec.tv_sec, ts.st_mtimespec.tv_nsec, Int64(ts.st_size))
-            st = ts
-        }
-        let blank = before.map(isBlank) ?? true
-        let new: Data
-        if blank {
-            new = Data("{\n  \"\(key)\": \(days)\n}\n".utf8)                    // no file, or an empty one: the usual form
-        } else {
-            new = try edited(before!, days: days)
-        }
-        // a temp file beside it, with the permissions it had
-        let tmp = (target as NSString).deletingLastPathComponent + "/.settings.json.\(UUID().uuidString).tmp"
-        let mode = before == nil ? 0o600 : Int(st.st_mode & 0o7777)
-        guard fm.createFile(atPath: tmp, contents: new, attributes: [.posixPermissions: NSNumber(value: mode)]) else {
-            throw BackupError("settings.json can't be written in \(tilde((target as NSString).deletingLastPathComponent)).")
-        }
-        beforeSwap?()
-        // just before the swap: still the file that was read? (Claude Code writes this file too)
-        if let stamp, let before {
-            var now = stat()
-            let same = stat(target, &now) == 0 && UInt64(now.st_ino) == stamp.ino && now.st_mtimespec.tv_sec == stamp.sec
-                && now.st_mtimespec.tv_nsec == stamp.nsec && Int64(now.st_size) == stamp.size && fm.contents(atPath: target) == before
-            guard same else { unlink(tmp); throw BackupError("settings.json changed meanwhile; try again.") }
-            guard rename(tmp, target) == 0 else { unlink(tmp); throw BackupError("settings.json couldn't be replaced.") }
-        } else {
-            // a file made meanwhile is never replaced
-            guard CreateOnly.rename(tmp, to: target) else { unlink(tmp); throw BackupError("settings.json changed meanwhile; try again.") }
-        }
-    }
-
-    /// The old text with only the number changed, or the key added right after the opening brace: only for a JSON object
-    /// with the key once at its top level as a plain whole number (or not at all, and nowhere deeper). Anything else is
-    /// refused, and so is a file Claude Code can't read (`parse`: a trailing comma, UTF-16BE…) and one that isn't valid UTF-8
-    /// byte for byte (UTF-16LE, a stray byte): only UTF-8 bytes are spliced. The edit is made on the bytes: everything before
-    /// and after the number (or the insertion point) is the old file's, a byte order mark and CRLF line ends included;
-    /// checked, with the result read back as the old object with that one key set.
-    static func edited(_ old: Data, days: Int) throws -> Data {
-        guard case .object(let obj) = parse(old) else { throw BackupError("settings.json isn't a JSON object; it is left as it is.") }
-        let bytes = [UInt8](old)
-        let text = String(decoding: bytes, as: UTF8.self)
-        guard Array(text.utf8) == bytes, !(bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) else { throw BackupError(byHand) }
-        func offset(_ i: String.Index) -> Int { text.utf8.distance(from: text.utf8.startIndex, to: i) }
-        var expected = obj
-        expected[key] = days
-        let scan = scanKeys(text)
-        if obj[key] != nil, scan.top.isEmpty { throw BackupError(byHand) }    // there, but not under its plain name
-        if scan.members.filter({ $0.name == key }).count != scan.top.count { throw BackupError(byHand) }   // also under an escaped name
-        let span: Range<Int>, fresh: [UInt8]                                // the old bytes replaced, and what replaces them
-        switch (scan.top.count, scan.anywhere) {
-        case (1, 1):
-            let v = scan.top[0]
-            guard String(text[v]).range(of: #"^-?[0-9]+$"#, options: .regularExpression) != nil else { throw BackupError(byHand) }
-            span = offset(v.lowerBound)..<offset(v.upperBound)
-            fresh = Array("\(days)".utf8)
-        case (0, 0):
-            guard let open = scan.open else { throw BackupError(byHand) }
-            let at = offset(open) + 1
-            let empty = text[text.index(after: open)...].trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("}")
-            let nl = text.contains("\r\n") ? "\r\n" : "\n"
-            span = at..<at
-            fresh = Array((nl + "  \"\(key)\": \(days)" + (empty ? nl : ",")).utf8)
-        default:
-            throw BackupError(byHand)                                    // nested too, or twice at the top level
-        }
-        let out = Array(bytes[..<span.lowerBound]) + fresh + Array(bytes[span.upperBound...])
-        // the bytes around the edit are the old file's, exactly
-        guard out.count == bytes.count - span.count + fresh.count,
-              Array(out[..<span.lowerBound]) == Array(bytes[..<span.lowerBound]),
-              Array(out[(span.lowerBound + fresh.count)...]) == Array(bytes[span.upperBound...]) else { throw BackupError(byHand) }
-        let d = Data(out)
-        guard case .object(let back) = parse(d), (back as NSDictionary).isEqual(to: expected) else { throw BackupError(byHand) }
-        return d
-    }
-
-    /// Looks through JSON text: the value ranges of the top-level keys named `key`, how many strings anywhere equal the
-    /// key, and where the top-level object opens. Works on the text's bytes (the structure is ASCII).
-    /// `members` is every member of the top-level object, in order: its name as JSON.parse reads it (escapes decoded) and
-    /// the range of its value. `top` is the value ranges of the members written with the plain name.
-    private static func scanKeys(_ text: String) -> (top: [Range<String.Index>], anywhere: Int, open: String.Index?, members: [(name: String, value: Range<String.Index>)]) {
-        let b = Array(text.utf8)
-        func at(_ n: Int) -> String.Index { text.utf8.index(text.utf8.startIndex, offsetBy: n) }
-        func space(_ i: inout Int) { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
-        /// A string starting at b[i] == '"': its raw content, and i after the closing quote.
-        func string(_ i: inout Int) -> [UInt8] {
-            var out: [UInt8] = []
-            i += 1
-            while i < b.count, b[i] != 0x22 {
-                if b[i] == 0x5C { out.append(b[i]); i += 1 }
-                if i < b.count { out.append(b[i]); i += 1 }
-            }
-            i += 1
-            return out
-        }
-        let k = Array(key.utf8)
-        var anywhere = 0
-        /// Skips one value; counts the strings in it that equal the key. Not recursive: JSON.parse (and `parse`) take any
-        /// depth, so a nested value is skipped by counting its brackets.
-        func value(_ i: inout Int) {
-            var depth = 0
-            repeat {
-                space(&i)
-                guard i < b.count else { return }
-                switch b[i] {
-                case 0x22: if string(&i) == k { anywhere += 1 }
-                case 0x7B, 0x5B: depth += 1; i += 1
-                case 0x7D, 0x5D:
-                    if depth == 0 { return }                         // the end of the object around it: not this value's
-                    depth -= 1; i += 1
-                case 0x2C where depth > 0, 0x3A where depth > 0: i += 1
-                default:
-                    let s = i
-                    while i < b.count, ![0x2C, 0x7D, 0x5D, 0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 }
-                    if i == s { return }                             // a stray , or : at the top: nothing to skip
-                }
-            } while depth > 0
-        }
-        /// A member name as JSON.parse reads it: the raw bytes between the quotes, escapes decoded.
-        func decoded(_ raw: [UInt8]) -> String {
-            guard raw.contains(0x5C) else { return String(decoding: raw, as: UTF8.self) }
-            let quoted = Data([0x22] + raw + [0x22])
-            return ((try? JSONSerialization.jsonObject(with: quoted, options: .fragmentsAllowed)) as? String) ?? "\u{0}"
-        }
-        var top: [Range<String.Index>] = []
-        var members: [(name: String, value: Range<String.Index>)] = []
-        var i = 0
-        space(&i)
-        if i < b.count, b[i] == 0xEF { i += 3 }                           // a byte order mark
-        space(&i)
-        guard i < b.count, b[i] == 0x7B else { return ([], 0, nil, []) }
-        let open = at(i)
-        i += 1
-        while i < b.count {
-            space(&i)
-            if i >= b.count || b[i] == 0x7D { break }
-            if b[i] == 0x2C { i += 1; continue }
-            guard b[i] == 0x22 else { break }
-            let name = string(&i)
-            if name == k { anywhere += 1 }
-            space(&i)
-            guard i < b.count, b[i] == 0x3A else { break }
-            i += 1
-            space(&i)
-            let start = i
-            value(&i)
-            var end = i
-            while end > start, [0x20, 0x09, 0x0A, 0x0D].contains(b[end - 1]) { end -= 1 }
-            if name == k { top.append(at(start)..<at(end)) }
-            members.append((decoded(name), at(start)..<at(end)))
-        }
-        return (top, anywhere, open, members)
-    }
-
-    /// The choices of Keep for: Claude Code's default, 90 days, a year.
-    static let choices: [(days: Int, words: String)] = [(30, "30 days (Claude Code's default)"), (90, "90 days"), (365, "A year")]
-
-    static func words(_ days: Int?) -> String {
-        guard let days else { return "unknown" }
-        return choices.first { $0.days == days }?.words ?? (days == 1 ? "1 day" : "\(days) days")
-    }
-}
+// (Claude Code's own clean-up, how long it keeps its transcripts, is CodeCleanup.swift's)

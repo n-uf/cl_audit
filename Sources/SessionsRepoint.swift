@@ -62,11 +62,11 @@ enum ProjectName {
 
 enum SessionsRepoint {
     static var root: URL { Store.folder.appendingPathComponent("repoints") }
-    static let maxTranscript: Int64 = 2 << 30
+    static let maxTranscript = SessionsSupport.maxTranscript
     static let maxLine = 64 << 20
-    static let maxEntry = 1 << 20
+    static let maxEntry = SessionsSupport.maxEntry
     static let maxFiles = 20_000
-    static let maxPath = 4096
+    static let maxPath = SessionsSupport.maxPath
     /// The fields of a Code-tab entry that belong to its worktree (the window reads them together: its session record keeps
     /// worktreePath, worktreeName, worktreeLazy, sourceBranch, branch side by side, and `startedWithWorktree`/`worktreeRemoved` look at them).
     static let worktreeFields: [String] = ["worktreePath", "worktreeName", "worktreeLazy", "branch", "sourceBranch", "keptDirtyWorktree"]
@@ -88,24 +88,11 @@ enum SessionsRepoint {
 
     // MARK: paths
 
-    /// A path that can be used as a folder: absolute, no control characters, no ".", ".." or empty parts, at most 4096 characters.
-    static func clean(_ p: String) -> Bool {
-        guard p.hasPrefix("/"), p.utf8.count <= maxPath, !p.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F || (0x80...0x9F).contains($0.value) }) else { return false }
-        if p == "/" { return true }
-        let parts = p.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-        return !parts.contains { $0.isEmpty || $0 == "." || $0 == ".." }
-    }
+    /// A path that can be used as a folder, and the project folder a recorded cwd belongs to (SessionsSupport).
+    static func clean(_ p: String) -> Bool { SessionsSupport.clean(p) }
+    static func projectFolder(of cwd: String) -> String { SessionsSupport.projectFolder(of: cwd) }
 
     static func inside(_ p: String, _ folder: String) -> Bool { p == folder || p.hasPrefix(folder == "/" ? "/" : folder + "/") }
-
-    /// The project folder a recorded cwd belongs to: a Claude Code worktree (<project>/.claude/worktrees/<name>) is cut to its project.
-    static func projectFolder(of cwd: String) -> String {
-        if let r = cwd.range(of: "/.claude/worktrees/") {
-            let base = String(cwd[..<r.lowerBound])
-            if !base.isEmpty { return base }
-        }
-        return cwd
-    }
 
     /// The worktree folder a recorded cwd is in (<project>/.claude/worktrees/<name>), or nil.
     static func worktreeFolder(of cwd: String) -> String? {
@@ -129,27 +116,10 @@ enum SessionsRepoint {
         var here: Bool                      // the folder is on this Mac
     }
 
-    /// One Code-tab entry, read and checked (1 MB cap, a JSON object).
-    struct EntryFacts {
-        var cli: String
-        var title: String?
-        var cwd: String?
-        var originCwd: String?
-        var worktreePath: String?
-    }
-
-    static func entryFacts(_ d: Data) -> EntryFacts? {
-        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let cli = j["cliSessionId"] as? String, ClaudeFiles.isUUID(cli) else { return nil }
-        func path(_ k: String) -> String? { (j[k] as? String).flatMap { clean($0) ? $0 : nil } }
-        let title = (j["title"] as? String).map { SessionsBackup.oneLine($0, max: 80) }.flatMap { $0.isEmpty ? nil : $0 }
-        return EntryFacts(cli: cli.lowercased(), title: title, cwd: path("cwd"), originCwd: path("originCwd"), worktreePath: path("worktreePath"))
-    }
-
-    /// The first cwd a transcript names (its first 64 KB), when it is a clean path.
-    static func recordedCwd(_ transcript: String) -> String? {
-        guard let c = ExportCommon.cwd(inTranscript: transcript), clean(c) else { return nil }
-        return c
-    }
+    /// One Code-tab entry, read and checked, and the first cwd a transcript names (SessionsSupport).
+    typealias EntryFacts = SessionsSupport.EntryFacts
+    static func entryFacts(_ d: Data) -> EntryFacts? { SessionsSupport.entryFacts(d) }
+    static func recordedCwd(_ transcript: String) -> String? { SessionsSupport.recordedCwd(transcript) }
 
     static func session(id: String, project: String, transcript: String, entries: [(path: String, facts: EntryFacts)]) -> Session? {
         guard let rec = recordedCwd(transcript) else { return nil }
@@ -164,7 +134,7 @@ enum SessionsRepoint {
     static func entries(dataDir: String) -> [String: [(path: String, facts: EntryFacts)]] {
         guard !dataDir.isEmpty else { return [:] }
         var out: [String: [(path: String, facts: EntryFacts)]] = [:]
-        let w = SessionsRestore.WindowNow.read(dataDir)
+        let w = SessionsSupport.WindowNow.read(dataDir)
         for (_, paths) in w.entries {
             for p in paths {
                 guard let d = SafeFiles.readPlain(p, max: maxEntry), let f = entryFacts(d) else { continue }
@@ -175,29 +145,29 @@ enum SessionsRepoint {
     }
 
     /// The sessions a staged backup would add (an import's preview): the transcripts the plan writes, with the entries it writes.
-    static func staged(_ p: SessionsRestore.Plan, backup: SessionsRestore.Backup) -> [Session] {
+    static func staged(_ p: some StagedFiles, backup: SessionsBackupRef) -> [Session] {
         var byCli: [String: [(path: String, facts: EntryFacts)]] = [:]
         let dir = backup.dir
-        for e in p.entries {
-            let path = dir.appendingPathComponent(e.rel.joined(separator: "/")).path
+        for rel in p.stagedEntries {
+            let path = dir.appendingPathComponent(rel.joined(separator: "/")).path
             guard let d = SafeFiles.readPlain(path, max: maxEntry), let f = entryFacts(d) else { continue }
             byCli[f.cli, default: []].append((path, f))
         }
         var out: [Session] = []
-        for t in p.transcripts where t.rel.count == 3 && t.rel[2].hasSuffix(".jsonl") {
-            let id = String(t.rel[2].dropLast(6)).lowercased()
+        for rel in p.stagedTranscripts where rel.count == 3 && rel[2].hasSuffix(".jsonl") {
+            let id = String(rel[2].dropLast(6)).lowercased()
             guard ClaudeFiles.isUUID(id) else { continue }
-            let path = dir.appendingPathComponent(t.rel.joined(separator: "/")).path
-            if let s = session(id: id, project: t.rel[1], transcript: path, entries: byCli[id] ?? []) { out.append(s) }
+            let path = dir.appendingPathComponent(rel.joined(separator: "/")).path
+            if let s = session(id: id, project: rel[1], transcript: path, entries: byCli[id] ?? []) { out.append(s) }
         }
         return out.sorted { ($0.folder, $0.id) < ($1.folder, $1.id) }
     }
 
     /// The sessions this profile has from imports (finished, not undone) whose folder isn't on this Mac: for the Sessions page.
-    static func missing(_ t: SessionsRestore.Target) -> [Session] {
+    static func missing(_ t: SessionsTarget) -> [Session] {
         var ids = Set<String>()
-        for h in SessionsRestore.headers() where h.profile == t.profile && h.importedFrom != nil && h.undone == nil {
-            guard let r = SessionsRestore.load(h.id) else { continue }
+        for h in RestoreReceipts.headers() where h.profile == t.profile && h.importedFrom != nil && h.undone == nil {
+            guard let r = RestoreReceipts.load(h.id) else { continue }
             for s in r.steps where s.kind == .transcript && s.path.hasSuffix(".jsonl") {
                 let leaf = (s.path as NSString).lastPathComponent
                 let id = String(leaf.dropLast(6)).lowercased()
@@ -209,7 +179,7 @@ enum SessionsRepoint {
         let fm = FileManager.default
         let byCli = entries(dataDir: t.dataDir)
         var out: [Session] = []
-        for p in ((try? fm.contentsOfDirectory(atPath: projects)) ?? []).sorted() where SessionsRestore.plainName(p) && !p.hasPrefix(".") {
+        for p in ((try? fm.contentsOfDirectory(atPath: projects)) ?? []).sorted() where SessionsSupport.plainName(p) && !p.hasPrefix(".") {
             let dir = (projects as NSString).appendingPathComponent(p)
             var st = stat()
             guard lstat(dir, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { continue }
@@ -445,7 +415,7 @@ enum SessionsRepoint {
         var folder: String
     }
 
-    static func validID(_ s: String) -> Bool { SessionsRestore.validReceiptID(s) }
+    static func validID(_ s: String) -> Bool { SessionsSupport.validReceiptID(s) }
 
     /// The re-points' receipts: repoints/<id>/receipt.json, with saved/ beside it (the old files and entries), read under 64 MB.
     static var store: ReceiptStore<Receipt> {
@@ -471,19 +441,19 @@ enum SessionsRepoint {
 
     /// Re-points each picked session of the profile. Takes cl_audit's switch lock (`locked`: the caller holds it). `windowClosed` is asked
     /// before each entry is written. A session that can't be re-pointed is said in the receipt's problems; the others go on.
-    static func apply(_ t: SessionsRestore.Target, picks: [Pick], restore: String? = nil, mark: String? = nil, locked: Bool = false,
+    static func apply(_ t: SessionsTarget, picks: [Pick], restore: String? = nil, mark: String? = nil, locked: Bool = false,
                       windowClosed: () -> Bool, now: Date = Date()) throws -> Receipt {
         var lock: FlowLock.Held?
         if !locked {
-            do { lock = try Flows.takeLock() } catch { throw RepointError("\(error)") }
+            do { lock = try FlowGate.takeLock() } catch { throw RepointError("\(error)") }
         }
         defer { lock?.release() }
         guard !picks.isEmpty else { throw RepointError("No folder was picked.") }
-        var r = Receipt(id: SessionsRestore.receiptID(now, t.profile), profile: t.profile, codeDir: t.codeDir, dataDir: t.dataDir, restore: restore, started: now)
+        var r = Receipt(id: SessionsSupport.receiptID(now, t.profile), profile: t.profile, codeDir: t.codeDir, dataDir: t.dataDir, restore: restore, started: now)
         try store.save(r)
         let byCli = entries(dataDir: t.dataDir)
         let projects = (t.codeDir as NSString).appendingPathComponent("projects")
-        let running = SessionsRestore.runningSessions()
+        let running = SessionsSupport.runningSessions()
         var memoryDone = Set<String>()
         for pick in picks {
             let id = pick.session.lowercased()
@@ -519,7 +489,7 @@ enum SessionsRepoint {
 
     static func locate(_ id: String, projects: String) -> (project: String, path: String)? {
         let fm = FileManager.default
-        for p in ((try? fm.contentsOfDirectory(atPath: projects)) ?? []).sorted() where SessionsRestore.plainName(p) && !p.hasPrefix(".") {
+        for p in ((try? fm.contentsOfDirectory(atPath: projects)) ?? []).sorted() where SessionsSupport.plainName(p) && !p.hasPrefix(".") {
             let path = (projects as NSString).appendingPathComponent(p) + "/" + id + ".jsonl"
             var st = stat()
             if lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG { return (p, path) }
@@ -528,7 +498,7 @@ enum SessionsRepoint {
     }
 
     /// One session: checks, then the new files, the entries, and last the old files parked and taken away.
-    private static func repointOne(_ s: Session, label: String, picked raw: String, t: SessionsRestore.Target, projects: String, running: Set<String>,
+    private static func repointOne(_ s: Session, label: String, picked raw: String, t: SessionsTarget, projects: String, running: Set<String>,
                                    memoryDone: inout Set<String>, mark: String?, windowClosed: () -> Bool, now: Date, r: inout Receipt) throws {
         // the picked folder: a real folder (its real path, as Claude Code records it), clean, none of Claude's or cl_audit's own
         guard let real = realpath(raw, nil) else { throw RepointError("\(label): the picked folder \(tilde(raw)) isn't there; left as it is.") }
@@ -555,7 +525,7 @@ enum SessionsRepoint {
         var tst = stat()
         guard lstat(s.transcript, &tst) == 0, (tst.st_mode & S_IFMT) == S_IFREG, tst.st_nlink == 1 else { throw RepointError("\(label): its transcript isn't a plain file; left as it is.") }
         let age = now.timeIntervalSince(Date(timeIntervalSince1970: TimeInterval(tst.st_mtimespec.tv_sec)))
-        if running.contains(s.id) || age < SessionsRestore.recent { throw RepointError("\(label): a running Claude Code session holds it (or it was written to a moment ago); left as it is.") }
+        if running.contains(s.id) || age < SessionsSupport.recent { throw RepointError("\(label): a running Claude Code session holds it (or it was written to a moment ago); left as it is.") }
         guard tst.st_size <= maxTranscript else { throw RepointError("\(label): its transcript is over 2 GB; left as it is.") }
         // the session's folder (<id>/): plain files and folders only, at most 20,000 files
         guard let tree = Tree(path: projects) else { throw RepointError("\(label): \(tilde(projects)) can't be opened; left as it is.") }
@@ -734,7 +704,7 @@ enum SessionsRepoint {
                 names.append(n)
             }
             for n in names.sorted() {
-                guard SessionsRestore.plainName(n) else { return false }
+                guard SessionsSupport.plainName(n) else { return false }
                 var st = stat()
                 guard fstatat(dirfd(d), n, &st, AT_SYMLINK_NOFOLLOW) == 0 else { return false }
                 switch st.st_mode & S_IFMT {
@@ -858,7 +828,7 @@ enum SessionsRepoint {
         let fd = openat(pfd, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw RepointError("\(leaf) can't be opened; it wasn't changed.") }
         var st = stat()
-        let ok = fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_nlink == 1 && SessionsRestore.sha(fd: fd) == expected
+        let ok = fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG && st.st_nlink == 1 && SessionsSupport.sha(fd: fd) == expected
         close(fd)
         guard ok else { throw RepointError("\(leaf) changed meanwhile; it wasn't changed.") }
         let tmp = ".repoint-\(tag)-\(UUID().uuidString.prefix(8)).tmp"
@@ -879,7 +849,7 @@ enum SessionsRepoint {
         let sfd = open(savedDir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard sfd >= 0 else { throw RepointError("cl_audit's receipt folder can't be opened; the old files stay where they were.") }
         defer { close(sfd) }
-        guard case .created(let h) = SessionsRestore.cloneNew(from: fd, st: st, expected: nil, sfd, name) else {
+        guard case .created(let h) = SessionsSupport.cloneNew(from: fd, st: st, expected: nil, sfd, name) else {
             throw RepointError("\(rel.last ?? "an old file") couldn't be kept in cl_audit's receipt folder; it stays where it was.")
         }
         // taken away only while the name is still the file that was copied, unchanged
@@ -890,7 +860,7 @@ enum SessionsRepoint {
         var again = stat()
         guard fstatat(pfd, rel.last!, &again, AT_SYMLINK_NOFOLLOW) == 0, again.st_ino == st.st_ino, again.st_dev == st.st_dev,
               again.st_size == st.st_size, again.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec, again.st_mtimespec.tv_nsec == st.st_mtimespec.tv_nsec,
-              SessionsRestore.sha(fd: fd) == h else {
+              SessionsSupport.sha(fd: fd) == h else {
             throw RepointError("\(rel.last ?? "an old file") changed meanwhile; it stays where it was.")
         }
         unlinkat(pfd, rel.last!, 0)
@@ -906,7 +876,7 @@ enum SessionsRepoint {
     static func undo(_ id: String, locked: Bool = false, windowClosed: () -> Bool) throws -> Receipt {
         var lock: FlowLock.Held?
         if !locked {
-            do { lock = try Flows.takeLock() } catch { throw RepointError("\(error)") }
+            do { lock = try FlowGate.takeLock() } catch { throw RepointError("\(error)") }
         }
         defer { lock?.release() }
         guard var r = store.load(id) else { throw RepointError("No record of that change.") }
@@ -915,7 +885,7 @@ enum SessionsRepoint {
         // look must not turn the undo into one that goes ahead as if none ran)
         var running = Set<String>()
         if r.steps.contains(where: { !$0.settled }) {
-            guard let live = SessionsRestore.runningSessions() else {
+            guard let live = SessionsSupport.runningSessions() else {
                 throw RepointError("It couldn't be checked which Claude Code sessions run; nothing was taken back. Try again.")
             }
             running = live
@@ -955,7 +925,7 @@ enum SessionsRepoint {
             // 1. the old files back (create-only, from the copies kept)
             for i in idx where r.steps[i].kind == .parked {
                 let s = r.steps[i]
-                guard let saved = s.saved, SessionsRestore.plainName(saved) else { r.steps[i].settled = true; continue }
+                guard let saved = s.saved, SessionsSupport.plainName(saved) else { r.steps[i].settled = true; continue }
                 var x = stat()
                 if lstat(s.path, &x) != 0 {                                      // (there: never taken away, or back already)
                     let kept = dir(r.id).appendingPathComponent("saved").appendingPathComponent(saved).path
@@ -1007,7 +977,7 @@ enum SessionsRepoint {
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
-        return SessionsRestore.sha(fd: fd)
+        return SessionsSupport.sha(fd: fd)
     }
 
     private static func unlinkIfSame(_ path: String, sha: String) {
@@ -1018,7 +988,7 @@ enum SessionsRepoint {
         let fd = openat(pfd, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return }
         var a = stat(), b = stat()
-        let same = fstat(fd, &a) == 0 && (a.st_mode & S_IFMT) == S_IFREG && a.st_nlink == 1 && SessionsRestore.sha(fd: fd) == sha
+        let same = fstat(fd, &a) == 0 && (a.st_mode & S_IFMT) == S_IFREG && a.st_nlink == 1 && SessionsSupport.sha(fd: fd) == sha
         close(fd)
         guard same, fstatat(pfd, leaf, &b, AT_SYMLINK_NOFOLLOW) == 0, a.st_ino == b.st_ino, a.st_dev == b.st_dev else { return }
         unlinkat(pfd, leaf, 0)
@@ -1027,7 +997,7 @@ enum SessionsRepoint {
     /// A parked file put back where it was: its folders made again when they are gone (under the Claude Code folder only, never through a
     /// link), the file a clone of the kept copy (create-only, its dates as they were).
     private static func restoreParked(_ saved: String, to path: String, codeDir: String, expected: String?) throws {
-        guard let rel = SessionsRestore.relative(path, under: codeDir), let tree = Tree(path: codeDir) else { throw RepointError("\((path as NSString).lastPathComponent) isn't under the Claude Code folder; left in cl_audit's receipt folder.") }
+        guard let rel = SessionsSupport.relative(path, under: codeDir), let tree = Tree(path: codeDir) else { throw RepointError("\((path as NSString).lastPathComponent) isn't under the Claude Code folder; left in cl_audit's receipt folder.") }
         guard case .dir(let pfd) = tree.dir(Array(rel.dropLast()), create: true) else { throw RepointError("A folder for \((path as NSString).lastPathComponent) is a link or can't be made; left in cl_audit's receipt folder.") }
         defer { close(pfd) }
         let fd = open(saved, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
@@ -1035,14 +1005,14 @@ enum SessionsRepoint {
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { throw RepointError("The kept copy of \((path as NSString).lastPathComponent) isn't a plain file.") }
-        switch SessionsRestore.cloneNew(from: fd, st: st, expected: expected, pfd, rel.last!) {
+        switch SessionsSupport.cloneNew(from: fd, st: st, expected: expected, pfd, rel.last!) {
         case .created, .exists: return
         case .differs: throw RepointError("\((path as NSString).lastPathComponent) didn't come back as it was; look at it.")
         case .failed(let why): throw RepointError("\((path as NSString).lastPathComponent) couldn't be put back (\(why)).")
         }
     }
 
-    typealias Tree = SessionsRestore.Tree
+    typealias Tree = SessionsSupport.Tree
 }
 
 // MARK: - the pages' words

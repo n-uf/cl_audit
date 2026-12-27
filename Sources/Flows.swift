@@ -1,5 +1,6 @@
 // Flows: cl_audit's side of SafeFiles (SafeFiles.swift), what the data-moving flows share: the one lock they take, with
-// cl_audit's words for it, and what stopped half way on a profile, as every flow's start check sees it. Each flow keeps its
+// cl_audit's words for it (FlowGate.swift, where the flows below this take it), and what stopped half way on a profile, as every
+// flow's start check sees it (a restore's own: RestoreReceipts.restoreBlocker, the same words). Each flow keeps its
 // receipts in its own ReceiptStore (a switch: switches/, a restore or import: restores/, a re-point: repoints/, side files:
 // sides/, a move import: moves/, the move to the default profile: default-moves/), and none of them may start another on top
 // of one that is open: the later Undo or Finish would meet files it didn't write.
@@ -23,39 +24,11 @@
 import Foundation
 
 enum Flows {
-    // MARK: one writer at a time
+    // MARK: one writer at a time (FlowGate)
 
-    /// cl_audit's own lock (switches/.lock), and claude-transplant's: claude-transplant 4.2.1 runs
-    /// `/usr/bin/lockf -k -s -w -t 0 <its folder>/lock …` (a flock; -k keeps the file between runs), or perl's flock on the same
-    /// file, and makes the folder and the file when they're missing. cl_audit makes them too, so a claude-transplant that starts
-    /// meanwhile finds the lock held, even on its first run.
-    static let lock = FlowLock(path: SwitchLedger.root.appendingPathComponent(".lock").path,
-                               other: (expand("~/Library/Application Support/claude-transplant") as NSString).appendingPathComponent("lock"))
-
-    /// Takes the lock for one restore, import, move or switch, held until `release()`; when it can't be taken, cl_audit's words
-    /// (SwitchError.busy).
-    static func takeLock() throws -> FlowLock.Held {
-        do {
-            return try lock.take()
-        } catch let busy as FlowLock.Busy {
-            switch busy {
-            // (the lock doesn't say who holds it: every flow that writes or copies sessions takes it, so it names them all)
-            case .held: throw SwitchError.busy("Another backup, export, restore, import, move or switch is under way.")
-            case .unopenable: throw SwitchError.busy("Couldn't take cl_audit's lock.")
-            case .otherUnopenable: throw SwitchError.busy("Couldn't check claude-transplant's lock.")
-            case .otherHeld: throw SwitchError.busy("claude-transplant is moving sessions; wait for it to finish.")
-            }
-        } catch {
-            throw SwitchError.busy("Couldn't take cl_audit's lock.")       // (never the system's own words: they name a path)
-        }
-    }
-
-    /// Whether one restore, import or move is under way elsewhere (cl_audit's own lock) or claude-transplant is moving
-    /// sessions (its lock): the words, or nil. Takes the locks and lets go at once. Taking claude-transplant's flock for
-    /// that instant can make a `lockf -t 0` caller that starts in that very moment fail once; it is only a look.
-    static func busy() -> String? {
-        do { try takeLock().release(); return nil } catch { return PlainWords.why(error) }
-    }
+    static var lock: FlowLock { FlowGate.lock }
+    static func takeLock() throws -> FlowLock.Held { try FlowGate.takeLock() }
+    static func busy() -> String? { FlowGate.busy() }
 
     // MARK: what stopped half way
 
@@ -68,18 +41,17 @@ enum Flows {
     /// Why a flow of this profile may not start, or nil. `except`: the receipt of the restore the caller is itself finishing
     /// or undoing.
     static func blocker(profile: String, except id: String? = nil, for flow: Asking) -> String? {
-        if flow == .switching, let m = DefaultProfile.unfinished(involving: profile) {
-            return "The move to the default profile stopped half way on \(SessionsBackup.dateWords(m.started)). "
-                + "Finish it or undo it first, in Settings ▸ General: its card “The move stopped” has the button."
-        }
-        guard let r = SessionsRestore.unfinished(profile: profile).first(where: { $0.id != id }) else { return nil }
-        let date = SessionsBackup.dateWords(r.started)
         switch flow {
         case .restoring:
-            return "A restore of this profile stopped half way on \(date). Finish it or undo it first."
+            return RestoreReceipts.restoreBlocker(profile: profile, except: id)
         case .switching:
+            if let m = DefaultMoveReceipts.unfinished(involving: profile) {
+                return "The move to the default profile stopped half way on \(SessionsSupport.dateWords(m.started)). "
+                    + "Finish it or undo it first, in Settings ▸ General: its card “The move stopped” has the button."
+            }
+            guard let r = RestoreReceipts.halfWay(profile: profile, except: id) else { return nil }
             let imp = r.importedFrom != nil
-            return "\(imp ? "An import" : "A restore") of this profile stopped half way on \(date). "
+            return "\(imp ? "An import" : "A restore") of this profile stopped half way on \(SessionsSupport.dateWords(r.started)). "
                 + "Finish it or undo it first: once you leave the Switch page, the profile's tile in Settings opens its page."
         }
     }

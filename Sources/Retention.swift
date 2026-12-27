@@ -459,30 +459,9 @@ enum ManagedSettings {
     static let domain = "com.anthropic.claudecode"
     static let maxBytes = 2 * 1024 * 1024, maxServerBytes = 8 * 1024 * 1024
 
-    /// A file's bytes: missing (ENOENT, a missing parent, a link to nowhere), not a plain file (a folder, a FIFO, a device:
-    /// never read, so it can't block), bad (can't be opened or read, or larger than `max`), or its data.
-    enum Raw { case absent, irregular, bad, data(Data) }
-
-    /// Reads a file whole, bounded, without blocking: a link is followed, O_NONBLOCK, plain files only, at most `max` bytes.
-    static func raw(_ path: String, max: Int) -> Raw {
-        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK)
-        guard fd >= 0 else { return errno == ENOENT || errno == ENOTDIR ? .absent : .bad }
-        defer { close(fd) }
-        var st = stat()
-        guard fstat(fd, &st) == 0 else { return .bad }
-        guard (st.st_mode & S_IFMT) == S_IFREG else { return .irregular }
-        guard st.st_size <= Int64(max) else { return .bad }
-        var data = Data()
-        var buf = [UInt8](repeating: 0, count: 65536)
-        while true {
-            let n = Darwin.read(fd, &buf, buf.count)
-            if n < 0 { return .bad }
-            if n == 0 { break }
-            data.append(buf, count: n)
-            if data.count > max { return .bad }
-        }
-        return .data(data)
-    }
+    /// A file's bytes, read whole and bounded (SettingsFile.raw).
+    typealias Raw = SettingsFile.Raw
+    static func raw(_ path: String, max: Int) -> Raw { SettingsFile.raw(path, max: max) }
 
     /// One document. Only a file that isn't there (ENOENT, or a missing parent) and a blank one are `absent`: anything else
     /// that goes wrong (a folder or a FIFO where the file should be included) is `bad`.
@@ -494,8 +473,8 @@ enum ManagedSettings {
         case .data(let d): data = d
         }
         guard plist else {
-            // decoded and parsed as Claude Code does (CodeCleanup.parse): a name written twice holds its last value
-            switch CodeCleanup.parse(data) {
+            // decoded and parsed as Claude Code does (SettingsFile.parse): a name written twice holds its last value
+            switch SettingsFile.parse(data) {
             case .blank: return .absent
             case .invalid, .notObject: return .bad
             case .object(let o): return .content(o)
@@ -559,11 +538,11 @@ enum ManagedSettings {
         var all: [Int] = [], caps: [Int] = [], winner: Int?
         for (src, d) in docs {
             if helperKeys.contains(where: { d[$0] != nil && !(d[$0] is NSNull) }) { v.helper = true }    // a null names none
-            if let x = d[CodeCleanup.key] {
-                if let n = CodeCleanup.whole(x) { all.append(n); if src == v.source { winner = n } } else { error = true }
+            if let x = d[SettingsFile.key] {
+                if let n = SettingsFile.whole(x) { all.append(n); if src == v.source { winner = n } } else { error = true }
             }
-            if let x = d[CodeCleanup.desktopKey] {
-                if let n = CodeCleanup.whole(x, zero: true) { caps.append(n) } else { error = true }
+            if let x = d[SettingsFile.desktopKey] {
+                if let n = SettingsFile.whole(x, zero: true) { caps.append(n) } else { error = true }
             }
         }
         v.days = winner ?? all.min()
@@ -572,12 +551,4 @@ enum ManagedSettings {
         v.error = error
         return v
     }
-}
-
-extension SessionsRestore.Plan {
-    /// Restore and Import show the Would be deleted row only when something is to say.
-    var showsWouldDelete: Bool { tally.shows }
-    /// Keep for 90 days can help: some of the transcripts would be kept by it.
-    var canKeepLonger: Bool { tally.canKeepLonger }
-    var wouldDeleteWords: String { tally.words(retention) }
 }

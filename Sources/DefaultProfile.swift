@@ -26,7 +26,7 @@ import os
 import ProfileCore
 
 enum DefaultProfile {
-    enum Kind: String, Codable { case windowOnly, otherFolder }
+    typealias Kind = DefaultMoveReceipts.Kind
 
     /// What the offer is about now.
     struct Situation: Equatable {
@@ -118,115 +118,23 @@ enum DefaultProfile {
         return x
     }
 
-    // MARK: the record (what Undo puts back besides the files)
+    // MARK: the record (what Undo puts back besides the files: DefaultMoveReceipts, SessionsReceipts.swift)
 
-    struct Record: StoredReceipt, Equatable, Identifiable {
-        var id: String
-        var kind: Kind
-        var profile: String                 // the profile that is (or becomes) the default one
-        var oldProfile: String?             // otherFolder: the profile whose window and sessions moved
-        var flipped = false                 // `profile`'s window kind was changed from oldDesktop
-        var oldDesktop: DesktopMode = .separate
-        var oldDesktopDataDir = ""
-        var linkedSeat = false              // the move linked `profile` to the account ~/.claude is signed in to
-        var created = false                 // the move made `profile` (a ~/.claude profile there was none of)
-        var oldDataDir = ""                 // the window data folder that was moved from (expanded)
-        var backup: String                  // the backup of the old window's data, under `profile`'s backups
-        var backupPlace: String
-        var defaultBackup: String?          // the backup of the usual app's own data made first
-        var started: Date
-        var receipt: String?                // the restore's receipt
-        var finished: Date?
-        var undone: Date?
-        /// otherFolder: what became of the old profile after the move ("standby" or "removed"). From then on the move can't
-        /// be undone: Undo would take a profile or a folder away that now holds the only copy of something.
-        var oldHandled: String?
-        /// A stopped move closed as it stood (leaveAsIs): what it did stays, nothing was undone.
-        var leftAsIs: Date?
-
-        /// The move changed something (the window kind, a link, a new profile) or wrote a receipt, and is neither finished,
-        /// undone nor left as it is: the card must say so.
-        var open: Bool { undone == nil && finished == nil && leftAsIs == nil && (flipped || linkedSeat || created || receipt != nil) }
-    }
-
-    static var folder: URL { Store.folder.appendingPathComponent("default-moves") }
-
-    /// The moves' records: default-moves/<id>.json.
-    static var store: ReceiptStore<Record> { ReceiptStore(root: folder, layout: .flat) }
-
-    static func save(_ r: Record) {
-        try? store.save(r)
-        // under the lock: save() also runs on the restore's thread (attachReceipt) while the cards read all() on the main one
-        forgetCache()
-    }
-
-    /// The records, kept until the folder changes: the cards that ask are drawn every few seconds.
-    private static var cache: (stamp: Date?, list: [Record])?
-    private static let cacheLock = NSLock()
-
-    static func all() -> [Record] {
-        let stamp = (try? FileManager.default.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        if let c = cache, c.stamp == stamp { return c.list }
-        // oldest first, in the order they were made (the store's: started, then its first-save key): standing() takes the last,
-        // unfinished() the newest open; the file names are UUIDs, so their order said nothing
-        let list: [Record] = store.list().reversed()
-        cache = (stamp, list)
-        return list
-    }
-
-    /// Forgets the kept records (a check that changes the folder under it).
-    static func forgetCache() { cacheLock.lock(); cache = nil; cacheLock.unlock() }
-
-    static func record(forReceipt id: String) -> Record? { all().first { $0.receipt == id } }
-
-    /// Writes the restore's receipt id into the move's record, the moment the engine first writes the receipt (a crash or
-    /// quit after that still finds the restore, to Finish or Undo). Called from the restore's thread: disk only.
-    static func attachReceipt(record id: String, receipt: String) {
-        forgetCache()
-        guard var r = all().first(where: { $0.id == id }), r.receipt != receipt else { return }
-        r.receipt = receipt
-        save(r)
-    }
-
-    /// The restore that belongs to a move: the one its record names, else, for a crash between the engine's first write and
-    /// the record's, the restore of this profile that read the move's backup.
-    static func restoreFor(_ r: Record) -> SessionsRestore.Receipt? {
-        if let id = r.receipt, let h = SessionsRestore.store.load(id) { return h }
-        return SessionsRestore.headers().first { $0.profile == r.profile && $0.backup == r.backup }
-    }
-
-    /// A move that is open: it changed the profile (or wrote files) and wasn't finished or undone, e.g. cl_audit quit part
-    /// way. The card sends the user to that restore's Finish or Undo when files were written, and offers "Put it back" only
-    /// when none were.
-    static func unfinished(involving profile: String? = nil) -> Record? {
-        for var r in all().reversed() where r.open && (profile == nil || r.profile == profile || r.oldProfile == profile) {
-            // its restore was finished from the Restore page (after a restart, say): the move is done, the record catches up
-            if let rc = restoreFor(r), rc.finished != nil, rc.undone == nil {
-                r.receipt = rc.id; r.finished = rc.finished; save(r)
-                continue
-            }
-            return r
-        }
-        return nil
-    }
-
-    /// Why this move can't be undone any more, or nil: its old profile was kept as a standby account or removed.
-    static func undoRefusal(_ r: Record) -> String? {
-        r.oldHandled.map { undoRefusalWords(removed: $0 == "removed") }
-    }
-
-    static func undoRefusalWords(removed: Bool) -> String {
-        "The old profile was \(removed ? "removed" : "kept as a standby account"), so this move can't be undone from here. Its backup is listed under Sessions in the default profile's settings."
-    }
-
-    /// The same, for a restore receipt (the engine's refusal of Undo).
-    static func undoRefusal(receipt id: String) -> String? { record(forReceipt: id).flatMap(undoRefusal) }
-
-    /// The old profile was removed (the remove flow): a standing move that carried it over can't be undone any more.
-    static func noteOldRemoved(profile id: String) {
-        for var r in all() where r.oldProfile == id && r.undone == nil && r.oldHandled == nil { r.oldHandled = "removed"; save(r) }
-    }
+    typealias Record = DefaultMoveReceipts.Record
+    static var folder: URL { DefaultMoveReceipts.folder }
+    static var store: ReceiptStore<Record> { DefaultMoveReceipts.store }
+    static func save(_ r: Record) { DefaultMoveReceipts.save(r) }
+    static func all() -> [Record] { DefaultMoveReceipts.all() }
+    static func forgetCache() { DefaultMoveReceipts.forgetCache() }
+    static func record(forReceipt id: String) -> Record? { DefaultMoveReceipts.record(forReceipt: id) }
+    static func attachReceipt(record id: String, receipt: String) { DefaultMoveReceipts.attachReceipt(record: id, receipt: receipt) }
+    static func restoreFor(_ r: Record) -> RestoreReceipts.Receipt? { DefaultMoveReceipts.restoreFor(r) }
+    static func unfinished(involving profile: String? = nil) -> Record? { DefaultMoveReceipts.unfinished(involving: profile) }
+    static func undoRefusal(_ r: Record) -> String? { DefaultMoveReceipts.undoRefusal(r) }
+    static func undoRefusalWords(removed: Bool) -> String { DefaultMoveReceipts.undoRefusalWords(removed: removed) }
+    static func undoRefusal(receipt id: String) -> String? { DefaultMoveReceipts.undoRefusal(receipt: id) }
+    static func noteOldRemoved(profile id: String) { DefaultMoveReceipts.noteOldRemoved(profile: id) }
+    static func standing(profile: String) -> Record? { DefaultMoveReceipts.standing(profile: profile) }
 
     /// "Leave it as it is" on a move that stopped half way (the card "The move stopped"), as on a stopped restore
     /// (SessionsRestore.leaveAsIs) and a stopped switch: for when neither Finish nor Undo can complete (its backup is gone,
@@ -239,7 +147,7 @@ enum DefaultProfile {
     @discardableResult
     static func leaveAsIs(_ id: String, now: Date = Date()) throws -> String {
         let lock: FlowLock.Held
-        do { lock = try Flows.takeLock() } catch { throw RestoreError("\(error)") }
+        do { lock = try FlowGate.takeLock() } catch { throw RestoreError("\(error)") }
         defer { lock.release() }
         forgetCache()
         guard var r = all().first(where: { $0.id == id }), r.open else { return "" }
@@ -247,7 +155,7 @@ enum DefaultProfile {
         // the move's own holds ("default-…", while the windows close and the backups are made) and its restore's ("restore-…")
         for w in [rc?.dataDir ?? "", FolderKey.standardDataDir, r.oldDataDir] where !w.isEmpty {
             if let m = SwitchMarker.current(FolderKey.canonical(w)), m.profile == r.profile, m.standby.hasPrefix("restore-") || m.standby.hasPrefix("default-") {
-                throw RestoreError("The move to the default profile is under way (since \(SessionsBackup.dateWords(m.started))). Wait for it to end.")
+                throw RestoreError("The move to the default profile is under way (since \(SessionsSupport.dateWords(m.started))). Wait for it to end.")
             }
         }
         if let rc, rc.unfinished { try SessionsRestore.closeAsIs(rc, now: now) }
@@ -258,10 +166,6 @@ enum DefaultProfile {
         let what = "Left as it is: what the move did stays as it is; nothing is undone"
         return what + (SessionsRestore.backupThere(profile: r.profile, backup: r.backup, place: r.backupPlace) == false ? ", and its backup isn't there any more." : ".")
     }
-
-    /// The move this profile's window data came with, still standing (not undone): the import made into the old window
-    /// before it has been carried over; its own Undo would only change the old window's folder.
-    static func standing(profile: String) -> Record? { all().last { $0.profile == profile && $0.receipt != nil && $0.undone == nil } }
 
     // MARK: the preview (read-only)
 
@@ -297,7 +201,7 @@ enum DefaultProfile {
         for (name, paths) in old {
             guard let there = usual[name]?.first, let mine = paths.first else { continue }
             let a = FileManager.default.contents(atPath: mine), b = FileManager.default.contents(atPath: there)
-            if let a, let b, SessionsRestore.sameJSON(a, b) || SwitchLedger.sha(a) == SwitchLedger.sha(b) { p.same += 1 } else { p.clash += 1 }
+            if let a, let b, SessionsSupport.sameJSON(a, b) || SwitchLedger.sha(a) == SwitchLedger.sha(b) { p.same += 1 } else { p.clash += 1 }
         }
         let fm = FileManager.default
         for s in ClaudeFiles.sessionScopes(dataDir: expand(oldDataDir)) { p.tasks += TaskRegistry.tasks(in: s.path).count }

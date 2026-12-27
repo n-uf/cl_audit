@@ -229,14 +229,14 @@ extension SessionsBackup {
             guard let r = SwitchLedger.store.load(n) else { unread.append(n); continue }
             if r.unfinished, let b = r.backup { ids.insert(b) }
         }
-        for r in SessionsRestore.unfinished() { ids.insert(r.backup) }
+        for r in RestoreReceipts.unfinished() { ids.insert(r.backup) }
         let store = store(place)
         let profiles = Set(inside(place).filter(validProfile) + (store.map { BackupCAS.names($0.path("snapshots")) } ?? []))
-        for n in inside(SessionsRestore.root) where isThere(SessionsRestore.store.url(n)) && SessionsRestore.store.load(n) == nil {
-            let said = (SafeFiles.readPlain(SessionsRestore.store.url(n).path, max: 64 << 20)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        for n in inside(RestoreReceipts.root) where isThere(RestoreReceipts.store.url(n)) && RestoreReceipts.store.load(n) == nil {
+            let said = (SafeFiles.readPlain(RestoreReceipts.store.url(n).path, max: 64 << 20)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             if let b = said?["backup"] as? String, validID(b) { ids.insert(b) } else { whole.formUnion(profiles.filter { n.hasSuffix("-" + $0) }) }
         }
-        for r in DefaultProfile.all() where r.open { ids.formUnion([r.backup, r.defaultBackup].compactMap { $0 }) }
+        for r in DefaultMoveReceipts.all() where r.open { ids.formUnion([r.backup, r.defaultBackup].compactMap { $0 }) }
         for m in SwitchMarker.all() { whole.insert(m.profile) }
         for n in unread {
             for p in profiles where n.hasSuffix("-" + p) {
@@ -252,6 +252,11 @@ extension SessionsBackup {
 }
 
 extension SessionsRestore.Backup {
+    /// The folder to read it from: its own, or, for one in compact storage, where it is unpacked now (every file is read once: off the
+    /// main thread). A long reader keeps `unpacked()` meanwhile.
+    var dir: URL { (try? unpacked())?.folder ?? own }
+    /// Its own folder, there or not: what may be changed or taken away.
+    var own: URL { SessionsBackup.folder(profile: profile, place: place).appendingPathComponent(id) }
     /// The backup as a folder to read from (SessionsBackup.unpacked): keep what this returns for as long as its files are read.
     func unpacked() throws -> BackupCAS.Unpacked? { try SessionsBackup.unpacked(profile: profile, id: id, place: place) }
 }

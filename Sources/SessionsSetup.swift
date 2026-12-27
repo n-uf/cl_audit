@@ -136,7 +136,7 @@ enum Setup {
         var keys = Set<String>()
         var hooks: [String] = [], rules: [String] = []
         func join(_ path: String, _ k: String) -> String { path.isEmpty ? k : path + "." + k }
-        func label(_ s: String) -> String { SessionsBackup.oneLine(s, max: 40) }
+        func label(_ s: String) -> String { SessionsSupport.oneLine(s, max: 40) }
         /// `hooks`: nil when the whole value goes (not the shape Claude Code reads).
         func hooksValue(_ v: Any) -> Any? {
             guard let events = v as? [String: Any] else {
@@ -177,13 +177,13 @@ enum Setup {
         func walk(_ v: Any, _ path: String) -> Any {
             if let s = v as? String {
                 if SecretScan.scan(Data(s.utf8)).isEmpty { return s }
-                keys.insert(SessionsBackup.oneLine(path, max: 100)); return ""
+                keys.insert(SessionsSupport.oneLine(path, max: 100)); return ""
             }
             if let a = v as? [Any] { return a.enumerated().map { walk($0.element, path + "[\($0.offset)]") } }
             if let o = v as? [String: Any] {
                 var out: [String: Any] = [:]
                 for (k, x) in o {
-                    if !SecretScan.scan(Data(k.utf8)).isEmpty { keys.insert(SessionsBackup.oneLine(join(path, "(a key)"), max: 100)); continue }
+                    if !SecretScan.scan(Data(k.utf8)).isEmpty { keys.insert(SessionsSupport.oneLine(join(path, "(a key)"), max: 100)); continue }
                     if path.isEmpty, k == "hooks" { if let h = hooksValue(x) { out[k] = h }; continue }
                     if path == "permissions", ["allow", "deny", "ask"].contains(k), let list = x as? [Any] {
                         var kept: [Any] = []
@@ -201,7 +201,7 @@ enum Setup {
         }
         j = (walk(j, "") as? [String: Any]) ?? [:]
         guard let out = try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return nil }
-        return Blanked(data: out, keys: keys.sorted(), hooks: hooks.map { SessionsBackup.oneLine($0, max: 100) }.sorted(), rules: rules.sorted())
+        return Blanked(data: out, keys: keys.sorted(), hooks: hooks.map { SessionsSupport.oneLine($0, max: 100) }.sorted(), rules: rules.sorted())
     }
 
     /// The kinds of key in a file for a plain backup: the byte scan, and for a file that starts with a UTF-16 byte order mark (FF FE or
@@ -217,7 +217,7 @@ enum Setup {
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
         var mark = [UInt8](repeating: 0, count: 2)
         guard st.st_size >= 2, pread(fd, &mark, 2, 0) == 2, (mark == [0xFF, 0xFE]) || (mark == [0xFE, 0xFF]) else { return found }
-        guard st.st_size <= 8 << 20, let d = SessionsRestore.read(fd, size: st.st_size) else { return nil }       // (the caller counts nil as a match)
+        guard st.st_size <= 8 << 20, let d = SessionsSupport.read(fd, size: st.st_size) else { return nil }       // (the caller counts nil as a match)
         let le = mark[0] == 0xFF
         let body = d.dropFirst(2)
         let units = stride(from: body.startIndex, to: body.startIndex + body.count / 2 * 2, by: 2).map { i -> UInt16 in
@@ -336,7 +336,7 @@ enum Setup {
         let fd = open(path, O_RDONLY | O_NONBLOCK)                // (the one link followed: settings.json's own, to read it)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= 8 << 20, let d = SessionsRestore.read(fd, size: st.st_size) else { return nil }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= 8 << 20, let d = SessionsSupport.read(fd, size: st.st_size) else { return nil }
         return hookUnits(rels: rels, settings: d)
     }
 
@@ -383,7 +383,7 @@ enum Setup {
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
-        return SessionsRestore.sha(fd: fd)
+        return SessionsSupport.sha(fd: fd)
     }
 
     /// The `@path` imports of a CLAUDE.md-style file (outside code spans and fenced blocks), as written: only those that end in ".md".
