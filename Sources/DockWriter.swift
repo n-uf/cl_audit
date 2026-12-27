@@ -10,6 +10,7 @@
 // applying one again to a list that already has it changes nothing.
 
 import AppKit
+import os
 
 enum DockWriter {
     /// The Dock's two lists of apps: pinned (persistent-apps) and recently used (recent-apps).
@@ -99,6 +100,34 @@ enum DockWriter {
         return ok
     }
 
+    // MARK: - The Dock's own list and a tile in it
+
+    private static let domain = "com.apple.dock" as CFString
+
+    /// The Dock's pinned apps; [] when it has none, nil when its list can't be read (missing, or not a list of tiles), which says nothing
+    /// about what is in the Dock.
+    static func pins() -> [[String: Any]]? { readPins() }
+
+    /// Reads the list. A check's seam. The lock guards only which reading is used; the reading itself runs outside it.
+    static var readPins: () -> [[String: Any]]? {
+        get { pinsReader.withLockUnchecked { $0 } }
+        set { pinsReader.withLockUnchecked { $0 = newValue } }
+    }
+    private static let pinsReader = OSAllocatedUnfairLock<() -> [[String: Any]]?>(uncheckedState: {
+        CFPreferencesAppSynchronize(domain)
+        return CFPreferencesCopyAppValue("persistent-apps" as CFString, domain) as? [[String: Any]]
+    })
+
+    /// The recently used apps as the Dock has them, whatever they are; nil: a Mac that never showed any.
+    fileprivate static func recentApps() -> CFPropertyList? { CFPreferencesCopyAppValue("recent-apps" as CFString, domain) }
+
+    /// A new pin for an app (what `defaults write … persistent-apps -array-add` would add).
+    static func tile(_ url: URL) -> [String: Any] {
+        ["tile-type": "file-tile",
+         "tile-data": ["file-label": url.deletingPathExtension().lastPathComponent,
+                       "file-data": ["_CFURLString": url.absoluteString, "_CFURLStringType": 15]]]
+    }
+
     // MARK: - Batch planning & application (backed by DockBatchPlanner)
 
     /// Converts a Dock plist tile into a `DockEntry`, keeping the raw `_CFURLString` path and bundle id.
@@ -120,7 +149,7 @@ enum DockWriter {
     }
 
     /// Pure projection of `operations` onto plist `Lists` via `DockBatchPlanner`. Untouched tiles keep their exact plist dictionaries;
-    /// newly inserted, renamed, or renewed tiles get fresh `DockManager.tile(_:)` entries.
+    /// newly inserted, renamed, or renewed tiles get fresh `tile(_:)` entries.
     static func planBatch(
         _ operations: [DockBatchOperation],
         to lists: Lists,
@@ -176,7 +205,7 @@ enum DockWriter {
                     renewed[outKey] = (oldTile: nil, revision: out.revision)
                 }
             }
-            outPinned.append(DockManager.tile(fileURL(for: out.path)))
+            outPinned.append(tile(fileURL(for: out.path)))
         }
 
         var usedRecent = Array(repeating: false, count: lists.recent.count)
@@ -247,8 +276,8 @@ extension DockWriter.Backend {
     static let dock = DockWriter.Backend(
         read: {
             // (the pins missing: the list can't be read. A Mac that never showed recent apps just has none)
-            guard let pinned = DockManager.pins() else { return nil }
-            let recent = CFPreferencesCopyAppValue("recent-apps" as CFString, DockManager.dock)
+            guard let pinned = DockWriter.pins() else { return nil }
+            let recent = DockWriter.recentApps()
             guard recent == nil || recent is [[String: Any]] else { return nil }
             return DockWriter.Lists(pinned: pinned, recent: recent as? [[String: Any]] ?? [])
         },

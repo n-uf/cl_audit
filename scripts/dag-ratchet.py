@@ -19,16 +19,17 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-# Ratchet ceilings measured after taking what the export and the import share out
-# of SessionsExport: ExportCommon holds the tool runner, fingerprints and the
-# small readers and names no engine, ExportManifest holds export.json, so the
-# import, the restore, the repoint and the side files no longer name
-# SessionsExport. Reply and MenuBarPlace are plain values outside the file cycle.
+# Ratchet ceilings measured after taking the settings model and the Dock icon
+# installer out of type cycles: each runner asks its window through a small host
+# protocol of its own, the waiting alert reads SwitchPhase, and DockIconSync
+# stands above Installer, AccountRemoval and DockManager. SwitchMarker,
+# LegacyCleanup and what opens Claude (OpenClaude) have files of their own, so
+# the readers and engines no longer reach the screens.
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
-CEILING_FILE_SCC = 86
-CEILING_TYPE_SCC = 10
-CEILING_NONISOLATED_UNSAFE = 117
+CEILING_FILE_SCC = 32
+CEILING_TYPE_SCC = 7
+CEILING_NONISOLATED_UNSAFE = 109
 
 TYPE_DECL_KEYWORDS = frozenset(
     {"struct", "enum", "class", "actor", "protocol", "typealias"}

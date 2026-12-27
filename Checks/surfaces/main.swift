@@ -936,8 +936,8 @@ do {
     let launchers: [(String, String, String, String)] = [
         ("ClaudeLogin.swift", "static func startLogin(", ".startSignIn(", "login"),
         ("SignInWindow.swift", "static func start(", "run.start(", "the sign-in window"),            // (ClaudeSignIn: the guard once, then its own)
-        ("Launcher.swift", "static func openClaude(", "openApplication(", "the Claude window"),
-        ("Launcher.swift", "static func openTerminal(_ account: Account, what:", "ClaudeCLI.openTerminal(", "Terminal (and Use a week reset)"),
+        ("OpenClaude.swift", "static func openClaude(", "openApplication(", "the Claude window"),
+        ("OpenClaude.swift", "static func openTerminal(_ account: Account, what:", "ClaudeCLI.openTerminal(", "Terminal (and Use a week reset)"),
         ("Reader.swift", "private func ask(generation", "Self.askSeam(", "the short ask")]
     for (f, a, launch, what) in launchers {
         let b = body(f, from: a, until: launch)
@@ -959,7 +959,7 @@ do {
             launchSites.append("\(f):\(i + 1)")
         }
     }
-    check(launchSites.allSatisfy { s in ["ClaudeCLI.swift", "Launcher.swift"].contains { s.hasPrefix($0) } },
+    check(launchSites.allSatisfy { s in ["ClaudeCLI.swift", "OpenClaude.swift"].contains { s.hasPrefix($0) } },
           "every place that hands a folder to claude is one of the guarded launchers: \(launchSites)")
     // the plan beside the account in use is the value's (ProfileShow.plan: none in a clash) on the card's Switch menu and the Switch page's
     // in-use box: the helpers are checked on their own (tickedTitle, inUseDetail); this holds the wiring, which a headless run can't draw

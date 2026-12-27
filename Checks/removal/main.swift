@@ -660,9 +660,9 @@ do {
     func allRefused(_ why: BundleSwapError) {
         check(installs(e, at: app, from: source) as? BundleSwapError == why, "\(why): install throws it")
         check(!Installer.move(app, to: to, for: renamed), "\(why): no rename")
-        let said = Installer.sync([renamed], source: source)
+        let said = DockIconSync.sync([renamed], source: source)
         check(said.count == 1 && said[0].contains(why.description), "\(why): sync does nothing and says why (\(said))")
-        let redrew = Installer.refreshLooks([red], source: source)
+        let redrew = DockIconSync.refreshLooks([red], source: source)
         check(redrew.count == 1 && redrew[0].contains(why.description), "\(why): no redraw (\(redrew))")
         check(!AccountRemoval.removeDockApp(id: e.id, app: app), "\(why): no removal")
         check(nothingChanged(), "\(why): the app and its fingerprint are untouched")
@@ -676,7 +676,7 @@ do {
     allRefused(.lockSymlinkRefused)
     check(!there(elsewhere.path + "/made-by-link"), "…and nothing is made where the link leads")
     Installer.bundleLockURL = URL(fileURLWithPath: home + "/no-folder/bundles.lock")
-    check(Installer.refreshLooks([e], source: source).isEmpty && AccountRemoval.removeDockApp(id: "none", app: apps.appendingPathComponent("cl_audit None.app")) && !there(home + "/no-folder"),
+    check(DockIconSync.refreshLooks([e], source: source).isEmpty && AccountRemoval.removeDockApp(id: "none", app: apps.appendingPathComponent("cl_audit None.app")) && !there(home + "/no-folder"),
           "nothing to redraw or remove: no lock is taken, and no folder made for it")
     Installer.bundleLockURL = realLock.0
 
@@ -707,7 +707,7 @@ do {
     func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: apps.path)) ?? []).sorted() }
     func sync(_ list: [AccountEntry]) -> [String] {
         put(Store.configURL.path, #"{"accounts":["# + list.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) }.joined(separator: ",") + "]}")
-        return Installer.sync(list, source: source)
+        return DockIconSync.sync(list, source: source)
     }
     check(sync([e, b]) == ["installed cl_audit Wired", "installed cl_audit Second"] && prints() == ["second.json", "wired.json"], "two profiles: two apps, two fingerprints")
     check(sync([e, b]).isEmpty, "again: nothing to do")
@@ -718,7 +718,7 @@ do {
     check(sync([e, b]).first?.hasPrefix("couldn't rename cl_audit Renamed") == true && there(to.path) && snapshot(target) == theirs, "a link in the new name's place: the app stays under its old one")
     try! fm.removeItem(at: app)
     red.name = "Renamed"
-    check(Installer.refreshLooks([red, b], source: source) == ["redrew cl_audit Renamed"] && !Installer.needsInstall(red, at: to, source: source), "a new colour: redrawn, and nothing to make again")
+    check(DockIconSync.refreshLooks([red, b], source: source) == ["redrew cl_audit Renamed"] && !Installer.needsInstall(red, at: to, source: source), "a new colour: redrawn, and nothing to make again")
     var off = b; off.enabled = false
     check(sync([red, off]) == ["removed cl_audit Second"] && prints() == ["wired.json"], "a disabled profile's app goes with its fingerprint")
     put(Installer.fingerprintsFolder.path + "/stray.json", "{}")
@@ -754,9 +754,9 @@ do {
     try! fm.createSymbolicLink(atPath: app.path, withDestinationPath: elsewhere.path + "/nowhere")
     check(AccountRemoval.removeDockApp(id: e.id, app: app) && gone(), "a link that leads nowhere goes too")
     // (by its text: the agent's own app is needed to run it)
-    let removalText = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Sources/Removal.swift"), encoding: .utf8)) ?? ""
-    let forgets = removalText.range(of: "static func forgetLoginItems(").map { removalText[$0.upperBound...] } ?? ""
+    let legacyText = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/LegacyCleanup.swift"), encoding: .utf8)) ?? ""
+    let forgets = legacyText.range(of: "static func forgetLoginItems(").map { legacyText[$0.upperBound...] } ?? ""
     if let asks = forgets.range(of: "Installer.isAsMade(url, id: id)"), let runs = forgets.range(of: "[\"--forget-login-item\"]") {
         check(asks.lowerBound < runs.lowerBound, "the agent's own round asks the same before it runs one")
     } else { check(false, "the agent's own round asks the same before it runs one") }

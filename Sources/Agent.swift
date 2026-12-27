@@ -40,7 +40,7 @@ struct AgentMark: Codable, Equatable {
 enum Agent {
     /// Its own bundle id, outside "local.usage-n-uf.<profile id>", so it's never taken for a Dock icon app or for a
     /// removed profile's leftovers.
-    static let bundleID = "local.usage-n-uf-agent"
+    static let bundleID = ManagerOpen.agentID
     static let appName = "cl_audit Agent.app"
     static let beatSeconds = AppPlaces.agentBeatSeconds
     static var markURL: URL { AppPlaces.agentMarkURL }
@@ -125,7 +125,7 @@ enum Agent {
         // macOS knows a program it may start by its exact hash: let Launch Services see this copy, give the
         // background-item records a moment to catch up, then register again.
         log += " → refused; registering again"
-        Installer.run(AccountRemoval.lsregister, ["-f", app.path])
+        Installer.run(Installer.lsregister, ["-f", app.path])
         Thread.sleep(forTimeInterval: 10)
         try? service.unregister()
         Thread.sleep(forTimeInterval: 2)

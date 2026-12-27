@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A profile's style, colour or frame changed (here or in its Dock icon's menu): redraw its icon file, now
         // for a stopped Dock icon app, when it quits for a running one.
         DistributedNotificationCenter.default().addObserver(forName: Store.changed, object: nil, queue: .main) { _ in
-            Installer.lookMayHaveChanged()
+            DockIconSync.lookMayHaveChanged()
         }
         // Show emails turned off with no agent running: nothing else would take the addresses out of the Capacity widget's file
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name(AddressSettings.changeNote), object: nil, queue: .main) { _ in
@@ -51,11 +51,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard app?.bundleIdentifier?.hasPrefix(Installer.managerID + ".") == true else { return }
-            Installer.lookMayHaveChanged(after: 5)
+            DockIconSync.lookMayHaveChanged(after: 5)
         }
         // On start: bring the Dock icon apps up to date (the agent starts the ones that should run).
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            if let list = Store.loadChecked() { Installer.sync(list) }   // never with a bad read: it removes apps
+            if let list = Store.loadChecked() { DockIconSync.sync(list) }   // never with a bad read: it removes apps
             // the agent: registered or restarted now (an older build too), and watched while cl_audit is open
             AgentStarter.shared.start(reason: "cl_audit opened")
             AgentStarter.shared.watch()

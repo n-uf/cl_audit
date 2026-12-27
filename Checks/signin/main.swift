@@ -3139,13 +3139,13 @@ do {
         let j = folder("set-declined"), ej = j.entry(ann)
         setList([ej])
         _ = conf(["login": "declined"])
-        SettingsModel.signInLineLife = (0.3, 0.8)
+        SignInLine.life = (0.3, 0.8)
         m.startSignIn(fakeClaude, entry: ej, email: nil)
         settle(ej.id)
         check(shown(ej.id)?.kind == .declined && shown(ej.id)?.text.hasPrefix("The sign-in was declined") == true, "stage G: Settings: declined in the browser: its own line")
         spin({ shown(ej.id) == nil }, 5)
         check(m.signIns[ej.id] == nil, "stage G: Settings: …and the line goes after a while, never stale")
-        SettingsModel.signInLineLife = (10, 90)
+        SignInLine.life = (10, 90)
         term.killAll()
 
         // a folder that isn't there: nothing starts, nothing is made, the words say so
@@ -3488,7 +3488,7 @@ do {
         }
         check(calls("SignInWindow.sweepAtStart()", in: "applicationDidFinishLaunching") && calls("SignInWindow.stopForQuit()", in: "applicationWillTerminate"),
               "stage G: Terminal's kept profiles are swept at the settings app's start and quit (SignInWindow.sweepAtStart, stopForQuit)")
-        let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "MenuBarItems.swift", "Launcher.swift", "LauncherModel.swift", "ManagerUI.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
+        let others = ["DockIconPanel.swift", "Agent.swift", "MenuBar.swift", "MenuBarItems.swift", "Launcher.swift", "OpenClaude.swift", "LauncherModel.swift", "ManagerUI.swift", "SwitchRunner.swift", "FirstRun.swift", "DefaultProfileRunner.swift"]
         check(others.allSatisfy { f in !lines(f).contains { $0.contains("SignInWindow") } },
               "stage G: the agent and the sign-ins left on ClaudeLogin.openLogin (menus, launcher, the switch, first run, the default profile) don't use the sign-in window")
         check(lines("Uninstall.swift").contains { $0.contains("SignInWindow.sweepNow()") }, "stage G: Uninstall sweeps Terminal's kept profiles before it removes the work folder")

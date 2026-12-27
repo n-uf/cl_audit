@@ -34,6 +34,15 @@ struct RestoreKey: Equatable {
     var id: String { "\(profile)/\(backup)/\(resume ?? "")" }
 }
 
+/// What a restore asks of the window it runs in, and tells it (SettingsModel).
+protocol RestoreHost: AnyObject {
+    var accounts: [AccountEntry] { get }
+    /// What the profiles' backups and restores show is looked at again.
+    func forgetRestore()
+    /// The restore of a default-profile move was undone (or never started): the move's own changes go back. `quiet`: no message.
+    func defaultMoveUndone(_ recordID: String, quiet: Bool)
+}
+
 final class RestoreRunner: ObservableObject {
     enum Phase: Equatable {
         case ready                      // the preview
@@ -58,7 +67,7 @@ final class RestoreRunner: ObservableObject {
     /// Told (from the restore's thread) the receipt's id as soon as the engine has written it: the default-profile move keeps
     /// it in its record, so a quit part way still finds this restore to Finish or Undo.
     var onReceipt: ((String) -> Void)?
-    private weak var model: SettingsModel?
+    private weak var model: (any RestoreHost)?
     /// Each change may end or start a restore that stopped half way: the tile beside the profile looks again at once (not
     /// while the runner is made, which happens while a page is being drawn).
     @Published private(set) var phase: Phase = .ready { didSet { if started { model?.forgetRestore() }; if phase != oldValue { updateCanLeave() } } }
@@ -165,7 +174,7 @@ final class RestoreRunner: ObservableObject {
     }
     private var priorPhase: Phase = .ready
 
-    init(key: RestoreKey, model: SettingsModel) {
+    init(key: RestoreKey, model: any RestoreHost) {
         self.key = key; self.model = model
         addSetup = key.addSetup
         addConfig = key.addConfig; addTasks = key.addTasks
@@ -184,7 +193,7 @@ final class RestoreRunner: ObservableObject {
 
     var entry: AccountEntry? { model?.accounts.first { $0.id == key.profile } }
     var backup: SessionsRestore.Backup { SessionsRestore.Backup(profile: key.profile, id: key.backup, place: URL(fileURLWithPath: key.place)) }
-    private var window: String? { entry.map { Launcher.dataDirKey(of: Account($0)) } }
+    private var window: String? { entry.map { Processes.dataDirKey(of: Account($0)) } }
     /// This runner's own name on the window's mark ("restore-<8 characters>"): two restore pages of one profile never share
     /// a mark, and the engine lets through only the mark of the runner that asks.
     let markName = "restore-" + UUID().uuidString.prefix(8).lowercased()
@@ -471,7 +480,7 @@ final class RestoreRunner: ObservableObject {
                         self.note = u.problems.isEmpty ? nil : PlainWords.stored(u.problems.suffix(3))
                         self.phase = .undone
                         // an undo of the default-profile move's restore also puts the window kind back (DefaultProfileRunner.swift)
-                        if let rec = DefaultProfile.record(forReceipt: u.id) { self.model?.defaultMoveUndone(rec.id) }
+                        if let rec = DefaultProfile.record(forReceipt: u.id) { self.model?.defaultMoveUndone(rec.id, quiet: false) }
                     }
                 case .failure(let err):
                     self.phase = self.priorPhase

@@ -40,6 +40,15 @@ enum MoveLive {
     }
 }
 
+/// What an import asks of the window it runs in, and tells it (SettingsModel): a restore's, and the Restore page that takes over.
+protocol ImportHost: RestoreHost {
+    /// The profiles file changed: the window's list takes it in.
+    func takeInOutsideChanges()
+    /// Which backup the Restore page is about.
+    var restoring: RestoreKey? { get set }
+    func restoreRunner(_ k: RestoreKey) -> RestoreRunner
+}
+
 final class ImportRunner: ObservableObject {
     enum Phase: Equatable {
         case choose
@@ -51,7 +60,7 @@ final class ImportRunner: ObservableObject {
     }
 
     let profile: String
-    private weak var model: SettingsModel?
+    private weak var model: (any ImportHost)?
     @Published private(set) var phase: Phase = .choose
     @Published private(set) var file: URL?
     /// Counts the files chosen, the same one chosen again too: what was typed for the one before is no longer about this one.
@@ -91,7 +100,7 @@ final class ImportRunner: ObservableObject {
     private var cancelFlag = false
     private var generation = 0
 
-    init(profile: String, model: SettingsModel) {
+    init(profile: String, model: any ImportHost) {
         self.profile = profile; into = profile; self.model = model
     }
 

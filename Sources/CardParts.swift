@@ -6,9 +6,6 @@ import CLUI
 import Foundation
 import ProfileCore
 
-/// (SwiftUI has a SettingsLink of its own since macOS 14: in the app the name is audit_ui's)
-typealias SettingsLink = audit_ui.SettingsLink
-
 extension UsageNotice {
     /// What is wrong with Terminal's sign-in, in one line with no address: on another account, expired, signed out, or (while
     /// there are no numbers) not readable; nil when it is fine. The card's heading, and the menu bar's words (MenuBarRow.signInWords).

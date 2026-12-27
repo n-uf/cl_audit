@@ -113,7 +113,7 @@ extension DockTile {
 
     // MARK: who started it, and when it quits by itself
 
-    /// The argument of a Dock icon app an update restarted for you (Installer.sync): it starts quietly (--no-follow) but
+    /// The argument of a Dock icon app an update restarted for you (DockIconSync.sync): it starts quietly (--no-follow) but
     /// stays yours, so the agent doesn't quit it once the Dock draws the tile.
     static let startedByYou = "--started-by-you"
 
