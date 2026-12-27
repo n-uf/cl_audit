@@ -17,6 +17,16 @@
 import Darwin
 import Foundation
 
+// MARK: - Limits
+
+/// The two lengths a message or a socket's path is held to: the calls that check them and the errors that name them read them here.
+private enum AuditIPCLimits {
+    /// `sun_path` holds the path and its NUL.
+    static let pathBytes = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
+    /// A line's length with its newline.
+    static let lineBytes = 4096
+}
+
 // MARK: - Errors
 
 enum AuditIPCError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -44,7 +54,7 @@ enum AuditIPCError: Error, Equatable, Sendable, CustomStringConvertible {
     var description: String {
         switch self {
         case .invalidPath: return "not an absolute plain path"
-        case .pathTooLong(let bytes): return "socket path is too long (\(bytes) bytes, \(AuditIPCSocket.maxPathBytes) at most)"
+        case .pathTooLong(let bytes): return "socket path is too long (\(bytes) bytes, \(AuditIPCLimits.pathBytes) at most)"
         case .symlinkRefused(let what): return "\(what) is a symbolic link"
         case .notOwned(let what): return "\(what) belongs to another user"
         case .insecureDirectory(let what): return "\(what) can be written by others"
@@ -52,7 +62,7 @@ enum AuditIPCError: Error, Equatable, Sendable, CustomStringConvertible {
         case .leaseHeld: return "the lease is held"
         case .alreadyRunning: return "another server answers here"
         case .startupContended: return "another server is starting or stopping here"
-        case .payloadTooLarge(let bytes): return "payload is too large (\(bytes) bytes, \(AuditIPCWire.maxLineBytes) at most)"
+        case .payloadTooLarge(let bytes): return "payload is too large (\(bytes) bytes, \(AuditIPCLimits.lineBytes) at most)"
         case .unsupportedSchema(let version): return "unsupported schemaVersion \(version)"
         case .system(let call, let code): return "\(call) failed: \(String(cString: strerror(code)))"
         }
@@ -271,7 +281,7 @@ final class AuditAgentLease: @unchecked Sendable {
 enum AuditIPCWire {
     static let schemaVersion = 1
     /// A line's length with its newline.
-    static let maxLineBytes = 4096
+    static let maxLineBytes = AuditIPCLimits.lineBytes
     /// One text field's UTF-8 length.
     static let maxFieldBytes = 512
 
@@ -412,7 +422,7 @@ struct AuditIPCDeadline: Sendable {
 /// The few socket calls both ends share. Descriptors are non-blocking; every wait is a `poll` with what is left of a deadline.
 enum AuditIPCSocket {
     /// `sun_path` holds the path and its NUL.
-    static let maxPathBytes = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
+    static let maxPathBytes = AuditIPCLimits.pathBytes
 
     enum Line: Equatable, Sendable {
         case line([UInt8])

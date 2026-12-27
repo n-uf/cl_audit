@@ -25,10 +25,12 @@ import CryptoKit
 import Foundation
 import ProfileCore
 
-/// The library's own form of a register (cl_kit's), beside this app's, which keeps more: its input and nothing else.
-typealias RegisterInput = AgentUsageDirect.SubscriptionRegister
+typealias RegisterInput = SubscriptionRegister.Input
 
 struct SubscriptionRegister: Codable, Equatable {
+    /// The library's own form of a register (cl_kit's), beside this app's, which keeps more: its input and nothing else.
+    typealias Input = AgentUsageDirect.SubscriptionRegister
+
     static let version = 1
 
     var registerVersion = SubscriptionRegister.version
@@ -177,10 +179,10 @@ struct SubscriptionRegister: Codable, Equatable {
 
         /// The library's input. `estimates`: dates the app worked out, never kept. nil when any statement can't be put in it: what is left
         /// would not be what is recorded.
-        func register(asOf: Date, purpose: RegisterInput.Purpose, estimates: [Fact] = []) -> RegisterInput? {
+        func register(asOf: Date, purpose: Input.Purpose, estimates: [Fact] = []) -> Input? {
             let all = facts + estimates, said = all.compactMap { $0.input(id) }
             guard said.count == all.count, let at = UTCInstant(asOf), let product = Product(rawValue: product) else { return nil }
-            return RegisterInput(subscription: .init(id: id, vendor: vendor, product: product), facts: said, asOf: at, purpose: purpose)
+            return Input(subscription: .init(id: id, vendor: vendor, product: product), facts: said, asOf: at, purpose: purpose)
         }
 
         private enum Keys: String, CodingKey { case id, vendor, product, facts, countsInCapacity, legacy, pending, dateMeaning, dateZone, review, state }

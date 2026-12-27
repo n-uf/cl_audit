@@ -63,13 +63,13 @@ enum AuditJSONValue: Codable, Equatable, Sendable {
     static let maxDepth = 128
 
     init(parsing data: Data) throws {
-        var parser = AuditJSONParser(data)
+        var parser = Parser(data)
         self = try parser.document()
     }
 
     /// The value a JSON number's text stands for, or nil when the text isn't one.
     static func number(_ text: String) -> AuditJSONValue? {
-        var parser = AuditJSONParser(Data(text.utf8))
+        var parser = Parser(Data(text.utf8))
         guard let value = try? parser.document() else { return nil }
         switch value {
         case .int, .double, .numberText: return value
@@ -215,156 +215,158 @@ enum AuditJSONValue: Codable, Equatable, Sendable {
     }
 }
 
-/// Reads strict JSON. What it couldn't keep is an error, never a guess: a key given twice, half a surrogate pair, text that isn't UTF-8.
-private struct AuditJSONParser {
-    private let bytes: [UInt8]
-    private var at = 0
+extension AuditJSONValue {
+    /// Reads strict JSON. What it couldn't keep is an error, never a guess: a key given twice, half a surrogate pair, text that isn't UTF-8.
+    private struct Parser {
+        private let bytes: [UInt8]
+        private var at = 0
 
-    init(_ data: Data) { bytes = [UInt8](data) }
+        init(_ data: Data) { bytes = [UInt8](data) }
 
-    mutating func document() throws -> AuditJSONValue {
-        guard String(bytes: bytes, encoding: .utf8) != nil else { throw AuditStoreError.malformed("not UTF-8") }
-        let value = try self.value(depth: 0)
-        skipSpace()
-        guard at == bytes.count else { throw wrong("text after the value") }
-        return value
-    }
-
-    private func wrong(_ what: String) -> AuditStoreError { .malformed("\(what) at byte \(at)") }
-    private var next: UInt8? { at < bytes.count ? bytes[at] : nil }
-
-    private mutating func skipSpace() {
-        while let b = next, b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 { at += 1 }
-    }
-
-    private mutating func take(_ character: Unicode.Scalar) -> Bool {
-        guard next == UInt8(ascii: character) else { return false }
-        at += 1
-        return true
-    }
-
-    private mutating func word(_ word: StaticString, _ value: AuditJSONValue) throws -> AuditJSONValue {
-        let end = at + word.utf8CodeUnitCount
-        guard end <= bytes.count, bytes[at..<end].elementsEqual(word.description.utf8) else { throw wrong("an unknown word") }
-        at = end
-        return value
-    }
-
-    private mutating func value(depth: Int) throws -> AuditJSONValue {
-        skipSpace()
-        switch next {
-        case UInt8(ascii: "{"): return try object(depth: depth)
-        case UInt8(ascii: "["): return try array(depth: depth)
-        case UInt8(ascii: "\""): return .string(try string())
-        case UInt8(ascii: "t"): return try word("true", .bool(true))
-        case UInt8(ascii: "f"): return try word("false", .bool(false))
-        case UInt8(ascii: "n"): return try word("null", .null)
-        case nil: throw wrong("the text ends too early")
-        default: return try number()
+        mutating func document() throws -> AuditJSONValue {
+            guard String(bytes: bytes, encoding: .utf8) != nil else { throw AuditStoreError.malformed("not UTF-8") }
+            let value = try self.value(depth: 0)
+            skipSpace()
+            guard at == bytes.count else { throw wrong("text after the value") }
+            return value
         }
-    }
 
-    private mutating func object(depth: Int) throws -> AuditJSONValue {
-        guard depth < AuditJSONValue.maxDepth else { throw wrong("nested too deep") }
-        at += 1
-        var fields: [String: AuditJSONValue] = [:]
-        skipSpace()
-        if take("}") { return .object(fields) }
-        while true {
+        private func wrong(_ what: String) -> AuditStoreError { .malformed("\(what) at byte \(at)") }
+        private var next: UInt8? { at < bytes.count ? bytes[at] : nil }
+
+        private mutating func skipSpace() {
+            while let b = next, b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09 { at += 1 }
+        }
+
+        private mutating func take(_ character: Unicode.Scalar) -> Bool {
+            guard next == UInt8(ascii: character) else { return false }
+            at += 1
+            return true
+        }
+
+        private mutating func word(_ word: StaticString, _ value: AuditJSONValue) throws -> AuditJSONValue {
+            let end = at + word.utf8CodeUnitCount
+            guard end <= bytes.count, bytes[at..<end].elementsEqual(word.description.utf8) else { throw wrong("an unknown word") }
+            at = end
+            return value
+        }
+
+        private mutating func value(depth: Int) throws -> AuditJSONValue {
             skipSpace()
-            guard next == UInt8(ascii: "\"") else { throw wrong("no key") }
-            let key = try string()
-            skipSpace()
-            guard take(":") else { throw wrong("no colon") }
-            guard fields.updateValue(try value(depth: depth + 1), forKey: key) == nil else { throw wrong("a key given twice") }
+            switch next {
+            case UInt8(ascii: "{"): return try object(depth: depth)
+            case UInt8(ascii: "["): return try array(depth: depth)
+            case UInt8(ascii: "\""): return .string(try string())
+            case UInt8(ascii: "t"): return try word("true", .bool(true))
+            case UInt8(ascii: "f"): return try word("false", .bool(false))
+            case UInt8(ascii: "n"): return try word("null", .null)
+            case nil: throw wrong("the text ends too early")
+            default: return try number()
+            }
+        }
+
+        private mutating func object(depth: Int) throws -> AuditJSONValue {
+            guard depth < AuditJSONValue.maxDepth else { throw wrong("nested too deep") }
+            at += 1
+            var fields: [String: AuditJSONValue] = [:]
             skipSpace()
             if take("}") { return .object(fields) }
-            guard take(",") else { throw wrong("no comma") }
+            while true {
+                skipSpace()
+                guard next == UInt8(ascii: "\"") else { throw wrong("no key") }
+                let key = try string()
+                skipSpace()
+                guard take(":") else { throw wrong("no colon") }
+                guard fields.updateValue(try value(depth: depth + 1), forKey: key) == nil else { throw wrong("a key given twice") }
+                skipSpace()
+                if take("}") { return .object(fields) }
+                guard take(",") else { throw wrong("no comma") }
+            }
         }
-    }
 
-    private mutating func array(depth: Int) throws -> AuditJSONValue {
-        guard depth < AuditJSONValue.maxDepth else { throw wrong("nested too deep") }
-        at += 1
-        var items: [AuditJSONValue] = []
-        skipSpace()
-        if take("]") { return .array(items) }
-        while true {
-            items.append(try value(depth: depth + 1))
+        private mutating func array(depth: Int) throws -> AuditJSONValue {
+            guard depth < AuditJSONValue.maxDepth else { throw wrong("nested too deep") }
+            at += 1
+            var items: [AuditJSONValue] = []
             skipSpace()
             if take("]") { return .array(items) }
-            guard take(",") else { throw wrong("no comma") }
+            while true {
+                items.append(try value(depth: depth + 1))
+                skipSpace()
+                if take("]") { return .array(items) }
+                guard take(",") else { throw wrong("no comma") }
+            }
         }
-    }
 
-    private mutating func digits() throws {
-        let start = at
-        while let b = next, (0x30...0x39).contains(b) { at += 1 }
-        guard at > start else { throw wrong("no digit") }
-    }
-
-    private mutating func number() throws -> AuditJSONValue {
-        let start = at
-        _ = take("-")
-        if !take("0") { try digits() }
-        if take(".") { try digits() }
-        if take("e") || take("E") {
-            if !take("+") { _ = take("-") }
-            try digits()
+        private mutating func digits() throws {
+            let start = at
+            while let b = next, (0x30...0x39).contains(b) { at += 1 }
+            guard at > start else { throw wrong("no digit") }
         }
-        let text = String(decoding: bytes[start..<at], as: UTF8.self)
-        if let i = Int(text), String(i) == text { return .int(i) }
-        if let x = Double(text), x.isFinite, "\(x)" == text { return .double(x) }
-        return .numberText(text)
-    }
 
-    private mutating func string() throws -> String {
-        at += 1
-        var text: [UInt8] = []
-        while let b = next {
+        private mutating func number() throws -> AuditJSONValue {
+            let start = at
+            _ = take("-")
+            if !take("0") { try digits() }
+            if take(".") { try digits() }
+            if take("e") || take("E") {
+                if !take("+") { _ = take("-") }
+                try digits()
+            }
+            let text = String(decoding: bytes[start..<at], as: UTF8.self)
+            if let i = Int(text), String(i) == text { return .int(i) }
+            if let x = Double(text), x.isFinite, "\(x)" == text { return .double(x) }
+            return .numberText(text)
+        }
+
+        private mutating func string() throws -> String {
+            at += 1
+            var text: [UInt8] = []
+            while let b = next {
+                at += 1
+                switch b {
+                case UInt8(ascii: "\""): return String(decoding: text, as: UTF8.self)
+                case UInt8(ascii: "\\"): try escape(into: &text)
+                case 0..<0x20: throw wrong("a control character in a string")
+                default: text.append(b)
+                }
+            }
+            throw wrong("a string without its end")
+        }
+
+        private mutating func escape(into text: inout [UInt8]) throws {
+            guard let b = next else { throw wrong("a string without its end") }
             at += 1
             switch b {
-            case UInt8(ascii: "\""): return String(decoding: text, as: UTF8.self)
-            case UInt8(ascii: "\\"): try escape(into: &text)
-            case 0..<0x20: throw wrong("a control character in a string")
-            default: text.append(b)
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): text.append(b)
+            case UInt8(ascii: "b"): text.append(0x08)
+            case UInt8(ascii: "f"): text.append(0x0C)
+            case UInt8(ascii: "n"): text.append(0x0A)
+            case UInt8(ascii: "r"): text.append(0x0D)
+            case UInt8(ascii: "t"): text.append(0x09)
+            case UInt8(ascii: "u"):
+                var code = try hex4()
+                if (0xD800..<0xDC00).contains(code) {
+                    guard take("\\"), take("u") else { throw wrong("half a surrogate pair") }
+                    let low = try hex4()
+                    guard (0xDC00..<0xE000).contains(low) else { throw wrong("half a surrogate pair") }
+                    code = 0x10000 + (code - 0xD800) << 10 + (low - 0xDC00)
+                }
+                guard let scalar = Unicode.Scalar(code) else { throw wrong("half a surrogate pair") }
+                text.append(contentsOf: String(Character(scalar)).utf8)
+            default: throw wrong("an unknown escape")
             }
         }
-        throw wrong("a string without its end")
-    }
 
-    private mutating func escape(into text: inout [UInt8]) throws {
-        guard let b = next else { throw wrong("a string without its end") }
-        at += 1
-        switch b {
-        case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): text.append(b)
-        case UInt8(ascii: "b"): text.append(0x08)
-        case UInt8(ascii: "f"): text.append(0x0C)
-        case UInt8(ascii: "n"): text.append(0x0A)
-        case UInt8(ascii: "r"): text.append(0x0D)
-        case UInt8(ascii: "t"): text.append(0x09)
-        case UInt8(ascii: "u"):
-            var code = try hex4()
-            if (0xD800..<0xDC00).contains(code) {
-                guard take("\\"), take("u") else { throw wrong("half a surrogate pair") }
-                let low = try hex4()
-                guard (0xDC00..<0xE000).contains(low) else { throw wrong("half a surrogate pair") }
-                code = 0x10000 + (code - 0xD800) << 10 + (low - 0xDC00)
+        private mutating func hex4() throws -> UInt32 {
+            var code: UInt32 = 0
+            for _ in 0..<4 {
+                guard let b = next, let digit = Character(Unicode.Scalar(b)).hexDigitValue else { throw wrong("a bad \\u escape") }
+                code = code << 4 + UInt32(digit)
+                at += 1
             }
-            guard let scalar = Unicode.Scalar(code) else { throw wrong("half a surrogate pair") }
-            text.append(contentsOf: String(Character(scalar)).utf8)
-        default: throw wrong("an unknown escape")
+            return code
         }
-    }
-
-    private mutating func hex4() throws -> UInt32 {
-        var code: UInt32 = 0
-        for _ in 0..<4 {
-            guard let b = next, let digit = Character(Unicode.Scalar(b)).hexDigitValue else { throw wrong("a bad \\u escape") }
-            code = code << 4 + UInt32(digit)
-            at += 1
-        }
-        return code
     }
 }
 

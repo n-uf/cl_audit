@@ -38,28 +38,30 @@ enum IconStyle: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// Icon styles in three families, for the two-level picker in the settings window.
-enum IconFamily: String, CaseIterable, Identifiable {
-    case classic, panels, status
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .classic: return "Classic"
-        case .panels: return "Like the panels"
-        case .status: return "Status colours"
-        }
-    }
-    var styles: [IconStyle] {
-        switch self {
-        case .classic: return [.bars, .rings, .number]
-        case .panels: return [.twinRings, .segmented, .pace]
-        case .status: return [.statusTile, .gauge, .worst, .statusBar, .thinBars, .batteries, .gaugeBar]
-        }
-    }
-}
+typealias IconFamily = IconStyle.Family
 
 extension IconStyle {
-    var family: IconFamily { IconFamily.allCases.first { $0.styles.contains(self) } ?? .classic }
+    /// Icon styles in three families, for the two-level picker in the settings window.
+    enum Family: String, CaseIterable, Identifiable {
+        case classic, panels, status
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .classic: return "Classic"
+            case .panels: return "Like the panels"
+            case .status: return "Status colours"
+            }
+        }
+        var styles: [IconStyle] {
+            switch self {
+            case .classic: return [.bars, .rings, .number]
+            case .panels: return [.twinRings, .segmented, .pace]
+            case .status: return [.statusTile, .gauge, .worst, .statusBar, .thinBars, .batteries, .gaugeBar]
+            }
+        }
+    }
+
+    var family: Family { Family.allCases.first { $0.styles.contains(self) } ?? .classic }
     /// Short name for the segmented picker.
     var shortTitle: String {
         switch self {
