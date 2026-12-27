@@ -50,7 +50,7 @@
 #             (none from too little history), the timeline (a full account's reset brings back 0, a cancelled end, several weekly
 #             resets, short or covered), the renewal estimate (the 31st into a short month, a typed date, no billing, a team
 #             seat), this month's spend, the prefs' bytes, and the record's new fields; no file of the Mac is read
-#   statsfacts the stats card's numbers (Sources/StatsFacts.swift) on fixture replies: streaks across a gap and today still empty,
+#   statsfacts the stats card's numbers (Sources/StatsFactsCompute.swift) on fixture replies: streaks across a gap and today still empty,
 #             daylight-saving days (23 and 25 hours, a zone with no midnight), the peak hour in local time and its ties, the favourite
 #             model and its ties, sessions and messages, the 7 d / 30 d / all periods, the 26-week heatmap's shape, an empty history,
 #             the scanner's session id field, 100,000 replies; no session file of the Mac is read

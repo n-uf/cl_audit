@@ -25,11 +25,16 @@ from typing import Any
 # stands above Installer, AccountRemoval and DockManager. SwitchMarker,
 # LegacyCleanup and what opens Claude (OpenClaude) have files of their own, so
 # the readers and engines no longer reach the screens.
+# Then the flows on a profile's sessions (backup, side files, re-point, restore,
+# the default-profile move) were laid one above the other, over SessionsSupport,
+# FlowGate and SessionsReceipts; the capacity card, the stats and the shared
+# readings left their cycles too. Of the flows' types, four still refer to each
+# other, only through the SideFiles extension in SessionsSideApply.swift.
 # Lower these as cycles and nonisolated(unsafe) occurrences are removed;
 # never raise them.
-CEILING_FILE_SCC = 32
-CEILING_TYPE_SCC = 7
-CEILING_NONISOLATED_UNSAFE = 109
+CEILING_FILE_SCC = 23
+CEILING_TYPE_SCC = 4
+CEILING_NONISOLATED_UNSAFE = 36
 
 TYPE_DECL_KEYWORDS = frozenset(
     {"struct", "enum", "class", "actor", "protocol", "typealias"}
