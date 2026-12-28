@@ -12,7 +12,8 @@
 # It draws the menu bar's and the Dock icons' panels, so it links the screens module and cl_ui, the copy of audit_ui built file by file
 # (build_widget_modules): the linker takes the few files these panels need, and leaves the pages and the charts out. What it holds in the
 # end is read from the built file (scripts/app-report.sh). For size (ship_flags), in the Swift 6 mode, with no warning of it, as the
-# app is, which compiles the same files. (The check suites compile them in the Swift 5 mode, so they keep to what both take.)
+# app is, which compiles the same files. (A few check suites compile a source or two in the Swift 5 mode: such a source keeps to what
+# both take.)
 agent_sources=(
   Sources/AccountBook.swift Sources/AccountList.swift Sources/AccountNames.swift Sources/AccountResolver.swift Sources/Accounts.swift
   Sources/AccountSupport.swift Sources/AccountTypes.swift Sources/AccountView.swift Sources/ActiveProfiles.swift

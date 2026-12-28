@@ -8,6 +8,7 @@
 // first image a suite makes or opens), so a busy moment leaves no image attached. What a program that was stopped leaves is
 // Checks/run.sh's to let go of (support/images.sh).
 import Foundation
+@testable import UsageDockChecks
 
 enum Images {
     /// The waits between tries, in seconds.

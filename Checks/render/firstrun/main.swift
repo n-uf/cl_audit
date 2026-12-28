@@ -6,6 +6,7 @@ import AppKit
 @testable import audit_ui
 import CLUI
 import SwiftUI
+@testable import UsageDockChecks
 
 // a throwaway home: no running cl_audit or agent is told (a distributed notice isn't home-scoped; a check build stops if unset)
 Store.announce = {}; Store.announceStatus = { _ in }

@@ -17,6 +17,7 @@ import audit_ui
 import ClaudeAuth
 import ProfileCore
 import SwiftUI
+@testable import UsageDockChecks
 
 var passed = 0, failed = 0
 func check(_ ok: Bool, _ what: String, line: Int = #line) {

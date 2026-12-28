@@ -19,6 +19,7 @@ import os
 import ProfileCore
 import Runs
 import SwiftUI
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 // a throwaway home: no running cl_audit or agent is told (a distributed notice isn't home-scoped; a check build stops if unset)

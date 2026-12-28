@@ -6,6 +6,7 @@ import CLUI
 import MenuRows
 import ProfileCore
 import SwiftUI
+@testable import UsageDockChecks
 // Stage B1 renders: Settings ▸ a profile ▸ Sessions card, General ▸ Backups; the one-folder model's Switch page in each
 // state, the dashboard card with standby accounts and the Accounts card (ONEFOLDER_ONLY=1: those alone); then the later
 // stages' pages.

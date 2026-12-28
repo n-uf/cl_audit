@@ -11,6 +11,7 @@ import Combine
 import Foundation
 import ProfileCore
 import audit_ui
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }

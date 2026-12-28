@@ -10,6 +10,7 @@ import AppKit
 import audit_ui
 import Foundation
 import ProfileCore
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }
@@ -27,8 +28,9 @@ func off<T>(_ work: @escaping () -> T) -> T {
     done.wait()
     return out!
 }
-typealias Register = SubscriptionRegister
-typealias Legacy = SubscriptionRegister.Legacy
+// (the app's own, not the one of the same name in AgentUsageDirect)
+typealias Register = UsageDockChecks.SubscriptionRegister
+typealias Legacy = Register.Legacy
 var berlin = Calendar(identifier: .gregorian); berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
 func D(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12, _ mi: Int = 0) -> Date { berlin.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: mi))! }
 func secs(_ d: Date) -> String { String(Int(d.timeIntervalSince1970)) }
@@ -202,7 +204,7 @@ MainActor.assumeIsolated {
     check((try! Data(contentsOf: s.file)) == file && (try! Data(contentsOf: s.journal)) == journal, "looked at again, also by a new start: not a byte changes")
 
     // the row says what needs a look
-    func row(_ x: CapacityBilling, _ k: String) -> BillingAccount? { x.source.accounts.first { $0.key == k } }
+    @MainActor func row(_ x: CapacityBilling, _ k: String) -> BillingAccount? { x.source.accounts.first { $0.key == k } }
     check(row(b, torn)?.review?.contains("cancellation was recorded on 3 Dec 2026") == true && row(b, zero)?.review == nil && row(b, zero)?.price == 0 && row(b, zero)?.priceIsDefault == false, "one line in the account's own row (\(row(b, torn)?.review ?? "-"))")
 
     // an edit: a revision of the person's own, and the old form

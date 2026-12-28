@@ -16,6 +16,7 @@ import ClaudeAuth
 import Foundation
 import ProfileCore
 import SwiftUI
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 let home = NSHomeDirectory()

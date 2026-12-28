@@ -2,6 +2,7 @@
 import AddressPrivacy
 @testable import audit_ui
 import SwiftUI
+@testable import UsageDockChecks
 
 /// A saved profile as Settings shows it, never edited.
 func savedProfile(_ e: AccountEntry, _ model: SettingsModel) -> SavedProfile { SavedProfile(entry: e, edit: { _ in }, model: model) }

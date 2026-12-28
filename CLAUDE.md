@@ -62,8 +62,9 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 - Static gates: `./scripts/static-gates.sh` (`ui`, `leaks`, `launcher`, `package`, `net`, `ci`, `dag`) reads the repository only (seconds, no compiler, same on Linux and macOS; `nuf.yaml` declares it for free Linux runners). Remote `$0` macOS offload via `nuf-run --macos` will apply once macOS check sets land in `nuf.yaml` on `main`.
 - Everything that ships is built in the Swift 6 mode, with no warning of it and no `nonisolated(unsafe)`: the app (`UsageDock`, all of
   `Sources/`: `build.sh`), the agent (`UsageDockAgent`, `Agent/AgentMain.swift` and the list in `scripts/agent-program.sh`),
-  `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/`. Only the check suites compile `Sources/` in the Swift 5 mode, so a main-actor
-  type or entry point they call is `@preconcurrency @MainActor`.
+  `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/`. The check suites link `Sources/` as one module built in the Swift 6 mode
+  too (`UsageDockChecks`, compiled once: `Checks/README.md`); their own files are in the Swift 5 mode, so a main-actor type or entry point
+  they call is `@preconcurrency @MainActor`.
   - Models, runners and preferences of the pages are on the main actor; the engines (sessions, backups, scans, the switch, Uninstall, Doctor)
     stay off it, and never `DispatchQueue.main.sync`. What the work asks back of a page's object is one `nonisolated` value behind a lock.
   - Shared state: `OSAllocatedUnfairLock`, `LockedFields`, an `actor` or `@MainActor`; no new `@unchecked Sendable`. What a change replaces is
@@ -71,11 +72,11 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
     otherwise). No closure is called and no file read inside one.
   - `MainActor.assumeIsolated` only where the main thread is certain: a timer of the main run loop, a notice asked for on `queue: .main`,
     the main queue. The program stops there otherwise, and so does a main-actor `@objc` method or delegate macOS calls on another thread:
-    such a one is `nonisolated` (the notifications' answers, `Sources/IconApp.swift`). The suites, in the Swift 5 mode, don't show it.
+    such a one is `nonisolated` (the notifications' answers, `Sources/IconApp.swift`). A suite that gets there stops the same way.
   - Quick typecheck of the four targets of `Package.swift`: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- scripts/package.sh`
   (`Package.swift`; a file added to the tile's or the widget's list goes there too, with a link in `SwiftPM/`:
   `scripts/static-gates.sh package` says what is missing).
-- **Always qualify `Darwin.` on POSIX syscalls (`Darwin.poll`, `Darwin.read`, `Darwin.mkdir`, etc.) in `Sources/*.swift`:** test suites (`Checks/*/main.swift`) compile into the same module and declare top-level `let` bindings (`let poll`, `let read`) that shadow bare C calls.
+- **Always qualify `Darwin.` on POSIX syscalls (`Darwin.poll`, `Darwin.read`, `Darwin.mkdir`, etc.) in `Sources/*.swift`:** the suites that compile a few sources into their own module (`storage`, `storagecas`) declare top-level names there, and one like `let read` would shadow a bare C call.
 - cl_kit, cl_ui and agent-usage can each be a local checkout for a try: `CL_KIT_LOCAL`, `CL_UI_LOCAL`, `AGENT_USAGE_LOCAL`
   (`scripts/modules.sh`, `scripts/agent-usage.sh`). Such a build is never installed or released.
 - Edit tracked files with the editor tool, not sed or scripted rewrites.

@@ -9,6 +9,7 @@ import AppKit
 @testable import audit_ui
 import ProfileCore
 import SwiftUI
+@testable import UsageDockChecks
 
 var passed = 0, failed = 0
 func check(_ ok: Bool, _ what: String, file: String = #fileID, line: Int = #line) {

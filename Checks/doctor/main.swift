@@ -15,6 +15,7 @@ import Foundation
 import os
 import ProfileCore
 import ServiceManagement
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }

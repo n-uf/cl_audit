@@ -9,6 +9,7 @@ import AppLifecycle
 @testable import audit_ui
 import Foundation
 import os
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }

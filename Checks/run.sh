@@ -3,8 +3,9 @@
 #
 #   Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|retention|setup|window|move|resume|sidefiles|claudestatus|limithistory|capacity|statsfacts|contract|exchange|register|removal|profiles|updates|doctor|storage|storagecas|toolprofiles|auditipc|auditstore|dockbatcher|iconhostintegrity|toolcollector|render|scan|gallery|uiguard|launcher|audit_ui|all] [--volume] [--no-build] [--clean]
 #
-#   --clean   remove the built modules first (Checks/.work/kit-modules), so every module is compiled again (they're kept
-#             between runs otherwise, each skipped while its content stamp matches: scripts/modules.sh)
+#   --clean   remove the built modules first (Checks/.work/kit-modules, and the app's sources as a module in Checks/.work/app-modules),
+#             so every one is compiled again (they're kept between runs otherwise, each skipped while its content stamp matches:
+#             scripts/modules.sh)
 #
 #   kit       the shared modules' own suites (ProfileCore, Runs, ClaudeAuth, ClaudeSignIn, AddressPrivacy: how a hidden address is
 #             drawn, spoken and put in a sentence, and MenuRows): the vendored cl_kit tag's Checks/run.sh, on Vendor/cl_kit-<tag>/
@@ -226,10 +227,11 @@ guard_for() {
          "DIRHELPER_USER_DIR_SUFFIX=cl_audit-checks-$$" "TMPDIR=$suite_temp/")
 }
 
-# the app's sources without its own main.swift, plus the widget views the app compiles in
+# the app's sources without its own main.swift, plus the widget views and the Dock tile plug-in's sources the app compiles in: what the
+# app suites check, compiled once for all of them (build_app_lib below)
 srcs=()
 for f in "$APP"/Sources/*.swift; do [[ "$(basename "$f")" == main.swift ]] || srcs+=("$f"); done
-srcs+=("$APP/Widget/WidgetViews.swift" "$APP/Widget/CapacityWidgetFeed.swift")
+srcs+=("$APP/Widget/WidgetViews.swift" "$APP/Widget/CapacityWidgetFeed.swift" "$APP"/DockTile/*.swift)
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
             -framework UserNotifications -framework WidgetKit)
 
@@ -240,7 +242,7 @@ repo="$APP"
 . "$APP/scripts/dock-programs.sh"
 . "$APP/scripts/isolation.sh"
 # the agent-usage library the app's usage logic runs in (Vendor/AGENT_USAGE): fetched when missing, sha256 checked, then linked into every
-# program that compiles the app's sources (compile() below). AGENT_USAGE_LOCAL=<dir>: that build instead, said loudly (scripts/agent-usage.sh)
+# program that holds the app's sources (compile() below). AGENT_USAGE_LOCAL=<dir>: that build instead, said loudly (scripts/agent-usage.sh)
 "$APP/scripts/vendor.sh" --check usage >&2 || exit 1
 . "$APP/scripts/agent-usage.sh" || exit 1
 MODS="$WORK/kit-modules"
@@ -260,7 +262,7 @@ build_kit() {
     return 0
   fi
   local t0 st=0; t0="$(date +%s)"
-  if [[ $clean -eq 1 ]]; then echo "removing the built modules ($MODS)…"; /usr/bin/lockf -k "$LOCK" rm -rf "$MODS"; fi
+  if [[ $clean -eq 1 ]]; then echo "removing the built modules ($MODS, $APP_MODS)…"; /usr/bin/lockf -k "$LOCK" rm -rf "$MODS" "$APP_MODS"; fi
   /usr/bin/lockf -k "$LOCK" bash -c 'repo="$1"; . "$1/scripts/modules.sh" || exit 1
     build_modules "$2" -Onone -enable-testing || exit 1
     build_direct "$2" -Onone -enable-testing || exit 1
@@ -275,11 +277,43 @@ build_kit() {
   echo "modules ready in $(( $(date +%s) - t0 )) s"
   return $st
 }
-needs_kit=0
+# The app's sources as one module, UsageDockChecks, which every app suite imports (@testable) and links: compiled once, in the Swift 6
+# mode as the app itself is, so what stops the app there (a main-actor closure called on another thread) stops a suite too. With the
+# suites' -D flags: CL_AUDIT_CHECKS, with which Store.announce / announceStatus stop the suite unless it silences them, so no suite can
+# post the real config-changed or status-changed notice, which reaches every process of the user, the operator's cl_audit and agent
+# too; CL_AUDIT_TESTING, the seams only a test build has (a copy, a claim or a tool made to fail), each doing nothing until a suite sets it.
+# Kept between runs like the modules, skipped while its content stamp (module_stamp, scripts/modules.sh) matches: its sources, flags and
+# compiler, the stamps of the modules it imports, and the agent-usage library it is linked with.
+APP_MODS="$WORK/app-modules"
+build_app_lib() {
+  [[ $build -eq 1 ]] || return 0      # (--no-build runs the suites' programs as they are)
+  local flags=(-Onone -swift-version 6 -target arm64-apple-macos14.0 -parse-as-library -enable-testing -D STAGE3 -D CL_AUDIT_CHECKS -D CL_AUDIT_TESTING)
+  local t0 stamp usage; t0="$(date +%s)"
+  usage="$(shasum -a 256 < "$usage_lib")" || return 1
+  stamp="$(printf '%s\n' "${srcs[@]}" | module_stamp UsageDockChecks "$MODS" "${flags[*]} agent-usage $usage_ident ${usage%% *}" \
+    kit direct privacy menurows cl_ui $(local_modules))"
+  if module_fresh app "$APP_MODS" "$stamp" libUsageDockChecks.a UsageDockChecks.swiftmodule; then
+    echo "UsageDockChecks (the app's sources): unchanged, skipped"; return 0
+  fi
+  echo "compiling UsageDockChecks (the app's sources)…"
+  mkdir -p "$APP_MODS"
+  # (both go first: a compile that failed leaves no stamp, and no library of an earlier one)
+  rm -f "$APP_MODS/app.stamp" "$APP_MODS/libUsageDockChecks.a"
+  /usr/bin/lockf -k "$LOCK" swiftc "${flags[@]}" -module-name UsageDockChecks -emit-module -emit-module-path "$APP_MODS/UsageDockChecks.swiftmodule" \
+    -emit-library -static -o "$APP_MODS/libUsageDockChecks.a" "${srcs[@]}" -I "$MODS" > "$APP_MODS/build.log" 2>&1 \
+    || { grep -E "error" "$APP_MODS/build.log" >&2; echo "compile failed: UsageDockChecks (all it said: $APP_MODS/build.log)" >&2; return 1; }
+  printf '%s\n' "$stamp" > "$APP_MODS/app.stamp"
+  echo "UsageDockChecks ready in $(( $(date +%s) - t0 )) s"
+}
+# which of the two the named suites need (a suite not named here gets both)
+needs_kit=0; needs_app_lib=0
 for s in "${suites[@]}"; do
   case "$s" in
     toolprofiles|auditipc|auditstore|dockbatcher|iconhostintegrity|toolcollector) ;;
-    *) needs_kit=1; break ;;
+    kit|uiguard|launcher|audit_ui|gallery|storage|storagecas) needs_kit=1 ;;
+    *) needs_kit=1
+       # (one that will be skipped for want of CL_AUDIT_DISTURB needs nothing)
+       if [[ $disturb -eq 1 ]] || ! disturbs "$s" >/dev/null; then needs_app_lib=1; fi ;;
   esac
 done
 # The gallery alone needs cl_ui and nothing else: its own folder, only that module built (the same stamped recipe)
@@ -300,19 +334,24 @@ elif [[ $needs_kit -eq 0 ]]; then
   :
 else
   build_kit || exit 1
+  [[ $needs_app_lib -eq 0 ]] || build_app_lib || exit 1
 fi
 local_lib=(); while IFS= read -r f; do local_lib+=("$f"); done < <(local_modules_link "$MODS")   # (before the kit's)
 
-# compile BIN MAIN...: through the build lock; a failed compile must not leave the last binary to run
-# (-D CL_AUDIT_CHECKS: Store.announce / announceStatus stop the suite unless it silences them, so no suite can post the real
-# config-changed or status-changed notice, which reaches every process of the user, the operator's cl_audit and agent too)
+# compile BIN MAIN...: a suite's own files, in the Swift 5 mode, linked with UsageDockChecks; through the build lock. A failed compile
+# must not leave the last binary to run
+# (-force_load: the whole of the module, as when a suite compiled the sources itself. The linker would leave out a file nothing names, and
+# with it a conformance only a cast asks for; and docktile looks for what the app's code holds in its own program)
 compile() {
-  local bin="$1"; shift
+  local bin="$1" t0; shift
   [[ $build -eq 1 ]] || { [[ -x "$bin" ]] || { echo "no binary at $bin (run without --no-build)" >&2; return 1; }; return 0; }
+  t0="$(date +%s)"
   rm -f "$bin"
   /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos14.0 \
-    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "${srcs[@]}" "$@" ${local_lib[@]+"${local_lib[@]}"} "${app_lib[@]}" "${usage_link[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
+    -o "$bin" -D STAGE3 -D CL_AUDIT_CHECKS "$@" -I "$APP_MODS" -Xlinker -force_load -Xlinker "$APP_MODS/libUsageDockChecks.a" \
+    ${local_lib[@]+"${local_lib[@]}"} "${app_lib[@]}" "${usage_link[@]}" "${frameworks[@]}" 2>&1 | grep -E "error" || true
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
+  echo "${bin##*/} compiled in $(( $(date +%s) - t0 )) s"
 }
 
 # fresh_home DIR: DIR must be Checks/.work/<suite>/home (or below render/); it is emptied and made again
@@ -425,8 +464,7 @@ run_signin() {
 
 run_backup() {
   local dir="$WORK/backup"; mkdir -p "$dir"
-  # (-D CL_AUDIT_TESTING: the import's claim of its work folder can be made to fail, a seam only a test build has)
-  compile "$dir/cl_audit-checks-backup" "$HERE/backup/main.swift" "$HERE/support/Images.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-backup" "$HERE/backup/main.swift" "$HERE/support/Images.swift" || return 1
   # the suite reads the hostile-zip maker and the zlib probe zips next to its home
   cp "$HERE/backup/mkzips.py" "$dir/mkzips.py"
   fresh_home "$dir/other/backup-test/home"; fresh_home "$dir/other-tz/backup-test/home"   # the child roles' homes (under .work only)
@@ -449,15 +487,14 @@ run_backup() {
 
 run_surfaces() {
   local dir="$WORK/surfaces"; mkdir -p "$dir"
-  # (-D CL_AUDIT_TESTING: the sign-in window's login guard can be given a process table of the suite's own, a seam only a test build has)
-  compile "$dir/cl_audit-checks-surfaces" "$HERE/surfaces/main.swift" "$HERE/support/Pages.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-surfaces" "$HERE/surfaces/main.swift" "$HERE/support/Pages.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-surfaces"
 }
 
 # the Dock tile plug-in, its scenarios each in a sandboxed child of the suite (Checks/docktile/main.swift)
 run_docktile() {
   local dir="$WORK/docktile"; mkdir -p "$dir"
-  compile "$dir/cl_audit-checks-docktile" "$HERE/docktile/main.swift" "$APP"/DockTile/*.swift || return 1
+  compile "$dir/cl_audit-checks-docktile" "$HERE/docktile/main.swift" || return 1
   # it runs outside the guard and its children post real notices: under names of this run's own, which nothing else on the Mac hears
   # (NoticeNames, Sources/PluginProfile.swift). The suite refuses to start without
   local -x CL_AUDIT_NOTICE_PREFIX="test.$$." CL_AUDIT_EXCHANGE_NOTICE_PREFIX="test.$$."
@@ -534,8 +571,7 @@ run_claudestatus() {
 
 run_accounts() {
   local dir="$WORK/accounts"; mkdir -p "$dir"
-  # (-D CL_AUDIT_TESTING: a scheduled-tasks backup and a task file's put-back can be made to fail, seams only a test build has)
-  compile "$dir/cl_audit-checks-accounts" "$HERE/accounts/main.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-accounts" "$HERE/accounts/main.swift" || return 1
   run_binary "$dir" "$dir/cl_audit-checks-accounts"
 }
 
@@ -555,9 +591,7 @@ run_retention() {
 # the setup suite: Claude Code's setup in Export, Import, Backup and Restore; the hostile-zip maker is read next to its home
 run_setup() {
   local dir="$WORK/setup"; mkdir -p "$dir"
-  # (-D CL_AUDIT_TESTING: an export's setup file can be made to go missing at its copy, and hdiutil be a stand-in: seams only
-  # a test build has)
-  compile "$dir/cl_audit-checks-setup" "$HERE/setup/main.swift" "$HERE/support/Images.swift" -D CL_AUDIT_TESTING || return 1
+  compile "$dir/cl_audit-checks-setup" "$HERE/setup/main.swift" "$HERE/support/Images.swift" || return 1
   cp "$HERE/setup/mkhostile.py" "$dir/mkhostile.py"
   run_binary "$dir" "$dir/cl_audit-checks-setup"
 }
@@ -795,8 +829,7 @@ run_render() {
   local status=0 dir
   dir="$WORK/render/pages"; mkdir -p "$dir"
   rm -rf "$dir/raw" "$dir/out"; mkdir -p "$dir/raw" "$dir/out"
-  # (-D CL_AUDIT_TESTING: the render opens the setup row's list from the start, a seam only a test build has)
-  if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" "$HERE/support/Pages.swift" "$HERE/support/Images.swift" -D CL_AUDIT_TESTING; then
+  if compile "$dir/cl_audit-checks-render-pages" "$HERE/render/pages/main.swift" "$HERE/support/Pages.swift" "$HERE/support/Images.swift"; then
     # (-AppleLocale/-AppleLanguages: the pictures read the same whatever the Mac's region is, "21 Dec" and not "21. Dec" on an en_DE Mac;
     #  the capacity card and the billing pages format with the process's locale, and only a launch argument sets it, not a default set at run time)
     run_binary "$dir" "$dir/cl_audit-checks-render-pages" "$dir/raw" -AppleLocale en_GB -AppleLanguages "(en-GB)" || status=$?

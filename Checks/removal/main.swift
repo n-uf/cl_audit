@@ -10,6 +10,7 @@ import AppLifecycle
 import Foundation
 import ProfileCore
 import Runs
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }
