@@ -1,8 +1,8 @@
 # Checks
 
-The check suites of cl_audit: programs that compile the app's own sources (without its `main.swift`) together with a suite's
-`main.swift`, run in a throwaway home and print `ok:` or `FAIL:` per check. They are not part of the app and not built by
-`build.sh`. `run.sh` first builds the shared modules (cl_kit's, from the vendored tag in `Vendor/cl_kit-<tag>/`, and cl_ui's, from
+The check suites of cl_audit: programs made of a suite's `main.swift` and the app's own sources (without its `main.swift`), run in
+a throwaway home and print `ok:` or `FAIL:` per check. They are not part of the app and not built by `build.sh`. The app's sources
+are compiled once for all of them, as described below. `run.sh` first builds the shared modules (cl_kit's, from the vendored tag in `Vendor/cl_kit-<tag>/`, and cl_ui's, from
 `Vendor/cl_ui-<tag>/`, or from the checkouts `CL_KIT_LOCAL` and `CL_UI_LOCAL` name, with testing on) into `Checks/.work/kit-modules`, which every app suite links. The modules' own
 suites are cl_kit's: the `kit` suite runs the vendored copy's `Checks/run.sh` (its README lists them). What cl_audit took
 back from the kit (26.11.10: the reader, the status record, the usage replies, the account book, finding accounts, the
@@ -16,8 +16,20 @@ Checks/run.sh [kit|reader|signin|backup|surfaces|docktile|accounts|firstrun|rete
 (`Checks/run.sh --help` lists them all, each with what it does.) On GitHub every pull request runs them in four shards, but for
 `surfaces`: `.github/workflows/ci.yml`. The checks that only read the repository also run on Linux: `scripts/static-gates.sh`.
 
-The suites are heavy (a compile of all the sources, then minutes of runs): run them through a heavy-work queue if your
-machine has one.
+The suites are heavy (a compile of all the sources when one changed, then minutes of runs): run them through a heavy-work queue if
+your machine has one.
+
+**The app's sources, compiled once.** `run.sh` builds `Sources/` (without `main.swift`), the widget views and the Dock tile plug-in's
+sources into one static module, `UsageDockChecks`, in `Checks/.work/app-modules`; every app suite says `@testable import UsageDockChecks`
+and links it, so only the suite's own files are compiled per suite (seconds). The module is kept between runs and skipped while its
+content stamp matches: the sources, the flags, the compiler, the shared modules and the agent-usage library. `--clean` removes it with
+the shared modules, and a compile that fails leaves neither a stamp nor a library. The suites that need no app source, or only a few
+files of it (`kit`, `audit_ui`, `storage`, `storagecas`, `toolprofiles` …), don't build it.
+
+It is built in the Swift 6 mode, as the app is, so a main-actor method or closure of the app's that is called on another thread stops
+the suite (`Trace/BPT trap`) as it would stop the app. The suites' own files are in the Swift 5 mode. Every seam only a test build has
+(`CL_AUDIT_TESTING`) is in it for every suite, and does nothing until a suite sets it. A name that both the app and a shared module
+declare is ambiguous in a suite that imports both: say which one with a `typealias` (`UsageDockChecks.PlanFacts`, in `reader`).
 
 | Suite | What it covers | Checks |
 |---|---|---|
@@ -170,7 +182,7 @@ tools/secretscan/       prints the files (or, with --lines, the lines) in which 
 tools/leakscan.py       refuses real addresses, ids, personal paths, your own word list, and key shapes (through tools/secretscan,
                         named by $SECRETSCAN: no pattern of its own; without the tool it doesn't run)
 tools/replay/           rebuilds files from Claude Code session transcripts without running anything recorded
-.work/                  homes, binaries, volumes and pictures (ignored by git)
+.work/                  the built modules (kit-modules, app-modules), homes, binaries, volumes and pictures (ignored by git)
 ```
 
 ## Adding a stage

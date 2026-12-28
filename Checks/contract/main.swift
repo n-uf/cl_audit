@@ -12,6 +12,7 @@
 import AppKit
 import Foundation
 import ProfileCore
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 let home = NSHomeDirectory()

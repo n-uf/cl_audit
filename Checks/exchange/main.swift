@@ -13,6 +13,7 @@ import audit_ui
 import ClaudeAuth
 import Foundation
 import ProfileCore
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }

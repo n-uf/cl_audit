@@ -9,6 +9,7 @@ import AppKit
 import audit_ui
 import Foundation
 import ProfileCore
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 Store.announce = {}; Store.announceStatus = { _ in }

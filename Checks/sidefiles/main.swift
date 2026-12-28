@@ -16,6 +16,7 @@ import AppKit
 import ClaudeAuth
 import Foundation
 import ProfileCore
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 let role = ProcessInfo.processInfo.environment["SIDE_ROLE"] ?? "a"

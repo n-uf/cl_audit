@@ -15,7 +15,7 @@
 #
 # The app calls the library through cl_kit's AgentUsageExchange and AgentUsageDirect only, which are compiled against the kit's own copies of the
 # headers: a library with other headers is refused here. Linked into the app and its agent (scripts/agent-program.sh) and into the
-# check programs, which compile the app's sources; never into the widget, the Dock tile plug-in or the Dock icon host.
+# check programs, which hold the app's sources; never into the widget, the Dock tile plug-in or the Dock icon host.
 
 if [ -n "${AGENT_USAGE_LOCAL:-}" ]; then
   usage_dir="$(cd "$AGENT_USAGE_LOCAL" 2>/dev/null && pwd)" || { echo "AGENT_USAGE_LOCAL=$AGENT_USAGE_LOCAL is not a folder" >&2; return 1; }

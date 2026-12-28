@@ -6,6 +6,7 @@
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/statsfacts/home (Checks/run.sh sets and guards it). Fake data
 // only: made-up ids and project names. No session file of the Mac is read.
 import Foundation
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 let home = NSHomeDirectory()

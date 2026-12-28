@@ -7,6 +7,7 @@
 //                                           render/atlas.py ask for (they carry no key patterns of their own; $SECRETSCAN names
 //                                           this tool for them)
 import Foundation
+@testable import UsageDockChecks
 
 var args = Array(CommandLine.arguments.dropFirst())
 let byLine = args.first == "--lines"

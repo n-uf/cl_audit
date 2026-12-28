@@ -2,6 +2,7 @@ import AddressPrivacy
 import AppKit
 import audit_ui
 import ProfileCore
+@testable import UsageDockChecks
 // Checks for the sessions backups (SessionsBackup.swift) and the switch that makes one. Runs in a throwaway home
 // (CFFIXED_USER_HOME); made-up profiles, example.com addresses, made-up ids. Never touches real data.
 

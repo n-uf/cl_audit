@@ -21,6 +21,9 @@ import CLUI
 import Foundation
 import ProfileCore
 @testable import ClaudeAuth
+@testable import UsageDockChecks
+
+typealias PlanFacts = UsageDockChecks.PlanFacts      // (the app's own, not the one of the same name in AgentUsageDirect)
 
 setbuf(stdout, nil)
 let home = NSHomeDirectory()

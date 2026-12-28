@@ -22,6 +22,7 @@ import AppKit
 @testable import audit_ui
 import CLUI
 import ProfileCore
+@testable import UsageDockChecks
 
 setbuf(stdout, nil)
 // a throwaway home: no running cl_audit or agent is told (a distributed notice isn't home-scoped; a check build stops if unset)

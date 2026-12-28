@@ -8,6 +8,7 @@ import ProfileCore
 import ClaudeAuth
 import ClaudeHooks
 import Runs
+@testable import UsageDockChecks
 // Checks for "the agent notices a changed sign-in" and the profile's accounts. Runs in a throwaway home
 // (CFFIXED_USER_HOME); throwaway profiles and fake .claude.json files only. Never touches a real profile.
 // Laid out as one block per stage (a `// MARK:` or `// --- stage X ---` line, then a `do { … }`, inside `#if STAGE3` where it
