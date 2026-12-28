@@ -1,11 +1,11 @@
 cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit and SwiftUI, built with plain `swiftc`
 (`build.sh`); no Xcode project. `Package.swift` is for editors and quick typechecks only and ships nothing. The shared kit is vendored in `Vendor/cl_kit-<tag>/` and never edited.
 
-## UI: all UI is in the UI module, none in `Sources/` (operator's standing rule, 2026-12-02; empty since 2026-12-23)
+## UI: all UI is in the UI module, none in `Sources/` or `Agent/` (operator's standing rule, 2026-12-02; empty since 2026-12-23)
 
 - All UI is in `Modules/audit_ui/`, a Swift module named `audit_ui` (internal modules take plain names; only a library is
-  `cl_*`, as `cl_ui`). `Sources/` has no view, panel, window, menu, button style, layer or AppKit view class, and no file there
-  imports SwiftUI, with no exceptions. The name is the one variable `ui_module_name` in `scripts/ui-module.sh`.
+  `cl_*`, as `cl_ui`). `Sources/` and `Agent/` have no view, panel, window, menu, button style, layer or AppKit view class, and no file
+  in them imports SwiftUI, with no exceptions. The name is the one variable `ui_module_name` in `scripts/ui-module.sh`.
 - A view in the module takes values and closures, never a singleton and never a whole app model: the app passes in what it
   shows and what to do (`Feed<Value>`, ProfileCore's, carries a live value the app sets; `LiveValue` one it works out from its own
   objects when the view asks; `LiveOwner` keeps an object of the app's as long as the view). The app's side is an `extension` of the
@@ -23,7 +23,7 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   imports SwiftUI. There is no list of allowed ones and no key that makes one: the old list, `scripts/ui-legacy.txt`, fails the
   build if it comes back. It judges the tree alone, whatever main holds. `Checks/run.sh uiguard` proves the guard, with no
   compile; `scripts/ui-guard.sh --list` prints what `Sources/` and `Agent/` hold (nothing).
-- What the guard can't see: UI put together in `Sources/` from plain AppKit objects, with no class of its own (labels added to a
+- What the guard can't see: UI put together in `Sources/` or `Agent/` from plain AppKit objects, with no class of its own (labels added to a
   view by hand). Review catches it, not the build. It still belongs in `audit_ui`.
 - Not scanned, exempt: `Widget/WidgetViews.swift`, `DockTile/Plugin.swift` and `DockTile/TileView.swift` (the AppKit view a tile is
   drawn in, the plug-in's and the Dock icon apps'). They are separate targets (the widget extension, the Dock tile plug-in that runs in
@@ -63,8 +63,10 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 - Everything that ships is built in the Swift 6 mode, with no warning of it and no `nonisolated(unsafe)`: the app (`UsageDock`, all of
   `Sources/`: `build.sh`), the agent (`UsageDockAgent`, `Agent/AgentMain.swift` and the list in `scripts/agent-program.sh`),
   `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/`. The check suites link `Sources/` as one module built in the Swift 6 mode
-  too (`UsageDockChecks`, compiled once: `Checks/README.md`); their own files are in the Swift 5 mode, so a main-actor type or entry point
-  they call is `@preconcurrency @MainActor`.
+  too (`UsageDockChecks`, compiled once: `Checks/README.md`); the own files of the suites that link it (`compile()` in `Checks/run.sh`)
+  are in the Swift 5 mode, so a main-actor type or entry point they call is `@preconcurrency @MainActor`. The standalone suites that
+  compile a few sources of their own (`storage`, `storagecas`, `toolprofiles`, `auditipc`, `auditstore`, `dockbatcher`,
+  `iconhostintegrity`, `toolcollector`) are built in the Swift 6 mode, suite files and all.
   - Models, runners and preferences of the pages are on the main actor; the engines (sessions, backups, scans, the switch, Uninstall, Doctor)
     stay off it, and never `DispatchQueue.main.sync`. What the work asks back of a page's object is one `nonisolated` value behind a lock.
   - Shared state: `OSAllocatedUnfairLock`, `LockedFields`, an `actor` or `@MainActor`; no new `@unchecked Sendable`. What a change replaces is

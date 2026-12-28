@@ -63,7 +63,11 @@ _ = NSApplication.shared
     return (d.model(), d.detailsInfo(), d.profileMenu())
 }
 /// The Dock panel of a profile as the agent builds it (DockIconPanel's detailsInfo), for the blocks that aren't main-actor isolated.
-func dockPanelOf(_ e: AccountEntry, _ s: ProfileShow) -> DetailsInfo { MainActor.assumeIsolated { dockOf(e, s).panel } }
+func dockPanelOf(_ e: AccountEntry, _ s: ProfileShow) -> DetailsInfo {
+    var panel: DetailsInfo?      // (set from inside: DetailsInfo isn't Sendable, so it can't be what assumeIsolated returns)
+    MainActor.assumeIsolated { panel = dockOf(e, s).panel }
+    return panel!
+}
 /// The menu bar icon's menu of a profile, as the agent builds it (MenuBarItems.menuNeedsUpdate).
 @MainActor func menuBarMenu(_ s: ProfileShow) -> NSMenu {
     let items = MenuBarItems(profiles: { [MenuBarItems.Profile(show: s)] }, refresh: { _ in })
@@ -5422,14 +5426,15 @@ MainActor.assumeIsolated {
 
     // 2. a read that lands a moment after the last one is taken at the end of the throttle (one, however many notices)
     do {
-        var t = now, reads = 0, lab = 0.0
+        var t = now, reads = 0
+        let lab = OSAllocatedUnfairLock(initialState: 0.0)
         let b = CapacityBilling(defaults: store, calendar: utc, clock: { t }, gather: {
             reads += 1
-            return [input("p-a", "Work", 1, week: 40, at: now), input("p-b", "Lab", 2, week: lab, at: now)]
+            return [input("p-a", "Work", 1, week: 40, at: now), input("p-b", "Lab", 2, week: lab.withLock { $0 }, at: now)]
         })
         b.shown()
         check(reads == 1 && b.card.value.total == "160%", "first read: Work 60% left + Lab full (\(b.card.value.total ?? "-"))")
-        t = now.addingTimeInterval(3); lab = 80
+        t = now.addingTimeInterval(3); lab.withLock { $0 = 80 }
         b.profilesChanged(force: false)
         for _ in 0..<4 { b.profilesChanged(force: false) }
         check(reads == 1, "a notice within 5 s of the last gathering reads nothing at once")
@@ -5442,14 +5447,15 @@ MainActor.assumeIsolated {
 
     // 4. a window nobody can see does no work: no read, no re-wording; what changed is taken when it can be seen again
     do {
-        var seenNow = true, reads = 0, lab = 0.0
+        var seenNow = true, reads = 0
+        let lab = OSAllocatedUnfairLock(initialState: 0.0)
         let b = CapacityBilling(defaults: store, calendar: utc, clock: { now }, gather: {
             reads += 1
-            return [input("p-a", "Work", 1, week: 40, at: now), input("p-b", "Lab", 2, week: lab, at: now)]
+            return [input("p-a", "Work", 1, week: 40, at: now), input("p-b", "Lab", 2, week: lab.withLock { $0 }, at: now)]
         })
         b.seen = { seenNow }
         b.shown()
-        seenNow = false; lab = 90
+        seenNow = false; lab.withLock { $0 = 90 }
         let r = reads, p = b.pushes
         b.profilesChanged(force: true); b.profilesChanged(force: false)
         check(reads == r, "window closed: a changed profile reads no file (\(reads) reads, from \(r))")

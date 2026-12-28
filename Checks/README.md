@@ -27,7 +27,8 @@ the shared modules, and a compile that fails leaves neither a stamp nor a librar
 files of it (`kit`, `audit_ui`, `storage`, `storagecas`, `toolprofiles` …), don't build it.
 
 It is built in the Swift 6 mode, as the app is, so a main-actor method or closure of the app's that is called on another thread stops
-the suite (`Trace/BPT trap`) as it would stop the app. The suites' own files are in the Swift 5 mode. Every seam only a test build has
+the suite (`Trace/BPT trap`) as it would stop the app. The own files of the suites that link it are in the Swift 5 mode; the standalone
+suites that compile a few sources of their own (`storage`, `storagecas`, `toolprofiles` …) are in the Swift 6 mode. Every seam only a test build has
 (`CL_AUDIT_TESTING`) is in it for every suite, and does nothing until a suite sets it. A name that both the app and a shared module
 declare is ambiguous in a suite that imports both: say which one with a `typealias` (`UsageDockChecks.PlanFacts`, in `reader`).
 
