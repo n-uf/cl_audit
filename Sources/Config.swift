@@ -46,9 +46,82 @@ enum Store {
     /// The profiles exactly as the file has them (nothing tidied), or nil when it can't be read.
     static func loadRaw() -> [AccountEntry]? { loadFile()?.accounts }
 
-    private static func loadFile() -> ConfigFile? {
-        guard let data = try? Data(contentsOf: configURL) else { return nil }
-        return try? JSONDecoder().decode(ConfigFile.self, from: data)
+    /// The file at `url` (the profiles file) decoded, or nil when it's missing or can't be read. Decoded once for each written state of
+    /// it: while a `stat` of it says nothing changed, the last answer is given again, with the file not even opened. `fresh`: read and
+    /// decoded whatever is held, for whoever writes the file back. A file that can't be read is never held.
+    static func loadFile(fresh: Bool = false, at url: URL = configURL) -> ConfigFile? {
+        let path = url.path
+        if !fresh {
+            var st = stat()
+            guard stat(path, &st) == 0 else { forget(path); return nil }      // (unqualified: `Darwin.stat` names the struct)
+            let now = Generation(path: path, st)
+            if let file = cache.withLock({ $0.held?.generation == now ? $0.held?.file : nil }) { return file }
+        }
+        return decodeFile(path)
+    }
+
+    /// How many times `loadFile` has decoded a file: for the checks.
+    static var decodeCount: Int { cache.withLock { $0.decodes } }
+
+    /// One written state of a file: another file put in its place has another inode, a write in place other times or another size.
+    private struct Generation: Equatable, Sendable {
+        let path: String
+        let device: dev_t
+        let inode: ino_t
+        let mtimeSec: Int, mtimeNsec: Int
+        let ctimeSec: Int, ctimeNsec: Int
+        let size: off_t
+
+        init(path: String, _ st: Darwin.stat) {
+            self.path = path
+            device = st.st_dev
+            inode = st.st_ino
+            mtimeSec = st.st_mtimespec.tv_sec
+            mtimeNsec = st.st_mtimespec.tv_nsec
+            ctimeSec = st.st_ctimespec.tv_sec
+            ctimeNsec = st.st_ctimespec.tv_nsec
+            size = st.st_size
+        }
+    }
+
+    private struct Held: Sendable {
+        let generation: Generation
+        let file: ConfigFile
+    }
+
+    /// The lock guards only this: a file is looked at, read and decoded outside it, and what is replaced is let go of outside it.
+    private static let cache = OSAllocatedUnfairLock<(held: Held?, decodes: Int)>(initialState: (nil, 0))
+
+    /// The file read and decoded through one descriptor, so the state it is held under is that of the very bytes decoded (one
+    /// written over it meanwhile is another state: the next look reads that). Opened non-blocking: a FIFO in its place says
+    /// nothing, it doesn't hang the reader.
+    private static func decodeFile(_ path: String) -> ConfigFile? {
+        let fd = Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { forget(path); return nil }
+        defer { _ = Darwin.close(fd) }
+        var st = Darwin.stat()
+        guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+              let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd(),
+              let file = try? JSONDecoder().decode(ConfigFile.self, from: data) else { forget(path); return nil }
+        let held = Held(generation: Generation(path: path, st), file: file)
+        let old = cache.withLock { now -> Held? in
+            let was = now.held
+            now.held = held
+            now.decodes += 1
+            return was
+        }
+        withExtendedLifetime(old) {}
+        return file
+    }
+
+    /// Lets go of what is held of the file at `path`.
+    private static func forget(_ path: String) {
+        let old = cache.withLock { now -> Held? in
+            guard let was = now.held, was.generation.path == path else { return nil }
+            now.held = nil
+            return was
+        }
+        withExtendedLifetime(old) {}
     }
 
     /// The profiles, only when every entry of the file could be read; nil otherwise. For whoever takes away what belongs to no profile: a
@@ -145,7 +218,7 @@ enum Store {
         }
         defer { lock.release() }
         // a file that's there but can't be read is never written over (that would lose every profile in it)
-        guard let file = exists ? loadFile() : ConfigFile(accounts: []) else { throw CocoaError(.fileReadCorruptFile) }
+        guard let file = exists ? loadFile(fresh: true) : ConfigFile(accounts: []) else { throw CocoaError(.fileReadCorruptFile) }
         let before = file.accounts
         // the standby lists tidied before any change (one entry per seat)
         let tidy = StandbyTidy.apply(before, recordOrgs: { AccountList.recordOrgs(before) })
@@ -161,6 +234,7 @@ enum Store {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(ConfigFile(accounts: after, unread: file.unread)).write(to: configURL, options: .atomic)
+        forget(configURL.path)
         PublicSummariesWriter.sync()                                 // (the widget's side of it, there before anyone is told)
         announce()
         return after

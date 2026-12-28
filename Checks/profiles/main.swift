@@ -2,6 +2,7 @@
 // and on again loses nothing, that nothing of a disabled profile is ever taken for a removed one's, that nothing reads, shows, counts or
 // alerts about it, that the shared readings other programs take stay as they are, and which profile stands in for it, over every mix of
 // enabled and disabled ones. Last, the profile's own page: turned off and on, no control on it moves.
+// First of all, the profiles file itself: decoded once for each written state of it, and never answered from what it no longer holds.
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/profiles/home (Checks/run.sh sets and guards it). Fake data only:
 // example.com addresses, made-up ids and tokens. The Keychain tool, Anthropic, the alerts, the Dock and the menu bar are stand-ins that
@@ -78,6 +79,97 @@ func record(_ e: AccountEntry, week: Double) {
     _ = Store.writeStatus(e.id, s)
 }
 func entry(_ id: String) -> AccountEntry? { Store.load().first { $0.id == id } }
+
+// ============ 0. the profiles file is decoded once for each written state of it (Store.loadFile) ============
+// (first, while nothing else of the suite reads the file: the counts are this part's own)
+do {
+    let url = Store.configURL, other = Store.folder.appendingPathComponent("other.json"), link = Store.folder.appendingPathComponent("link.json")
+    let one = profile("one", 60), two = profile("two", 61)
+    func written(_ list: [AccountEntry]) -> Data { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return try! e.encode(ConfigFile(accounts: list)) }
+    func ids(_ file: URL = Store.configURL) -> [String]? { Store.loadFile(at: file)?.accounts.map(\.id) }
+    /// How many times a file was decoded while `body` ran.
+    func decodes(_ body: () -> Void) -> Int { let before = Store.decodeCount; body(); return Store.decodeCount - before }
+    /// Every reader of the profiles file, several times over.
+    func reads(_ want: [String], unread: [String] = [], _ what: String, line: Int = #line) {
+        for _ in 0..<3 {
+            check(Store.loadChecked()?.map(\.id) == want && Store.loadRaw()?.map(\.id) == want, "\(what): the profiles", line: line)
+            check(Store.loadWhole()?.map(\.id) == (unread.isEmpty ? want : nil) && Store.unreadIDs() == unread, "\(what): the whole list, and what can't be read", line: line)
+        }
+    }
+    /// The file as written in place (the same inode), with a time of its own so that no two writes share one.
+    func rewrite(_ data: Data, later: TimeInterval) {
+        let was = try! fm.attributesOfItem(atPath: url.path)[.modificationDate] as! Date
+        let handle = try! FileHandle(forWritingTo: url)
+        try! handle.truncate(atOffset: 0); try! handle.write(contentsOf: data); try! handle.close()
+        try! fm.setAttributes([.modificationDate: was.addingTimeInterval(later)], ofItemAtPath: url.path)
+    }
+    func inode(_ file: URL) -> Int { try! fm.attributesOfItem(atPath: file.path)[.systemFileNumber] as! Int }
+
+    try! Store.save([one, two])
+    check(decodes { reads(["one", "two"], "saved") } == 1, "an unchanged profiles file is decoded once, whoever asks")
+    check(decodes { reads(["one", "two"], "asked again") } == 0, "…and not at all after that")
+    check(decodes { _ = Store.loadFile(fresh: true); _ = Store.loadFile(fresh: true) } == 2, "a fresh read decodes whatever is held")
+    check(decodes { _ = try! Store.edit { $0 }; reads(["one", "two"], "an edit that changes nothing") } == 1, "a change reads the file afresh, and what it read is held")
+
+    try! Store.save([two, one])
+    check(decodes { reads(["two", "one"], "Store.save") } == 1, "after Store.save the file is decoded once more")
+    _ = try! Store.edit { $0.filter { $0.id == "one" } }
+    check(decodes { reads(["one"], "Store.edit") } == 1, "…and after Store.edit")
+
+    // another file renamed over it: the same size and the same time of writing
+    try! written([one]).write(to: url)
+    reads(["one"], "written by another program")
+    var alike = one; alike.id = "won"
+    let temp = Store.folder.appendingPathComponent("accounts.json.new"), stamp = try! fm.attributesOfItem(atPath: url.path)[.modificationDate] as! Date
+    try! written([alike]).write(to: temp)
+    try! fm.setAttributes([.modificationDate: stamp], ofItemAtPath: temp.path)
+    let before = inode(url)
+    check(written([alike]).count == written([one]).count && rename(temp.path, url.path) == 0 && inode(url) != before, "a file of the same size and time is renamed over the profiles file")
+    check(decodes { reads(["won"], "renamed over") } == 1, "…and is seen at once")
+
+    // written in place: the same inode, first with as many bytes, then with more
+    let held = inode(url)
+    rewrite(written([one]), later: 1)
+    check(inode(url) == held && decodes { reads(["one"], "written in place") } == 1, "a write in place of as many bytes is seen at once")
+    rewrite(written([one, two]), later: 1)
+    check(inode(url) == held && decodes { reads(["one", "two"], "written in place, longer") } == 1, "…and one of more")
+    rewrite(Data(#"{"accounts":[{"id":"one"},{"id":"newer","desktop":5}]}"#.utf8), later: 1)
+    check(decodes { reads(["one"], unread: ["newer"], "an entry that can't be read") } == 1, "what can't be read of a file is held with the rest of it")
+
+    // corrupt, unreadable, gone: nothing held is ever given for them
+    rewrite(Data("{ not".utf8), later: 1)
+    check(decodes {
+        for _ in 0..<2 {
+            check(Store.loadChecked() == nil && Store.loadRaw() == nil && Store.loadWhole() == nil && Store.unreadIDs().isEmpty && !Store.isGone("one"),
+                  "a corrupt profiles file reads as nothing, and removes no profile")
+        }
+    } == 0, "…with nothing of the file before it")
+    rewrite(written([one, two]), later: 1)
+    check(decodes { reads(["one", "two"], "mended") } == 1, "mended, it is read again")
+    check(chmod(url.path, 0) == 0 && Store.loadChecked() == nil && Store.loadFile(fresh: true) == nil, "a file that may not be read gives nothing")
+    check(chmod(url.path, 0o600) == 0 && decodes { reads(["one", "two"], "readable again") } == 1, "…until it may")
+    try! fm.removeItem(at: url)
+    check(decodes { check(Store.loadChecked() == nil && Store.loadRaw() == nil && Store.loadWhole() == nil && Store.unreadIDs().isEmpty && Store.isGone("one"), "a removed file: nothing, and every profile is gone") } == 0,
+          "…with nothing decoded")
+    check(mkfifo(url.path, 0o600) == 0 && Store.loadChecked() == nil && Store.loadFile(fresh: true) == nil, "a FIFO in its place gives nothing, at once")
+    try! fm.removeItem(at: url)
+    try! written([one, two]).write(to: url)
+    check(decodes { reads(["one", "two"], "put back") } == 1, "put back, it is read again")
+
+    // two files: neither is ever given for the other
+    try! written([two]).write(to: other)
+    check(decodes { for _ in 0..<2 { check(ids() == ["one", "two"] && ids(other) == ["two"], "each file gives its own profiles") } } == 3,
+          "one file's answer is never given for the other's")
+    check(ids() == ["one", "two"] && decodes { check(ids(link) == nil && ids() == ["one", "two"], "a missing file is nothing") } == 0, "…and takes nothing from what is held of another")
+
+    // a link: what it leads to is read, and another target is another file
+    try! fm.createSymbolicLink(at: link, withDestinationURL: url)
+    check(decodes { check(ids(link) == ["one", "two"] && ids(link) == ["one", "two"], "a link is followed") } == 1, "…and held")
+    try! fm.removeItem(at: link)
+    try! fm.createSymbolicLink(at: link, withDestinationURL: other)
+    check(ids(link) == ["two"], "a link pointed at another file gives that file's")
+    for file in [url, other, link] { try! fm.removeItem(at: file) }
+}
 
 // ============ 1. the profiles file: an older one, and off and on again ============
 do {
