@@ -284,26 +284,32 @@ build_kit() {
 # too; CL_AUDIT_TESTING, the seams only a test build has (a copy, a claim or a tool made to fail), each doing nothing until a suite sets it.
 # Kept between runs like the modules, skipped while its content stamp (module_stamp, scripts/modules.sh) matches: its sources, flags and
 # compiler, the stamps of the modules it imports, and the agent-usage library it is linked with.
+# The whole of it, from the look at the stamp to writing it, is one turn of the build lock, so an overlapping run never takes away or
+# half writes what another is compiling or linking.
 APP_MODS="$WORK/app-modules"
 build_app_lib() {
   [[ $build -eq 1 ]] || return 0      # (--no-build runs the suites' programs as they are)
-  local flags=(-Onone -swift-version 6 -target arm64-apple-macos14.0 -parse-as-library -enable-testing -D STAGE3 -D CL_AUDIT_CHECKS -D CL_AUDIT_TESTING)
-  local t0 stamp usage; t0="$(date +%s)"
-  usage="$(shasum -a 256 < "$usage_lib")" || return 1
-  stamp="$(printf '%s\n' "${srcs[@]}" | module_stamp UsageDockChecks "$MODS" "${flags[*]} agent-usage $usage_ident ${usage%% *}" \
-    kit direct privacy menurows cl_ui $(local_modules))"
-  if module_fresh app "$APP_MODS" "$stamp" libUsageDockChecks.a UsageDockChecks.swiftmodule; then
-    echo "UsageDockChecks (the app's sources): unchanged, skipped"; return 0
-  fi
-  echo "compiling UsageDockChecks (the app's sources)…"
-  mkdir -p "$APP_MODS"
-  # (both go first: a compile that failed leaves no stamp, and no library of an earlier one)
-  rm -f "$APP_MODS/app.stamp" "$APP_MODS/libUsageDockChecks.a"
-  /usr/bin/lockf -k "$LOCK" swiftc "${flags[@]}" -module-name UsageDockChecks -emit-module -emit-module-path "$APP_MODS/UsageDockChecks.swiftmodule" \
-    -emit-library -static -o "$APP_MODS/libUsageDockChecks.a" "${srcs[@]}" -I "$MODS" > "$APP_MODS/build.log" 2>&1 \
-    || { grep -E "error" "$APP_MODS/build.log" >&2; echo "compile failed: UsageDockChecks (all it said: $APP_MODS/build.log)" >&2; return 1; }
-  printf '%s\n' "$stamp" > "$APP_MODS/app.stamp"
-  echo "UsageDockChecks ready in $(( $(date +%s) - t0 )) s"
+  /usr/bin/lockf -k "$LOCK" bash -c 'set -o pipefail
+    repo="$1"; mods="$2"; app_mods="$3"; usage_lib="$4"; usage_ident="$5"; shift 5      # (the rest: the sources)
+    . "$repo/scripts/modules.sh" || exit 1
+    flags=(-Onone -swift-version 6 -target arm64-apple-macos14.0 -parse-as-library -enable-testing -D STAGE3 -D CL_AUDIT_CHECKS -D CL_AUDIT_TESTING)
+    t0="$(date +%s)"
+    usage="$(shasum -a 256 < "$usage_lib")" || exit 1
+    stamp="$(printf "%s\n" "$@" | module_stamp UsageDockChecks "$mods" "${flags[*]} agent-usage $usage_ident ${usage%% *}" \
+      kit direct privacy menurows cl_ui $(local_modules))" || exit 1
+    if module_fresh app "$app_mods" "$stamp" libUsageDockChecks.a UsageDockChecks.swiftmodule; then
+      echo "UsageDockChecks (the app'\''s sources): unchanged, skipped"; exit 0
+    fi
+    echo "compiling UsageDockChecks (the app'\''s sources)…"
+    mkdir -p "$app_mods" || exit 1
+    # (all of it goes first, and again if the compile fails: no stamp, library or module of an earlier or a broken one is left)
+    drop() { rm -f "$app_mods/app.stamp" "$app_mods/libUsageDockChecks.a" "$app_mods"/UsageDockChecks.{swiftmodule,swiftdoc,swiftsourceinfo,abi.json}; }
+    drop
+    swiftc "${flags[@]}" -module-name UsageDockChecks -emit-module -emit-module-path "$app_mods/UsageDockChecks.swiftmodule" \
+      -emit-library -static -o "$app_mods/libUsageDockChecks.a" "$@" -I "$mods" > "$app_mods/build.log" 2>&1 \
+      || { drop; grep -E "error" "$app_mods/build.log" >&2; echo "compile failed: UsageDockChecks (all it said: $app_mods/build.log)" >&2; exit 1; }
+    printf "%s\n" "$stamp" > "$app_mods/app.stamp"
+    echo "UsageDockChecks ready in $(( $(date +%s) - t0 )) s"' _ "$APP" "$MODS" "$APP_MODS" "$usage_lib" "$usage_ident" "${srcs[@]}"
 }
 # which of the two the named suites need (a suite not named here gets both)
 needs_kit=0; needs_app_lib=0

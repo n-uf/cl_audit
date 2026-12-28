@@ -21,6 +21,9 @@ import Runs
 import SwiftUI
 @testable import UsageDockChecks
 
+// (audit_ui's and SwiftUI's both have one; the app's own alias of it, Sources/SettingsLink.swift, doesn't settle it from outside)
+typealias SettingsLink = audit_ui.SettingsLink
+
 setbuf(stdout, nil)
 // a throwaway home: no running cl_audit or agent is told (a distributed notice isn't home-scoped; a check build stops if unset)
 Store.announce = {}; Store.announceStatus = { _ in }
