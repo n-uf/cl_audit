@@ -168,7 +168,7 @@ enum ExportCommon {
     private static let hdiutil = OSAllocatedUnfairLock<String>(initialState: "/usr/bin/hdiutil")
     static var hdiutilPath: String {
         get { hdiutil.withLock { $0 } }
-        set { hdiutil.withLock { $0 = newValue } }
+        set { hdiutil.replace(with: newValue) }
     }
     #else
     static let hdiutilPath = "/usr/bin/hdiutil"

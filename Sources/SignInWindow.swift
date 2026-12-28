@@ -49,7 +49,7 @@ enum SignInWindow {
     private static let locksState = OSAllocatedUnfairLock<URL>(initialState: ClaudeSignIn.sharedLocks)
     static var locks: URL {
         get { locksState.withLock { $0 } }
-        set { locksState.withLock { $0 = newValue } }
+        set { locksState.replace(with: newValue) }
     }
     /// Terminal's kept profiles: the real preferences, unless a check hands in its own. Never the real ones under a check's home
     /// (Checks/.work/…: cfprefsd writes the real file whatever CFFIXED_USER_HOME says), where it reads nothing and writes nothing.

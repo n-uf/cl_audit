@@ -209,27 +209,19 @@ enum SessionTransfer {
     // so a check can make the next write and the put-back fail.
     // (a copy of each is handed out, so it runs outside its lock, and the one replaced is let go outside it too)
     #if CL_AUDIT_TESTING
-    static var beforeTaskBackup: ((String) -> Void)? {
-        get { beforeTaskBackupLock.withLockUnchecked { $0 } }
-        set {
-            var old = newValue
-            beforeTaskBackupLock.withLockUnchecked { swap(&$0, &old) }
-            withExtendedLifetime(old) {}
-        }
+    @preconcurrency static var beforeTaskBackup: (@Sendable (String) -> Void)? {
+        get { beforeTaskBackupLock.withLock { $0 } }
+        set { beforeTaskBackupLock.replace(with: newValue) }
     }
-    static var afterTaskWrite: ((Int) -> Void)? {
-        get { afterTaskWriteLock.withLockUnchecked { $0 } }
-        set {
-            var old = newValue
-            afterTaskWriteLock.withLockUnchecked { swap(&$0, &old) }
-            withExtendedLifetime(old) {}
-        }
+    @preconcurrency static var afterTaskWrite: (@Sendable (Int) -> Void)? {
+        get { afterTaskWriteLock.withLock { $0 } }
+        set { afterTaskWriteLock.replace(with: newValue) }
     }
-    private static let beforeTaskBackupLock = OSAllocatedUnfairLock<((String) -> Void)?>(uncheckedState: nil)
-    private static let afterTaskWriteLock = OSAllocatedUnfairLock<((Int) -> Void)?>(uncheckedState: nil)
+    private static let beforeTaskBackupLock = OSAllocatedUnfairLock<(@Sendable (String) -> Void)?>(initialState: nil)
+    private static let afterTaskWriteLock = OSAllocatedUnfairLock<(@Sendable (Int) -> Void)?>(initialState: nil)
     #else
-    static let beforeTaskBackup: ((String) -> Void)? = nil
-    static let afterTaskWrite: ((Int) -> Void)? = nil
+    static let beforeTaskBackup: (@Sendable (String) -> Void)? = nil
+    static let afterTaskWrite: (@Sendable (Int) -> Void)? = nil
     #endif
 
     struct TasksStayed: Error {

@@ -263,7 +263,7 @@ enum Processes {
     /// A check's stand-in for them, so that none looks for (or finds) the real app.
     static var claudeAppsSeam: (() -> [NSRunningApplication])? {
         get { claudeAppsHeld.withLockUnchecked { $0 } }
-        set { claudeAppsHeld.withLockUnchecked { $0 = newValue } }
+        set { claudeAppsHeld.replace(with: newValue) }
     }
     private static let claudeAppsHeld = OSAllocatedUnfairLock<(() -> [NSRunningApplication])?>(uncheckedState: nil)
 #endif

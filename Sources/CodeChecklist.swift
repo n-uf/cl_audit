@@ -109,7 +109,7 @@ enum CodeChecklist {
     /// A check's seam: more environment for git (a suite's GIT_CEILING_DIRECTORIES, so its fake repos never find the tree they sit in).
     static var extraEnv: [String: String] {
         get { extraEnvLock.withLock { $0 } }
-        set { extraEnvLock.withLock { $0 = newValue } }
+        set { extraEnvLock.replace(with: newValue) }
     }
     private static let extraEnvLock = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
 

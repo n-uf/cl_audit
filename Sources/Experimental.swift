@@ -14,7 +14,7 @@ extension ConsentRequest {
 extension ConsentApp {
     static let license = URL(string: "https://github.com/n-uf/cl_audit/blob/main/LICENSE")!
     /// The consent sheet as every page of the app opens it.
-    static let audit = ConsentApp(face: { FacePrefs.shared.face }, readLicense: { NSWorkspace.shared.open(license) }, note: { ConsentLog.accepted($0) })
+    @preconcurrency @MainActor static let audit = ConsentApp(face: { FacePrefs.shared.face }, readLicense: { NSWorkspace.shared.open(license) }, note: { ConsentLog.accepted($0) })
 }
 
 extension ExperimentalConsent {

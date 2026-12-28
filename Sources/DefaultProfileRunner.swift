@@ -18,6 +18,7 @@ import os
 import ProfileCore
 
 /// What the move asks of the window it runs in, and tells it (SettingsModel): a restore's, and the profile list it changes.
+@preconcurrency @MainActor
 protocol DefaultProfileHost: RestoreHost {
     var accounts: [AccountEntry] { get set }
     /// The `claude` to sign in with; nil: there is none, and `noClaudeWhy` says why.
@@ -31,6 +32,7 @@ protocol DefaultProfileHost: RestoreHost {
     func askRemove(_ id: String)
 }
 
+@preconcurrency @MainActor
 final class DefaultProfileRunner: ObservableObject {
     enum Phase: Equatable {
         case ready                      // the offer
@@ -484,12 +486,14 @@ final class DefaultProfileRunner: ObservableObject {
 
     // MARK: timer
 
-    private func tick(every s: TimeInterval, _ step: @escaping () -> Bool) {
+    /// `step` every `s` seconds until it says true, or this ends (its next look finds nobody left to look for, and stops).
+    private func tick(every s: TimeInterval, _ step: @escaping @MainActor @Sendable () -> Bool) {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: s, repeats: true) { [weak self] t in
-            if step() { t.invalidate(); if self?.timer === t { self?.timer = nil } }
+            guard MainActor.assumeIsolated({ self == nil || step() }) else { return }
+            t.invalidate()
+            let id = ObjectIdentifier(t)
+            MainActor.assumeIsolated { if let self, let now = self.timer, ObjectIdentifier(now) == id { self.timer = nil } }
         }
     }
-
-    deinit { timer?.invalidate() }
 }

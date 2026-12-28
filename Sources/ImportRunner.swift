@@ -15,12 +15,13 @@ import AppKit
 import audit_ui
 import CLUI
 import Combine
+import os
 import UniformTypeIdentifiers
 
 /// After an import took (or Undo put back) cl_audit's settings: the window's own copies read them again, so the page shows them at once.
 /// Only cl_audit's own preferences (a check keeps its settings in memory, and nothing here runs then).
 enum MoveLive {
-    static func reload() {
+    @preconcurrency @MainActor static func reload() {
         guard let d = SessionsMove.prefs as? UserDefaults, d === UserDefaults.standard else { return }
         FacePrefs.shared.face = Face(rawValue: d.string(forKey: "face") ?? "") ?? .std
         AddressSettings.takeStored()        // the setting as stored now, also after Undo took its key away (through the store: it tells the other processes)
@@ -41,6 +42,7 @@ enum MoveLive {
 }
 
 /// What an import asks of the window it runs in, and tells it (SettingsModel): a restore's, and the Restore page that takes over.
+@preconcurrency @MainActor
 protocol ImportHost: RestoreHost {
     /// The profiles file changed: the window's list takes it in.
     func takeInOutsideChanges()
@@ -49,6 +51,8 @@ protocol ImportHost: RestoreHost {
     func restoreRunner(_ k: RestoreKey) -> RestoreRunner
 }
 
+/// (On the main actor: the work runs on queues of its own with values alone, and asks only `cancelled` back from there.)
+@preconcurrency @MainActor
 final class ImportRunner: ObservableObject {
     enum Phase: Equatable {
         case choose
@@ -96,8 +100,8 @@ final class ImportRunner: ObservableObject {
     /// import starts; nil: none in the file.
     @Published private(set) var checklist: CodeChecklist.File?
     private var frozen = false
-    private let lock = NSLock()
-    private var cancelFlag = false
+    /// Stop reading the file: set here, asked by the reading's thread.
+    private nonisolated let cancelFlag = OSAllocatedUnfairLock(initialState: false)
     private var generation = 0
 
     init(profile: String, model: any ImportHost) {
@@ -116,8 +120,8 @@ final class ImportRunner: ObservableObject {
         return f.lastPathComponent + " · made " + (o.sameMac ? "on this Mac" : "on another Mac") + " · " + SessionsBackup.dateWords(o.export.created)
     }
 
-    private func cancelled() -> Bool { lock.lock(); defer { lock.unlock() }; return cancelFlag }
-    private func isCurrent(_ g: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return generation == g }
+    private nonisolated func cancelled() -> Bool { cancelFlag.withLock { $0 } }
+    private func isCurrent(_ g: Int) -> Bool { generation == g }
 
     // MARK: choosing the file
 
@@ -143,7 +147,9 @@ final class ImportRunner: ObservableObject {
         defer { password = "" }                         // emptied however this ends: handed over, or no file to open
         guard let url = file else { return }
         let pw = password.isEmpty ? nil : password
-        lock.lock(); cancelFlag = false; generation += 1; let g = generation; lock.unlock()
+        cancelFlag.withLock { $0 = false }
+        generation += 1
+        let g = generation
         phase = .opening("reading the file")
         let target = into
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -153,11 +159,11 @@ final class ImportRunner: ObservableObject {
             case .failure(let err):
                 DispatchQueue.main.async { self?.failed(PlainWords.why(err), g) }
             case .success(let o):
-                // the part the target's name matches, else the first
-                let idx = o.parts.firstIndex { $0.profile == target } ?? o.parts.firstIndex { $0.name == self?.intoEntry?.name } ?? 0
                 DispatchQueue.main.async {
                     guard let self, self.isCurrent(g) else { SessionsImport.discard(o.work); return }
-                    self.opened = o; self.partIndex = idx
+                    // the part the target's name matches, else the first
+                    let name = self.intoEntry?.name
+                    self.opened = o; self.partIndex = o.parts.firstIndex { $0.profile == target } ?? o.parts.firstIndex { $0.name == name } ?? 0
                     self.checklist = o.checklist
                     // a move's project memory belongs to the sessions it carries: its row starts on (Add them); every other file keeps it off
                     if o.move { self.addMemory = true }
@@ -182,7 +188,7 @@ final class ImportRunner: ObservableObject {
         phase = .refused(why)
     }
 
-    func cancelOpening() { lock.lock(); cancelFlag = true; lock.unlock() }
+    func cancelOpening() { cancelFlag.withLock { $0 = true } }
 
     // MARK: the staged backup, counted
 
@@ -190,8 +196,7 @@ final class ImportRunner: ObservableObject {
     private func stage() {
         guard let o = opened, partIndex < o.parts.count, let e = intoEntry else { return }
         phase = .opening("making it a backup of \(e.name)")
-        let part = o.parts[partIndex], target = into
-        lock.lock(); let g = generation; lock.unlock()
+        let part = o.parts[partIndex], target = into, g = generation
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = Result { try SessionsImport.materialize(o, part: part, target: target, cancel: { self?.cancelled() ?? true }) }
             DispatchQueue.main.async {
@@ -278,7 +283,7 @@ final class ImportRunner: ObservableObject {
         guard let o = opened, i != partIndex, i < o.parts.count else { return }
         if let s = staged { try? FileManager.default.removeItem(at: s.stage.appendingPathComponent(s.target)) }
         staged = nil; counting = nil; partIndex = i
-        lock.lock(); generation += 1; lock.unlock()           // what the old part's staging was still doing is no longer current
+        generation += 1                                       // what the old part's staging was still doing is no longer current
         stage()
     }
 
@@ -296,7 +301,7 @@ final class ImportRunner: ObservableObject {
         moveNote = nil
         moveBusy = true                                       // a second press while this runs does nothing: one run, one receipt
         let file = o.fileName
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, p] in
             let result = Result { try SessionsMove.apply(p, takeSettings: take, file: file) }
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -429,7 +434,7 @@ final class ImportRunner: ObservableObject {
         password = ""                                   // no password stays in a runner that is kept for later
         if isRunning { return }
         cancelOpening()
-        lock.lock(); generation += 1; lock.unlock()
+        generation += 1
         discardWork()
         if phase != .choose { phase = .choose }
         file = nil; note = nil

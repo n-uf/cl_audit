@@ -31,7 +31,7 @@ extension RestorePage {
 
 extension RestoreValue {
     /// The run as it is now (RestoreRunner), for the profile it writes into.
-    init(_ entry: AccountEntry, _ runner: RestoreRunner, addMemory: Bool) {
+    @preconcurrency @MainActor init(_ entry: AccountEntry, _ runner: RestoreRunner, addMemory: Bool) {
         self.init()
         phase = Phase(runner.phase)
         name = entry.name.isEmpty ? "this profile" : entry.name

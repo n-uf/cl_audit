@@ -9,6 +9,7 @@ import CLUI
 import Combine
 import ProfileCore
 
+@preconcurrency @MainActor
 final class LauncherModel: ObservableObject {
     /// The enabled profiles (ActiveProfiles): the cards, the launcher's rows, their ⌘1…9.
     @Published var rows: [AccountRow] = []
@@ -81,7 +82,7 @@ final class LauncherModel: ObservableObject {
 
     func startFast() {
         guard fastTimer == nil else { return }
-        fastTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.reload() }
+        fastTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } }
     }
 
     private func settle(_ r: inout AccountRow, _ now: Date, _ doing: AgentAction?) {
@@ -147,7 +148,7 @@ struct LauncherActions {
     var dismiss: () -> Void = {}
     var settings: () -> Void
     var refresh: () -> Void = {}
-    var refreshAll: () -> Void = {}
+    var refreshAll: @MainActor @Sendable () -> Void = {}   // (also asked for once the agent has started, a moment later: AgentStarter)
     var quitWindow: (AccountRow) -> Void = { _ in }
     var showClaude: (AccountRow) -> Void = { _ in }       // bring the running window forward, no change tracked
     var startUsage: (AccountRow) -> Void = { _ in }       // start, or reinstall when the app is missing
@@ -172,7 +173,7 @@ enum StripState: Equatable {
     case nothingToRead(tip: String)                   // every profile's plan has ended: no numbers to wait for, no words
     case allDisabled                                  // every profile is disabled: nothing is read, by choice
 
-    static func of(_ model: LauncherModel, _ starter: AgentStarter) -> StripState {
+    @preconcurrency @MainActor static func of(_ model: LauncherModel, _ starter: AgentStarter) -> StripState {
         if model.allDisabled != nil { return .allDisabled }
         let newest = model.rows.compactMap { $0.status?.updatedAt }.max()
         let age = newest.map(Self.age) ?? "no numbers yet"

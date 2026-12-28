@@ -64,7 +64,7 @@ final class RunsMonitor: ObservableObject {
     /// Offscreen renders: what counts as running, instead of this Mac's real Claude processes.
     nonisolated static var preview: [ClaudeRun]? {
         get { previewHeld.withLock { $0 } }
-        set { previewHeld.withLock { $0 = newValue } }
+        set { previewHeld.replace(with: newValue) }
     }
     private nonisolated static let previewHeld = OSAllocatedUnfairLock<[ClaudeRun]?>(initialState: nil)
 

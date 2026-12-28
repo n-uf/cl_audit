@@ -62,9 +62,11 @@ enum Uninstall {
     /// being moved or copied it does nothing and says so (Report.refused).
     /// `agentWaits`: the agent runs this and waits for its end (--uninstall-trash), so it is neither stopped nor unregistered here; it has
     /// stopped its own writes before, and leaves by its own hand after.
+    /// `log`: told each step, on whichever thread takes it.
     @discardableResult
+    @preconcurrency
     static func run(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, agentWaits: Bool = false,
-                    log: @escaping (String) -> Void = { print($0) }) -> Report {
+                    log: @escaping @Sendable (String) -> Void = { print($0) }) -> Report {
         // (before anything stops, closes or goes)
         if let why = holdFlows(deleteConfig: deleteConfig, deleteWindow: deleteWindow) { log(why); return Report(refused: why) }
         let report = OSAllocatedUnfairLock<Report>(uncheckedState: Report())        // (written by the one step below, read after it)
@@ -89,7 +91,7 @@ enum Uninstall {
     }
 
     /// Blocks until `work` is done; on the main thread from the run loop only (AppTrash.waited).
-    static func waited<T>(_ work: @escaping () async -> T) -> T { AppTrash.waited(work) }
+    @preconcurrency static func waited<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T { AppTrash.waited(work) }
 
     /// The steps after this process's own writers have stopped.
     private static func remove(deleteConfig: Set<String>, deleteWindow: Set<String>, trash app: URL?, claude: String?, agentWaits: Bool, log: (String) -> Void) -> Report {
@@ -225,7 +227,8 @@ enum Uninstall {
     /// stayed away for TrashWatch's wait: asks whether its data goes too. The question takes itself back when the app returns
     /// (`gone` says no), and only then does this return: go on as before. Either answer ends this process with 0, the agent
     /// unregistered. Folders of Claude's are never touched here. `before`: this process stops its own reads and writes.
-    static func offerTrashCleanup(app: URL?, gone: @escaping () -> Bool, before: @escaping () -> Void = {}) {
+    @preconcurrency @MainActor
+    static func offerTrashCleanup(app: URL?, gone: @escaping @MainActor @Sendable () -> Bool, before: @escaping @MainActor () -> Void = {}) {
         let apps = Installer.installed().count
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
@@ -235,7 +238,7 @@ enum Uninstall {
         a.addButton(withTitle: "Move Data to Trash")
         a.addButton(withTitle: "Keep Data")
         // (looked at twice a second while the question stands: Put Back or a new copy takes it away)
-        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in if !gone() { NSApp.abortModal() } }
+        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { if !gone() { NSApp.abortModal() } } }
         RunLoop.main.add(watch, forMode: .modalPanel)
         let said = a.runModal()
         watch.invalidate()
@@ -256,7 +259,7 @@ enum Uninstall {
 
     /// Why nothing is uninstalled now (holdFlows). True: the first button.
     @discardableResult
-    static func sayRefused(_ why: String, _ buttons: String...) -> Bool {
+    @preconcurrency @MainActor static func sayRefused(_ why: String, _ buttons: String...) -> Bool {
         let a = NSAlert()
         a.messageText = "cl_audit can't be uninstalled right now"
         a.informativeText = why
@@ -266,7 +269,7 @@ enum Uninstall {
 
     /// What couldn't be moved, with Try Again as long as something is left; returns the last try's report.
     @discardableResult
-    static func sayProblems(_ r: Report) -> Report {
+    @preconcurrency @MainActor static func sayProblems(_ r: Report) -> Report {
         var r = r
         while let problem = r.problem {
             let a = NSAlert()
@@ -283,6 +286,7 @@ enum Uninstall {
 }
 
 /// Shows the Uninstall sheet over the Settings page (from Settings ▸ General or the cl_audit menu).
+@preconcurrency @MainActor
 final class UninstallUI: ObservableObject {
     static let shared = UninstallUI()
     @Published var show = false

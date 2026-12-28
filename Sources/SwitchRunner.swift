@@ -23,10 +23,10 @@
 
 import AppKit
 import audit_ui
-import os
 import ProfileCore
 
 /// What a switch asks of the window it runs in, and tells it (SettingsModel). The runner knows no more of it than this.
+@preconcurrency @MainActor
 protocol SwitchHost: AnyObject {
     var accounts: [AccountEntry] { get }
     /// The `claude` to sign in with; nil: there is none, `noClaudeWhy` says why and the window shows what to do.
@@ -38,6 +38,7 @@ protocol SwitchHost: AnyObject {
     func resolveNow(_ id: String)
 }
 
+@preconcurrency @MainActor
 final class SwitchRunner: ObservableObject {
     typealias Phase = SwitchPhase
 
@@ -46,8 +47,8 @@ final class SwitchRunner: ObservableObject {
     enum Outcome: Equatable { case reached, other(Seat), timedOut }
 
     /// How long a sign-in is waited for, and how often the folder is looked at.
-    static let giveUp: TimeInterval = 10 * 60
-    static let every: TimeInterval = 2
+    nonisolated static let giveUp: TimeInterval = 10 * 60
+    nonisolated static let every: TimeInterval = 2
 
     let profile: String
     @Published private(set) var phase: Phase = .ready {
@@ -58,17 +59,9 @@ final class SwitchRunner: ObservableObject {
     @Published private(set) var endedLineGone = false
     private var endedLineGeneration = 0
     /// Runs the ended line's going after so many seconds: the main queue's timer. The checks keep the work and run it
-    /// themselves, so no wall clock decides what they see. The lock guards only which timer is used.
-    static var later: (TimeInterval, @escaping () -> Void) -> Void {
-        get { timing.withLockUnchecked { $0 } }
-        set {
-            let old = timing.withLockUnchecked { now in let was = now; now = newValue; return was }
-            withExtendedLifetime(old) {}                    // (let go of once the lock is free)
-        }
-    }
-    private static let timing = OSAllocatedUnfairLock<(TimeInterval, @escaping () -> Void) -> Void>(uncheckedState: { seconds, work in
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
-    })
+    /// themselves, so no wall clock decides what they see.
+    typealias Later = @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
+    static var later: Later = { seconds, work in DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { work() } }
     /// The account a sign-in again ended on (.other) is the one it was asked for: the in-use box's address, the Claude app's.
     private(set) var otherIsAsked = false
 
@@ -122,9 +115,9 @@ final class SwitchRunner: ObservableObject {
         let gen = countGeneration
         stillMovedWords = nil
         guard let r = receipt else { return }
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let w = Self.movedWords(r)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 guard let self, self.countGeneration == gen else { return }
                 self.stillMovedWords = w
             }
@@ -187,7 +180,7 @@ final class SwitchRunner: ObservableObject {
 
     /// "41 sessions, 3 tasks": what a switch's receipt still has moved now (SwitchReceipt.stillMoved); "" when only a
     /// pointer line or a placed copy is left.
-    static func movedWords(_ r: SwitchReceipt) -> String {
+    nonisolated static func movedWords(_ r: SwitchReceipt) -> String {
         let m = r.stillMoved()
         return [m.sessions > 0 ? "\(m.sessions) \(m.sessions == 1 ? "session" : "sessions")" : nil,
                 m.tasks > 0 ? "\(m.tasks) \(m.tasks == 1 ? "task" : "tasks")" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -495,7 +488,10 @@ final class SwitchRunner: ObservableObject {
         goal = g
         phase = .waiting
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Self.every, repeats: true) { [weak self] _ in self?.look() }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.every, repeats: true) { [weak self] t in
+            guard let self else { return t.invalidate() }
+            MainActor.assumeIsolated { self.look() }
+        }
     }
 
     /// Stops waiting: nothing changed, so there is nothing to put back.

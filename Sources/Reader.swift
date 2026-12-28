@@ -1718,7 +1718,7 @@ enum SharedReads {
     private static let lastState = OSAllocatedUnfairLock<[String: Usage]>(uncheckedState: [:])
     static var last: [String: Usage] {
         get { lastState.withLockUnchecked { $0 } }
-        set { lastState.withLockUnchecked { $0 = newValue } }
+        set { lastState.replace(with: newValue) }
     }
 
     /// A seat as a key: its id and organisation in their normal form ("" for none recorded).
@@ -1730,10 +1730,11 @@ enum SharedReads {
     static func note(_ u: Usage, owner: String?, organization: String?) {
         guard let owner, !owner.isEmpty else { return }
         let k = key(owner, organization)
-        lastState.withLockUnchecked { last in
-            if let old = last[k], old.fetchedAt >= u.fetchedAt { return }
-            last[k] = u
+        let was = lastState.withLockUnchecked { last -> Usage? in
+            if let old = last[k], old.fetchedAt >= u.fetchedAt { return nil }
+            return last.updateValue(u, forKey: k)
         }
+        withExtendedLifetime(was) {}            // (let go of once the lock is free)
     }
 
     /// The reading another profile took for this seat, to take instead of a read of its own: only when this reader's own
@@ -1758,7 +1759,7 @@ enum SharedReads {
     private static let alertedState = OSAllocatedUnfairLock<[String: (mark: String, by: String)]>(uncheckedState: [:])
     static var alerted: [String: (mark: String, by: String)] {
         get { alertedState.withLockUnchecked { $0 } }
-        set { alertedState.withLockUnchecked { $0 = newValue } }
+        set { alertedState.replace(with: newValue) }
     }
 
     /// Whether a profile may send this alert for a shared seat, by the ledger alone (pure): yes, unless another profile already
@@ -1792,28 +1793,31 @@ enum SharedReads {
     /// stays its own. nil seat: nothing kept.
     static func noteSent(seat: String?, slot: String, mark: String, by id: String) {
         guard let seat else { return }
-        alertedState.withLockUnchecked { alerted in
-            guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return }
-            if let had = alerted[seat + "#" + slot], had.by == id, sameWindow(had.mark, mark) { return }
-            alerted[seat + "#" + slot] = (mark, id)
+        let was = alertedState.withLockUnchecked { alerted -> (mark: String, by: String)? in
+            guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return nil }
+            if let had = alerted[seat + "#" + slot], had.by == id, sameWindow(had.mark, mark) { return nil }
+            return alerted.updateValue((mark, id), forKey: seat + "#" + slot)
         }
+        withExtendedLifetime(was) {}            // (let go of once the lock is free)
     }
 
     /// The same, and when yes, this profile claims the slot (it is the one that alerts). nil seat: yes, nothing kept.
     static func claim(seat: String?, slot: String, mark: String, by id: String) -> Bool {
-        alertedState.withLockUnchecked { alerted in
-            guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return false }
-            if let seat { alerted[seat + "#" + slot] = (mark, id) }
-            return true
+        let (may, was) = alertedState.withLockUnchecked { alerted -> (Bool, (mark: String, by: String)?) in
+            guard mayAlert(alerted, seat: seat, slot: slot, mark: mark, by: id) else { return (false, nil) }
+            return (true, seat.flatMap { alerted.updateValue((mark, id), forKey: $0 + "#" + slot) })
         }
+        withExtendedLifetime(was) {}            // (let go of once the lock is free)
+        return may
     }
 
     /// An alert that couldn't be shown after all: its claim goes, so another profile on the seat may send it.
     static func release(seat: String?, slot: String, mark: String, by id: String) {
         guard let seat else { return }
-        alertedState.withLockUnchecked { alerted in
-            guard let had = alerted[seat + "#" + slot], had.by == id, had.mark == mark else { return }
-            alerted[seat + "#" + slot] = nil
+        let was = alertedState.withLockUnchecked { alerted -> (mark: String, by: String)? in
+            guard let had = alerted[seat + "#" + slot], had.by == id, had.mark == mark else { return nil }
+            return alerted.removeValue(forKey: seat + "#" + slot)
         }
+        withExtendedLifetime(was) {}            // (let go of once the lock is free)
     }
 }

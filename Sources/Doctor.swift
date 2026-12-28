@@ -34,9 +34,12 @@ struct Diagnostics: @unchecked Sendable {
         var readers: [(name: String, folder: URL)] = Mac.readers()
         var home = NSHomeDirectory()
         /// Show emails is off: an address that is a profile's name isn't shown on the sheet either.
-        var hidesAddresses = AddressPrivacy.shared.blur
+        var hidesAddresses: Bool
         var gate = AppGate.writers
         var clock: @Sendable () -> Date = { Date() }
+
+        /// (Made on the main thread, where Show emails is; read on any.)
+        @preconcurrency @MainActor init() { hidesAddresses = AddressPrivacy.shared.blur }
 
         static func readers() -> [(name: String, folder: URL)] {
             Array(zip(["cl_audit", "cl_quick", "agent-usage's command"], [Store.folder] + SharedReadings.peerRoots())).map { ($0.0, $0.1) }
@@ -50,9 +53,9 @@ struct Diagnostics: @unchecked Sendable {
     private var list: [AccountEntry] { profiles ?? [] }
 
     /// Reads the profile list: off the main thread.
-    init(_ mac: Mac = Mac()) { self.mac = mac; profiles = Store.loadRaw() }
+    init(_ mac: Mac) { self.mac = mac; profiles = Store.loadRaw() }
 
-    static func examine(_ mac: Mac = Mac()) async -> (report: Doctor.Report, redactor: Redactor) {
+    static func examine(_ mac: Mac) async -> (report: Doctor.Report, redactor: Redactor) {
         let d = await offMain { Diagnostics(mac) }
         let report = await Doctor.examine(app: "cl_audit", version: mac.version, d.checks)
         // (given up: nobody is left to send it to, and the redactor reads every profile's record)
@@ -352,31 +355,33 @@ struct Diagnostics: @unchecked Sendable {
 // MARK: - the sheet
 
 /// Shows the sheet over the Settings page.
+@preconcurrency @MainActor
 final class DiagnosticsUI: ObservableObject {
     static let shared = DiagnosticsUI()
     @Published var show = false
 }
 
-/// What the sheet shows, for as long as it is open. Main thread.
+/// What the sheet shows, for as long as it is open.
+@preconcurrency @MainActor
 final class DiagnosticsRun: ObservableObject {
     @Published private(set) var report: Doctor.Report?
     @Published private(set) var running = false
     /// Why the file wasn't saved.
     @Published private(set) var problem: String?
     private var redactor: Redactor?
-    private let mac: () -> Diagnostics.Mac
+    private let mac: @MainActor () -> Diagnostics.Mac
 
     /// The last look begun, cancelled when the sheet is let go of.
     private(set) var looking: Task<Void, Never>?
 
-    init(mac: @escaping () -> Diagnostics.Mac = { Diagnostics.Mac() }) { self.mac = mac }
+    init(mac: @escaping @MainActor () -> Diagnostics.Mac = { Diagnostics.Mac() }) { self.mac = mac }
     deinit { looking?.cancel() }
 
     func start() {
         guard !running else { return }
         running = true; problem = nil
         let mac = mac()
-        looking = Task { @MainActor [weak self] in
+        looking = Task { [weak self] in
             let found = await Diagnostics.examine(mac)
             guard let self else { return }
             report = found.report; redactor = found.redactor; running = false
@@ -422,7 +427,7 @@ extension DoctorView {
 }
 
 extension DoctorValue {
-    init(_ run: DiagnosticsRun) {
+    @preconcurrency @MainActor init(_ run: DiagnosticsRun) {
         self.init(sections: (run.report?.sections ?? []).map { s in
             Section(title: s.title, findings: s.findings.map { Finding(name: $0.name, status: DoctorStatus($0.status), detail: $0.detail) })
         }, checked: run.report.map { StripState.time($0.madeAt) }, running: run.running, problem: run.problem)

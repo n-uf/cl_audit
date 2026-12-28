@@ -7,6 +7,7 @@ import Combine
 
 /// What the history keeps while it shows: the Overview card's facts and the Limit card's jumps. Asked for only while their card is
 /// shown (never by the agent).
+@preconcurrency @MainActor
 final class StatsSectionState: ObservableObject {
     let facts = StatsFactsModel()
     /// For the profile a card's jump line named, else the one it showed, else the first shown.

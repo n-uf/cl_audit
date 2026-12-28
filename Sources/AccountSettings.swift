@@ -16,7 +16,7 @@ extension AccountSettings {
         self.init(
             // (its lines and notes name the accounts by the setting: drawn again when it changes; what the folders from before hold is
             // counted off the main thread)
-            live: LiveValue([model, runner, MainActor.assumeIsolated { LeftoverCounts.shared }, AddressPrivacy.shared]) { page.value }, actions: page.actions,
+            live: LiveValue([model, runner, LeftoverCounts.shared, AddressPrivacy.shared]) { page.value }, actions: page.actions,
             parts: AccountSettingsParts(
                 waiting: { WaitingCard(entry: entry, set: { choice in edit { $0.waiting = choice } }, renderState: nil, renderDenied: false) },
                 sessions: { SessionsCard(entry: entry, model: model) },
@@ -32,6 +32,7 @@ extension AccountSettings {
 }
 
 /// What the page is about, read when it is drawn: the profile and its record.
+@preconcurrency @MainActor
 struct SavedProfile {
     let entry: AccountEntry
     let edit: EntryEdit
@@ -389,8 +390,8 @@ struct SavedProfile {
         a.keepLeftover = { path in edit { $0 = Leftovers.dropping(path, from: $0) } }
         a.trashLeftover = { trashLeftover($0) }
         a.revealLeftover = { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: expand($0))]) }
-        a.recountLeftovers = { MainActor.assumeIsolated { LeftoverCounts.shared.recount(leftoverPaths) } }
-        a.refreshLeftovers = { MainActor.assumeIsolated { LeftoverCounts.shared.refresh(leftoverPaths) } }
+        a.recountLeftovers = { LeftoverCounts.shared.recount(leftoverPaths) }
+        a.refreshLeftovers = { LeftoverCounts.shared.refresh(leftoverPaths) }
         a.setInDock = { model.setUsageInDock(id, $0) }
         a.dockProgress = { on, _ in model.dockProgress(id, on) }
         a.peekDown = { edit { $0.peekSeconds = PeekDuration.down($0.peekShown, none: $0.dockClickOpensWindow) } }
@@ -401,7 +402,7 @@ struct SavedProfile {
 
     /// The folders from before, with what each holds (counted off the main thread; the page and its keys are on it).
     private var leftovers: [Leftovers.Folder] {
-        MainActor.assumeIsolated { Leftovers.offered(entry, among: model.accounts, inside: { LeftoverCounts.shared.inside($0) }) }
+        Leftovers.offered(entry, among: model.accounts, inside: { LeftoverCounts.shared.inside($0) })
     }
     private var leftoverPaths: [String] { leftovers.map(\.path) }
 
@@ -563,7 +564,7 @@ extension AccountSettings {
     }
 
     /// The choice as it applies: With Claude, saved, is When you start it while the Claude window is off (not offered then).
-    static func runsShown(_ e: AccountEntry) -> DockRuns { !e.claudeWindow && e.dockRuns == .withWindow ? .whenStarted : e.dockRuns }
+    nonisolated static func runsShown(_ e: AccountEntry) -> DockRuns { !e.claudeWindow && e.dockRuns == .withWindow ? .whenStarted : e.dockRuns }
 
     static func runsWords(_ e: AccountEntry, dockDraws: Bool) -> String {
         if dockDraws { return "The Dock draws the icon itself, so its app needn't run: a click starts it." }

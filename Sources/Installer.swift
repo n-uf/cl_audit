@@ -42,7 +42,7 @@ enum Installer {
     /// Where the Dock icon apps are kept. A check's seam.
     static var appsFolder: URL {
         get { appsFolderHeld.withLock { $0 } }
-        set { appsFolderHeld.withLock { $0 = newValue } }
+        set { appsFolderHeld.replace(with: newValue) }
     }
     private static let appsFolderHeld = OSAllocatedUnfairLock(initialState: ManagerOpen.appsFolder)
     static var oldAppsFolders: [URL] { ManagerOpen.oldAppsFolders }
@@ -79,7 +79,7 @@ enum Installer {
     /// Held by whoever changes a Dock icon app, in any cl_audit process (BundleSwapLock). A check's seam, as the wait is.
     static var bundleLockURL: URL {
         get { bundleLockURLHeld.withLock { $0 } }
-        set { bundleLockURLHeld.withLock { $0 = newValue } }
+        set { bundleLockURLHeld.replace(with: newValue) }
     }
     private static let bundleLockURLHeld = OSAllocatedUnfairLock(initialState: Store.folder.appendingPathComponent("bundles.lock"))
     /// How long a change waits for another one's to end, in seconds.

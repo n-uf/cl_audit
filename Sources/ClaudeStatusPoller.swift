@@ -147,13 +147,13 @@ final class ClaudeStatusPoller {
             completionHandler(tooBig ? .cancel : .allow)
         }
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-            // (what is dropped is let go of once the lock is free)
             let dropped = got.withLock { g -> Data? in
                 g.data.append(chunk)
                 guard g.data.count > ClaudeStatus.maxBytes else { return nil }
                 let was = g.data; g.data = Data(); g.tooBig = true
                 return was
             }
+            withExtendedLifetime(dropped) {}        // (let go of once the lock is free)
             if dropped != nil { dataTask.cancel() }
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

@@ -74,7 +74,8 @@ import ProfileCore
     let present = Feed(true)          // (the card says "reading" until the first reading is in, as it does with profiles)
 
     private let defaults: UserDefaults
-    private let gather: () -> [Capacity.ProfileInput]
+    /// (Runs off the main thread in the app: it reads files.)
+    private let gather: @Sendable () -> [Capacity.ProfileInput]
     private let clock: () -> Date
     private let calendar: Calendar
     private(set) var prefs: CapacityPrefs
@@ -83,7 +84,7 @@ import ProfileCore
     private var model: Capacity.Model
     /// The same with the disabled profiles' accounts in it (Capacity.model's `all`): what Billing lists and the register is told.
     private var recorded: Capacity.Model
-    private var observer: NSObjectProtocol?
+    private let notices = NoticeTokens()
     /// How many places showing billing are on screen (on the Dashboard's window: it is "seen" while the window can be seen); the reading
     /// of the files is stale when the profiles changed while none was.
     private var visible = 0
@@ -110,8 +111,9 @@ import ProfileCore
     /// `defaults`: where the prefs live (the app's own domain). `gather`, `clock` and `calendar` are seams for the checks;
     /// `background`: the app reads the files off the main thread, a check wants the rows at once.
     /// `register`: where the billing facts are kept with their history (SubscriptionRegister.swift); nil (a check's own): not kept.
+    @preconcurrency
     init(defaults: UserDefaults = CapacityPrefsStore.defaults, calendar: Calendar = .autoupdatingCurrent, clock: @escaping () -> Date = { Date() },
-         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }, background: Bool = false,
+         gather: @escaping @Sendable () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) }, background: Bool = false,
          register: SubscriptionRegisterStore? = nil) {
         self.defaults = defaults; self.calendar = calendar; self.clock = clock; self.gather = gather; self.background = background
         self.register = register
@@ -124,15 +126,7 @@ import ProfileCore
         source = BillingSource(edit: { key, e in holder?.apply(key, e) })
         choices = Feed(Self.choices(p))
         holder = self
-        observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: defaults, queue: .main) { [weak self] _ in
-            self?.reloadPrefs()
-        }
-    }
-
-    deinit {
-        ticker?.invalidate()
-        observer.map { NotificationCenter.default.removeObserver($0) }
-        watchers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+        notices.hear(UserDefaults.didChangeNotification, from: .default, object: defaults) { [weak self] in self?.reloadPrefs() }
     }
 
     // MARK: what goes in, what comes out
@@ -236,7 +230,10 @@ import ProfileCore
     /// or the launcher, while it is open.
     private func startTicker() {
         guard background, ticker == nil, active else { return }
-        ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.tick() }
+        ticker = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }          // (nobody is left to tick for)
+            MainActor.assumeIsolated { self.tick() }
+        }
     }
     private func stopTicker() { ticker?.invalidate(); ticker = nil }
     /// Whether the minute's timer runs (a seam for the checks).
@@ -302,8 +299,8 @@ import ProfileCore
     /// does it; a check's own doesn't.
     func watch() {
         let dn = DistributedNotificationCenter.default()
-        watchers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.profilesChanged(force: true) })
-        watchers.append(dn.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] _ in self?.profilesChanged(force: false) })
+        notices.hear(Store.changed, from: dn) { [weak self] in self?.profilesChanged(force: true) }
+        notices.hear(Store.statusChanged, from: dn) { [weak self] in self?.profilesChanged(force: false) }
     }
 
     /// The profiles or their readings changed: read again while a place showing billing is on screen, else only note it.
@@ -311,7 +308,6 @@ import ProfileCore
         // (a window nobody can see reads no file: it is noted, and the read comes when the window can be seen again)
         if active { refresh(force: force) } else { stale = true }
     }
-    private var watchers: [NSObjectProtocol] = []
 
     /// Works the rows, the total, the choices and the card out of the model: `worked`, one made off the main thread from these same
     /// prefs, or else one made here from the profiles' values held (no file is read here).

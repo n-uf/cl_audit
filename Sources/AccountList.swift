@@ -189,10 +189,13 @@ enum AccountList {
         var l = FoundAccounts(records(AccountSources.homeRecordFiles(home: home)))
         l.add(records(AccountSources.folderRecordFiles(folder("~/.claude", home: home))))
         let names = l.emails
-        namesMemo.withLock {
-            if let cur = $0, cur.at > now { return }
-            $0 = (now, names)
+        let old = namesMemo.withLock { held -> [String: String]? in
+            if let cur = held, cur.at > now { return nil }
+            let was = held?.names
+            held = (now, names)
+            return was
         }
+        withExtendedLifetime(old) {}            // (let go of once the lock is free)
         return names
     }
 }

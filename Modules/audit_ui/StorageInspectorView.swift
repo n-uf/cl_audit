@@ -8,8 +8,8 @@ import ProfileCore
 import SwiftUI
 
 /// Everything the page shows.
-public struct StorageInspectorState: Equatable {
-    public struct Category: Equatable, Identifiable {
+public struct StorageInspectorState: Equatable, Sendable {
+    public struct Category: Equatable, Identifiable, Sendable {
         public let id: String
         /// "Backups", "Billing journal".
         public var name: String
@@ -21,7 +21,7 @@ public struct StorageInspectorState: Equatable {
     }
 
     /// A profile that isn't in the list any more and still has backups.
-    public struct Orphan: Equatable, Identifiable {
+    public struct Orphan: Equatable, Identifiable, Sendable {
         public let id: String
         public var name: String
         public var backups: Int
@@ -36,8 +36,8 @@ public struct StorageInspectorState: Equatable {
         }
     }
 
-    public struct Budget: Equatable {
-        public enum Mode: Equatable { case ask, auto }
+    public struct Budget: Equatable, Sendable {
+        public enum Mode: Equatable, Sendable { case ask, auto }
         public var mode: Mode
         public var usedBytes: Int64, limitBytes: Int64
         /// Backups that may go, and what that gives back.
@@ -60,7 +60,7 @@ public struct StorageInspectorState: Equatable {
     }
 
     /// Where the move of the older backups to compact storage stands.
-    public enum Compaction: Equatable {
+    public enum Compaction: Equatable, Sendable {
         case none
         /// Older backups are still whole copies.
         case offered(backups: Int, bytes: Int64)

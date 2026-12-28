@@ -40,7 +40,7 @@ extension ExportPage {
 }
 
 extension ExportValue {
-    init(_ entry: AccountEntry, _ runner: ExportRunner, severalProfiles several: Bool) {
+    @preconcurrency @MainActor init(_ entry: AccountEntry, _ runner: ExportRunner, severalProfiles several: Bool) {
         self.init()
         let image = runner.usesImage, keys = runner.keys
         // (the encrypted image keeps an entry's connection settings, and so any keys in them: its counts say so)

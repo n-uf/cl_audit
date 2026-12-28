@@ -217,11 +217,10 @@ enum StorageWork {
 }
 
 /// Said once, from any thread: stop between two steps.
-private final class StopFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var up = false
-    func raise() { lock.lock(); up = true; lock.unlock() }
-    var isUp: Bool { lock.lock(); defer { lock.unlock() }; return up }
+private struct StopFlag: Sendable {
+    private let up = OSAllocatedUnfairLock(initialState: false)
+    func raise() { up.withLock { $0 = true } }
+    var isUp: Bool { up.withLock { $0 } }
 }
 
 @MainActor final class StorageKeeper {
@@ -246,10 +245,11 @@ private final class StopFlag: @unchecked Sendable {
     private var timer: Timer?
     /// This start of the app.
     private let launch = UUID().uuidString.lowercased()
-    private let trash: (URL) throws -> Void
+    private let trash: @Sendable (URL) throws -> Void
 
     /// `trash`: a check's own.
-    init(trash: @escaping (URL) throws -> Void = BackupCAS.toTrash) {
+    @preconcurrency
+    init(trash: @escaping @Sendable (URL) throws -> Void = { try BackupCAS.toTrash($0) }) {
         self.trash = trash
         let p = BackupPrefs.shared
         // (heard a turn later: a published value is told before it is kept, and everything here reads what is kept)
@@ -306,22 +306,15 @@ private final class StopFlag: @unchecked Sendable {
 
     /// Blocking work on a queue for that, as one write of the app's: none begins once Uninstall stops the writers, and `stop` says so to
     /// one that is under way.
-    private func work<T>(_ body: @escaping (_ stop: @escaping () -> Bool) throws -> T) async -> Result<T, Error> {
+    private func work<T: Sendable>(_ body: @escaping @Sendable (_ stop: @escaping @Sendable () -> Bool) throws -> T) async -> Result<T, Error> {
         let flag = StopFlag()
-        // (the locks guard only the handing over: the work runs outside them, and what a result replaces is let go of outside them)
-        let bodyBox = OSAllocatedUnfairLock(uncheckedState: body)
-        let out = OSAllocatedUnfairLock<Result<T, Error>>(uncheckedState: .failure(LifecycleGate.Closed()))
-        try? await AppGate.writers.write {
-            await withTaskCancellationHandler {
-                await offMain {
-                    let run = bodyBox.withLockUnchecked { $0 }
-                    let result = Result { try run { flag.isUp } }
-                    let prev = out.withLockUnchecked { state in let was = state; state = result; return was }
-                    withExtendedLifetime(prev) {}
-                }
-            } onCancel: { flag.raise() }
-        }
-        return out.withLockUnchecked { state in let result = state; state = .failure(LifecycleGate.Closed()); return result }
+        do {
+            return try await AppGate.writers.write {
+                await withTaskCancellationHandler {
+                    await offMain { Result { try body { flag.isUp } } }
+                } onCancel: { flag.raise() }
+            }
+        } catch { return .failure(error) }
     }
 
     // MARK: the page
@@ -371,7 +364,7 @@ private final class StopFlag: @unchecked Sendable {
 
     /// One thing the person asked for: `body` off the main thread, given the folder it was asked about, what came of it as the page's note,
     /// then a new look.
-    private func act<T>(_ meanwhile: String, _ body: @escaping (_ place: URL) throws -> T, _ said: @escaping (T) -> String) {
+    private func act<T: Sendable>(_ meanwhile: String, _ body: @escaping @Sendable (_ place: URL) throws -> T, _ said: @escaping (T) -> String) {
         guard let there = asked() else { return }
         busy = true
         state?.note = meanwhile
@@ -459,6 +452,6 @@ private final class StopFlag: @unchecked Sendable {
 
 extension StorageInspectorCards {
     init(keeper: StorageKeeper) {
-        self.init(feed: keeper.feed, actions: MainActor.assumeIsolated { keeper.actions }, appear: { MainActor.assumeIsolated { keeper.refresh() } })
+        self.init(feed: keeper.feed, actions: keeper.actions, appear: { keeper.refresh() })
     }
 }

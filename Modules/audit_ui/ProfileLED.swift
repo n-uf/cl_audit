@@ -26,9 +26,10 @@ public struct ProfileLED: View {
     /// move the others' greys. Mid
     /// greys, legible on the dark and the light faces; a seventh profile with none repeats the first's. Never an orange
     /// that isn't the profile's.
-    static let greys: [UInt32] = [0x9ca3af, 0x78716c, 0xa8a29e, 0x71717a, 0x8b8b94, 0xb4b4bc]
+    nonisolated static let greys: [UInt32] = [0x9ca3af, 0x78716c, 0xa8a29e, 0x71717a, 0x8b8b94, 0xb4b4bc]
     /// `profiles`: the chart's, and `all` of them: each one's id and its own colour (nil: none).
-    public static func series(_ profiles: [(id: String, light: NSColor?)], among all: [(id: String, light: NSColor?)]) -> [String: NSColor] {
+    /// (From any thread: the week's numbers are worked out off the main one.)
+    public nonisolated static func series(_ profiles: [(id: String, light: NSColor?)], among all: [(id: String, light: NSColor?)]) -> [String: NSColor] {
         let noColour = all.filter { $0.light == nil }.map(\.id).sorted()
         var out: [String: NSColor] = [:]
         for p in profiles {

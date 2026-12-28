@@ -103,7 +103,11 @@ enum AddressSettings {
     /// words): "hidden address" in its place while addresses are hidden, whatever the address, and the text as it is when it
     /// is no address or id (a phrase like "another account"). `blur`: a test override of the setting (nil: the app's).
     @preconcurrency @MainActor static func words(_ text: String, blur: Bool? = nil) -> String {
-        hides(text) ? AddressText.sentence(address: text, blur: blur ?? AddressPrivacy.shared.blur) : text
+        words(text, blur: blur ?? AddressPrivacy.shared.blur)
+    }
+    /// The same with the setting given (true: hidden), from any thread: it reads none.
+    static func words(_ text: String, blur: Bool) -> String {
+        hides(text) ? AddressText.sentence(address: text, blur: blur) : text
     }
 
     /// A move's import brought the other Mac's value (true = shown): taken through the store, which writes it and tells the

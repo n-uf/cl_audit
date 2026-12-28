@@ -8,7 +8,8 @@ import audit_ui
 import Foundation
 
 extension SetupRow {
-    static func title(_ u: Setup.Unit) -> String {
+    /// (From any thread: a backup and an export name what they left out with it.)
+    nonisolated static func title(_ u: Setup.Unit) -> String {
         switch u.kind {
         case .claude: return "CLAUDE.md"
         case .include: return "included file \(u.name)"

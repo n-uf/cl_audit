@@ -9,6 +9,7 @@ import Combine
 
 // (the period, a chart's bar and the shares, StatsRange, TokenBar, ShareRow and Breakdown, are audit_ui's values: StatsViews.swift)
 
+@preconcurrency @MainActor
 final class StatsModel: ObservableObject {
     // the period, picked on the dashboard and remembered between launches
     @Published var range: StatsRange = DashboardPrefs.shared.range {
@@ -102,7 +103,7 @@ final class StatsModel: ObservableObject {
         var byProject: [String: (Int, String)]; var byModel: [String: (Int, String)]; var bySurface: [String: (Int, String)]
     }
 
-    private static func aggregate(_ replies: [Reply], range: StatsRange) -> Result {
+    private nonisolated static func aggregate(_ replies: [Reply], range: StatsRange) -> Result {
         let cal = Calendar.current
         let start = range.since
         let dayCount = range == .day ? 2 : range.days
@@ -137,6 +138,7 @@ final class StatsModel: ObservableObject {
 
 /// The last 7 days in a nutshell (tokens per day per account, totals), for the launcher's dashboard card.
 /// Independent of the dashboard's own range; leaves out the accounts the dashboard hides.
+@preconcurrency @MainActor
 final class WeekSummary: ObservableObject {
     @Published private(set) var result = WeekValue()
     @Published private(set) var loaded = false
@@ -160,7 +162,7 @@ final class WeekSummary: ObservableObject {
         }
     }
 
-    static func compute(_ entries: [AccountEntry], among all: [AccountEntry]) -> WeekValue {
+    nonisolated static func compute(_ entries: [AccountEntry], among all: [AccountEntry]) -> WeekValue {
         let since = StatsRange.week.since
         let replies = StatsScanner.replies(for: entries, since: since)
         let cal = Calendar.current

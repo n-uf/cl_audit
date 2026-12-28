@@ -8,8 +8,8 @@ import ProfileCore
 import SwiftUI
 
 /// One tool as the card shows it.
-public struct OtherProduct: Equatable, Identifiable {
-    public struct Limit: Equatable, Identifiable {
+public struct OtherProduct: Equatable, Identifiable, Sendable {
+    public struct Limit: Equatable, Identifiable, Sendable {
         public let id: String
         /// "5-hour", "Week", "Gemini · 5-hour".
         public var name: String

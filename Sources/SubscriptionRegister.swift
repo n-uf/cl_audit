@@ -524,7 +524,7 @@ indirect enum RawJSON: Equatable {
 }
 
 /// The register's files: billing/ in cl_audit's data folder.
-final class SubscriptionRegisterStore {
+final class SubscriptionRegisterStore: Sendable {
     enum Loaded: Equatable {
         case none
         case register(SubscriptionRegister)

@@ -34,6 +34,7 @@ extension SwitchPage {
 }
 
 /// What the page is about, read when it is drawn: the profile, the account picked, and the run.
+@preconcurrency @MainActor
 struct SwitchFacts {
     let entry: AccountEntry
     let standby: StandbyAccount
