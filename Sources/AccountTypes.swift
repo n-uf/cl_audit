@@ -336,10 +336,10 @@ enum PeekDuration {
 /// The profiles file. Each entry is read on its own: one this version can't read (a newer cl_audit's, a hand edit) is set aside as the file
 /// has it and written back in its place, so it neither hides the other profiles nor is lost when one of them is saved. A file none of whose
 /// entries can be read is one that can't be read.
-struct ConfigFile: Codable {
+struct ConfigFile: Codable, Sendable {
     var accounts: [AccountEntry]
     /// An entry that can't be read, and its place in the file's list.
-    struct Unread: Equatable {
+    struct Unread: Equatable, Sendable {
         var entry: JSONValue
         var at: Int
         var id: String? { entry["id"]?.string }
