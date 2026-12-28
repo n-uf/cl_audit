@@ -11,7 +11,8 @@
 #
 # It draws the menu bar's and the Dock icons' panels, so it links the screens module and cl_ui, the copy of audit_ui built file by file
 # (build_widget_modules): the linker takes the few files these panels need, and leaves the pages and the charts out. What it holds in the
-# end is read from the built file (scripts/app-report.sh). For size (ship_flags), in the Swift 5 mode, as the app compiles the same files.
+# end is read from the built file (scripts/app-report.sh). For size (ship_flags), in the Swift 6 mode, with no warning of it; the app still
+# compiles the same files in the Swift 5 mode, so they keep to what both take.
 agent_sources=(
   Sources/AccountBook.swift Sources/AccountList.swift Sources/AccountNames.swift Sources/AccountResolver.swift Sources/Accounts.swift
   Sources/AccountSupport.swift Sources/AccountTypes.swift Sources/AccountView.swift Sources/ActiveProfiles.swift
@@ -49,7 +50,7 @@ build_agent_program() {
   while IFS= read -r f; do kit_flags+=("$f"); done < <(app_link "$mods" "$usage_lib")
   # (compiled first and linked after, as the app is: the symbol file's line tables are read from the object, which must still be there)
   mkdir -p "$out/obj-agent" || return 1
-  swiftc "${ship_flags[@]}" -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDockAgent -parse-as-library \
+  swiftc "${ship_flags[@]}" -gline-tables-only -swift-version 6 -target arm64-apple-macos13.0 -module-name UsageDockAgent -parse-as-library \
     -c -o "$out/obj-agent/UsageDockAgent.o" "$repo/Agent/AgentMain.swift" "${agent_sources[@]/#/$repo/}" -I "$mods/widget" -I "$mods" || return 1
   # (no Charts and no WidgetKit here: neither is the agent's)
   swiftc -target arm64-apple-macos13.0 -o "$out/UsageDock-agent" "$out/obj-agent/UsageDockAgent.o" "${widget_link[@]}" "${kit_flags[@]}" "${usage_link[@]}" \
