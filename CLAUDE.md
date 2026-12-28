@@ -60,8 +60,19 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
 - Suites: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- Checks/run.sh <suite>`, one at a time; never a full render run (`RENDER_ONLY=<prefix>`
   for pictures). `Checks/run.sh audit_ui` checks the UI module on its own, `uiguard` the guard.
 - Static gates: `./scripts/static-gates.sh` (`ui`, `leaks`, `launcher`, `package`, `net`, `ci`, `dag`) reads the repository only (seconds, no compiler, same on Linux and macOS; `nuf.yaml` declares it for free Linux runners). Remote `$0` macOS offload via `nuf-run --macos` will apply once macOS check sets land in `nuf.yaml` on `main`.
-- `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/` are built in the Swift 6 mode, with no warning of it and zero new
-  `nonisolated(unsafe)` (ratchet existing uses toward `0`; guard shared state with `OSAllocatedUnfairLock`, `actor`, or `@MainActor`). The agent's program (`Agent/AgentMain.swift` and the list in `scripts/agent-program.sh`) is built in it too, from files the app still compiles in the Swift 5 mode; the rest of `Sources/` is in the Swift 5 mode: extract off-main `actor`s before annotating `ObservableObject`s `@MainActor` (avoids deadlocks), keep shared boundaries compiling in both modes, and mark main-actor entry points `@preconcurrency @MainActor`. Quick typecheck of the four Swift 6 targets: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- scripts/package.sh`
+- Everything that ships is built in the Swift 6 mode, with no warning of it and no `nonisolated(unsafe)`: the app (`UsageDock`, all of
+  `Sources/`: `build.sh`), the agent (`UsageDockAgent`, `Agent/AgentMain.swift` and the list in `scripts/agent-program.sh`),
+  `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/`. Only the check suites compile `Sources/` in the Swift 5 mode, so a main-actor
+  type or entry point they call is `@preconcurrency @MainActor`.
+  - Models, runners and preferences of the pages are on the main actor; the engines (sessions, backups, scans, the switch, Uninstall, Doctor)
+    stay off it, and never `DispatchQueue.main.sync`. What the work asks back of a page's object is one `nonisolated` value behind a lock.
+  - Shared state: `OSAllocatedUnfairLock`, `LockedFields`, an `actor` or `@MainActor`; no new `@unchecked Sendable`. What a change replaces is
+    returned out of the lock and let go of after it (`replace(with:)`, or `withExtendedLifetime(old) {}`: the optimiser may release it inside
+    otherwise). No closure is called and no file read inside one.
+  - `MainActor.assumeIsolated` only where the main thread is certain: a timer of the main run loop, a notice asked for on `queue: .main`,
+    the main queue. The program stops there otherwise, and so does a main-actor `@objc` method or delegate macOS calls on another thread:
+    such a one is `nonisolated` (the notifications' answers, `Sources/IconApp.swift`). The suites, in the Swift 5 mode, don't show it.
+  - Quick typecheck of the four targets of `Package.swift`: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- scripts/package.sh`
   (`Package.swift`; a file added to the tile's or the widget's list goes there too, with a link in `SwiftPM/`:
   `scripts/static-gates.sh package` says what is missing).
 - **Always qualify `Darwin.` on POSIX syscalls (`Darwin.poll`, `Darwin.read`, `Darwin.mkdir`, etc.) in `Sources/*.swift`:** test suites (`Checks/*/main.swift`) compile into the same module and declare top-level `let` bindings (`let poll`, `let read`) that shadow bare C calls.

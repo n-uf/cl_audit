@@ -108,8 +108,8 @@ echo "compiling…"
 # itself is compiled on its own below, from its few sources, ProfileCore and CLUITokens.
 mkdir -p "$out/obj"
 # (ship_flags: for size, and the whole module at once, so what nothing uses is found; the line tables are for the symbol file, not for the
-# app. Still the Swift 5 mode, which its modules, the widget and the two Dock programs have left)
-(cd "$out/obj" && swiftc "${ship_flags[@]}" -gline-tables-only -swift-version 5 -target arm64-apple-macos13.0 -module-name UsageDock -c \
+# app. In the Swift 6 mode, with no warning of it, as the agent, the modules, the widget and the two Dock programs are)
+(cd "$out/obj" && swiftc "${ship_flags[@]}" -gline-tables-only -swift-version 6 -target arm64-apple-macos13.0 -module-name UsageDock -c \
   "$here"/Sources/*.swift "$here/Widget/WidgetViews.swift" "$here"/DockTile/*.swift -I "$mods")
 frameworks=(-framework AppKit -framework SwiftUI -framework Charts -framework Security -framework ServiceManagement
   -framework UserNotifications -framework WidgetKit)

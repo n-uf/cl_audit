@@ -7,8 +7,8 @@
 # Both are compiled from the tile's own few sources (what it draws and its menu needs, each file saying so at its top), ProfileCore,
 # CLUITokens and AppKit, never from the app's other code: no other view than the tile's own (DockTile/TileView.swift), no sign-in, Keychain,
 # program or network code is even on the compile line, and a file here that reaches it fails the compile. The host also has the wait for the
-# Trash (cl_kit's AppLifecycle, over SafeFS). For size (ship_flags, scripts/modules.sh), in the Swift 6 mode; the app compiles the same files in
-# the Swift 5 mode with the rest of its own.
+# Trash (cl_kit's AppLifecycle, over SafeFS). For size (ship_flags, scripts/modules.sh), in the Swift 6 mode, as the app, which compiles the
+# same files with the rest of its own.
 tile_sources=(DockTile/TileView.swift Sources/PluginProfile.swift Sources/DockTile.swift Sources/DockMenu.swift Sources/ClQuick.swift
   Sources/SafeRead.swift Sources/Painter.swift Sources/IconDesigns.swift Sources/StatusStyles.swift Sources/TileCountdown.swift
   Sources/StatusRecord.swift Sources/StatusFace.swift Sources/ClaudeStatus.swift Sources/AuditIPC.swift)
