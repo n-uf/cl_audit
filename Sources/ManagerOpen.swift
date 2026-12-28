@@ -29,8 +29,8 @@ enum ManagerOpen {
     static let switchNote = NoticeNames.app("open-switch")
 
     /// Open the dashboard (cl_audit opens on it when it starts).
-    // (on the main actor, as handing over is, here and in Handover. `@preconcurrency`: the app itself is still built in the Swift 5 mode, and
-    // says so nowhere)
+    // (on the main actor, as handing over is, here and in Handover. `@preconcurrency`: the check suites are built in the Swift 5 mode, and
+    // say so nowhere)
     @preconcurrency @MainActor static func dashboard() { open(dashboardNote) }
 
     /// Open the settings window on `account`'s page, scrolled to `section` on it when given.
