@@ -3,17 +3,17 @@
 
 import Darwin
 import Foundation
+import os
 
 @main
 enum ToolProfilesCheckMain {
-    static var passed = 0
-    static var failed = 0
+    static let tally = OSAllocatedUnfairLock(initialState: (passed: 0, failed: 0))
 
     static func check(_ condition: Bool, _ message: String, line: Int = #line) {
         if condition {
-            passed += 1
+            tally.withLock { $0.passed += 1 }
         } else {
-            failed += 1
+            tally.withLock { $0.failed += 1 }
             fputs("FAIL (line \(line)): \(message)\n", stderr)
         }
     }
@@ -47,6 +47,7 @@ enum ToolProfilesCheckMain {
         testSymlinkRefusalAndFailClosedLock()
         testPositionAnchorMergeAndNoCollision()
 
+        let (passed, failed) = tally.withLock { $0 }
         print("tool_profiles_check: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
     }
@@ -628,8 +629,7 @@ enum ToolProfilesCheckMain {
             let concDir = dir.appendingPathComponent("case-concurrent", isDirectory: true)
             let concStore = ToolProfilesStore(baseFolder: concDir, lockTimeout: 10.0)
             let workerCount = 16
-            let errLock = NSLock()
-            var concErrors: [String] = []
+            let concFailures = OSAllocatedUnfairLock(initialState: [String]())
             DispatchQueue.concurrentPerform(iterations: workerCount) { i in
                 do {
                     try concStore.edit { doc in
@@ -641,11 +641,11 @@ enum ToolProfilesCheckMain {
                         ))
                     }
                 } catch {
-                    errLock.lock()
-                    concErrors.append("\(error)")
-                    errLock.unlock()
+                    let said = "\(error)"
+                    concFailures.withLock { $0.append(said) }
                 }
             }
+            let concErrors = concFailures.withLock { $0 }
             check(concErrors.isEmpty, "concurrent edit() calls produced zero errors: \(concErrors)")
             let concDoc = try concStore.load()
             let concIDs = Set(concDoc.profiles.map(\.id))

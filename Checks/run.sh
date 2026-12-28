@@ -699,7 +699,7 @@ run_storage() {
   local bin="$dir/cl_audit-checks-storage"
   if [[ $build -eq 1 ]]; then
     rm -f "$bin"
-    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos13.0 -o "$bin" "$HERE/storage/main.swift" \
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 6 -target arm64-apple-macos13.0 -o "$bin" "$HERE/storage/main.swift" \
       "$APP/Sources/StorageMeasure.swift" 2>&1 | grep -E "error" || true
   fi
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
@@ -714,7 +714,7 @@ run_storagecas() {
     rm -f "$bin"
     # (-D CL_AUDIT_TESTING: a crash, a damaged byte or a writer can be put between two steps, seams only a test build has. -O for the
     # sources' own loops over megabytes)
-    /usr/bin/lockf -k "$LOCK" swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -D CL_AUDIT_TESTING -o "$bin" "$HERE/storagecas/main.swift" \
+    /usr/bin/lockf -k "$LOCK" swiftc -O -swift-version 6 -target arm64-apple-macos14.0 -D CL_AUDIT_TESTING -o "$bin" "$HERE/storagecas/main.swift" \
       "$APP/Sources/BackupCAS.swift" "$APP/Sources/BackupRetention.swift" "$APP/Sources/JournalRotation.swift" "$APP/Sources/StorageMeasure.swift" \
       ${local_lib[@]+"${local_lib[@]}"} "${screens_lib[@]}" -lSafeFS "${frameworks[@]}" 2>&1 | grep -E "error" || true
   fi
@@ -733,7 +733,7 @@ run_toolprofiles() {
   local bin="$dir/cl_audit-checks-toolprofiles"
   if [[ $build -eq 1 ]]; then
     rm -f "$bin"
-    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 5 -target arm64-apple-macos13.0 -parse-as-library -o "$bin" \
+    /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 6 -target arm64-apple-macos13.0 -parse-as-library -o "$bin" \
       "$HERE/tools/tool_profiles_check.swift" "$APP/Sources/ProviderCapabilities.swift" "$APP/Sources/ToolProfiles.swift" \
       2>&1 | grep -E "error" || true
   fi

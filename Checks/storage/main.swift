@@ -10,10 +10,11 @@ setbuf(stdout, nil)
 let home = NSHomeDirectory()
 guard home.hasSuffix("/Checks/.work/storage/home") else { print("refusing: HOME is \(home)"); exit(2) }
 var passed = 0, failed = 0
-func check(_ ok: Bool, _ what: String, line: Int = #line) {
+@MainActor func check(_ ok: Bool, _ what: String, line: Int = #line) {
     if ok { passed += 1; print("ok: \(what)") } else { failed += 1; print("FAIL (line \(line)): \(what)") }
 }
-let fm = FileManager.default
+// (computed and nonisolated, so the functions below that are on no actor can use it)
+nonisolated var fm: FileManager { .default }
 let mb = 1 << 20
 let data = URL(fileURLWithPath: "\(home)/Library/Application Support/usage-n-uf")
 func at(_ p: String) -> String { data.appendingPathComponent(p).path }

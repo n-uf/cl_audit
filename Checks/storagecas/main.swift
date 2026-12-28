@@ -7,6 +7,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import os
 import ProfileCore
 import SafeFS
 import SwiftUI
@@ -16,19 +17,22 @@ import SwiftUI
 setbuf(stdout, nil)
 let home = NSHomeDirectory()
 guard home.hasSuffix("/Checks/.work/storagecas/home") else { print("refusing: HOME is \(home)"); exit(2) }
-let tally = NSLock()
-var passed = 0, failed = 0
-func check(_ ok: Bool, _ what: String, line: Int = #line) {
-    tally.lock(); defer { tally.unlock() }
-    if ok { passed += 1; print("ok: \(what)") } else { failed += 1; print("FAIL (line \(line)): \(what)") }
+let tally = OSAllocatedUnfairLock(initialState: (passed: 0, failed: 0))
+@Sendable func check(_ ok: Bool, _ what: String, line: Int = #line) {
+    tally.withLock {
+        if ok { $0.passed += 1; print("ok: \(what)") } else { $0.failed += 1; print("FAIL (line \(line)): \(what)") }
+    }
 }
 /// One of many of a kind: said only when it is wrong, and counted by its caller.
-func hold(_ ok: Bool, _ what: @autoclosure () -> String, line: Int = #line) -> Bool {
-    if !ok { tally.lock(); failed += 1; print("FAIL (line \(line)): \(what())"); tally.unlock() }
+@Sendable func hold(_ ok: Bool, _ what: @autoclosure () -> String, line: Int = #line) -> Bool {
+    if !ok {
+        let said = what()      // (made before the lock: it isn't called inside one)
+        tally.withLock { $0.failed += 1; print("FAIL (line \(line)): \(said)") }
+    }
     return ok
 }
 /// What `body` threw, nil for nothing.
-func thrown(_ body: () throws -> Void) -> CASError? {
+@Sendable func thrown(_ body: () throws -> Void) -> CASError? {
     do { try body(); return nil } catch let e as CASError { return e } catch { return .failed("\(error)", 0) }
 }
 func damaged(_ e: CASError?) -> Bool { if case .damaged = e { return true }; return false }
@@ -48,7 +52,8 @@ let seed = CommandLine.arguments.dropFirst().first.flatMap { UInt64($0) } ?? UIn
 print("seed \(seed)")
 var rng = Random(state: seed)
 
-let fm = FileManager.default
+// (computed and nonisolated, so the functions below that are on no actor can use it)
+nonisolated var fm: FileManager { .default }
 let mb = 1 << 20
 func dir(_ p: String) -> String { let d = home + "/" + p; try! fm.createDirectory(atPath: d, withIntermediateDirectories: true); return d }
 func put(_ p: String, _ d: Data, mode: mode_t = 0o600) {
@@ -59,7 +64,7 @@ func put(_ p: String, _ d: Data, mode: mode_t = 0o600) {
     try! BackupCAS.write(fd, d)
     guard fchmod(fd, mode) == 0, fsync(fd) == 0 else { fatalError("can't write \(p)") }
 }
-func append(_ p: String, _ d: Data) {
+@Sendable func append(_ p: String, _ d: Data) {
     let fd = open(p, O_WRONLY | O_APPEND)
     guard fd >= 0 else { fatalError("can't append to \(p)") }
     defer { close(fd) }
@@ -68,7 +73,7 @@ func append(_ p: String, _ d: Data) {
 @Sendable func bytes(_ p: String) -> Data { fm.contents(atPath: p) ?? Data() }
 func noise(_ n: Int) -> Data { var d = Data(count: n); if n > 0 { d.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, n) } }; return d }
 /// Lines as a transcript has them: they compress, and no two are the same.
-func transcript(_ size: Int, _ r: inout Random) -> Data {
+@Sendable func transcript(_ size: Int, _ r: inout Random) -> Data {
     var out = Data(capacity: size + 400)
     while out.count < size {
         let words = (0..<Int.random(in: 2...30, using: &r)).map { _ in ["read", "write", "the", "file", "and", "then", "look", "again"].randomElement(using: &r)! }
@@ -77,7 +82,7 @@ func transcript(_ size: Int, _ r: inout Random) -> Data {
     return out
 }
 /// Changes one byte of a file in place, whatever its mode.
-func flip(_ p: String, at offset: Int? = nil) {
+@MainActor func flip(_ p: String, at offset: Int? = nil) {
     var st = stat()
     guard lstat(p, &st) == 0, st.st_size > 0 else { fatalError("nothing to damage at \(p)") }
     chmod(p, 0o600)
@@ -90,7 +95,7 @@ func flip(_ p: String, at offset: Int? = nil) {
 }
 
 /// A folder as it is: each path with its kind, mode, and for a file its size, date and hash. The suite's own look, not the store's.
-func picture(_ top: String) -> [String: String] {
+@Sendable func picture(_ top: String) -> [String: String] {
     var out: [String: String] = [:]
     for p in [""] + ((fm.enumerator(atPath: top)?.allObjects as? [String]) ?? []) {
         let full = p.isEmpty ? top : top + "/" + p
@@ -129,7 +134,7 @@ func openUp(_ top: String) { for case let p as String in fm.enumerator(atPath: t
 
 let day = 86400.0, now = Date(timeIntervalSince1970: 1_800_000_000)
 var made = 0
-func newID() -> String { made += 1; return String(format: "20270101-%06d-%04x", made, made & 0xffff) }
+@MainActor func newID() -> String { made += 1; return String(format: "20270101-%06d-%04x", made, made & 0xffff) }
 func store(_ name: String, cloning: Bool = true) -> BackupCAS { try! BackupCAS(place: URL(fileURLWithPath: dir(name)), cloning: cloning) }
 func blobPath(_ s: BackupCAS, _ blob: String) -> String { s.path("blobs/\(blob.prefix(2))/\(blob)") }
 func blobsThere(_ s: BackupCAS) -> Set<String> { Set(try! s.blobSizes().keys) }
@@ -324,10 +329,11 @@ do {
 
     // a writer at work all the while
     put(live, transcript(5 * mb, &rng))
-    let stop = NSLock(); var going = true, writer = rng
+    let going = OSAllocatedUnfairLock(initialState: true), seeded = rng
     let ended = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
-        while true { stop.lock(); let on = going; stop.unlock(); guard on else { break }; append(live, transcript(900, &writer)) }
+        var writer = seeded
+        while going.withLock({ $0 }) { append(live, transcript(900, &writer)) }
         ended.signal()
     }
     var ids: [String] = []
@@ -336,7 +342,7 @@ do {
         try! s.ingest(tree: home + "/grow-live", profile: "ann", id: id, kind: .auto, createdAt: now.addingTimeInterval(Double(i)))
         if i % 3 == 2 { try! s.compactOlder() }
     }
-    stop.lock(); going = false; stop.unlock(); ended.wait()
+    going.withLock { $0 = false }; ended.wait()
     let final = bytes(live)
     var sizes: [Int] = [], prefix = true
     for id in ids {
@@ -547,17 +553,19 @@ do {
     let twins = [legacy(p2, "ann", id, now, &rng), legacy(p2, "bob", id, now, &rng)].map { try! s2.migrate($0, launch: "L") }
     check(twins.map(\.name) == [id, id + "-2"] && s2.retired().count == 2, "two profiles' backups of one name lie side by side")
     // …also when they are taken over at the same moment
-    let p3 = dir("migrate3"), s3 = store("migrate3"), people = ["ann", "bob", "eve"]
+    let p3 = dir("migrate3"), people = ["ann", "bob", "eve"]
+    // (one store used from several threads is what is checked here, and the app's class isn't declared Sendable)
+    nonisolated(unsafe) let s3 = store("migrate3")
     var apart = true
     for n in 0..<6 {
         let id = newID(), three = people.map { legacy(p3, $0, id, now, &rng) }, pictures = Dictionary(uniqueKeysWithValues: three.map { ($0.profile, picture($0.folder)) })
         // (each waits, its copy proved, until all three are there: they go for the name together)
-        let gate = NSCondition(); var arrived = 0
-        s3.seam = { stage, _ in
+        let gate = NSCondition(), arrived = OSAllocatedUnfairLock(initialState: 0)
+        s3.seam = { @Sendable stage, _ in
             guard stage == .compared else { return }
-            gate.lock(); arrived += 1; gate.broadcast()
+            gate.lock(); arrived.withLock { $0 += 1 }; gate.broadcast()
             let until = Date() + 30
-            while arrived < 3, gate.wait(until: until) {}
+            while arrived.withLock({ $0 }) < 3, gate.wait(until: until) {}
             gate.unlock()
         }
         let ended = DispatchGroup()
@@ -572,7 +580,7 @@ do {
         ended.wait()
         s3.seam = nil
         let mine = s3.retired().filter { $0.id == id }
-        apart = hold(arrived == 3 && Set(mine.map(\.name)) == [id, id + "-2", id + "-3"] && Set(mine.map(\.profile)) == Set(people)
+        apart = hold(arrived.withLock({ $0 }) == 3 && Set(mine.map(\.name)) == [id, id + "-2", id + "-3"] && Set(mine.map(\.profile)) == Set(people)
                      && mine.allSatisfy { picture(s3.retiredPath + "/" + $0.name) == pictures[$0.profile] }, "round \(n): \(mine.map { $0.name + " " + $0.profile })") && apart
     }
     check(apart, "three profiles' backups of one name taken over at once, 6 times: each has its own folder and the record that is its own")
@@ -668,20 +676,22 @@ do {
 
 // all at once, from several threads
 do {
-    let s = store("threads"), live = home + "/threads-live"
+    // (as above: one store used from several threads)
+    nonisolated(unsafe) let s = store("threads")
+    let live = home + "/threads-live"
     tree(live, big: false, &rng); openUp(live)
-    var ids: [String] = []; let lock = NSLock()
+    let ids = OSAllocatedUnfairLock(initialState: [String]())
     let names = (0..<24).map { _ in newID() }, expected = picture(live)
     DispatchQueue.concurrentPerform(iterations: 24) { i in
         let e = thrown {
             switch i % 4 {
             case 0, 1:
                 try s.ingest(tree: live, profile: "ann", id: names[i], kind: .auto, createdAt: now.addingTimeInterval(Double(i)))
-                lock.lock(); ids.append(names[i]); lock.unlock()
+                ids.withLock { $0.append(names[i]) }
             case 2: for _ in 0..<5 { try s.gc() }
             default:
                 try s.compactOlder()
-                lock.lock(); let some = ids.first; lock.unlock()
+                let some = ids.withLock { $0.first }
                 if let some { let out = home + "/threads-out\(i)"; try s.restore("ann", some, to: URL(fileURLWithPath: out)); if picture(out) != expected { throw CASError.damaged("not the same") } }
             }
         }
@@ -870,7 +880,7 @@ do {
     func date(_ s: String) -> Date { utc.date(from: s + "T12:00:00Z")! }
     var revision = 0
     func line(_ at: Date) -> Data { revision += 1; return Data("{\"at\":\"\(utc.string(from: at))\",\"change\":\"edit\",\"revision\":\(revision),\"x\":\"\(rng.next())\"}\n".utf8) }
-    func say(_ folder: String, _ d: Data) {
+    @Sendable func say(_ folder: String, _ d: Data) {
         let fd = open(folder + "/journal.jsonl", O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600); defer { close(fd) }
         _ = d.withUnsafeBytes { write(fd, $0.baseAddress!, $0.count) }
     }
@@ -954,36 +964,39 @@ do {
     // and having written its line (`writing`, held for each line): what `settle` stands for, however long the machine keeps a thread waiting.
     // The rotations themselves take no part in that: each runs among the writers
     let w = dir("journal/w"), k = JournalRotation(folder: URL(fileURLWithPath: w), limit: 3000, settle: 60), stamp = utc.string(from: date("2026-12-05"))
-    let writing = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1); pthread_rwlock_init(writing, nil)
-    defer { pthread_rwlock_destroy(writing); writing.deallocate() }
+    // (a writer's line is one block of this queue; a barrier block waits for the lines being written and holds back the next)
+    let writing = DispatchQueue(label: "journal.writing", attributes: .concurrent)
     // (each writes 1500 lines, and then goes on until the journal was closed under them more than once: a disk that takes seconds to flush
     // one rotation must not leave the others without a writer beside them)
-    let writers = DispatchGroup(), go = NSLock()
-    var enough = false, written = [0, 0, 0, 0]
-    func more() -> Bool { go.lock(); defer { go.unlock() }; return !enough }
+    let writers = DispatchGroup()
+    let go = OSAllocatedUnfairLock(initialState: (enough: false, written: [0, 0, 0, 0]))
+    @Sendable func more() -> Bool { go.withLock { !$0.enough } }
     for t in 0..<4 {
         writers.enter()
         Thread.detachNewThread {
             var i = 0
             while i < 1500 || more() {
-                pthread_rwlock_rdlock(writing); say(w, Data("{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\(i)}\n".utf8)); pthread_rwlock_unlock(writing)
+                let text = Data("{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\(i)}\n".utf8)
+                writing.sync { say(w, text) }
                 i += 1
                 // (past the first 1500 only as many as the wait needs)
                 if i >= 1500 { usleep(500) }
             }
-            go.lock(); written[t] = i; go.unlock()
+            let count = i
+            go.withLock { $0.written[t] = count }
             writers.leave()
         }
     }
     var turns = 0, clock = date("2026-12-05"), closed = 0
     while writers.wait(timeout: .now()) == .timedOut {
         if try! k.rotate(now: clock) == .settling { closed += 1 }
-        if closed > 1 { go.lock(); enough = true; go.unlock() }
+        if closed > 1 { go.withLock { $0.enough = true } }
         turns += 1
-        pthread_rwlock_wrlock(writing); pthread_rwlock_unlock(writing)
+        writing.sync(flags: .barrier) {}
         clock += 61
     }
     while try! k.rotate(now: clock) == .settling { clock += 61 }
+    let written = go.withLock { $0.written }
     let said = String(decoding: try! k.history(), as: UTF8.self).split(separator: "\n").map(String.init)
     let inOrder = (0..<4).allSatisfy { t in said.filter { $0.contains("\"w\":\(t),") } == (0..<written[t]).map { "{\"at\":\"\(stamp)\",\"w\":\(t),\"i\":\($0)}" } }
     let lines = written.reduce(0, +)
@@ -1021,7 +1034,7 @@ MainActor.assumeIsolated {
     check(StorageText.orphan(orphan) == "4 backups · newest 2 Dec 2026" && StorageText.orphan(pinned).hasSuffix("one is pinned"), "a removed profile's line")
     check(StorageText.budget(asks).title == "Backups take 14\u{00A0}GB, over the budget of 10\u{00A0}GB" && StorageText.budget(calm).title == "Backups take 3\u{00A0}GB of 10\u{00A0}GB", "over the budget, it says so")
 
-    func host(_ v: some View, face: FaceTheme, width: CGFloat) -> NSView {
+    @MainActor func host(_ v: some View, face: FaceTheme, width: CGFloat) -> NSView {
         let h = NSHostingView(rootView: v.frame(width: width).padding(16).background(face.light ? Color.hex(0xd9dbe0) : Color.hex(0x17181b))
             .environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark))
         h.appearance = NSAppearance(named: face.light ? .aqua : .darkAqua)
@@ -1029,7 +1042,7 @@ MainActor.assumeIsolated {
         h.layoutSubtreeIfNeeded()
         return h
     }
-    func draw(_ v: some View, _ name: String?, face: FaceTheme = .of(.std), width: CGFloat) -> CGSize {
+    @MainActor func draw(_ v: some View, _ name: String?, face: FaceTheme = .of(.std), width: CGFloat) -> CGSize {
         let h = host(v, face: face, width: width)
         if let name, let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds) {
             h.cacheDisplay(in: h.bounds, to: rep)
@@ -1066,5 +1079,6 @@ MainActor.assumeIsolated {
     check(key("Inspect", false) == key("Move now", true) && key("Move to Trash…", false) == key("Keep", false), "a key is as large with either label")
 }
 
+let (passed, failed) = tally.withLock { $0 }
 print("storagecas checks: \(passed) passed, \(failed) failed (seed \(seed))")
 exit(failed == 0 ? 0 : 1)
