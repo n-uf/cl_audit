@@ -33,6 +33,8 @@ struct AgentAction: Codable, Equatable {
     var at: Date          // when it started, or (dockQuits) when the Dock icon quits
 }
 
+/// The rules at work, on the main actor; what takes an app away runs off it (`removeUnlessWanted`).
+@preconcurrency @MainActor
 final class AgentRules {
     private var accounts: [AccountEntry] = []
     private var lastOpen: [String: Bool] = [:]
@@ -91,55 +93,36 @@ final class AgentRules {
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observers.append(ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-                self?.appChanged(app, launched: name == NSWorkspace.didLaunchApplicationNotification)
+                let launched = note.name == NSWorkspace.didLaunchApplicationNotification
+                MainActor.assumeIsolated { self?.appChanged(app, launched: launched) }
             })
         }
         // after sleep every tile's heartbeat is old: a minute's patience before any Dock icon app is opened for it
         observers.append(ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.tiles.woke()
+            MainActor.assumeIsolated { self?.tiles.woke() }
         })
         let dn = DistributedNotificationCenter.default()
         observers.append(dn.addObserver(forName: Installer.iconQuitNote, object: nil, queue: .main) { [weak self] note in
-            if let id = note.object as? String { self?.iconQuit(id) }
+            if let id = note.object as? String { MainActor.assumeIsolated { self?.iconQuit(id) } }
         })
         observers.append(dn.addObserver(forName: Installer.appsChangedNote, object: nil, queue: .main) { [weak self] _ in
-            self?.applyDockSwitches()
+            MainActor.assumeIsolated { self?.applyDockSwitches() }
         })
         // a Dock icon app you started is in front and has handed over: only now can its window come forward in its place
         observers.append(dn.addObserver(forName: DockTile.iconStartedNote, object: nil, queue: .main) { [weak self] note in
-            guard let self, let id = note.object as? String, let e = self.accounts.first(where: { $0.id == id }),
-                  let app = self.iconApp(e) else { return }
-            self.dockStarted(e, app)
-        })
-        // the Dock tile's own menu (its app not running): what it asks, the agent does (DockTileMenu)
-        // (only for a profile with a Dock icon; the same ask twice in 2 s once; the window opened or quit only as it can be)
-        observers.append(dn.addObserver(forName: DockTile.menuNote, object: nil, queue: .main) { [weak self] note in
-            // (a switch names the Switch page's key, "<profile>~<standby>": its profile is the part before the ~)
-            guard let self, let (act, target) = DockTileMenu.parse(note.object) else { return }
-            let id = DockTileMenu.profile(act, target)
-            guard let e = self.accounts.first(where: { $0.id == id }), e.runs.dockIcon else { return }
-            let key = DockTileMenu.object(act, target), now = Date()
-            if let last = self.menuAsked[key], case let d = now.timeIntervalSince(last), d >= 0, d < 2 { return }
-            self.menuAsked[key] = now
-            agentLog.log("agent: \(id, privacy: .public): Dock tile menu: \(act.rawValue, privacy: .public)")
-            switch act {
-            case .openWindow:
-                guard e.claudeWindow else { return }
-                self.actions[id] = AgentAction(kind: .windowOpens, at: now)
-                Self.openWindow(e, inPlaceOf: Installer.iconApp(e))       // (the icon's own menu; the tile's: no app runs)
-            case .quitWindow:
-                guard e.claudeWindow, self.windowOpen(e) else { return }
-                self.actions[id] = AgentAction(kind: .windowQuits, at: now)
-                _ = ClaudeWindow.quit(Account(e))
-            case .dashboard: Installer.openDashboard()
-            case .settings: Installer.openSettings(account: id)
-            // (the plug-in posts Quick chat's and Refresh now's own notices; Quit and keep is the app's; the Dock menus
-            // have no account rows, so a switch, a sign-in or an added account never comes from here)
-            case .quickChat, .refresh, .quitKeep, .switchTo, .signIn, .addAccount: break
+            guard let id = note.object as? String else { return }
+            MainActor.assumeIsolated {
+                guard let self, let e = self.accounts.first(where: { $0.id == id }), let app = self.iconApp(e) else { return }
+                self.dockStarted(e, app)
             }
         })
+        // the Dock tile's own menu (its app not running): what it asks, the agent does (DockTileMenu)
+        observers.append(dn.addObserver(forName: DockTile.menuNote, object: nil, queue: .main) { [weak self] note in
+            guard let (act, target) = DockTileMenu.parse(note.object) else { return }
+            MainActor.assumeIsolated { self?.tileMenu(act, target) }
+        })
         observers.append(dn.addObserver(forName: Installer.quietQuitNote, object: nil, queue: .main) { [weak self] note in
-            if let id = note.object as? String { self?.quietAt[id] = Date() }
+            if let id = note.object as? String { MainActor.assumeIsolated { self?.quietAt[id] = Date() } }
         })
         let session = loginAt?.timeIntervalSince1970
         if newSession {
@@ -153,6 +136,33 @@ final class AgentRules {
         }
         tidy()
         applyDockSwitches()
+    }
+
+    /// A row of the Dock tile's own menu: only for a profile with a Dock icon; the same ask twice in 2 s once; the window opened or quit
+    /// only as it can be.
+    private func tileMenu(_ act: DockTileMenu.Act, _ target: String) {
+        // (a switch names the Switch page's key, "<profile>~<standby>": its profile is the part before the ~)
+        let id = DockTileMenu.profile(act, target)
+        guard let e = accounts.first(where: { $0.id == id }), e.runs.dockIcon else { return }
+        let key = DockTileMenu.object(act, target), now = Date()
+        if let last = menuAsked[key], case let d = now.timeIntervalSince(last), d >= 0, d < 2 { return }
+        menuAsked[key] = now
+        agentLog.log("agent: \(id, privacy: .public): Dock tile menu: \(act.rawValue, privacy: .public)")
+        switch act {
+        case .openWindow:
+            guard e.claudeWindow else { return }
+            actions[id] = AgentAction(kind: .windowOpens, at: now)
+            Self.openWindow(e, inPlaceOf: Installer.iconApp(e))       // (the icon's own menu; the tile's: no app runs)
+        case .quitWindow:
+            guard e.claudeWindow, windowOpen(e) else { return }
+            actions[id] = AgentAction(kind: .windowQuits, at: now)
+            _ = ClaudeWindow.quit(Account(e))
+        case .dashboard: Installer.openDashboard()
+        case .settings: Installer.openSettings(account: id)
+        // (the plug-in posts Quick chat's and Refresh now's own notices; Quit and keep is the app's; the Dock menus
+        // have no account rows, so a switch, a sign-in or an added account never comes from here)
+        case .quickChat, .refresh, .quitKeep, .switchTo, .signIn, .addAccount: break
+        }
     }
 
     /// The state the agent starts from. What changed while it wasn't running is caught up: a Dock icon that's on
@@ -367,7 +377,7 @@ final class AgentRules {
         func check() {
             if apps.allSatisfy(\.isTerminated) { done(); return }
             if Date() > deadline { apps.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }; done(); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: check)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { check() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { apps.forEach { $0.terminate() }; check() }
     }
@@ -390,7 +400,9 @@ final class AgentRules {
                 agentLog.log("agent: \(e.id, privacy: .public): Usage in the Dock on, pinning \(place == nil ? "after the other icons" : "in its place", privacy: .public) and starting")
                 pinning.insert(e.id)
                 DockTile.setWindowOpen(e.id, lastOpen[e.id] ?? false)
-                DockManager.pinInBackground(app, after: place) { [weak self] in self?.pinning.remove(e.id); self?.tiles.ready(e.id) }
+                DockManager.pinInBackground(app, after: place) { [weak self] in
+                    MainActor.assumeIsolated { self?.pinning.remove(e.id); self?.tiles.ready(e.id) }
+                }
                 startDock(e, reason: "Usage in the Dock on")
             } else {
                 lastDock[e.id] = false
@@ -416,7 +428,7 @@ final class AgentRules {
         agentLog.log("agent: \(e.id, privacy: .public): quitting, unpinning and removing its Dock icon app")
         quitQuietly(e) { [weak self] in
             guard let self, self.takeAwayGen[e.id] == gen else { return }
-            DockManager.unpin(app) { [weak self] in self?.takeAway(e.id, gen: gen, attempt: 1) }
+            DockManager.unpin(app) { [weak self] in MainActor.assumeIsolated { self?.takeAway(e.id, gen: gen, attempt: 1) } }
         }
     }
 
@@ -471,7 +483,7 @@ final class AgentRules {
     }
 
     /// Takes the app away unless the profiles file, read once nobody else changes the apps, has its Usage in the Dock on again (or can't say).
-    @Sendable static func removeUnlessWanted(_ id: String, _ app: URL) -> DockAppRemovalOutcome {
+    @Sendable nonisolated static func removeUnlessWanted(_ id: String, _ app: URL) -> DockAppRemovalOutcome {
         AccountRemoval.removeDockAppOutcome(id: id, app: app, unless: {
             Store.loadRaw()?.first { $0.id == id }.map(\.runs.dockIcon) ?? true
         })
@@ -520,7 +532,7 @@ final class AgentRules {
 
     /// When you logged in to the Mac (the console session in the login records), so a restart of the agent within
     /// the same session doesn't start the At login Dock icons again.
-    static func consoleLoginTime() -> Date? {
+    nonisolated static func consoleLoginTime() -> Date? {
         var latest: Date?
         setutxent()
         defer { endutxent() }

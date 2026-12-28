@@ -18,18 +18,18 @@ struct ClaudeFound: Equatable, Sendable {
 
 enum ClaudeLocator {
     /// Each way of looking, so the checks can replace them.
-    struct Lookup {
+    struct Lookup: Sendable {
         /// 26.11.1's own places, in its order (`realCandidates`). Only looked at, never run. Whatever 26.11.1 found, this
         /// finds too: these come first, then the login shell, and only then the new places below.
-        var candidates: () -> [String]
+        var candidates: @Sendable () -> [String]
         /// The prefix `npm` installs globally to (runs `npm config get prefix`; nil: no npm).
-        var npmPrefix: () -> String?
+        var npmPrefix: @Sendable () -> String?
         /// What the login shell finds (`zsh -lc 'command -v claude'`, with a time limit).
-        var shell: () -> String?
+        var shell: @Sendable () -> String?
         /// The Claude app's own copy.
-        var appCopy: () -> String?
+        var appCopy: @Sendable () -> String?
         /// New places, tried after the login shell: Volta, then nvm's node versions, newest first (`moreCandidates`).
-        var more: () -> [String] = { [] }
+        var more: @Sendable () -> [String] = { [] }
 
         static let real = Lookup(candidates: { ClaudeLocator.realCandidates(home: NSHomeDirectory()) },
                                  npmPrefix: { ClaudeLocator.npmPrefix(home: NSHomeDirectory()) },
@@ -40,15 +40,15 @@ enum ClaudeLocator {
 
     /// Replaced by the checks; the app always uses `.real`.
     static var current: Lookup {
-        get { currentHeld.withLockUnchecked { $0 } }
+        get { currentHeld.withLock { $0 } }
         set {
-            let old = currentHeld.withLockUnchecked { held -> Lookup in
+            let old = currentHeld.withLock { held -> Lookup in
                 let was = held; held = newValue; return was
             }
             withExtendedLifetime(old) {}        // (let go of once the lock is free)
         }
     }
-    private static let currentHeld = OSAllocatedUnfairLock<Lookup>(uncheckedState: .real)
+    private static let currentHeld = OSAllocatedUnfairLock<Lookup>(initialState: .real)
 
     /// The first `claude` found, or nil, in this order: 26.11.1's places, the login shell, Volta, nvm, npm's prefix, and
     /// last the Claude app's own copy. `quick`: only 26.11.1's places (file lookups, no process run): what it returns

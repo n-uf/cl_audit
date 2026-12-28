@@ -45,17 +45,18 @@ enum AddressSettings {
     /// Where the setting lives. The settings app is the domain's own process, so it reads and writes its standard defaults (the
     /// same domain; an app asking for a suite named like itself is not guaranteed one); every other process reads the suite.
     /// A check build keeps it in memory: no suite reads or writes the operator's own Show emails.
+    /// (Main thread only, as the store and the module's own setting are.)
     #if CL_AUDIT_CHECKS
-    static let prefs: AddressPrefs? = CheckPrefs()
+    @preconcurrency @MainActor static let prefs: AddressPrefs? = CheckPrefs()
     #else
-    static let prefs: AddressPrefs? = isSettingsApp ? UserDefaults.standard : nil
+    @preconcurrency @MainActor static var prefs: AddressPrefs? { isSettingsApp ? UserDefaults.standard : nil }
     #endif
     /// The store reads and writes `prefs` (nil: the `local.usage-n-uf` suite); the default's settling (`start`) uses the same.
-    static let store = makeStore(prefs: prefs)
+    @preconcurrency @MainActor static let store = makeStore(prefs: prefs)
 
     /// The setting's store: `showEmails` in the `local.usage-n-uf` domain (true = shown), the older inverted `blurEmails`, the
     /// change note. `prefs`: where the booleans live, nil: that domain (a check passes a dictionary of its own).
-    static func makeStore(prefs: AddressPrefs?) -> AddressDefaultsStore {
+    @preconcurrency @MainActor static func makeStore(prefs: AddressPrefs?) -> AddressDefaultsStore {
         AddressDefaultsStore(suite: ManagerOpen.appID, key: key, valueMeansShown: true,
                              legacyKey: legacyKey, changeNote: changeNote, prefs: prefs)
     }
@@ -77,7 +78,7 @@ enum AddressSettings {
     /// Returns what it wrote (true = shown), nil when it left the setting alone. Only the settings app calls it (`start`): it is
     /// the domain's own process, so no icon app or agent ever races it (the others hear the change note).
     @discardableResult
-    static func settleDefault(prefs: AddressPrefs, store: AddressDefaultsStore, setUp: Bool) -> Bool? {
+    @preconcurrency @MainActor static func settleDefault(prefs: AddressPrefs, store: AddressDefaultsStore, setUp: Bool) -> Bool? {
         guard prefs.addressBool(key) == nil, prefs.addressBool(legacyKey) == nil else { return nil }
         store.blurAddresses = !setUp
         return setUp
@@ -85,7 +86,7 @@ enum AddressSettings {
 
     /// At launch, in every process that shows an address: the module reads its setting here, and reloads on each change note.
     /// The settings app first settles the default (`settleDefault`) for an install that has no setting yet.
-    static func start() {
+    @preconcurrency @MainActor static func start() {
         // (the settings app's `prefs` are its standard defaults, the store's own source: what it reads is what it writes)
         if isSettingsApp, let prefs {
             settleDefault(prefs: prefs, store: store, setUp: FileManager.default.fileExists(atPath: AppPlaces.configURL.path))
@@ -101,20 +102,20 @@ enum AddressSettings {
     /// A piece of text that may hold an address, as running text (a sentence, a line, a tooltip, a pop-up row, an alert's
     /// words): "hidden address" in its place while addresses are hidden, whatever the address, and the text as it is when it
     /// is no address or id (a phrase like "another account"). `blur`: a test override of the setting (nil: the app's).
-    static func words(_ text: String, blur: Bool? = nil) -> String {
+    @preconcurrency @MainActor static func words(_ text: String, blur: Bool? = nil) -> String {
         hides(text) ? AddressText.sentence(address: text, blur: blur ?? AddressPrivacy.shared.blur) : text
     }
 
     /// A move's import brought the other Mac's value (true = shown): taken through the store, which writes it and tells the
     /// other processes. Nothing happens when it is what this Mac has already.
-    static func take(shown: Bool) {
+    @preconcurrency @MainActor static func take(shown: Bool) {
         if AddressPrivacy.shared.blur == shown { AddressPrivacy.shared.setBlur(!shown) }
     }
 
     /// The setting as `store` has it now (its key, else the older one, else hidden), taken as above: after a move's import or its
     /// Undo has written the preference directly (MoveLive.reload), whatever it left, a missing key (hidden) included.
-    static func takeStored(_ from: AddressDefaultsStore = store) {
-        take(shown: !from.blurAddresses)
+    @preconcurrency @MainActor static func takeStored(_ from: AddressDefaultsStore? = nil) {
+        take(shown: !(from ?? store).blurAddresses)
     }
 }
 

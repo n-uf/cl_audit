@@ -109,9 +109,7 @@ enum StatsScanner {
         return out
     }
 
-    private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
-    }()
+    private static let iso = ISODateReader([.withInternetDateTime, .withFractionalSeconds])
     private static let assistantTag = Data(#""type":"assistant""#.utf8)
 
     /// A session file's contents read on from where `before` stopped, or from the start when there's nothing before or

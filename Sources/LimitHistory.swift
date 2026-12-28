@@ -549,15 +549,23 @@ extension JumpMark {
 
 /// One reader's marks for the card (the paces and the newest jump), kept between readings: the paces are worked out on each
 /// good reading, the jump (which reads the session files) only when the run of rises changed or ten minutes passed, off the
-/// main thread.
-final class LimitMarker {
-    private(set) var marks: LimitMarks?
-    private var jumpKey: String?
-    private var jumpAt = Date.distantPast
-    private var generation = 0
+/// main thread. (What it keeps is decided and set on the main thread alone.)
+final class LimitMarker: Sendable {
+    private struct Fields {
+        var marks: LimitMarks?
+        var jumpKey: String?
+        var jumpAt = Date.distantPast
+        var generation = 0
+    }
+    private let fields = LockedFields(Fields())
+    private(set) var marks: LimitMarks? { get { fields.marks } set { fields.marks = newValue } }
+    private var jumpKey: String? { get { fields.jumpKey } set { fields.jumpKey = newValue } }
+    private var jumpAt: Date { get { fields.jumpAt } set { fields.jumpAt = newValue } }
+    private var generation: Int { get { fields.generation } set { fields.generation = newValue } }
 
     /// `changed` is called on the main thread once a new jump is in `marks`.
-    func update(entry: AccountEntry, now: Date, changed: @escaping () -> Void) {
+    @preconcurrency
+    func update(entry: AccountEntry, now: Date, changed: @escaping @MainActor @Sendable () -> Void) {
         let list = LimitHistory.load(entry.id, now: now)
         let p = LimitHistory.paceMarks(list, now: now)
         var m = LimitMarks(at: now, five: p.five, week: p.week, jump: marks?.jump)

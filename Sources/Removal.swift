@@ -126,7 +126,7 @@ enum AccountRemoval {
     /// behind. Only entries pointing at exactly this app are touched; the Dock restarts only if one was there.
     static func unpinFromDock(_ app: URL) {
         let target = app.standardizedFileURL.path
-        func isApp(_ item: [String: Any]) -> Bool { DockManager.filePath(item) == target }
+        @Sendable func isApp(_ item: [String: Any]) -> Bool { DockManager.filePath(item) == target }
         DockWriter.update("take \(app.lastPathComponent) out of the Dock") { l in
             l.pinned.removeAll(where: isApp)
             l.recent.removeAll(where: isApp)

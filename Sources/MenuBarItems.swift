@@ -247,6 +247,7 @@ struct MenuBarGlyph {
 }
 
 /// The profiles' menu bar icons, in the agent: one per profile with its switch on, each with that profile's menu.
+@preconcurrency @MainActor
 final class MenuBarItems: NSObject, NSMenuDelegate {
     struct Profile {
         /// The profile as its headline surfaces show it (ProfileShow: ProfileCore's one value and its words): the icon, the

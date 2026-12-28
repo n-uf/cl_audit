@@ -387,5 +387,5 @@ struct ConfigFile: Codable {
 struct FolderChoice: Hashable, Sendable {
     var path: String       // as stored, with ~
     var detail: String?    // e.g. the account e-mail
-    var title: String { detail.map { "\(path)  ·  \(AddressSettings.words($0))" } ?? path }
+    @preconcurrency @MainActor var title: String { detail.map { "\(path)  ·  \(AddressSettings.words($0))" } ?? path }
 }

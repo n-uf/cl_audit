@@ -31,7 +31,7 @@ extension MenuBarRow {
 }
 
 extension MenuBarRowValue {
-    init(_ p: MenuBarItems.Profile, now: Date) {
+    @preconcurrency @MainActor init(_ p: MenuBarItems.Profile, now: Date) {
         self.init()
         let u = p.usage, d = p.display, show = p.show
         let link = MenuBarRow.splitLink(p), why = MenuBarRow.signInWords(p)
@@ -71,6 +71,7 @@ extension MenuBarRowValue {
 // MARK: - The settings card
 
 /// The Mac's look as the card's previews follow it: dark or light, drawn again when it or the accent colour changes.
+@preconcurrency @MainActor
 final class MenuBarLookWatch: ObservableObject {
     @Published private(set) var dark = MacAppearance.dark
     private var watching: [AnyCancellable] = []

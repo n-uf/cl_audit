@@ -7,6 +7,7 @@
 import AgentUsageDirect
 import Darwin
 import Foundation
+import os
 
 enum DirectTransport {
     /// A reply bigger than this is given up (the endpoints' are a few KB).
@@ -47,13 +48,18 @@ enum DirectTransport {
     /// One request's answer. The body is kept only while it is within the cap: a reply that says it is bigger is cancelled at its
     /// header, one that grows past it is cancelled there. (The session calls it on one serial queue.)
     final class Collector: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+        /// What has come so far.
+        private struct Got: Sendable {
+            var data = Data()
+            var response: HTTPURLResponse?
+            var refused: URLError?
+        }
         private let maxBytes: Int
-        private let done: (Data?, URLResponse?, Error?) -> Void
-        private var data = Data()
-        private var response: HTTPURLResponse?
-        private var refused: URLError?
+        private let done: @Sendable (Data?, URLResponse?, Error?) -> Void
+        private let got = OSAllocatedUnfairLock(initialState: Got())
 
-        init(maxBytes: Int = DirectTransport.maxBytes, done: @escaping (Data?, URLResponse?, Error?) -> Void) {
+        @preconcurrency
+        init(maxBytes: Int = DirectTransport.maxBytes, done: @escaping @Sendable (Data?, URLResponse?, Error?) -> Void) {
             self.maxBytes = maxBytes
             self.done = done
         }
@@ -72,38 +78,44 @@ enum DirectTransport {
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-            self.response = response as? HTTPURLResponse
-            guard response.expectedContentLength <= Int64(maxBytes) else {
-                refused = URLError(.dataLengthExceedsMaximum)
-                completionHandler(.cancel)
-                return
+            let head = response as? HTTPURLResponse, tooBig = response.expectedContentLength > Int64(maxBytes)
+            let old = got.withLock { g -> HTTPURLResponse? in
+                let was = g.response; g.response = head
+                if tooBig { g.refused = URLError(.dataLengthExceedsMaximum) }
+                return was
             }
-            completionHandler(.allow)
+            withExtendedLifetime(old) {}              // (let go of once the lock is free)
+            completionHandler(tooBig ? .cancel : .allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-            guard refused == nil else { return }      // (a chunk already on its way when the task was cancelled)
-            data.append(chunk)
-            if data.count > maxBytes {
-                data = Data()
-                refused = URLError(.dataLengthExceedsMaximum)
-                dataTask.cancel()
+            let cap = maxBytes
+            // (what is dropped is let go of once the lock is free)
+            let dropped = got.withLock { g -> Data? in
+                guard g.refused == nil else { return nil }      // (a chunk already on its way when the task was cancelled)
+                g.data.append(chunk)
+                guard g.data.count > cap else { return nil }
+                let was = g.data; g.data = Data(); g.refused = URLError(.dataLengthExceedsMaximum)
+                return was
             }
+            if dropped != nil { dataTask.cancel() }
         }
 
         // The answer goes out right here, on the session's queue: a sign-in's word waits for it on a semaphore, and the reader moves to
         // the main queue itself.
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            let effectiveError: Error? = refused ?? error
+            let g = got.withLock { $0 }
+            let effectiveError: Error? = g.refused ?? error
             session.finishTasksAndInvalidate()
-            done(effectiveError == nil ? data : nil, response, effectiveError)
+            done(effectiveError == nil ? g.data : nil, g.response, effectiveError)
         }
     }
 
     /// Sends it in a session of its own (for its delegate; let go of when the request ends). `done` runs on any thread.
+    @preconcurrency
     static func send(_ request: URLRequest, maxBytes: Int = DirectTransport.maxBytes,
                      configuration: URLSessionConfiguration = DirectTransport.configuration,
-                     done: @escaping (Data?, URLResponse?, Error?) -> Void) {
+                     done: @escaping @Sendable (Data?, URLResponse?, Error?) -> Void) {
         let session = URLSession(configuration: configuration, delegate: Collector(maxBytes: maxBytes, done: done), delegateQueue: nil)
         session.dataTask(with: request).resume()
     }

@@ -11,6 +11,7 @@ import Combine
 import ProfileCore
 
 /// One profile's Dock icon as the agent answers for it: its one value (ProfileShow) in the panel's words, and what the panel's keys do.
+@preconcurrency @MainActor
 final class DockIconPanel: NSObject {
     var entry: AccountEntry
     /// The profile as its record says it, through the one value (ProfileShow): the face and the panel draw this.
@@ -96,11 +97,17 @@ final class DockIconPanel: NSObject {
 }
 
 /// The agent's answers to every Dock icon app: one panel at a time, whichever profile's.
+@preconcurrency @MainActor
 final class DockIconPanels {
     private let details = DetailsController()
     private(set) var shown: DockIconPanel?
-    private var observers: [NSObjectProtocol] = []
-    private var timer: Timer?
+    /// The notices heard, for as long as this is there.
+    private final class Observers {
+        private var tokens: [NSObjectProtocol] = []
+        func append(_ token: NSObjectProtocol) { tokens.append(token) }
+        deinit { tokens.forEach { DistributedNotificationCenter.default().removeObserver($0) } }
+    }
+    private let observers = Observers()
     private let away: () -> Bool
     private let iconApp: (AccountEntry) -> NSRunningApplication?
 
@@ -111,20 +118,28 @@ final class DockIconPanels {
         let center = DistributedNotificationCenter.default()
         observers.append(center.addObserver(forName: DockTile.iconNote, object: nil, queue: .main) { [weak self] note in
             guard let (ask, id) = IconAsk.parse(note.object) else { return }
-            self?.handle(ask, id)
+            MainActor.assumeIsolated { _ = self?.handle(ask, id) }
         })
         observers.append(center.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] note in
-            guard let shown = self?.shown, note.object as? String == shown.entry.id else { return }
-            shown.load()
+            let id = note.object as? String
+            MainActor.assumeIsolated {
+                guard let shown = self?.shown, id == shown.entry.id else { return }
+                shown.load()
+            }
         })
         observers.append(center.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let shown = self.shown else { return }
-            guard let all = Store.loadChecked() else { return }          // (a list that can't be read removes nobody)
-            // (removed, or disabled)
-            guard let e = all.first(where: { $0.id == shown.entry.id }), e.enabled else { self.forget(); return }
-            shown.entry = e; shown.load()
+            MainActor.assumeIsolated {
+                guard let self, let shown = self.shown else { return }
+                guard let all = Store.loadChecked() else { return }          // (a list that can't be read removes nobody)
+                // (removed, or disabled)
+                guard let e = all.first(where: { $0.id == shown.entry.id }), e.enabled else { self.forget(); return }
+                shown.entry = e; shown.load()
+            }
         })
-        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            MainActor.assumeIsolated { self.tick() }
+        }
     }
 
     /// An open panel's ages move on; with none open there is nothing to read.
@@ -135,10 +150,6 @@ final class DockIconPanels {
         details.endPeek()
         if details.isShown { details.close() }
         shown = nil
-    }
-    deinit {
-        timer?.invalidate()
-        observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
     }
 
     /// What a Dock icon was asked, by its app's command (AgentDelegate.answer) or by its notice (DockTile.iconNote). True: it is shown right

@@ -27,10 +27,11 @@ import AppKit
 import audit_ui
 import Foundation
 
+@preconcurrency @MainActor
 final class CapacityBarItem: NSObject {
     /// Its place in the order of the icons: after every profile's. (A profile's id is made of lower-case letters, digits and "-"
     /// (Store.newID): this is none of them, so it never names a profile.)
-    static let id = "~capacity"
+    nonisolated static let id = "~capacity"
     /// Posted by the app when the capacity choices are saved (CapacityPrefs.changeNote).
     static let changeNote = CapacityPrefs.changeNote
     /// Where "Capacity settings" lands in Settings ▸ General: the Capacity card (SettingsModel.scrollTo's id).

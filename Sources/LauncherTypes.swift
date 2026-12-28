@@ -62,7 +62,7 @@ struct AccountRow: Identifiable {
     /// another account than the folder's or another profile's).
     var lit: Bool { display.lamp }
     /// The one line under the account, or nil.
-    var line: String? { show.lineWords(short: false) }
+    @preconcurrency @MainActor var line: String? { show.lineWords(short: false) }
 
     /// The profile's tile, as its Dock icon draws it from the same value: grey when the numbers are old (three missed reads)
     /// or there are none, the warning for a sign-in on another account, the countdown for the full limit.
@@ -184,6 +184,7 @@ enum CardNotice { case openFailed, claudeAsking }
 /// Starts the cl_audit agent from the cl_audit window: when the window opens, and whenever the agent's mark has been
 /// silent for 90 s. There's no Start key: after three starts that didn't bring it up the display turns red, and the
 /// refresh key tries again.
+@preconcurrency @MainActor
 final class AgentStarter: ObservableObject {
     static let shared = AgentStarter()
     @Published private(set) var starting = false
@@ -196,7 +197,7 @@ final class AgentStarter: ObservableObject {
 
     func watch() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.check() }
+        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
     }
 
     private var lastTry = Date.distantPast
@@ -209,7 +210,7 @@ final class AgentStarter: ObservableObject {
     }
 
     /// Registers or restarts the agent (Agent.ensureRunning, off the main thread), then `then`.
-    func start(reason: String, then: (() -> Void)? = nil) {
+    @preconcurrency func start(reason: String, then: (@MainActor @Sendable () -> Void)? = nil) {
         guard !suspended, !starting else { return }
         starting = true
         lastTry = Date()
@@ -227,7 +228,7 @@ final class AgentStarter: ObservableObject {
     }
 
     /// Paused after crashes: restarted now, skipping the pause (a restart cl_audit asks for doesn't count as a crash).
-    func startNow(then: (() -> Void)? = nil) {
+    @preconcurrency func startNow(then: (@MainActor @Sendable () -> Void)? = nil) {
         guard !starting else { return }
         starting = true
         DispatchQueue.global(qos: .userInitiated).async {

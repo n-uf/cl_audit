@@ -23,10 +23,10 @@ extension UsageNotice {
     /// The notice for the card's profile, from its one value (ProfileShow): the split, the sign-in on another account than
     /// the folder's, another profile's account, expired, signed out, or not readable while there are no numbers. The key is
     /// the value's (Sign in… whenever it has one), to the value's address (ProfileShow.loginAddress).
-    static func of(_ row: AccountRow) -> UsageNotice? {
+    @preconcurrency @MainActor static func of(_ row: AccountRow) -> UsageNotice? {
         let show = row.show, d = show.display
         let name = row.entry.name.isEmpty ? "this profile" : row.entry.name
-        func signIn(_ address: String?) -> String {
+        @MainActor func signIn(_ address: String?) -> String {
             guard let a = address, a.contains("@") else { return "Sign in to read \(name)'s usage." }
             return "Sign in as \(AddressSettings.words(a)) to read \(name)'s usage."
         }

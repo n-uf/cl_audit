@@ -16,9 +16,12 @@ enum ClaudeInstall {
         NSPasteboard.general.setString(command, forType: .string)
     }
 
-    /// For places without a window of their own (a Dock icon's menu): says why and offers the command and the docs.
+    /// For places without a window of their own (a Dock icon's menu): says why and offers the command and the docs. From any thread.
     static func showAlert() {
-        guard Thread.isMainThread else { DispatchQueue.main.async { showAlert() }; return }
+        if Thread.isMainThread { MainActor.assumeIsolated { alert() } } else { DispatchQueue.main.async { alert() } }
+    }
+
+    @MainActor private static func alert() {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = missing

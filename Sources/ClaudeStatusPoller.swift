@@ -9,20 +9,23 @@
 // - Not known until the first good fetch. A failed fetch keeps the last good state, which ages (ClaudeStatus.isStale).
 
 import Foundation
+import os
 
+@preconcurrency @MainActor
 final class ClaudeStatusPoller {
     /// The agent's poll. The checks build their own, with a fetch that touches no network.
     static let shared = ClaudeStatusPoller()
 
-    /// Sends a request and hands back what came (any thread: the poller moves to the main queue itself).
-    typealias Fetch = (URLRequest, @escaping (Data?, HTTPURLResponse?, Error?) -> Void) -> Void
+    /// Sends a request and hands back what came, on the main thread.
+    typealias Fetch = (URLRequest, @escaping Answer) -> Void
+    typealias Answer = @MainActor @Sendable (Data?, HTTPURLResponse?, Error?) -> Void
 
     /// Between fetches while they work: not more often than this.
-    static let interval: TimeInterval = 5 * 60
+    nonisolated static let interval: TimeInterval = 5 * 60
     /// The longest wait after failures.
-    static let backoffCap: TimeInterval = 30 * 60
+    nonisolated static let backoffCap: TimeInterval = 30 * 60
     /// A fetch that gives no answer in this long is a failure.
-    static let timeout: TimeInterval = 10
+    nonisolated static let timeout: TimeInterval = 10
 
     /// The last good state; nil until the first good fetch.
     private(set) var status: ClaudeStatus?
@@ -79,7 +82,7 @@ final class ClaudeStatusPoller {
 
     /// The wait after `failures` in a row: a minute after the first (the Mac may only be waking, with no network yet), then 10 and
     /// 20 minutes, then the cap.
-    static func backoff(_ failures: Int) -> TimeInterval {
+    nonisolated static func backoff(_ failures: Int) -> TimeInterval {
         switch failures {
         case ..<1: return interval
         case 1: return 60
@@ -111,7 +114,7 @@ final class ClaudeStatusPoller {
     }
 
     /// The real fetch's session settings: no cookie store, no cache.
-    private static let configuration: URLSessionConfiguration = {
+    private nonisolated static let configuration: URLSessionConfiguration = {
         let c = URLSessionConfiguration.ephemeral
         c.httpCookieStorage = nil; c.httpShouldSetCookies = false; c.urlCache = nil
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -123,29 +126,45 @@ final class ClaudeStatusPoller {
     /// Keeps the body only while it is within the cap: a reply that says it is bigger is cancelled at its header, one that grows
     /// past it as it comes is cancelled there, never buffered whole.
     private final class Collector: NSObject, URLSessionDataDelegate {
-        private var data = Data()
-        private var response: HTTPURLResponse?
-        private var tooBig = false
-        private let done: (Data?, HTTPURLResponse?, Error?) -> Void
-        init(_ done: @escaping (Data?, HTTPURLResponse?, Error?) -> Void) { self.done = done }
+        private struct Got: Sendable {
+            var data = Data()
+            var response: HTTPURLResponse?
+            var tooBig = false
+        }
+        private let got = OSAllocatedUnfairLock(initialState: Got())
+        private let done: Answer
+        init(_ done: @escaping Answer) { self.done = done }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-            self.response = response as? HTTPURLResponse
-            if response.expectedContentLength > Int64(ClaudeStatus.maxBytes) { tooBig = true; completionHandler(.cancel) } else { completionHandler(.allow) }
+            let head = response as? HTTPURLResponse, tooBig = response.expectedContentLength > Int64(ClaudeStatus.maxBytes)
+            let old = got.withLock { g -> HTTPURLResponse? in
+                let was = g.response; g.response = head
+                if tooBig { g.tooBig = true }
+                return was
+            }
+            withExtendedLifetime(old) {}            // (let go of once the lock is free)
+            completionHandler(tooBig ? .cancel : .allow)
         }
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-            data.append(chunk)
-            if data.count > ClaudeStatus.maxBytes { tooBig = true; data = Data(); dataTask.cancel() }
+            // (what is dropped is let go of once the lock is free)
+            let dropped = got.withLock { g -> Data? in
+                g.data.append(chunk)
+                guard g.data.count > ClaudeStatus.maxBytes else { return nil }
+                let was = g.data; g.data = Data(); g.tooBig = true
+                return was
+            }
+            if dropped != nil { dataTask.cancel() }
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            let (d, r, e) = (data, response, tooBig ? URLError(.dataLengthExceedsMaximum) : error)
+            let g = got.withLock { $0 }, d = g.data, r = g.response
+            let e: Error? = g.tooBig ? URLError(.dataLengthExceedsMaximum) : error
             session.finishTasksAndInvalidate()
             DispatchQueue.main.async { [done] in done(e == nil ? d : nil, r, e) }
         }
     }
 
-    static func send(_ request: URLRequest, _ done: @escaping (Data?, HTTPURLResponse?, Error?) -> Void) {
+    nonisolated static func send(_ request: URLRequest, _ done: @escaping Answer) {
         // (a session of its own per fetch, for its delegate; it is let go when the fetch ends)
         URLSession(configuration: configuration, delegate: Collector(done), delegateQueue: nil).dataTask(with: request).resume()
     }

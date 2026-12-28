@@ -25,7 +25,7 @@ struct ProfileShow {
     let splitWords: SplitUsage?
 
     /// The value for `raw`, the record as read (Store.status(_:)), at `now`.
-    static func of(_ e: AccountEntry, raw read: StatusRecord?, now: Date = Date()) -> ProfileShow {
+    @preconcurrency @MainActor static func of(_ e: AccountEntry, raw read: StatusRecord?, now: Date = Date()) -> ProfileShow {
         let raw = read?.current(now: now)
         let ages = Store.ages(e, resolved: raw?.resolved)       // (in the split, Terminal's numbers only when the record names them)               // (Store.status(_:) has done it already; once more changes nothing)
         let shown = raw.map { Store.shown($0, for: e, now: now) }
@@ -46,7 +46,7 @@ struct ProfileShow {
     }
 
     /// The profile's value now, from its saved record.
-    static func load(_ e: AccountEntry, now: Date = Date()) -> ProfileShow { of(e, raw: Store.status(e.id), now: now) }
+    @preconcurrency @MainActor static func load(_ e: AccountEntry, now: Date = Date()) -> ProfileShow { of(e, raw: Store.status(e.id), now: now) }
 
     var usage: Usage? { display.usage }
 
@@ -103,7 +103,7 @@ struct ProfileShow {
     var planEndedSince: Date? { record?.planEndedSince }
 
     /// The one line of state; `short` where room is short (the menu bar row, the Dock panel: the split's two short lines).
-    func lineWords(short: Bool) -> String? {
+    @preconcurrency @MainActor func lineWords(short: Bool) -> String? {
         switch display.line {
         case .none: return nil
         case .unconfirmed: return Store.unconfirmedWords

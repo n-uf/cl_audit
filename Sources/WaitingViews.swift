@@ -15,7 +15,7 @@ extension WaitingRow {
         self.init(id: l.key, folder: l.folderWords, words: l.words, needsYou: l.needsYou, ended: l.ended, since: l.since)
     }
     /// The one spelling of an age (WaitingLine.age).
-    static let age: Age = { since, now in WaitingLine(session: "", folder: "", reason: "", since: since).age(now: now) }
+    static let age: @Sendable (Date, Date) -> String = { since, now in WaitingLine(session: "", folder: "", reason: "", since: since).age(now: now) }
 }
 
 extension WaitingFilter {
@@ -24,11 +24,12 @@ extension WaitingFilter {
 }
 
 /// What is remembered of each profile's list on its card: open or not (closed to begin with), and the filter picked.
+@preconcurrency @MainActor
 final class WaitingListMemory: ObservableObject {
     static let shared = WaitingListMemory()
     private let d = UserDefaults.standard
-    private static func openKey(_ profile: String) -> String { "waitingOpen.\(profile)" }
-    private static func filterKey(_ profile: String) -> String { "waitingFilter.\(profile)" }
+    private nonisolated static func openKey(_ profile: String) -> String { "waitingOpen.\(profile)" }
+    private nonisolated static func filterKey(_ profile: String) -> String { "waitingFilter.\(profile)" }
 
     func kept(_ profile: String) -> WaitingCardList.Kept {
         .init(open: d.bool(forKey: Self.openKey(profile)), filter: WaitingFilter(rawValue: d.string(forKey: Self.filterKey(profile)) ?? "") ?? .all)
@@ -41,7 +42,7 @@ final class WaitingListMemory: ObservableObject {
         if k.filter != was.filter { d.set(k.filter.rawValue, forKey: Self.filterKey(profile)) }
     }
 
-    static func forget(_ profile: String, in d: UserDefaults) {
+    nonisolated static func forget(_ profile: String, in d: UserDefaults) {
         d.removeObject(forKey: openKey(profile))
         d.removeObject(forKey: filterKey(profile))
     }
@@ -87,6 +88,7 @@ extension WaitingApproval {
 }
 
 /// What the card is doing, while it shows.
+@preconcurrency @MainActor
 final class WaitingCardState: ObservableObject {
     /// Renders only: the settings' state as given (never read from a folder).
     let given: WaitingOnYou.State?
@@ -106,14 +108,14 @@ final class WaitingCardState: ObservableObject {
 
     func helper(on: Bool) -> WaitingOnYou.State { given ?? read ?? (on ? .on : .off) }
 
-    @MainActor func look(_ entry: AccountEntry) async {
+    func look(_ entry: AccountEntry) async {
         guard given == nil else { return }
         let id = entry.id, f = WaitingOnYou.folder(entry)
         read = await Task.detached { WaitingOnYou.state(id, folder: f) }.value
         denied = await WaitingOnYou.notificationsDenied()
     }
 
-    @MainActor func flip(_ want: Bool, _ entry: AccountEntry) {
+    func flip(_ want: Bool, _ entry: AccountEntry) {
         problem = nil; left = nil; offFailed = false
         let on = entry.waiting != nil
         guard want != on else { return }
@@ -148,14 +150,14 @@ final class WaitingCardState: ObservableObject {
     }
 
     /// Allow (or Turn off): done off the main thread, then the switch follows.
-    @MainActor func answer(_ ask: WaitingApproval.Ask, _ yes: Bool, _ entry: AccountEntry, set: @escaping (WaitingChoice?) -> Void) {
+    func answer(_ ask: WaitingApproval.Ask, _ yes: Bool, _ entry: AccountEntry, set: @escaping (WaitingChoice?) -> Void) {
         asking = nil
         guard yes, ask != .blocked else { return }
-        let id = entry.id, f = WaitingOnYou.folder(entry), app = WaitingOnYou.app, v = version
+        let id = entry.id, f = WaitingOnYou.folder(entry), app = WaitingOnYou.app, v = version, on = ask == .turnOn
         working = true
         Task {
             let result: Result<Void, WaitingOnYou.Problem> = await Task.detached {
-                ask == .turnOn ? WaitingOnYou.turnOn(id, folder: f, app: app, claudeVersion: v) : WaitingOnYou.turnOff(id, folder: f)
+                on ?WaitingOnYou.turnOn(id, folder: f, app: app, claudeVersion: v) : WaitingOnYou.turnOff(id, folder: f)
             }.value
             working = false
             switch result {

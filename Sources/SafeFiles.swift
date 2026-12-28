@@ -377,7 +377,7 @@ extension ReceiptStore.Ordered: Sendable where R: Sendable {}
 /// One flow at a time: a lock file of the app's own (an fcntl lock through lockf) and, when given, another tool's lock file (a
 /// flock, the way /usr/bin/lockf and perl's flock take it, made with its folder when missing so that tool finds it held), both
 /// taken without waiting and held until `release`. File locks hold against other processes; the flag here holds within this one.
-final class FlowLock {
+final class FlowLock: Sendable {
     enum Busy: Error, Equatable {
         case held                           // another flow holds it (in this process or another)
         case unopenable                     // the lock file can't be opened
@@ -387,15 +387,16 @@ final class FlowLock {
 
     let path: String
     let other: String?
+    /// One take at a time, its files opened under it (so not the flag's own lock, which nothing but the flag is touched under).
     private let inProcess = NSLock()
-    private var held = false
+    private let held = OSAllocatedUnfairLock(initialState: false)
 
     init(path: String, other: String? = nil) {
         self.path = path
         self.other = other
     }
 
-    struct Held {
+    struct Held: Sendable {
         let fd: Int32
         let otherFD: Int32?
         let lock: FlowLock
@@ -403,7 +404,7 @@ final class FlowLock {
         func release() {
             if let otherFD { flock(otherFD, LOCK_UN); close(otherFD) }
             lockf(fd, F_ULOCK, 0); close(fd)
-            lock.inProcess.lock(); lock.held = false; lock.inProcess.unlock()
+            lock.held.withLock { $0 = false }
         }
     }
 
@@ -411,7 +412,7 @@ final class FlowLock {
     func take() throws -> Held {
         inProcess.lock()
         defer { inProcess.unlock() }
-        guard !held else { throw Busy.held }
+        guard !held.withLock({ $0 }) else { throw Busy.held }
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         let fd = open(path, O_CREAT | O_RDWR, 0o600)
@@ -429,7 +430,7 @@ final class FlowLock {
             }
             t = o
         }
-        held = true
+        held.withLock { $0 = true }
         return Held(fd: fd, otherFD: t, lock: self)
     }
 }

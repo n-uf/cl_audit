@@ -69,8 +69,10 @@ final class AddressDefaultsStore: AddressBlurStore {
         guard let changeNote else { return }
         if let observer { DistributedNotificationCenter.default().removeObserver(observer) }
         observer = DistributedNotificationCenter.default().addObserver(forName: changeNote, object: nil, queue: .main) { [weak self, weak privacy] _ in
-            guard let self, let privacy else { return }
-            privacy.apply(blur: self.blurAddresses)
+            MainActor.assumeIsolated {
+                guard let self, let privacy else { return }
+                privacy.apply(blur: self.blurAddresses)
+            }
         }
     }
 }

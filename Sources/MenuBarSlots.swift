@@ -11,6 +11,7 @@ struct MenuBarPlace: Equatable {
 }
 
 /// One status item, as MenuBarItems and the Capacity item see it.
+@preconcurrency @MainActor
 protocol MenuBarSlot: AnyObject {
     /// Shown in the bar or not (NSStatusItem.isVisible): a hidden item keeps its place in the order.
     var isVisible: Bool { get set }
@@ -20,6 +21,7 @@ protocol MenuBarSlot: AnyObject {
     var place: MenuBarPlace? { get }
 }
 
+@preconcurrency @MainActor
 protocol MenuBarHost {
     /// A new status item under this autosave name, with `id`'s menu (its delegate is `delegate`). New icons go to one end of the bar
     /// (MenuBarOrder.newIconsRightmost says which); macOS places it a moment after it is made.
@@ -42,6 +44,8 @@ struct StatusBarHost: MenuBarHost {
             return MenuBarPlace(screen: i, minX: w.frame.minX)
         }
     }
+
+    nonisolated init() {}
 
     func make(name: String, id: String, delegate: NSMenuDelegate) -> MenuBarSlot {
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

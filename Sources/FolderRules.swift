@@ -71,7 +71,7 @@ enum FolderRules {
     /// is also in use in “Main”.\nBoth profiles show the same numbers." (several: "All of these profiles show the same
     /// numbers."); else on standby there, "This account also stands by in “Main”.". No address in it: the field or row
     /// above shows the address, or its stand-in. nil: no other profile has it.
-    static func sharedNote(_ owners: [SeatOwner]) -> String? {
+    @preconcurrency @MainActor static func sharedNote(_ owners: [SeatOwner]) -> String? {
         let inUse = owners.filter { !$0.standby }, standby = owners.filter(\.standby)
         if !inUse.isEmpty {
             return "This account is also in use in \(names(inUse))." + "\n"
@@ -84,7 +84,7 @@ enum FolderRules {
     /// The same fact on Settings ▸ Accounts' IN USE box, the last line under its numbers (BoxNote's info tone): "Also in
     /// use in “Studio”, so both show these numbers." (several: "… and one other profile, so all of them show these
     /// numbers."); else on standby there, "Also on standby in “Studio”.". nil: no other profile has it, no line.
-    static func inUseNote(_ owners: [SeatOwner]) -> String? {
+    @preconcurrency @MainActor static func inUseNote(_ owners: [SeatOwner]) -> String? {
         let inUse = owners.filter { !$0.standby }, standby = owners.filter(\.standby)
         if !inUse.isEmpty {
             return "Also in use in \(names(inUse)), so " + (inUse.count == 1 ? "both" : "all of them") + " show these numbers."
@@ -95,7 +95,7 @@ enum FolderRules {
 
     /// “Main”, or “Main” and one other profile, “Main” and 2 other profiles: the first profile's name as the setting names
     /// it (AddressSettings.words: a name that is an address is hidden like one), the rest counted.
-    static func names(_ owners: [SeatOwner]) -> String {
+    @preconcurrency @MainActor static func names(_ owners: [SeatOwner]) -> String {
         guard let first = owners.first else { return "" }
         let more = owners.count - 1
         return "“\(AddressSettings.words(first.profile.name))”"

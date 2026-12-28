@@ -11,6 +11,7 @@
 import Foundation
 import os
 
+@preconcurrency @MainActor
 final class SignInFiles {
     private var sources: [String: DispatchSourceFileSystemObject] = [:]
     private let onChange: () -> Void
@@ -27,7 +28,8 @@ final class SignInFiles {
 
     init(onChange: @escaping () -> Void) { self.onChange = onChange }
 
-    deinit { retry?.invalidate(); sources.values.forEach { $0.cancel() } }
+    // (the retry timer ends itself once this is gone)
+    deinit { sources.values.forEach { $0.cancel() } }
 
     /// The folders watched now (opened); the rest of `watch`'s are looked for again (checks).
     var watching: Set<String> { Set(sources.keys) }
@@ -90,7 +92,10 @@ final class SignInFiles {
     private func lookAgainWhileMissing() {
         guard wanted.contains(where: { sources[$0] == nil }) else { retry?.invalidate(); retry = nil; return }
         guard retry == nil else { return }
-        retry = Timer.scheduledTimer(withTimeInterval: Self.retryEvery, repeats: true) { [weak self] _ in self?.lookAgain() }
+        retry = Timer.scheduledTimer(withTimeInterval: Self.retryEvery, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            MainActor.assumeIsolated { self.lookAgain() }
+        }
     }
 
     /// One look for the folders not watched: one that is there now is watched, and counts as a change (its files may

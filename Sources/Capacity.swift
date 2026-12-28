@@ -134,12 +134,8 @@ enum Capacity {
         }
         return nil
     }
-    private static let isoFractions: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
-    }()
-    private static let isoPlain: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
-    }()
+    private static let isoFractions = ISODateReader([.withInternetDateTime, .withFractionalSeconds])
+    private static let isoPlain = ISODateReader([.withInternetDateTime])
 
     // MARK: what goes in
 

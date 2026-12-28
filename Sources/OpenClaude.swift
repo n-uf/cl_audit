@@ -14,7 +14,7 @@ enum Launcher {
     /// Brings the account's Claude window to the front, or starts it. activate: false starts it behind the window in
     /// front (the agent reopening windows after a Claude update). `front`: the app in front, when it isn't this one (the Dock icon
     /// clicked): whatever opens comes in its place (Handover).
-    static func openClaude(_ account: Account, activate: Bool = true, inPlaceOf front: NSRunningApplication? = nil) {
+    @preconcurrency @MainActor static func openClaude(_ account: Account, activate: Bool = true, inPlaceOf front: NSRunningApplication? = nil) {
         guard account.hasWindow else { return }        // a profile without a Claude window never opens one
         // a restore (or an import's re-point, the default-profile move) is writing its files: the window stays closed
         // meanwhile; asked for by a click, cl_audit shows that run's page
@@ -51,7 +51,7 @@ enum Launcher {
             env["CLAUDE_CONFIG_DIR"] = account.configDir
             cfg.environment = env
         }
-        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in }
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { @Sendable _, _ in }      // (called on a queue of its own)
     }
 
     /// Whether the account's Claude desktop window is running (matched by its data folder).
@@ -79,8 +79,9 @@ enum Launcher {
     /// login shell can take seconds); the folder guard asked as `what`; then `write` makes the script at `file` (made new,
     /// owner only, never through a link; false: nothing opens) and Terminal opens it. `launched` runs (off the main thread)
     /// only once Terminal was opened.
-    static func openTerminal(_ account: Account, what: String, script file: URL, write: @escaping (_ claude: String, _ file: URL) -> Bool,
-                             launched: (() -> Void)? = nil) {
+    @preconcurrency
+    static func openTerminal(_ account: Account, what: String, script file: URL, write: @escaping @Sendable (_ claude: String, _ file: URL) -> Bool,
+                             launched: (@Sendable () -> Void)? = nil) {
         if let why = ClaudeCLI.goneLine(account.configDir, nothing: "nothing was started") { ClaudeLogin.tellGone(why); return }
         DispatchQueue.global(qos: .userInitiated).async {
             guard let claude = ClaudeCLI.find() else { ClaudeInstall.showAlert(); return }

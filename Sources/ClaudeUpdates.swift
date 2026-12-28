@@ -59,6 +59,7 @@ enum ClaudeUpdates {
 }
 
 /// The agent's side: looks on each tick, keeps its state across restarts, opens the windows and sends the alert.
+@preconcurrency @MainActor
 final class ClaudeUpdateWatch {
     private let defaults: UserDefaults
     private var state: ClaudeUpdates.State

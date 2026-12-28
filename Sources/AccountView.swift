@@ -36,9 +36,10 @@ struct SplitUsage: Equatable {
     /// account is the one in use; only Terminal's sign-in, the one cl_audit reads with, is on another). No address: the rows
     /// under it name the accounts. A switch waiting for the app, the card's words on every surface (Settings, menu bar,
     /// widget, Dock panel): "Switching to M@…: one step left. Sign the Claude app in to M@… to finish."
-    var line: String { line(blur: nil) }
+    /// (Main actor, as every word that follows Show emails: the setting is the main thread's.)
+    @preconcurrency @MainActor var line: String { line(blur: nil) }
     /// `line` for a given "Show emails" setting (nil: the app's own): what a check hands in.
-    func line(blur: Bool?) -> String {
+    @preconcurrency @MainActor func line(blur: Bool?) -> String {
         switched ? "\(Self.switchingHead(code, blur: blur)). Sign the Claude app in to \(AddressSettings.words(code, blur: blur)) to finish."
                  : Self.bandHead
     }
@@ -59,9 +60,11 @@ struct SplitUsage: Equatable {
     static let appUnknownWords = "Open the Claude window once, so cl_audit learns its account."
     /// The short form where space is short: a switch waiting for the app, its first clause, "Switching to M@…: one step
     /// left"; the split by hand, the line itself (the surfaces short of room draw the amber link in its place).
-    var shortLine: String { switched ? Self.switchingHead(code) : line }
+    @preconcurrency @MainActor var shortLine: String { switched ? Self.switchingHead(code) : line }
     /// The after-switch heading, the same on the card (UsageNotice) and every other surface.
-    static func switchingHead(_ to: String, blur: Bool? = nil) -> String { "Switching to \(AddressSettings.words(to, blur: blur)): one step left" }
+    @preconcurrency @MainActor static func switchingHead(_ to: String, blur: Bool? = nil) -> String {
+        "Switching to \(AddressSettings.words(to, blur: blur)): one step left"
+    }
     /// Under the line, in place of "No numbers yet": what gives the numbers. Nil while a switch waits for the app (nothing
     /// to sign in to then).
     var numbersHint: String? {
@@ -97,12 +100,12 @@ struct AccountView: Equatable {
     var codeOrganization: String? = nil
 
     /// The one line of state, built now (AccountView.lineText: an address in it follows Show emails as it is at this read).
-    var line: String? { resolved.flatMap { AccountView.lineText($0) } }
+    @preconcurrency @MainActor var line: String? { resolved.flatMap { AccountView.lineText($0) } }
 
     /// The one line of state of answer `r` as a surface says it now: its `line`, else, when the numbers are another account's,
     /// "Usage: Claude Code on" and Claude Code's account (hidden while addresses are hidden: AddressSettings.words). `blur`: a
     /// test override.
-    static func lineText(_ r: ResolvedAccount, blur: Bool? = nil) -> String? {
+    @preconcurrency @MainActor static func lineText(_ r: ResolvedAccount, blur: Bool? = nil) -> String? {
         if let line = r.line { return line }
         // the split's sentence (Store.shown marks it, `splitLine`): built here from the accounts the record names, so no record
         // holds a sentence with an address in it
@@ -124,8 +127,8 @@ struct AccountView: Equatable {
     }
 
     /// "ultra-1": the account in use with no label (showing it, with its lamp, says it's in use).
-    var inUseLine: String? { short }
-    var short: String? { label.map(AccountNames.short) }
+    @preconcurrency @MainActor var inUseLine: String? { short }
+    @preconcurrency @MainActor var short: String? { label.map { AccountNames.short($0) } }
 
     /// This standby account is the one the record names active (by its id, else its address: the one owner rule, the record
     /// naming no organisation): it is in use, so no list shows it on standby too.
@@ -159,7 +162,7 @@ struct AccountView: Equatable {
     /// The last line of Claude Code's own row. On the account the profile's current switch went for: only the Claude app's
     /// sign-in is left. On another account (the browser signed in as someone else): the switch didn't finish, and how to
     /// finish or take it back. With no switch going (a sign-in by hand): only that Claude Code is on it.
-    static func codeRowWords(code: String, target: String?) -> String {
+    @preconcurrency @MainActor static func codeRowWords(code: String, target: String?) -> String {
         guard let t = target, !t.isEmpty else { return "Claude Code is on it." }
         guard t.lowercased() != code.lowercased() else { return "Claude Code is on it; sign the Claude app in to finish." }
         let c = AccountNames.short(code), w = AccountNames.short(t)

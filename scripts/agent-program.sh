@@ -28,8 +28,9 @@ agent_sources=(
   Sources/DockBatcher.swift Sources/DockIconPanel.swift Sources/DockMenu.swift Sources/DockMenuAccounts.swift Sources/DockTile.swift
   Sources/DockTileApps.swift Sources/DockWriter.swift Sources/FileLock.swift Sources/FlowGate.swift Sources/FolderGuard.swift
   Sources/FolderKey.swift Sources/FolderRules.swift Sources/Folders.swift Sources/HistoryPrefs.swift Sources/IconDesigns.swift
-  Sources/IconHostIntegrity.swift Sources/IconHostNotes.swift Sources/Installer.swift Sources/JSONValue.swift Sources/Keychain.swift
-  Sources/LauncherTypes.swift Sources/LegacyCleanup.swift Sources/LimitHistory.swift Sources/LimitJumpWords.swift Sources/Looks.swift
+  Sources/IconHostIntegrity.swift Sources/IconHostNotes.swift Sources/Installer.swift Sources/ISODateReader.swift Sources/JSONValue.swift
+  Sources/Keychain.swift Sources/LauncherTypes.swift Sources/LegacyCleanup.swift Sources/LimitHistory.swift Sources/LimitJumpWords.swift
+  Sources/LockedFields.swift Sources/Looks.swift
   Sources/ManagerOpen.swift Sources/MenuBar.swift Sources/MenuBarItems.swift Sources/MenuBarOrder.swift Sources/MenuBarSlots.swift
   Sources/Model.swift Sources/OldQuickChats.swift Sources/OpenClaude.swift Sources/OtherProducts.swift Sources/Painter.swift
   Sources/PlainWords.swift Sources/PlanFacts.swift Sources/PluginProfile.swift Sources/Processes.swift Sources/ProcessRole.swift
