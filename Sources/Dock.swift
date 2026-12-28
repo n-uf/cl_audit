@@ -273,14 +273,25 @@ enum DockManager {
         return i > 0 ? (path(list[i - 1]) ?? "") : ""
     }
 
+    /// One icon to pin, and the neighbour it goes after (`pinInBackground`).
+    struct PinRequest: Equatable, Sendable {
+        var app: URL
+        var after: String?
+    }
+
     /// Usage in the Dock off: the app's pin and any recent-apps entry out, in one Dock write (one restart, none when
     /// it's in neither). Turned back on meanwhile, nothing is taken out. `done` runs on the main thread.
     @preconcurrency static func unpin(_ app: URL, done: @escaping @Sendable () -> Void) {
-        let k = key(app)
-        markChange(app)
-        DockWriter.updateBatch("unpin \(k)", operations: { _ in
-            guard wantsShown(app) != true else { return [] }
-            return [.unpin(bundleID: nil, path: app.path)]
+        unpinBatch([app], done: done)
+    }
+
+    /// The same for several apps at once: still one Dock write. One turned back on meanwhile stays; the others go.
+    @preconcurrency static func unpinBatch(_ apps: [URL], done: @escaping @Sendable () -> Void) {
+        guard !apps.isEmpty else { done(); return }
+        apps.forEach(markChange)
+        let label = apps.count == 1 ? "unpin \(key(apps[0]))" : "unpin \(apps.count) icons"
+        DockWriter.updateBatch(label, operations: { _ in
+            apps.filter { wantsShown($0) != true }.map { .unpin(bundleID: nil, path: $0.path) }
         }, done: { _ in done() })
     }
 
@@ -289,11 +300,31 @@ enum DockManager {
     /// the Dock restarts.
     /// (`done` on the main thread, at once when there is nothing to do: call this there.)
     @preconcurrency static func pinInBackground(_ app: URL, after neighbour: String?, done: @escaping @Sendable () -> Void = {}) {
-        markChange(app)
-        guard !isPinned(app) else { dockLog.log("pin \(key(app), privacy: .public): already pinned"); done(); return }
+        pinBatchInBackground([PinRequest(app: app, after: neighbour)], wait: 4, done: done)
+    }
+
+    /// The same for several apps at once: one wait and one Dock write for those not pinned yet.
+    /// (`wait` 0 with `DockWriter.inline`: all of it before returning.)
+    @preconcurrency static func pinBatchInBackground(_ items: [PinRequest], wait: TimeInterval = 4, done: @escaping @Sendable () -> Void = {}) {
+        guard !items.isEmpty else { done(); return }
+        items.forEach { markChange($0.app) }
+        let current = pins()
+        let missing = items.filter { item in !(current?.contains { path($0) == key(item.app) } ?? false) }
+        guard !missing.isEmpty else {
+            let label = items.count == 1 ? "pin \(key(items[0].app))" : "pin \(items.count) icons"
+            dockLog.log("\(label, privacy: .public): already pinned")
+            done()
+            return
+        }
+        if DockWriter.inline && wait <= 0 {
+            pinBatch(missing, wait: 0)
+            missing.forEach { markChange($0.app) }
+            done()
+            return
+        }
         DispatchQueue.global(qos: .utility).async {
-            pinFromHelper(app, after: neighbour)
-            markChange(app)                    // "ours" for a while after the write, too, not only before it
+            pinBatch(missing, wait: wait)
+            missing.forEach { markChange($0.app) }  // "ours" for a while after the write, too, not only before it
             DispatchQueue.main.async(execute: done)
         }
     }
@@ -444,11 +475,12 @@ enum DockManager {
         return e.runs.dockIcon
     }
 
-    private static func resolvedAfterPath(in list: [[String: Any]], after neighbour: String?) -> String? {
+    /// `pendingKeys`: apps being pinned in the same batch, which may be named as a neighbour before they are in the list.
+    private static func resolvedAfterPath(in list: [[String: Any]], after neighbour: String?, pendingKeys: Set<String> = []) -> String? {
         if let n = neighbour {
             if n.isEmpty { return "" }
             let nk = DockPath.key(n)
-            if list.contains(where: { path($0) == nk }) { return n }
+            if pendingKeys.contains(nk) || list.contains(where: { path($0) == nk }) { return n }
         }
         if let j = list.lastIndex(where: { t in path(t).map { $0 != key(settingsURL) && isIconApp($0) } ?? false }),
            let p = filePath(list[j]) ?? path(list[j]) {
@@ -459,14 +491,25 @@ enum DockManager {
 
     /// The helper's work: wait for the Dock to settle, pin, check, and try once more.
     static func pinFromHelper(_ app: URL, after neighbour: String?) {
-        // The Dock is busy with the app that just started, and rewrites its list as it restarts: pin once it has
-        // settled, then check after the restart and try again (up to three times). Stops as soon as the profile
-        // no longer wants it shown (the switch was flipped back meanwhile).
-        Thread.sleep(forTimeInterval: 4)
-        markChange(app)
-        DockWriter.applyBatchNow("pin \(key(app))") { l in
-            guard wantsShown(app) != false else { return [] }
-            return [.pin(bundleID: nil, path: app.path, afterPath: resolvedAfterPath(in: l.pinned, after: neighbour))]
+        pinBatch([PinRequest(app: app, after: neighbour)], wait: 4)
+    }
+
+    /// The same for several apps: one wait and one write, so one Dock restart.
+    static func pinBatch(_ items: [PinRequest], wait: TimeInterval = 4) {
+        guard !items.isEmpty else { return }
+        // The Dock is busy with the apps that just started, and rewrites its list as it restarts: pin once it has
+        // settled, then check after the restart and try again (up to three times). A profile that no longer wants
+        // its icon shown (the switch was flipped back meanwhile) is left out.
+        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+        items.forEach { markChange($0.app) }
+        let label = items.count == 1 ? "pin \(key(items[0].app))" : "pin \(items.count) icons"
+        DockWriter.applyBatchNow(label) { l in
+            let wanted = items.filter { wantsShown($0.app) != false }
+            guard !wanted.isEmpty else { return [] }
+            let pendingKeys = Set(wanted.map { key($0.app) })
+            return wanted.map {
+                .pin(bundleID: nil, path: $0.app.path, afterPath: resolvedAfterPath(in: l.pinned, after: $0.after, pendingKeys: pendingKeys))
+            }
         }
     }
 
