@@ -136,7 +136,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     private var noteHide: DispatchWorkItem?
     private var noteHovered = false
     private var emailsWatch: AnyCancellable?
-    private var storeWatch: NSObjectProtocol?
+    private let notices = NoticeTokens()
 
     /// The file as saved elsewhere, with this window's own unsaved changes kept on top.
     func takeInOutsideChanges() {
@@ -203,9 +203,9 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         isFirstRun = FirstRun.needed(saved)          // decided here and at the events below, not on every redraw
         selection = isFirstRun ? Self.firstRunID : Self.dashboardID
         firstRun.color = TileColor.accents.first ?? .purple
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
             MainActor.assumeIsolated {
-                guard let self else { return }
                 self.tick += 1
                 self.noteAccounts()
                 self.followFirstRun()
@@ -224,9 +224,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         // change itself left the Emails key and the cards showing the old state
         // saved elsewhere (the agent recording a Dock icon dragged out by hand): take it in at once, so this copy never
         // saves an older one over it
-        storeWatch = DistributedNotificationCenter.default().addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.takeInOutsideChanges() }
-        }
+        notices.hear(Store.changed, from: DistributedNotificationCenter.default()) { [weak self] in self?.takeInOutsideChanges() }
         emailsWatch = AddressPrivacy.shared.$blur.map { !$0 }.dropFirst().removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] on in self?.showNote(SettingNotes.emails(on)) }

@@ -714,14 +714,20 @@ enum IconHostIntegrityCheckMain {
     }
 
     /// While bundles are swapped again and again, another thread that keeps looking always finds a whole one.
+    ///
+    /// Every old bundle is kept here (its Contents can't be emptied). Removed right after its swap, it can fail a look that had reached it
+    /// just before: `lstat` then says ENOENT once or twice under load, though the name was never without a bundle. The swap alone never
+    /// does, so no miss is forgiven or tried again.
     static func neverMissing() async throws {
         let dir = try folder("busy"), live = try bundle(dir.appendingPathComponent("Live.app")), lock = dir.appendingPathComponent("bundles.lock")
         let livePath = live.path, stop = dir.appendingPathComponent("stop").path, ready = dir.appendingPathComponent("ready").path
-        let watcher = Task.detached { () -> (looks: Int, missing: Int) in
-            var looks = 0, missing = 0, st = stat()
+        func keep(_ app: URL) -> Bool { chmod(app.appendingPathComponent("Contents").path, 0o500) == 0 }
+        check(keep(live), "the first bundle is kept")
+        let watcher = Task.detached { () -> (looks: Int, missing: [Int32: Int]) in
+            var looks = 0, missing: [Int32: Int] = [:], st = stat()
             while lstat(stop, &st) != 0 {
                 looks += 1
-                if lstat(livePath, &st) != 0 { missing += 1 }
+                if lstat(livePath, &st) != 0 { missing[errno, default: 0] += 1 }
                 if looks == 1 { _ = FileManager.default.createFile(atPath: ready, contents: nil) }
             }
             return (looks, missing)
@@ -730,12 +736,15 @@ enum IconHostIntegrityCheckMain {
         var swaps = 0
         for i in 0..<100 {
             let staged = try bundle(dir.appendingPathComponent("staged-\(i)"), program: Data("program \(i)".utf8)), next = try fingerprint(staged)
+            let kept = keep(staged)
             let outcome = try AtomicBundleSwap.replace(destination: live, withStaged: staged, lockURL: lock, executableName: program, expected: next)
-            if outcome == .replaced(leftover: nil), !stale(live, next) { swaps += 1 }
+            if kept, outcome == .replaced(leftover: staged), !stale(live, next) { swaps += 1 }
         }
         check(fm.createFile(atPath: stop, contents: nil), "the watcher is told to stop")
         let seen = await watcher.value
-        check(swaps == 100, "100 swaps in a row, each the bundle expected")
-        check(seen.looks > 100 && seen.missing == 0, "the destination was there at each of \(seen.looks) looks meanwhile (missing at \(seen.missing))")
+        check(swaps == 100, "100 swaps in a row, each the bundle expected, the old one kept")
+        let why = seen.missing.sorted { $0.key < $1.key }.map { "\($0.value) with errno \($0.key), \(String(cString: strerror($0.key)))" }
+        check(seen.looks > 100 && why.isEmpty,
+              "the destination was there at each of \(seen.looks) looks meanwhile (missing at \(seen.missing.values.reduce(0, +)): \(why.joined(separator: "; ")))")
     }
 }

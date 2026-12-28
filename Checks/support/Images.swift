@@ -67,11 +67,15 @@ enum Images {
     /// (once: a suite that puts a detach of its own in the app's place after that keeps it)
     private static let appDetaches: Void = { SessionsImport.detach = { detach($0.path) } }()
 
-    /// The app's call again while it fails with one of those. What a failed try made is the app's to take away, and it does.
+    /// The app's call again while it fails with one of those. What a failed try made is the app's to take away, and it does. Each failure
+    /// tried again is printed: a later try can fail another way, and only the last one's words reach the check.
     private static func again<T>(_ body: () throws -> T) throws -> T {
         _ = appDetaches
         for wait in waits {
-            do { return try body() } catch { guard passes("\(error)") else { throw error } }
+            do { return try body() } catch {
+                guard passes("\(error)") else { throw error }
+                fputs("images: tried again in \(wait) s after: \(error)\n", stderr)
+            }
             Thread.sleep(forTimeInterval: wait)
         }
         return try body()

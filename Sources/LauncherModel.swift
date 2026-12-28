@@ -82,7 +82,10 @@ final class LauncherModel: ObservableObject {
 
     func startFast() {
         guard fastTimer == nil else { return }
-        fastTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } }
+        fastTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            MainActor.assumeIsolated { self.reload() }
+        }
     }
 
     private func settle(_ r: inout AccountRow, _ now: Date, _ doing: AgentAction?) {
