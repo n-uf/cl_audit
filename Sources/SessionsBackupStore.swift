@@ -93,10 +93,12 @@ extension SessionsBackup {
         if let r = read.withLockUnchecked({ $0[path] }), r.number == st.st_ino, r.size == st.st_size, r.changed.tv_sec == st.st_mtimespec.tv_sec, r.changed.tv_nsec == st.st_mtimespec.tv_nsec { return r.manifest }
         guard let data = try? store.contents(profile, id, "backup.json", max: 256 << 20), let m = decoded(data, profile, id) else { return nil }
         let new = Read(number: st.st_ino, size: st.st_size, changed: st.st_mtimespec, manifest: m)
-        read.withLockUnchecked {
-            if $0.count > 500 { $0 = [:] }
-            $0[path] = new
+        let old = read.withLockUnchecked { held -> (all: [String: Read]?, one: Read?) in
+            var full: [String: Read]?
+            if held.count > 500 { full = held; held = [:] }
+            return (full, held.updateValue(new, forKey: path))
         }
+        withExtendedLifetime(old) {}            // (let go of once the lock is free)
         return m
     }
 

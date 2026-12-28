@@ -8,6 +8,7 @@ import Foundation
 import WidgetKit
 import os
 
+@preconcurrency @MainActor
 final class WidgetPrefs: ObservableObject {
     static let shared = WidgetPrefs()
     @Published private(set) var look: WidgetLook
@@ -25,17 +26,15 @@ final class WidgetPrefs: ObservableObject {
 }
 
 /// The profiles as the widget reads them, again whenever they change.
+@preconcurrency @MainActor
 private final class WidgetProfiles: ObservableObject {
     @Published private(set) var list = AgentFiles.load()
     var allDisabled: Bool { list.isEmpty && AgentFiles.allDisabled() }
-    private var observer: NSObjectProtocol?
+    private let notices = NoticeTokens()
 
     init() {
-        observer = DistributedNotificationCenter.default().addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.list = AgentFiles.load()
-        }
+        notices.hear(Store.changed, from: DistributedNotificationCenter.default()) { [weak self] in self?.list = AgentFiles.load() }
     }
-    deinit { if let o = observer { DistributedNotificationCenter.default().removeObserver(o) } }
 }
 
 extension WidgetLook.Design {

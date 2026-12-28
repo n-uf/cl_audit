@@ -234,7 +234,7 @@ enum SessionsExport {
     /// (a copy of the hook is handed out, so it runs outside the lock)
     static var beforeSetupCopy: (@Sendable (String) -> Void)? {
         get { setupCopyHook.withLock { $0 } }
-        set { setupCopyHook.withLock { $0 = newValue } }
+        set { setupCopyHook.replace(with: newValue) }
     }
     static var hdiutilPath: String {
         get { ExportCommon.hdiutilPath }

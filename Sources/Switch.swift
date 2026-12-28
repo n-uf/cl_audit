@@ -68,7 +68,7 @@ extension SwitchOffer {
     /// The lock guards only which reading is used; the reading itself runs outside it.
     static var appLogin: @Sendable (AccountEntry) -> AppSignIn.Login {
         get { login.withLock { $0 } }
-        set { login.withLock { $0 = newValue } }
+        set { login.replace(with: newValue) }
     }
 
     /// The Claude app's account as a seat, the sessions' folder its window uses: the app's own sign-in (its account and

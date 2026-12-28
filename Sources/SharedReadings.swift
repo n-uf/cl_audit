@@ -101,7 +101,9 @@ final class SharedReadings: Sendable {
     func identify(_ credential: DirectCredential, reply: Data) {
         let exchange = exchange
         // (one a renewal, of every profile's sign-in: a profile's reply is read once a sign-in, so one in use must not be lost to another's)
-        proofs.withLock { $0.keep(Task { await Self.proof(credential, reply: reply, exchange) }, for: credential.keyHash8) }
+        let proof = Task { await Self.proof(credential, reply: reply, exchange) }
+        let old = proofs.withLock { $0.keep(proof, for: credential.keyHash8) }
+        withExtendedLifetime(old) {}            // (let go of once the lock is free)
     }
 
     func publish(_ u: Usage, seat: Seat, key: String, creditsRead: Bool) {
@@ -463,10 +465,13 @@ struct LastUsed<Value> {
 
     init(_ limit: Int) { self.limit = max(1, limit) }
 
-    mutating func keep(_ value: Value, for key: String) {
-        values[key] = value
+    /// Gives back what it let go of for it: the key's value before, and the ones there was no more room for.
+    @discardableResult
+    mutating func keep(_ value: Value, for key: String) -> [Value] {
+        var gone = values.updateValue(value, forKey: key).map { [$0] } ?? []
         touch(key)
-        while keys.count > limit { values[keys.removeFirst()] = nil }
+        while keys.count > limit { if let old = values.removeValue(forKey: keys.removeFirst()) { gone.append(old) } }
+        return gone
     }
     mutating func use(_ key: String) -> Value? {
         guard let value = values[key] else { return nil }

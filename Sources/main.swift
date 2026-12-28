@@ -1,7 +1,8 @@
 import AppKit
 @preconcurrency import UserNotifications
 import WidgetKit
-import audit_ui   // the screens module (Modules/audit_ui/): new UI goes there, not in Sources/ (CLAUDE.md)
+import os
+import audit_ui  // the screens module (Modules/audit_ui/): new UI goes there, not in Sources/ (CLAUDE.md)
 
 // Command-line modes, used by build.sh and for checking icon styles:
 //   --sync                       install/update one icon app per account in accounts.json, then exit
@@ -138,23 +139,23 @@ if args.count >= 4, args[1] == "--post-alert" {
     _ = NSApplication.shared
     let center = UNUserNotificationCenter.current()
     let done = DispatchSemaphore(value: 0)
-    var code: Int32 = 1
+    let code = OSAllocatedUnfairLock<Int32>(initialState: 1)       // (set on a thread of the center's own)
     // ... [SWITCH_KEY]: "Switch account…" and "Later", answered by cl_audit's window (IconApp.swift); the categories are
     // registered, and macOS has them, before the alert is added
     let switchKey = args.count > 6 && !args[6].isEmpty ? args[6] : nil
     let category = switchKey.map { _ in SwitchAlert.register(center: center) }
     center.getNotificationSettings { s in
-        guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { code = 2; done.signal(); return }
+        guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { code.withLock { $0 = 2 }; done.signal(); return }
         let c = UNMutableNotificationContent()
         c.title = args[3]
-        if args.count > 4, !args[4].isEmpty { c.body = args[4] }
+        if args.count > 4,!args[4].isEmpty { c.body = args[4] }
         if args.count > 5 { c.threadIdentifier = args[5] }
         if let switchKey, let category { c.categoryIdentifier = category; c.userInfo = [SwitchAlert.keyField: switchKey] }
         c.sound = .default
-        center.add(UNNotificationRequest(identifier: args[2], content: c, trigger: nil)) { err in code = err == nil ? 0 : 1; done.signal() }
+        center.add(UNNotificationRequest(identifier: args[2], content: c, trigger: nil)) { err in code.withLock { $0 = err == nil ? 0 : 1 }; done.signal() }
     }
     _ = done.wait(timeout: .now() + 15)
-    exit(code)
+    exit(code.withLock { $0 })
 }
 
 if args.count >= 6, args[1] == "--waiting-alert" {
@@ -163,17 +164,17 @@ if args.count >= 6, args[1] == "--waiting-alert" {
     _ = NSApplication.shared
     let center = UNUserNotificationCenter.current()
     let done = DispatchSemaphore(value: 0)
-    var code: Int32 = 1
+    let code = OSAllocatedUnfairLock<Int32>(initialState: 1)
     center.getNotificationSettings { s in
-        guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { code = 2; done.signal(); return }
+        guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else { code.withLock { $0 = 2 }; done.signal(); return }
         let c = UNMutableNotificationContent()
         c.title = args[3]
         c.threadIdentifier = args[4]
         if args[5] == "sound" { c.sound = .default }
-        center.add(UNNotificationRequest(identifier: args[2], content: c, trigger: nil)) { err in code = err == nil ? 0 : 1; done.signal() }
+        center.add(UNNotificationRequest(identifier: args[2], content: c, trigger: nil)) { err in code.withLock { $0 = err == nil ? 0 : 1 }; done.signal() }
     }
     _ = done.wait(timeout: .now() + 15)
-    exit(code)
+    exit(code.withLock { $0 })
 }
 
 if args.count >= 3, args[1] == "--waiting-clear" {

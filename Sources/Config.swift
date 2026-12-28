@@ -66,7 +66,7 @@ enum Store {
     /// The version written into a pre-copy's name: the app's own, else "dev" (checks).
     static var version: String {
         get { ownVersion.withLock { $0 } }
-        set { ownVersion.withLock { $0 = newValue } }
+        set { ownVersion.replace(with: newValue) }
     }
     private static let ownVersion = OSAllocatedUnfairLock<String>(
         initialState: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")

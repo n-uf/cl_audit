@@ -12,6 +12,8 @@ import audit_ui
 // (Agent.swift). A profile's Dock icon is another program, the small AuditIconHost (IconHost/), which cl_audit puts into each profile's
 // Dock icon app (Installer.install); what a click on one shows is the agent's (DockIconPanel.swift).
 
+/// (On the main actor, as macOS calls an app's delegate; what may come on another thread says so, the notifications' answers below.)
+@preconcurrency @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
     lazy var manager = ManagerUI()          // the launcher palette and the main screen
     /// When cl_audit last came to the front: a Dock click that did this found its window behind others.
@@ -93,7 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
         // a sign-in window of cl_audit's own: its login and window end, and Terminal's kept profiles of them go
         SignInWindow.stopForQuit()
         // an export or an import under way: its tools stop, its unpacked files and attached image go, no password stays
-        MainActor.assumeIsolated { SettingsModel.current?.leaveArchiveWork() }
+        SettingsModel.current?.leaveArchiveWork()
         SessionsImport.shutDown()
     }
 
@@ -268,8 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
 
 /// The alert's Switch button (Reader.swift posts it, main.swift's --post-alert gives it its button), answered here in
 /// cl_audit's own window: the Switch page. A tap on the alert itself only brings cl_audit forward, as before.
+/// (macOS may ask on a thread of its own: both answers take what they need from the notification there and go to the main thread for the rest.)
 extension AppDelegate: UNUserNotificationCenterDelegate {
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         defer { done() }
         guard let key = response.notification.request.content.userInfo[SwitchAlert.keyField] as? String else { return }
@@ -291,7 +294,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     }
 
     /// cl_audit at the front: its alerts still show.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .list, .sound])
     }

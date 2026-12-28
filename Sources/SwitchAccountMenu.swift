@@ -15,6 +15,7 @@ import AppKit
 import audit_ui
 import MenuRows
 
+@preconcurrency @MainActor
 final class SwitchAccountMenu: NSObject {
     /// A standby account in the menu: its Switch page key and its address (or "account 1a2b3c4d" label).
     struct Row: Equatable { var key: String; var address: String }

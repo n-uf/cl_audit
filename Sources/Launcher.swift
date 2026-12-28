@@ -29,7 +29,8 @@ extension AccountChips {
 extension TopStrip {
     /// `settings`: on the Settings page, whether everything is saved; on the dashboard, that a card or key dropped was. `moveProfile`: a
     /// profile key dropped: the profiles in this order (saved); no default, so every strip saves.
-    init(model: LauncherModel, settings: SettingsModel? = nil, dashboard: Bool, fill: Bool = false, refresh: @escaping () -> Void,
+    @preconcurrency
+    init(model: LauncherModel, settings: SettingsModel? = nil, dashboard: Bool, fill: Bool = false, refresh: @escaping @MainActor @Sendable () -> Void,
          openGeneral: @escaping () -> Void = {}, moveProfile: @escaping ([String]) -> Void) {
         let starter = AgentStarter.shared
         self.init(
@@ -51,7 +52,7 @@ extension TopStrip {
 }
 
 extension TopStripValue {
-    init(_ model: LauncherModel, _ starter: AgentStarter) {
+    @preconcurrency @MainActor init(_ model: LauncherModel, _ starter: AgentStarter) {
         let state = StripState.of(model, starter), w = state.words
         var opens = false, waiting = false, updating = false
         let help: String
@@ -80,7 +81,7 @@ extension LauncherModel {
 
 extension LauncherActions {
     /// Settings; while every profile is disabled, at the first one's page, whose Profile card turns it on.
-    func openSettings(_ model: LauncherModel) {
+    @preconcurrency @MainActor func openSettings(_ model: LauncherModel) {
         if let id = model.allDisabled { settingsLink(SettingsLink(profile: id)) } else { settings() }
     }
 }
@@ -278,6 +279,7 @@ extension AccountCard {
 }
 
 /// A profile's card in words, from its row: the card decides nothing itself (AccountRow), nor what a key says.
+@preconcurrency @MainActor
 struct CardFacts {
     let row: AccountRow
 

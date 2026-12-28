@@ -331,7 +331,7 @@ extension AuthReturn {
     /// Whether this process's sign-in window runs on a folder, as SignInWindow hands it over with each window it starts (nil: this
     /// process never started one, so none runs).
     private static let windowRuns = OSAllocatedUnfairLock<(@Sendable (String) -> Bool)?>(initialState: nil)
-    static func followWindow(_ runs: @escaping @Sendable (String) -> Bool) { windowRuns.withLock { $0 = runs } }
+    static func followWindow(_ runs: @escaping @Sendable (String) -> Bool) { windowRuns.replace(with: runs) }
 
     /// Whether a sign-in still runs on the folder, for `look`: the app's own window or a `claude auth login` of the kernel's table.
     static func loginRuns(on folder: String) -> Bool? {

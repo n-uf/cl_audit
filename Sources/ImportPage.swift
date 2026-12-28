@@ -84,7 +84,7 @@ extension ImportPage {
 }
 
 extension ImportValue {
-    init(_ target: AccountEntry, _ runner: ImportRunner) {
+    @preconcurrency @MainActor init(_ target: AccountEntry, _ runner: ImportRunner) {
         self.init()
         switch runner.phase {
         case .choose: phase = .choose
@@ -119,7 +119,7 @@ extension ImportValue {
 }
 
 extension ImportValue.Move {
-    init(_ p: SessionsMove.Plan, _ runner: ImportRunner) {
+    @preconcurrency @MainActor init(_ p: SessionsMove.Plan, _ runner: ImportRunner) {
         self.init()
         profiles = MoveWords.profiles(p); profileNotes = MoveWords.profileNotes(p)
         makes = !p.create.isEmpty; takes = !p.takeable.isEmpty

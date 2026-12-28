@@ -2,6 +2,7 @@
 // are the agent's (the full limit) and SwitchWaiting.swift's.
 
 import Foundation
+import os
 @preconcurrency import UserNotifications
 
 /// An alert with a Switch account… button: one category for every alert (its words name no account), and the target
@@ -67,11 +68,12 @@ extension SwitchAlert {
     @discardableResult
     static func register(center: UNUserNotificationCenter = .current(), wanting: String? = nil) -> String {
         func current() -> Set<UNNotificationCategory> {
-            var got: Set<UNNotificationCategory> = []
+            // (the answer comes on a thread of the center's own, maybe after the wait is over: behind a lock)
+            let got = OSAllocatedUnfairLock<Set<UNNotificationCategory>>(uncheckedState: [])
             let done = DispatchSemaphore(value: 0)
-            center.getNotificationCategories { got = $0; done.signal() }
+            center.getNotificationCategories { got.replace(with: $0); done.signal() }
             _ = done.wait(timeout: .now() + 2)
-            return got
+            return got.withLockUnchecked { $0 }
         }
         let ours = Set(categories().map(\.identifier))
         var set = current().filter { !$0.identifier.hasPrefix("switch.") && !ours.contains($0.identifier) && !retired.contains($0.identifier) }

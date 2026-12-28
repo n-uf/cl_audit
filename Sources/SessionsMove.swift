@@ -800,7 +800,7 @@ enum MoveWords {
     }
 
     /// The done page's steps for one made profile: the accounts to sign in to, the Dock, and where its tasks are turned on.
-    static func steps(_ m: SessionsMove.Made, tasks: Int = 0) -> [String] {
+    @preconcurrency @MainActor static func steps(_ m: SessionsMove.Made, tasks: Int = 0) -> [String] {
         var out: [String] = []
         // (it comes as it was: its page's other cards wait for this switch)
         if !m.entry.enabled { out.append("It was disabled on the other Mac, so it is here too: turn on Settings ▸ \(m.name) ▸ Profile ▸ Enabled first.") }

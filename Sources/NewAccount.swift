@@ -13,6 +13,7 @@ import audit_ui
 import Combine
 
 /// What lives as long as the page: its looks at the desktop app and the lines about them.
+@preconcurrency @MainActor
 final class NewAccountState: ObservableObject {
     let monitor = RunsMonitor()
     /// The click-time look before the window's folder is made; Cancel and leaving call it off.
@@ -50,6 +51,7 @@ extension NewAccountView {
     }
 }
 
+@preconcurrency @MainActor
 struct NewAccountFacts {
     let read: () -> NewAccountDraft
     let write: (NewAccountDraft) -> Void
@@ -81,7 +83,7 @@ struct NewAccountFacts {
         let windowHeld: Bool
         let desktop: NewAccountSetup.DesktopSignIn
 
-        init(_ d: NewAccountDraft, _ accounts: [AccountEntry], _ monitor: RunsMonitor) {
+        @MainActor init(_ d: NewAccountDraft, _ accounts: [AccountEntry], _ monitor: RunsMonitor) {
             self.d = d
             appRuns = monitor.runs.filter { $0.kind != .terminal }
             checks = NewAccountSetup.checks(d, accounts: accounts, runs: appRuns, checked: monitor.checked, failed: monitor.failed)
@@ -528,6 +530,7 @@ struct NewAccountFacts {
 }
 
 /// A Finder panel for choosing a folder (hidden folders shown), as a path with ~.
+@preconcurrency @MainActor
 func pickFolder() -> String? {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true

@@ -34,7 +34,7 @@ enum ClaudeCLI {
     /// build has (-D CL_AUDIT_TESTING): the shipped app always reads the kernel's table.
     static var loginTableSeam: (() -> [ProcessTable.Entry]?)? {
         get { loginTableHeld.withLockUnchecked { $0 } }
-        set { loginTableHeld.withLockUnchecked { $0 = newValue } }
+        set { loginTableHeld.replace(with: newValue) }
     }
     private static let loginTableHeld = OSAllocatedUnfairLock<(() -> [ProcessTable.Entry]?)?>(uncheckedState: nil)
     // (a seam that returns nil stays nil, the table that can't be read; only a missing seam reads the kernel's)
@@ -112,7 +112,7 @@ enum ClaudeCLI {
     /// (Like every seam here it is copied out of its lock before it runs.)
     static var openTerminal: (URL) -> Bool {
         get { openTerminalHeld.withLockUnchecked { $0 } }
-        set { openTerminalHeld.withLockUnchecked { $0 = newValue } }
+        set { openTerminalHeld.replace(with: newValue) }
     }
     private static let openTerminalHeld = OSAllocatedUnfairLock<(URL) -> Bool>(uncheckedState: {
         Runs.Runner.run(Runs.Program("/usr/bin/open", ["-a", "Terminal", $0.path], folder: .inherited, timeout: .infinity,
@@ -122,7 +122,7 @@ enum ClaudeCLI {
     /// The check's seam: replaces running `claude auth logout` (a check records the call and signs nothing out).
     static var logoutSeam: ((_ claude: String, _ configDir: String) -> Bool)? {
         get { logoutHeld.withLockUnchecked { $0 } }
-        set { logoutHeld.withLockUnchecked { $0 = newValue } }
+        set { logoutHeld.replace(with: newValue) }
     }
     private static let logoutHeld = OSAllocatedUnfairLock<((_ claude: String, _ configDir: String) -> Bool)?>(uncheckedState: nil)
 

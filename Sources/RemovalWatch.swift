@@ -6,6 +6,7 @@ import audit_ui
 import Combine
 
 /// What a removal sheet (this one, Uninstall's) watches while it is open: which Claude runs, the click-time look, the folders' sizes.
+@preconcurrency @MainActor
 final class RemovalWatch: ObservableObject {
     let monitor = RunsMonitor()
     let gate = ClickGate()                         // the click-time look; Cancel, Esc and closing call it off
@@ -24,9 +25,9 @@ final class RemovalWatch: ObservableObject {
 
     func open(_ accounts: [AccountEntry], folders list: [String]) {
         monitor.start(folders: accounts.map(\.configDir))
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let s = Dictionary(list.map { ($0, AccountRemoval.size($0)) }, uniquingKeysWith: { a, _ in a })
-            DispatchQueue.main.async { [weak self] in self?.sizes = s }
+            DispatchQueue.main.async { self?.sizes = s }
         }
     }
 

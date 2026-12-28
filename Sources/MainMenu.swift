@@ -3,6 +3,7 @@
 import AppKit
 
 /// What the menus ask of the app. The items name no target: whoever answers these (the app's delegate) is found when one is chosen.
+@preconcurrency @MainActor
 @objc protocol MainMenuActions {
     func showSettingsWindow(_ note: Any?)
     func showUninstall()
@@ -12,7 +13,7 @@ import AppKit
 
 /// App and Edit menus, so the settings window gets Quit and copy/paste shortcuts.
 enum MainMenu {
-    static func install() {
+    @preconcurrency @MainActor static func install() {
         let main = NSMenu()
         let appItem = NSMenuItem(); main.addItem(appItem)
         let app = NSMenu()

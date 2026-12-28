@@ -13,6 +13,7 @@
 // as it is closes the receipt as it stands (when neither can complete), nothing written or undone.
 
 import AppKit
+import os
 
 /// Which backup a Restore page is about: the profile, the backup and where it is (General ▸ Backups, or the place a
 /// receipt recorded), or a stopped restore to finish.
@@ -35,6 +36,7 @@ struct RestoreKey: Equatable {
 }
 
 /// What a restore asks of the window it runs in, and tells it (SettingsModel).
+@preconcurrency @MainActor
 protocol RestoreHost: AnyObject {
     var accounts: [AccountEntry] { get }
     /// What the profiles' backups and restores show is looked at again.
@@ -43,6 +45,8 @@ protocol RestoreHost: AnyObject {
     func defaultMoveUndone(_ recordID: String, quiet: Bool)
 }
 
+/// (On the main actor: the work runs on queues of its own with values alone, and asks only `stopRequested` back from there.)
+@preconcurrency @MainActor
 final class RestoreRunner: ObservableObject {
     enum Phase: Equatable {
         case ready                      // the preview
@@ -65,8 +69,8 @@ final class RestoreRunner: ObservableObject {
 
     let key: RestoreKey
     /// Told (from the restore's thread) the receipt's id as soon as the engine has written it: the default-profile move keeps
-    /// it in its record, so a quit part way still finds this restore to Finish or Undo.
-    var onReceipt: ((String) -> Void)?
+    /// it in its record, so a quit part way still finds this restore to Finish or Undo. (Set before the restore starts: the one there then is told.)
+    @preconcurrency var onReceipt: (@Sendable (String) -> Void)?
     private weak var model: (any RestoreHost)?
     /// Each change may end or start a restore that stopped half way: the tile beside the profile looks again at once (not
     /// while the runner is made, which happens while a page is being drawn).
@@ -136,8 +140,8 @@ final class RestoreRunner: ObservableObject {
     /// Close and import: the preview is counted again (the backup was just moved into place) and the restore starts at once.
     private var autoStart = false
     private var timer: Timer?
-    private let stopLock = NSLock()
-    private var stopFlag = false
+    /// Stop was asked for: set here, asked by the restore's thread between two files.
+    private nonisolated let stopFlag = OSAllocatedUnfairLock(initialState: false)
     /// This runner's hold on the window (ClaudeWindow.swift): its own mark (a switch's, which the same process may hold, is never
     /// let go here), its close, and reopening what it closed.
     private var hold: WindowHold?
@@ -309,7 +313,7 @@ final class RestoreRunner: ObservableObject {
         // a stopped restore with nothing left to write can still be finished (it is only marked so)
         guard phase == .ready || resuming, let e = entry, let p = plan, p.refusal == nil, p.count > 0 || resuming, notYet == nil else { return }
         note = nil; keepFailed = nil
-        stopLock.lock(); stopFlag = false; stopLock.unlock()
+        stopFlag.withLock { $0 = false }
         progress = (receipt?.back ?? 0, (receipt?.back ?? 0) + p.count)
         hold?.stopWatching()
         let closedFor = self.closedFor
@@ -332,7 +336,8 @@ final class RestoreRunner: ObservableObject {
     /// The profile's window is asked to quit (only that one; it may ask about work under way) and watched for 45 seconds
     /// (WindowHold); `then` runs once it is closed (at once when it already is: `prepare` and the closing step only when it isn't),
     /// `giveUp` (after the mark is let go) when it isn't.
-    private func closeWindow(askedBefore: Bool = false, prepare: () -> Void = {}, then go: @escaping () -> Void, giveUp: @escaping () -> Void) {
+    private func closeWindow(askedBefore: Bool = false, prepare: () -> Void = {}, then go: @escaping @MainActor @Sendable () -> Void,
+                             giveUp: @escaping @MainActor @Sendable () -> Void) {
         guard let h = hold else { return }
         if !h.isClosed { prepare(); phase = .closing }
         h.close(askedBefore: askedBefore || quitAsked, closed: { [weak self] in self?.quitAsked = false; go() }, stalled: { [weak self] in
@@ -346,14 +351,14 @@ final class RestoreRunner: ObservableObject {
         let target = SessionsRestore.Target(e), b = backup, resume = resumeID, mark = markName, memory = key.addMemory, setup = addSetup, config = addConfig, tasks = addTasks
         let picked = picks.sorted { $0.key < $1.key }.map { SessionsRepoint.Pick(session: $0.key, folder: $0.value) }
         let sideKinds = sidePlan == nil ? SideFiles.Kinds.nothing : self.sideKinds
-        let a = Account(e)
+        let a = Account(e), told = onReceipt
         phase = .writing
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = Result {
                 try SessionsRestore.run(target, b, continuing: resume, addMemory: memory, addSetup: setup, addConfig: config, addTasks: tasks, mark: mark, windowClosed: { !ClaudeWindow.isOpen(a) },
                                         stop: { self?.stopRequested ?? true },
                                         progress: { d, t in DispatchQueue.main.async { self?.progress = (d, t) } },
-                                        receiptWritten: { id in self?.onReceipt?(id) })
+                                        receiptWritten: { id in told?(id) })
             }
             // the picked folders, right after the import, while the window is still closed (its own receipt, linked to the import's:
             // Undo this import takes it back first)
@@ -397,10 +402,10 @@ final class RestoreRunner: ObservableObject {
         }
     }
 
-    private var stopRequested: Bool { stopLock.lock(); defer { stopLock.unlock() }; return stopFlag }
+    private nonisolated var stopRequested: Bool { stopFlag.withLock { $0 } }
 
     /// Stop, keep what's back: after the file being written, nothing more is.
-    func stop() { stopLock.lock(); stopFlag = true; stopLock.unlock() }
+    func stop() { stopFlag.withLock { $0 = true } }
 
     private func finish(_ r: SessionsRestore.Receipt) {
         guard let e = entry else { hold?.finish(); phase = .done; return }
@@ -561,9 +566,9 @@ final class RestoreRunner: ObservableObject {
                 return true
             }
             let alone = Processes.claudeApps().allSatisfy { $0.isTerminated || $0.processIdentifier == pid }
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let outcome = WindowLink.send(url, to: pid)
-                DispatchQueue.main.async { [weak self] in self?.linkSent(outcome, url: url, alone: alone, pid: pid, name: e.name) }
+                DispatchQueue.main.async { self?.linkSent(outcome, url: url, alone: alone, pid: pid, name: e.name) }
             }
             return true
         }
@@ -610,10 +615,14 @@ final class RestoreRunner: ObservableObject {
         if manifest == nil { manifest = plan?.manifest }
     }
 
-    private func tick(every s: TimeInterval, _ step: @escaping () -> Bool) {
+    /// `step` every `s` seconds until it says true, or this ends.
+    private func tick(every s: TimeInterval, _ step: @escaping @MainActor @Sendable () -> Bool) {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: s, repeats: true) { [weak self] t in
-            if step() { t.invalidate(); if self?.timer === t { self?.timer = nil } }
+            guard MainActor.assumeIsolated({ self == nil || step() }) else { return }
+            t.invalidate()
+            let id = ObjectIdentifier(t)
+            MainActor.assumeIsolated { if let self, let now = self.timer, ObjectIdentifier(now) == id { self.timer = nil } }
         }
     }
 

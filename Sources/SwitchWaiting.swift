@@ -148,12 +148,13 @@ struct WaitingAlert: Equatable {
     let key: String
 }
 
-/// What the alerts need from macOS; tests give a fake that completes later.
-protocol WaitingAlertCenter: AnyObject {
+/// What the alerts need from macOS; tests give a fake that completes later. (Asked on WaitingDelivery's queue alone.)
+@preconcurrency
+protocol WaitingAlertCenter: AnyObject, Sendable {
     /// Whether cl_audit may alert (may wait for macOS).
     func allowed() -> Bool
     /// Adds the alert; `done` once macOS has it (any thread, later).
-    func add(_ a: WaitingAlert, done: @escaping () -> Void)
+    func add(_ a: WaitingAlert, done: @escaping @Sendable () -> Void)
     func remove(id: String)
     /// Removes every delivered and pending alert whose id starts with `prefix` (may wait for macOS).
     func removeAll(prefix: String)
@@ -162,29 +163,30 @@ protocol WaitingAlertCenter: AnyObject {
 /// Hands the waiting alerts to the center, in order. `add` finishes later than it is called, so a withdrawal queued right
 /// behind it can run first and the alert would stay: a withdrawn id is remembered, and the alert is removed again when its
 /// add completes.
-final class WaitingDelivery {
+final class WaitingDelivery: Sendable {
     private let center: WaitingAlertCenter
     private let queue = DispatchQueue(label: "cl_audit.switch-waiting", qos: .userInitiated)
-    private var withdrawn = Set<String>()                // only on the queue
+    private let withdrawn = OSAllocatedUnfairLock(initialState: Set<String>())      // (asked and changed on the queue)
 
     init(center: WaitingAlertCenter) { self.center = center }
 
     func post(_ a: WaitingAlert) {
         queue.async { [self] in
-            withdrawn.remove(a.id)
+            let was = withdrawn.withLock { $0.remove(a.id) }
+            withExtendedLifetime(was) {}            // (let go of once the lock is free)
             guard center.allowed() else {
                 agentLog.log("cl_audit: the switch-waiting alert waits: notifications for cl_audit aren't allowed")
                 return
             }
             center.add(a) { [self] in
-                queue.async { [self] in if withdrawn.contains(a.id) { center.remove(id: a.id) } }
+                queue.async { [self] in if withdrawn.withLock({ $0.contains(a.id) }) { center.remove(id: a.id) } }
             }
         }
     }
 
     func withdraw(_ id: String) {
         queue.async { [self] in
-            withdrawn.insert(id)
+            withdrawn.withLock { _ = $0.insert(id) }
             center.remove(id: id)
         }
     }
@@ -207,16 +209,17 @@ final class WaitingDelivery {
 final class SystemWaitingCenter: WaitingAlertCenter {
     func allowed() -> Bool {
         let got = DispatchSemaphore(value: 0)
-        var ok = false
+        let ok = OSAllocatedUnfairLock(initialState: false)         // (the answer comes on a thread of the center's own)
         UNUserNotificationCenter.current().getNotificationSettings { s in
-            ok = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
+            let may = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
+            ok.withLock { $0 = may }
             got.signal()
         }
         _ = got.wait(timeout: .now() + 5)
-        return ok
+        return ok.withLock { $0 }
     }
 
-    func add(_ a: WaitingAlert, done: @escaping () -> Void) {
+    func add(_ a: WaitingAlert, done: @escaping @Sendable () -> Void) {
         let center = UNUserNotificationCenter.current()
         SwitchAlert.register(center: center, wanting: a.category)
         let c = UNMutableNotificationContent()
@@ -253,6 +256,7 @@ final class SystemWaitingCenter: WaitingAlertCenter {
 }
 
 /// Looks at the switches every moment or two, in the settings app, and posts or withdraws each one's waiting alert.
+@preconcurrency @MainActor
 final class SwitchWaitWatch {
     private(set) var states: [String: SwitchWaiting.State] = [:]
 

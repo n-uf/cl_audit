@@ -110,7 +110,7 @@ extension SettingsModel {
 
 extension ClaudeHere {
     /// Whether Claude Code is on this Mac, as the model last looked.
-    static func now(_ model: SettingsModel) -> ClaudeHere {
+    @preconcurrency @MainActor static func now(_ model: SettingsModel) -> ClaudeHere {
         if let c = model.claude {
             return .found(line: "Claude Code\(model.claudeVersion.map { " " + $0 } ?? "") · \(c.fromApp ? "from the Claude app" : tilde(c.path))",
                           path: tilde(c.path), fromApp: c.fromApp)
@@ -120,7 +120,7 @@ extension ClaudeHere {
 }
 
 extension ClaudeInstallActions {
-    init(_ model: SettingsModel) {
+    @preconcurrency @MainActor init(_ model: SettingsModel) {
         self.init(copyCommand: { ClaudeInstall.copyCommand() }, openPage: { NSWorkspace.shared.open(ClaudeInstall.docs) },
                   checkAgain: { done in model.detectClaude(force: true) { done() } })
     }

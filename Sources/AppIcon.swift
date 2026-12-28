@@ -51,6 +51,7 @@ struct PanelLook: Equatable {
     var slot: PanelSlot = .lit
 }
 
+@preconcurrency @MainActor
 final class AppIconPrefs: ObservableObject {
     static let shared = AppIconPrefs()
     private let key = "appIconStyle"

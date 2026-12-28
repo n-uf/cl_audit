@@ -11,6 +11,7 @@ import Foundation
 /// The card's facts for the app: reads the session files through StatsFactsScanner (a file is read again only from where it
 /// stopped, and only when it changed), works the facts out there, and publishes them on the main thread. Owned by the usage
 /// history's view; `reload` is its to call, while the Overview is shown.
+@preconcurrency @MainActor
 final class StatsFactsModel: ObservableObject {
     @Published private(set) var facts = StatsFacts.empty
     /// The first scan has finished: until then the numbers are empty because nothing was read yet.

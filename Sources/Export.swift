@@ -60,7 +60,7 @@ enum UsageExport {
     }
 
     /// Asks where to save, then reads the session files for the period and writes the file.
-    static func run(range: StatsRange, entries: [AccountEntry]) {
+    @preconcurrency @MainActor static func run(range: StatsRange, entries: [AccountEntry]) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
         let day = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date()) }()

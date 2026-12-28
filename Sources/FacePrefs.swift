@@ -5,6 +5,7 @@ import CLUI
 import Combine
 
 /// The chosen face, app-wide, kept with the other preferences.
+@preconcurrency @MainActor
 final class FacePrefs: ObservableObject {
     static let shared = FacePrefs()
     private let d = UserDefaults.standard

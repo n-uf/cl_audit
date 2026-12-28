@@ -13,6 +13,7 @@ import audit_ui
 import Combine
 
 /// What the card has counted and listed, and is busy with, while it shows.
+@preconcurrency @MainActor
 final class SessionsCardState: ObservableObject {
     @Published var kept: SessionsBackup.Kept?                  // nil: still counting
     @Published var backups: [SessionsCard.Listed] = []
@@ -34,7 +35,7 @@ final class SessionsCardState: ObservableObject {
 
     // MARK: doing things, off the main thread
 
-    @MainActor func load(_ e: AccountEntry) async {
+    func load(_ e: AccountEntry) async {
         let place = BackupPrefs.placeURL
         let src = SessionsBackup.Source(e)
         kept = SessionsBackup.KeptCache.get(e.id)
@@ -61,7 +62,7 @@ final class SessionsCardState: ObservableObject {
         kept = k
     }
 
-    @MainActor func setDays(_ d: Int, _ e: AccountEntry) {
+    func setDays(_ d: Int, _ e: AccountEntry) {
         let dir = e.configDir
         keepProblem = nil
         Task {
@@ -73,7 +74,7 @@ final class SessionsCardState: ObservableObject {
     }
 
     /// Undo it: the receipt's own Undo, off the main thread, with the window closed.
-    @MainActor func undoSwitch(_ e: AccountEntry) {
+    func undoSwitch(_ e: AccountEntry) {
         guard let r = oldSwitch else { return }
         working = true; problem = nil
         Task {
@@ -101,7 +102,7 @@ final class SessionsCardState: ObservableObject {
         SessionsCard.dismissOldSwitch(s.id); oldSwitch = nil
     }
 
-    @MainActor func backUpNow(_ e: AccountEntry) {
+    func backUpNow(_ e: AccountEntry) {
         let src = SessionsBackup.Source(e), open = ClaudeWindow.isOpen(Account(e))
         working = true; problem = nil
         Task {
@@ -118,7 +119,7 @@ final class SessionsCardState: ObservableObject {
         }
     }
 
-    @MainActor func delete(_ l: SessionsCard.Listed, _ e: AccountEntry) {
+    func delete(_ l: SessionsCard.Listed, _ e: AccountEntry) {
         let id = l.m.id, profile = e.id, place = l.folder
         problem = nil
         Task {
@@ -150,7 +151,7 @@ extension SessionsCard {
             value: { Self.value(state($0), entry, model, runner) },
             actions: { o in
                 let s = state(o)
-                func listed(_ id: String) -> Listed? { s.backups.first { $0.id == id } }
+                @MainActor func listed(_ id: String) -> Listed? { s.backups.first { $0.id == id } }
                 return SessionsActions(
                     load: { await s.load(entry) }, undoSwitch: { s.undoSwitch(entry) }, leaveSwitch: { s.leaveSwitch() }, notNow: { s.notNow() },
                     setKeepFor: { if let d = Int($0) { s.setDays(d, entry) } },

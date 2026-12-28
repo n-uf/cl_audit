@@ -9,7 +9,7 @@ import ClaudeAuth
 
 extension ManagerUI {
     /// The palette or main screen with the real accounts, as a PNG (`--render-launcher OUT palette|main`).
-    @MainActor static func renderSample(to path: String, main: Bool, settingsPage: Bool = false) {
+    static func renderSample(to path: String, main: Bool, settingsPage: Bool = false) {
         let ui = ManagerUI()
         ui.model.reload(); ui.model.selectMostRoom()
         if main && !settingsPage {   // wait for the history scan
@@ -26,6 +26,7 @@ extension ManagerUI {
 }
 
 /// Which page the cl_audit window is on, and how it got there.
+@preconcurrency @MainActor
 final class WindowNav: ObservableObject {
     @Published var page: MainPage = .dashboard
     /// Set when code (not the Dashboard/Settings switch) opened Settings and already chose its page.
@@ -39,6 +40,8 @@ final class WindowNav: ObservableObject {
 
 // MARK: - The settings app's windows: palette, main screen
 
+/// (On the main actor: its timers run on the main run loop, and every notice it hears is asked for on the main queue.)
+@preconcurrency @MainActor
 final class ManagerUI {
     let model = LauncherModel()
     let stats = StatsModel()
@@ -150,26 +153,32 @@ final class ManagerUI {
         othersObserver = DistributedNotificationCenter.default().addObserver(
             forName: DetailsController.panelOpened, object: nil, queue: .main) { [weak self] note in
             guard (note.object as? String) != Bundle.main.bundleIdentifier else { return }
-            self?.closePalette()
+            MainActor.assumeIsolated { self?.closePalette() }
         }
         // What the agent saves and does shows on the cards right away, not at the next check.
         let dn = DistributedNotificationCenter.default()
         for name in [Agent.actionsChangedNote, Store.statusChanged] {
             appObservers.append(dn.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                guard let self, self.dashboardShown || self.paletteShown else { return }
-                self.model.reload()
+                MainActor.assumeIsolated {
+                    guard let self, self.dashboardShown || self.paletteShown else { return }
+                    self.model.reload()
+                }
             })
         }
         // the profiles in a new order (Settings' tile bar): the dashboard and the launcher follow at once
-        appObservers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.followOrder() })
+        appObservers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followOrder() }
+        })
         // A Claude window or Dock icon starting or quitting shows on the cards right away, not at the next check.
         let ws = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             appObservers.append(ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                guard let self, self.dashboardShown || self.paletteShown,
-                      let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier,
-                      id == Launcher.claudeBundleID || id.hasPrefix(Installer.managerID + ".") else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.model.reload() }
+                let id = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+                MainActor.assumeIsolated {
+                    guard let self, self.dashboardShown || self.paletteShown, let id,
+                          id == Launcher.claudeBundleID || id.hasPrefix(Installer.managerID + ".") else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.model.reload() }
+                }
             })
         }
         // Usage history switched (Settings ▸ General ▸ Privacy): off, what the history and the launcher's week showed
@@ -224,7 +233,7 @@ final class ManagerUI {
         palette = p
         if resignObserver == nil {
             resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p,
-                                                                    queue: .main) { [weak self] _ in self?.closePalette() }
+                                                                    queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.closePalette() } }
         }
         DistributedNotificationCenter.default().postNotificationName(DetailsController.panelOpened,
                                                                      object: Bundle.main.bundleIdentifier ?? "usage",
@@ -235,13 +244,10 @@ final class ManagerUI {
         // The capacity block: it shows the value held at once. While the launcher is open the numbers are made fresh for it (off the main
         // thread, whether the Dashboard is open or not), and the panel follows the block as it changes (reading → the numbers).
         if !model.rows.isEmpty {
-            paletteWatch = MainActor.assumeIsolated {
-                let b = CapacityBilling.shared
-                let watch = b.launcher.objectWillChange.merge(with: b.choices.objectWillChange, b.present.objectWillChange)
-                    .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refitPalette() }
-                b.launcherShown()
-                return watch
-            }
+            let b = CapacityBilling.shared
+            paletteWatch = b.launcher.objectWillChange.merge(with: b.choices.objectWillChange, b.present.objectWillChange)
+                .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refitPalette() }
+            b.launcherShown()
         }
         // The filter: typed, the box shrinks inside the panel (it keeps its size); cleared, the panel takes the height of everything again
         // (numbers that came in meanwhile, too). The panel's shadow is the box's shape: drawn again when the box changes.
@@ -294,7 +300,7 @@ final class ManagerUI {
 
     func closePalette() {
         // (before the guard: a panel ordered out some other way is no longer open all the same; nothing is read for it, no timer runs)
-        MainActor.assumeIsolated { CapacityBilling.shared.launcherHidden() }
+        CapacityBilling.shared.launcherHidden()
         paletteWatch = nil; queryWatch = nil
         guard paletteShown else { return }
         palette?.orderOut(nil)
@@ -348,8 +354,10 @@ final class ManagerUI {
         guard switchWatchTimer == nil else { return }
         // in the common modes, so it keeps looking while a menu is open
         let t = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.switchWatch.tick(running: self.settings.waitingSwitches, front: { self.switchPageInFront($0) })
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.switchWatch.tick(running: self.settings.waitingSwitches, front: { self.switchPageInFront($0) })
+            }
         }
         RunLoop.main.add(t, forMode: .common)
         switchWatchTimer = t
@@ -392,18 +400,26 @@ final class ManagerUI {
                                           selection: shown.selection, switching: shown.switching, selectionIsProfile: shown.isProfile)
         }
         let nc = NotificationCenter.default
-        appObservers.append(nc.addObserver(forName: AuthReturn.beganNote, object: nil, queue: .main) { [weak self] _ in self?.lookAtPendingReturn() })
+        appObservers.append(nc.addObserver(forName: AuthReturn.beganNote, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookAtPendingReturn() }
+        })
         // the sign-in ended (its window, the first-run or Switch page seeing the account, the login no longer running): the result is
         // shown on the page it left, without taking the front from what the person is doing
-        appObservers.append(nc.addObserver(forName: AuthReturn.endedNote, object: nil, queue: .main) { [weak self] _ in self?.arrive(.completion) })
+        appObservers.append(nc.addObserver(forName: AuthReturn.endedNote, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.arrive(.completion) }
+        })
         // the agent saved a record: the account the sign-in gave is on the page
         appObservers.append(DistributedNotificationCenter.default().addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak self] n in
-            guard let self, let p = AuthReturn.pending, p.profile == nil || p.profile == (n.object as? String) else { return }
-            self.arrive(.completion)
+            let id = n.object as? String
+            MainActor.assumeIsolated {
+                guard let self, let p = AuthReturn.pending, p.profile == nil || p.profile == id else { return }
+                self.arrive(.completion)
+            }
         })
         // a profile's Dock icon was clicked while its sign-in is pending (it asks cl_audit to land on the sign-in's page)
         appObservers.append(DistributedNotificationCenter.default().addObserver(forName: Installer.authReturnNote, object: nil, queue: .main) { [weak self] n in
-            self?.arrive(.profileIcon(profile: n.object as? String ?? ""))
+            let id = n.object as? String ?? ""
+            MainActor.assumeIsolated { _ = self?.arrive(.profileIcon(profile: id)) }
         })
         lookAtPendingReturn()
     }
@@ -414,7 +430,9 @@ final class ManagerUI {
     private func lookAtPendingReturn() {
         guard pendingTimer == nil, AuthReturn.pending != nil else { return }
         let t = Timer(timeInterval: 3, repeats: true) { [weak self] timer in
-            if AuthReturn.observe() == .none { timer.invalidate(); self?.pendingTimer = nil }
+            guard AuthReturn.observe() == .none else { return }
+            timer.invalidate()
+            MainActor.assumeIsolated { self?.pendingTimer = nil }
         }
         RunLoop.main.add(t, forMode: .common)
         pendingTimer = t
@@ -517,25 +535,29 @@ final class ManagerUI {
             // back in sight (from behind other windows, the Dock or another Space): the history, if over a minute old
             for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification] {
                 appObservers.append(NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
-                    self?.historyIfStale()
-                    MainActor.assumeIsolated { CapacityBilling.shared.windowSeenChanged() }     // what the capacity card missed while it couldn't be seen
+                    MainActor.assumeIsolated {
+                        self?.historyIfStale()
+                        CapacityBilling.shared.windowSeenChanged()     // what the capacity card missed while it couldn't be seen
+                    }
                 })
             }
             // closing the window doesn't take its views off (it isn't released), so Capacity asks the window itself whether it can be seen
-            MainActor.assumeIsolated { CapacityBilling.shared.seen = { [weak self] in self?.windowSeen ?? false } }
+            CapacityBilling.shared.seen = { [weak self] in self?.windowSeen ?? false }
         }
         if page == .dashboard { stats.reload() }          // Settings has no history; going to the Dashboard reads it
         if activate {
             NSApp.activate(ignoringOtherApps: true)
             mainWindow?.makeKeyAndOrderFront(nil)
         }
-        MainActor.assumeIsolated { CapacityBilling.shared.windowSeenChanged() }   // (shown again after it was closed)
+        CapacityBilling.shared.windowSeenChanged()        // (shown again after it was closed)
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-                guard let self, self.mainWindow?.isVisible == true || self.paletteShown else { return }
-                self.model.reload()
-                self.ticks += 1
-                self.historyIfStale()                                  // every minute, while it can be seen
+                MainActor.assumeIsolated {
+                    guard let self, self.mainWindow?.isVisible == true || self.paletteShown else { return }
+                    self.model.reload()
+                    self.ticks += 1
+                    self.historyIfStale()                              // every minute, while it can be seen
+                }
             }
         }
     }

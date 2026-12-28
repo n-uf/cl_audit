@@ -160,14 +160,14 @@ enum NewAccountSetup {
 
     /// A red line about the profile or its Claude Code folder (its name, the folder): it holds Sign in's folder (and a
     /// connect). The Claude window's lines (its clash, the desktop app) are its own step's and never hold Sign in.
-    static func codeBlocked(_ d: NewAccountDraft, accounts: [AccountEntry]) -> Bool {
+    @preconcurrency @MainActor static func codeBlocked(_ d: NewAccountDraft, accounts: [AccountEntry]) -> Bool {
         checks(d, accounts: accounts, runs: [], checked: true).contains { $0.blocks && $0.section != .running && $0.section != .window }
     }
 
     /// What Sign in (and a connect) waits for before it can act, as the grey line under Account says it (a hint, never red):
     /// the name, then the red lines while the Claude Code folder isn't in place. Never the desktop app: it never writes that
     /// folder. nil: it can go.
-    static func signInWait(_ d: NewAccountDraft, accounts: [AccountEntry]) -> String? {
+    @preconcurrency @MainActor static func signInWait(_ d: NewAccountDraft, accounts: [AccountEntry]) -> String? {
         if d.name.trimmingCharacters(in: .whitespaces).isEmpty { return "Name the profile first." }
         // before anything is made or connected (a new folder that is already there, not made here, is a red line, never
         // "ready": signing in there would take a folder that isn't this setup's)
@@ -178,7 +178,7 @@ enum NewAccountSetup {
     /// What the address row's Sign in waits for, on the draft as that sign-in would leave it (forSignIn: often a new folder,
     /// whatever folder is connected now): the name, or the red line that would hold its folder, said as itself (that folder
     /// isn't the one on the page, so "fix the red lines" would point at nothing). nil: it can go.
-    static func addressWait(_ d: NewAccountDraft, accounts: [AccountEntry]) -> String? {
+    @preconcurrency @MainActor static func addressWait(_ d: NewAccountDraft, accounts: [AccountEntry]) -> String? {
         let next = forSignIn(d, email: d.email.trimmingCharacters(in: .whitespaces))
         guard let w = signInWait(next, accounts: accounts) else { return nil }
         if next.name.trimmingCharacters(in: .whitespaces).isEmpty { return w }
@@ -223,7 +223,7 @@ enum NewAccountSetup {
     /// line (the Claude window's clash included; the desktop-app look only holds the window's folder, which foldersReady
     /// covers), no sign-in under way, and nothing being removed (Cancel, the window switch turning off). The page's key and
     /// SettingsModel.finishNew both ask this.
-    static func canFinish(_ d: NewAccountDraft, accounts: [AccountEntry], discarding: Bool, windowBusy: Bool) -> Bool {
+    @preconcurrency @MainActor static func canFinish(_ d: NewAccountDraft, accounts: [AccountEntry], discarding: Bool, windowBusy: Bool) -> Bool {
         foldersReady(d) && !discarding && !windowBusy && !d.signInRunning && !waiting(d)
             && !checks(d, accounts: accounts, runs: [], checked: true).contains { $0.blocks && $0.section != .running }
     }
@@ -270,6 +270,7 @@ enum NewAccountSetup {
     /// that would read the same (hidden addresses of one profile's standby accounts, or one address in two organisations)
     /// are told apart by a number after the later ones ("Work's standby 2"), which names no address. An empty address on a
     /// seat counts as none (the entry's own, or the folder's, is taken). `blur`: a test override of Show emails.
+    @preconcurrency @MainActor
     static func otherAccounts(among accounts: [AccountEntry],
                               plan: (AccountEntry) -> String? = { Store.status($0.id)?.plan },
                               expected: (String) -> String? = { Account.expectedEmail(configDir: $0) },
@@ -327,6 +328,7 @@ enum NewAccountSetup {
     /// The muted note for an address typed that another profile has, in use or standing by (FolderRules.sharedNote), or nil.
     /// The address only fills in the sign-in, so this is the early, by-address part; afterwards the account and organisation
     /// ids decide (`signInNote`).
+    @preconcurrency @MainActor
     static func addressNote(_ email: String, among accounts: [AccountEntry],
                             signedIn: (String) -> Seat? = Account.signedInSeat) -> String? {
         let e = email.trimmingCharacters(in: .whitespaces)
@@ -336,6 +338,7 @@ enum NewAccountSetup {
     }
 
     /// The muted note for the account the draft's folder is signed in to, when another profile has it too, or nil.
+    @preconcurrency @MainActor
     static func signInNote(_ d: NewAccountDraft, among accounts: [AccountEntry],
                            signedIn: (String) -> Seat? = Account.signedInSeat) -> String? {
         guard signedInEmail(d) != nil else { return nil }
@@ -358,7 +361,7 @@ enum NewAccountSetup {
     }
 
     /// Who is signed in in a folder, for the Folder pop-ups (New profile and Settings ▸ a profile ▸ Claude Code).
-    static func folderWho(_ p: String) -> String {
+    @preconcurrency @MainActor static func folderWho(_ p: String) -> String {
         switch FolderKind.of(p) {
         case .claudeCode(let e): return e.map { AddressSettings.words($0) } ?? "not signed in"
         case .empty: return "empty"
@@ -388,7 +391,7 @@ enum NewAccountSetup {
 
     /// What keeps the Claude window's data folder from being made on a look made at the click, or nil: the desktop-app line
     /// when it blocks. `runs` nil: which Claude runs couldn't be checked.
-    static func runsBlock(_ d: NewAccountDraft, accounts: [AccountEntry], runs: [ClaudeRun]?) -> String? {
+    @preconcurrency @MainActor static func runsBlock(_ d: NewAccountDraft, accounts: [AccountEntry], runs: [ClaudeRun]?) -> String? {
         checks(d, accounts: accounts, runs: (runs ?? []).filter { $0.kind != .terminal }, checked: runs != nil, failed: runs == nil)
             .first { $0.section == .running && $0.blocks }?.text
     }
@@ -396,7 +399,8 @@ enum NewAccountSetup {
     /// Every line about the draft, in order: the name, the folder, the window, the sign-in, the desktop app. A `.bad` line
     /// blocks (SetupCheck.blocks). `failed`: which Claude runs couldn't be checked (RunsMonitor.failed): a red line, never
     /// "the desktop app is closed".
-    static func checks(_ d: NewAccountDraft, accounts: [AccountEntry], runs: [ClaudeRun], checked: Bool, failed: Bool = false) -> [SetupCheck] {
+    /// (Main thread: its lines name accounts as Show emails lets them.)
+    @preconcurrency @MainActor static func checks(_ d: NewAccountDraft, accounts: [AccountEntry], runs: [ClaudeRun], checked: Bool, failed: Bool = false) -> [SetupCheck] {
         var out: [SetupCheck] = []
         let name = d.name.trimmingCharacters(in: .whitespaces)
         // no name: nothing can be made without one (a grey hint, `.wait`); emptied after a folder was connected, a red line,
@@ -478,7 +482,7 @@ enum NewAccountSetup {
     }
 
     /// What Cancel will undo, for the confirmation.
-    static func discardSummary(_ d: NewAccountDraft) -> String {
+    @preconcurrency @MainActor static func discardSummary(_ d: NewAccountDraft) -> String {
         guard d.locked else { return d.connected ? keptWords(d) + "." : "Nothing has been created yet." }
         var parts: [String] = []
         if d.createdConfigDir != nil, let e = signedInEmail(d) { parts.append("signs out the Claude Code sign-in (\(AddressSettings.words(e)))") }
@@ -598,7 +602,7 @@ enum NewAccountSetup {
     /// there now.
     /// `anyway`: its Continue anyway, taken for this look only and kept on the draft only once this look ran (never a flag
     /// left set by a look that didn't happen).
-    static func windowStepLook(_ d: inout NewAccountDraft, accounts: [AccountEntry], runs: [ClaudeRun]?, anyway: Bool = false) -> String? {
+    @preconcurrency @MainActor static func windowStepLook(_ d: inout NewAccountDraft, accounts: [AccountEntry], runs: [ClaudeRun]?, anyway: Bool = false) -> String? {
         guard windowStepDue(d) else { return nil }
         var asked = d
         if anyway { asked.continueAnyway = true }

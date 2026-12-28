@@ -4,6 +4,7 @@
 import audit_ui
 import Foundation
 
+@preconcurrency @MainActor
 final class LimitFocus: ObservableObject {
     static let shared = LimitFocus()
     /// Where the dashboard scrolls to: the Limit card's id.
@@ -33,6 +34,7 @@ final class LimitFocus: ObservableObject {
 /// The week's jumps of one profile, newest first, each with its likely drivers (LimitHistory.drivers over the session files):
 /// read off the main thread, only while the Limit card is shown. Only the profile's current window of the week is shown (the
 /// readings of its newest reset window and account, as the card's own line and the paces see them).
+@preconcurrency @MainActor
 final class LimitStepsModel: ObservableObject {
     @Published private(set) var rows: [LimitStepRow] = []
     /// Reading, or no profile to read for yet (the accounts aren't loaded): the card says "Reading…".
@@ -47,8 +49,8 @@ final class LimitStepsModel: ObservableObject {
     private var inflight: String?
 
     /// Jumps of at least this many points, at most this many rows.
-    static let minRise = 5.0
-    static let cap = 12
+    nonisolated static let minRise = 5.0
+    nonisolated static let cap = 12
 
     /// Reads again for the profile the request names (else the one it showed, else the first of `entries`); a request also
     /// selects the jump nearest the one it names, scrolls to the card and is consumed. A read of the same profile and request

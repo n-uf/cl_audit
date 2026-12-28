@@ -244,12 +244,13 @@ enum SessionsBackup {
         private static let cap = 4096
         /// True when `id` wasn't given before; it counts as given from now on.
         static func take(_ id: String) -> Bool {
-            names.withLock { n in
-                guard n.taken.insert(id).inserted else { return false }
+            let (new, oldest) = names.withLock { n -> (Bool, String?) in
+                guard n.taken.insert(id).inserted else { return (false, nil) }
                 n.order.append(id)
-                if n.order.count > cap { n.taken.remove(n.order.removeFirst()) }
-                return true
+                return (true, n.order.count > cap ? n.taken.remove(n.order.removeFirst()) : nil)
             }
+            withExtendedLifetime(oldest) {}         // (let go of once the lock is free)
+            return new
         }
     }
 
@@ -258,7 +259,7 @@ enum SessionsBackup {
     /// test build (compiled with -D CL_AUDIT_TESTING) has it.
     static var nextIDs: [String] {
         get { nextIDsHeld.withLock { $0 } }
-        set { nextIDsHeld.withLock { $0 = newValue } }
+        set { nextIDsHeld.replace(with: newValue) }
     }
     private static let nextIDsHeld = OSAllocatedUnfairLock(initialState: [String]())
     /// A check's seam: newID's random part is drawn from this many values (0000, 0001 …), so its draws repeat often, as 4 hex
@@ -441,7 +442,10 @@ enum SessionsBackup {
     enum KeptCache {
         private static let cached = OSAllocatedUnfairLock(initialState: [String: Kept]())
         static func get(_ profile: String) -> Kept? { cached.withLock { $0[profile] } }
-        static func set(_ profile: String, _ k: Kept) { cached.withLock { $0[profile] = k } }
+        static func set(_ profile: String, _ k: Kept) {
+            let old = cached.withLock { $0.updateValue(k, forKey: profile) }
+            withExtendedLifetime(old) {}            // (let go of once the lock is free)
+        }
     }
 
     // MARK: making one
@@ -1207,17 +1211,18 @@ final class MemoryPrefs: PrefStore {
 }
 
 /// Kept with the app's other preferences (as DashboardPrefs does). The engine reads the values straight from the
-/// store, so a background thread needs no instance.
+/// store, so a background thread needs no instance (every static but `shared` may be asked from any thread).
+@preconcurrency @MainActor
 final class BackupPrefs: ObservableObject {
     static let shared = BackupPrefs()
     /// (Copied out of its lock before it is asked: a store has a lock of its own.)
-    static var store: PrefStore {
+    nonisolated static var store: PrefStore {
         get { storeHeld.withLockUnchecked { $0 } }
-        set { storeHeld.withLockUnchecked { $0 = newValue } }
+        set { storeHeld.replace(with: newValue) }
     }
-    private static let storeHeld = OSAllocatedUnfairLock<PrefStore>(uncheckedState: UserDefaults.standard)
-    static let placeKey = "backupsPlace", lastKey = "backupsKeepLast", daysKey = "backupsKeepDays"
-    static let defaultLast = 3, defaultDays = 30
+    private nonisolated static let storeHeld = OSAllocatedUnfairLock<PrefStore>(uncheckedState: UserDefaults.standard)
+    nonisolated static let placeKey = "backupsPlace", lastKey = "backupsKeepLast", daysKey = "backupsKeepDays"
+    nonisolated static let defaultLast = 3, defaultDays = 30
 
     /// "" is cl_audit's folder ▸ backups.
     @Published var place: String { didSet { Self.store.set(place, forKey: Self.placeKey) } }
@@ -1240,32 +1245,34 @@ final class BackupPrefs: ObservableObject {
     /// (a synced or shared one, an external drive) is what the line is about, so a second picked folder gets it again; dismissing it for
     /// one folder says nothing about another. Remembered as the folders' canonical paths (a JSON array, the last 20), in the same store
     /// as the place; the default place never shows it.
-    static let noteKey = "backupsNoteSeen"
+    nonisolated static let noteKey = "backupsNoteSeen"
     /// (What is scanned, exactly: settings.json, the scripts its hooks run and the skills that hold them, and the plugin marketplaces;
     /// not CLAUDE.md or other skills. And only the key shapes the Export page's scan knows.)
-    static let pickedNote = "Backups in this folder hold copies of Claude Code's settings and scripts (CLAUDE.md, settings.json, the scripts its hooks run). A key found in settings.json or a script its hooks run is left out. Shown once for each folder you pick."
+    nonisolated static let pickedNote = "Backups in this folder hold copies of Claude Code's settings and scripts (CLAUDE.md, settings.json, the scripts its hooks run). A key found in settings.json or a script its hooks run is left out. Shown once for each folder you pick."
     @Published var seen: String = BackupPrefs.store.string(forKey: BackupPrefs.noteKey) ?? ""
 
     /// The canonical paths dismissed, as a JSON array of strings (a folder name may hold a newline, so not a line list).
-    static func noteSeen() -> [String] {
+    nonisolated static func noteSeen() -> [String] {
         (store.string(forKey: noteKey)).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String] } ?? []
     }
 
     /// `FolderKey.canonical` resolves links on disk: said once per place, not on every draw of General (an unmounted network folder
     /// would stall the page). The lock isn't held meanwhile: two that ask at once for a new place may both look.
-    private static let canonCache = OSAllocatedUnfairLock(initialState: [String: String]())
-    private static func canon(_ place: String) -> String {
+    private nonisolated static let canonCache = OSAllocatedUnfairLock(initialState: [String: String]())
+    private nonisolated static func canon(_ place: String) -> String {
         if let c = canonCache.withLock({ $0[place] }) { return c }
         let c = FolderKey.canonical(place)
-        canonCache.withLock {
-            if $0.count > 200 { $0 = [:] }
-            $0[place] = c
+        let old = canonCache.withLock { held -> (all: [String: String]?, one: String?) in
+            var full: [String: String]?
+            if held.count > 200 { full = held; held = [:] }
+            return (full, held.updateValue(c, forKey: place))
         }
+        withExtendedLifetime(old) {}        // (let go of once the lock is free)
         return c
     }
 
     /// Whether the line shows for this `place` (the stored setting: "" is cl_audit's own folder, which never shows it).
-    static func noteDue(place: String) -> Bool {
+    nonisolated static func noteDue(place: String) -> Bool {
         !place.isEmpty && !noteSeen().contains(canon(place))
     }
 
@@ -1279,14 +1286,14 @@ final class BackupPrefs: ObservableObject {
         Self.store.set(seen, forKey: Self.noteKey)
     }
 
-    static var defaultPlace: URL { Store.folder.appendingPathComponent("backups") }
+    nonisolated static var defaultPlace: URL { Store.folder.appendingPathComponent("backups") }
 
-    static var placeURL: URL {
+    nonisolated static var placeURL: URL {
         let p = store.string(forKey: placeKey) ?? ""
         return p.isEmpty ? defaultPlace : URL(fileURLWithPath: expand(p))
     }
-    static var keepLast: Int { max(1, store.int(forKey: lastKey) ?? defaultLast) }
-    static var keepDays: Int { max(0, store.int(forKey: daysKey) ?? defaultDays) }
+    nonisolated static var keepLast: Int { max(1, store.int(forKey: lastKey) ?? defaultLast) }
+    nonisolated static var keepDays: Int { max(0, store.int(forKey: daysKey) ?? defaultDays) }
 
     /// "cl_audit's folder ▸ backups", or the folder with ~.
     var placeWords: String { place.isEmpty ? "cl_audit's folder ▸ backups" : place }

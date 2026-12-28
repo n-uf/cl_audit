@@ -65,6 +65,7 @@ extension CodeValue {
 
 /// One re-point from the Sessions page: the profile's window closes when an entry is written (only that window, the same quit as a
 /// restore), the session is re-pointed, the window opens again. Undo takes back the last one the same way.
+@preconcurrency @MainActor
 final class RepointRunner: ObservableObject {
     @Published private(set) var sessions: [SessionsRepoint.Session] = []
     @Published private(set) var last: SessionsRepoint.Receipt?
@@ -102,25 +103,25 @@ final class RepointRunner: ObservableObject {
 
     /// The window closed when needed (WindowHold: claimed with this runner's mark, asked to quit, watched for 45 seconds), the work
     /// done off the main thread, the window opened again when it was closed for this.
-    private func run(_ e: AccountEntry, needsWindow: Bool, _ work: @escaping (SessionsRestore.Target, String, () -> Bool) throws -> SessionsRepoint.Receipt) {
+    private func run(_ e: AccountEntry, needsWindow: Bool,
+                     _ work: @escaping @Sendable (SessionsRestore.Target, String, () -> Bool) throws -> SessionsRepoint.Receipt) {
         busy = true; note = nil
         let mark = markName, a = Account(e)
         let h = needsWindow ? WindowHold(e, profile: e.id, run: mark) : nil
         hold = h
-        func finish(_ result: Result<SessionsRepoint.Receipt, Error>) {
-            h?.finish()
-            busy = false
-            switch result {
-            case .success(let r): note = r.problems.isEmpty ? nil : PlainWords.stored(r.problems.prefix(3))
-            case .failure(let err): note = PlainWords.why(err)
-            }
-            load(e)
-        }
-        func go() {
+        let go: @MainActor @Sendable () -> Void = {
             let t = SessionsRestore.Target(e)
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = Result { try work(t, mark, { !ClaudeWindow.isOpen(a) }) }
-                DispatchQueue.main.async { finish(result) }
+                DispatchQueue.main.async {
+                    h?.finish()
+                    self.busy = false
+                    switch result {
+                    case .success(let r): self.note = r.problems.isEmpty ? nil : PlainWords.stored(r.problems.prefix(3))
+                    case .failure(let err): self.note = PlainWords.why(err)
+                    }
+                    self.load(e)
+                }
             }
         }
         guard let h else { go(); return }

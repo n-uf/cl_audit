@@ -156,6 +156,7 @@ func preview(_ e: AccountEntry, status: StatusRecord?, style: IconStyle? = nil, 
 /// Store.status(for:) gives it, nil when there is none), drawn as the Dock icon's own panel draws it (DetailsInfo.of): the
 /// numbers, their age and grey, the lamp, the line and the key. The samples (5-hour 23 %, week 58 %) only for a profile
 /// that doesn't exist yet (`sample` on, no record).
+@preconcurrency @MainActor
 func samplePanel(_ entry: AccountEntry, status s: StatusRecord?, sample: Bool = false, now: Date = Date()) -> DetailsInfo {
     let name = entry.name.isEmpty ? "profile" : entry.name, icon = preview(entry, status: s, sample: sample)
     guard s == nil && sample else {
@@ -174,7 +175,7 @@ func samplePanel(_ entry: AccountEntry, status s: StatusRecord?, sample: Bool = 
 
 /// Settings is a page of the one cl_audit window, not a window of its own.
 enum SettingsWindow {
-    static func show() {
+    @preconcurrency @MainActor static func show() {
         (NSApp.delegate as? AppDelegate)?.manager.showMain(page: .settings)
     }
 }

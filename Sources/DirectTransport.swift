@@ -90,7 +90,6 @@ enum DirectTransport {
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
             let cap = maxBytes
-            // (what is dropped is let go of once the lock is free)
             let dropped = got.withLock { g -> Data? in
                 guard g.refused == nil else { return nil }      // (a chunk already on its way when the task was cancelled)
                 g.data.append(chunk)
@@ -98,6 +97,7 @@ enum DirectTransport {
                 let was = g.data; g.data = Data(); g.refused = URLError(.dataLengthExceedsMaximum)
                 return was
             }
+            withExtendedLifetime(dropped) {}          // (let go of once the lock is free)
             if dropped != nil { dataTask.cancel() }
         }
 

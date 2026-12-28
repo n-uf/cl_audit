@@ -14,6 +14,7 @@ import Combine
 import UniformTypeIdentifiers
 
 /// What an export asks of the window it runs in, and tells it (SettingsModel).
+@preconcurrency @MainActor
 protocol ExportHost: AnyObject {
     var accounts: [AccountEntry] { get }
     /// What the profiles' backups and restores show is looked at again.
@@ -22,6 +23,8 @@ protocol ExportHost: AnyObject {
 
 /// One Export page's state. Counting (what there is, which sessions hold keys) happens off the main thread when the page opens
 /// and when "From" changes; nothing is written until the key is pressed and the Save panel says where.
+/// (On the main actor: the work runs on queues of its own with values alone, and asks only `asked` back from there.)
+@preconcurrency @MainActor
 final class ExportRunner: ObservableObject {
     enum Source: Hashable {
         case now
@@ -54,11 +57,9 @@ final class ExportRunner: ObservableObject {
     /// What they come to now (read-only), with the keys found in them; nil while counting or outside a move.
     @Published private(set) var side: SideFiles.Preview?
     @Published private(set) var sideCounting = false
-    private var sideGeneration = 0
     /// A move's code checklist as read now (CodeChecklist.swift): the page warns from it before the export; the export reads it again.
     @Published private(set) var code: CodeChecklist.File?
     @Published private(set) var codeCounting = false
-    private var codeGeneration = 0
     @Published var container: Container = .zip
     @Published var password = ""
     @Published var again = ""
@@ -68,9 +69,13 @@ final class ExportRunner: ObservableObject {
     @Published private(set) var scanned: Int64 = 0
     @Published private(set) var backups: [(m: SessionsBackup.Manifest, place: String?)] = []
     @Published private(set) var note: String?
-    private var generation = 0
-    private let lock = NSLock()
-    private var stopFlag = false
+    /// What was asked for last, of each kind (a count, a reading of the code, of the side files), and whether Stop was: changed on the main
+    /// thread alone, asked by the work's threads too.
+    private struct Asked: Sendable {
+        var generation = 0, codeGeneration = 0, sideGeneration = 0
+        var stop = false
+    }
+    private nonisolated let asked = LockedFields(Asked())
     private var frozen = false
 
     init(profile: String, model: any ExportHost) {
@@ -114,14 +119,11 @@ final class ExportRunner: ObservableObject {
 
     func refresh() {
         guard !frozen else { return }
-        lock.lock(); generation += 1; let mine = generation; lock.unlock()
+        asked.generation += 1
+        let mine = asked.generation
         previews = nil; scanned = 0; note = nil
         let list = parts()
-        let current: () -> Bool = { [weak self] in
-            guard let self else { return true }
-            self.lock.lock(); defer { self.lock.unlock() }
-            return self.generation != mine
-        }
+        let current: @Sendable () -> Bool = { [weak self] in self.map { $0.asked.generation != mine } ?? true }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var out: [SessionsExport.Preview] = []
             var bytes: Int64 = 0
@@ -153,21 +155,16 @@ final class ExportRunner: ObservableObject {
     func refreshCode() {
         guard !frozen else { return }
         // (each call, and leaving the page, stops a reading under way)
-        lock.lock(); codeGeneration += 1; let mine = codeGeneration; lock.unlock()
+        asked.codeGeneration += 1
+        let mine = asked.codeGeneration
         guard move, previews != nil else { code = nil; codeCounting = false; return }
         let folders = codeFolders
         codeCounting = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             // (stopped as soon as the page counts again, the move is turned off or the page is left)
-            let f = CodeChecklist.gather(folders, git: CodeChecklist.gitPath(), cancel: { [weak self] in
-                guard let self else { return true }
-                self.lock.lock(); defer { self.lock.unlock() }
-                return self.codeGeneration != mine
-            })
+            let f = CodeChecklist.gather(folders, git: CodeChecklist.gitPath(), cancel: { self.map { $0.asked.codeGeneration != mine } ?? true })
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.lock.lock(); let same = self.codeGeneration == mine; self.lock.unlock()
-                guard same, self.move else { return }
+                guard let self, self.asked.codeGeneration == mine, self.move else { return }
                 self.code = f; self.codeCounting = false
             }
         }
@@ -176,17 +173,14 @@ final class ExportRunner: ObservableObject {
     /// A move: the side files counted and key-scanned now, off the main thread (each profile exported as it is now; a backup keeps none).
     func refreshSide() {
         guard !frozen else { return }
-        lock.lock(); sideGeneration += 1; let mine = sideGeneration; lock.unlock()
+        asked.sideGeneration += 1
+        let mine = asked.sideGeneration
         guard move else { side = nil; sideCounting = false; return }
         let sources = parts().compactMap(\.source)
         let kinds = sideKinds, keys = keys
         sideCounting = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let current: () -> Bool = { [weak self] in
-                guard let self else { return true }
-                self.lock.lock(); defer { self.lock.unlock() }
-                return self.sideGeneration != mine
-            }
+            let current: @Sendable () -> Bool = { [weak self] in self.map { $0.asked.sideGeneration != mine } ?? true }
             var total = SideFiles.Preview()
             total.rewindCarried = kinds.rewind
             for (i, s) in sources.enumerated() {
@@ -206,7 +200,7 @@ final class ExportRunner: ObservableObject {
     /// The page is left: nothing is counted for it any more (an export under way goes on).
     func leave() {
         password = ""; again = ""                       // no password stays in a runner that is kept for later
-        lock.lock(); generation += 1; codeGeneration += 1; sideGeneration += 1; lock.unlock()
+        asked.generation += 1; asked.codeGeneration += 1; asked.sideGeneration += 1
     }
 
     // MARK: numbers for the words
@@ -273,8 +267,8 @@ final class ExportRunner: ObservableObject {
 
     // MARK: going
 
-    func stop() { lock.lock(); stopFlag = true; lock.unlock() }
-    private var stopped: Bool { lock.lock(); defer { lock.unlock() }; return stopFlag }
+    func stop() { asked.stop = true }
+    private nonisolated var stopped: Bool { asked.stop }
 
     /// The Save panel, then the export.
     func start() {
@@ -309,11 +303,11 @@ final class ExportRunner: ObservableObject {
             plan.profiles = SessionsMove.make(exportedEntries(), parts: dirs, all: everyProfile, move: plan.move)
         }
         password = ""; again = ""                     // the secure fields are emptied the moment it starts; the job holds it until hdiutil has it
-        lock.lock(); stopFlag = false; lock.unlock()
+        asked.stop = false
         phase = .working("starting", 0); note = nil
         let profiles = list.map(\.profile)
         let folders = plan.move ? codeFolders : [:]
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, plan] in
             var job = plan
             job.known = Identities.of(accounts: everyProfile)         // every profile's accounts, whichever are exported
             // a move: the code checklist read again now (read-only git), into the encrypted image only

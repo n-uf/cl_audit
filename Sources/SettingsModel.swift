@@ -12,6 +12,8 @@ import os
 import ProfileCore
 import WidgetKit
 
+/// (On the main actor: its timers run on the main run loop, and every notice it hears is asked for on the main queue.)
+@preconcurrency @MainActor
 final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost, DefaultProfileHost {
     @Published var accounts: [AccountEntry] { didSet { scheduleSave() } }
     @Published var selection: String? {
@@ -63,7 +65,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
 
     /// Looks for `claude` off the main thread (throttled unless `force`) and publishes what it finds. The version comes
     /// with it, from `claude --version`, when the program is new.
-    func detectClaude(force: Bool = false, then done: (() -> Void)? = nil) {
+    func detectClaude(force: Bool = false, then done: (@MainActor @Sendable () -> Void)? = nil) {
         guard !claudeBusy, force || Date().timeIntervalSince(claudeAt) >= Self.claudeEvery else { return }
         claudeBusy = true; claudeAt = Date()
         if force { claudeMisses = 0 }
@@ -202,12 +204,14 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         selection = isFirstRun ? Self.firstRunID : Self.dashboardID
         firstRun.color = TileColor.accents.first ?? .purple
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.tick += 1
-            self.noteAccounts()
-            self.followFirstRun()
-            self.watchClaude()
-            if Self.followsDock { self.resolveWithoutAgent(); self.signInFiles?.watch(ActiveProfiles.enabled(self.accounts)) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.tick += 1
+                self.noteAccounts()
+                self.followFirstRun()
+                self.watchClaude()
+                if Self.followsDock { self.resolveWithoutAgent(); self.signInFiles?.watch(ActiveProfiles.enabled(self.accounts)) }
+            }
         }
         if Self.followsDock {
             detectClaude(force: true)
@@ -221,7 +225,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         // saved elsewhere (the agent recording a Dock icon dragged out by hand): take it in at once, so this copy never
         // saves an older one over it
         storeWatch = DistributedNotificationCenter.default().addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.takeInOutsideChanges()
+            MainActor.assumeIsolated { self?.takeInOutsideChanges() }
         }
         emailsWatch = AddressPrivacy.shared.$blur.map { !$0 }.dropFirst().removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -415,21 +419,26 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         // the folder is the picked profile's own (SignInWindow.folder): the SAVED list must hold this profile with this folder
         // (never the list being edited), and no other profile's folder may be it (its account may be another profile's too)
         SignInWindow.start(claude, profile: e, saved: saved, listed: true, wanted: SignInWindow.wanted(for: e, email: email)) { [weak self] end in
-            guard let self, self.signInGenerations[id] == generation else { return }
-            // another profile's account that signed in is taken like any other (shared seats); which profiles have it too
-            // is said once, by the IN USE box's last line (FolderRules.inUseNote), never again on this line
-            let said = SignInSaid(end, configDir: folder, previous: previous)
-            self.signIns[id] = said.map { .said($0) }
-            self.tick += 1
-            // every line is only for a while, never a stale one: the box's own lines say who is signed in and what the agent
-            // found (the agent confirms the account on its own within seconds; "Signed in." goes first, the rest after a minute)
-            if let said {
-                let life = said.kind == .signedIn ? SignInLine.life.signedIn : SignInLine.life.other
-                DispatchQueue.main.asyncAfter(deadline: .now() + life) { [weak self] in
-                    guard let self, self.signInGenerations[id] == generation, case .said? = self.signIns[id] else { return }
-                    self.signIns[id] = nil
-                    self.tick += 1
-                }
+            // (an end comes on the main queue, always: SignInWindow.start)
+            MainActor.assumeIsolated { self?.signInEnded(end, id, folder: folder, previous: previous, generation: generation) }
+        }
+    }
+
+    private func signInEnded(_ end: SignInWindow.End, _ id: String, folder: String, previous: String?, generation: Int) {
+        guard signInGenerations[id] == generation else { return }
+        // another profile's account that signed in is taken like any other (shared seats); which profiles have it too
+        // is said once, by the IN USE box's last line (FolderRules.inUseNote), never again on this line
+        let said = SignInSaid(end, configDir: folder, previous: previous)
+        signIns[id] = said.map { .said($0) }
+        tick += 1
+        // every line is only for a while, never a stale one: the box's own lines say who is signed in and what the agent
+        // found (the agent confirms the account on its own within seconds; "Signed in." goes first, the rest after a minute)
+        if let said {
+            let life = said.kind == .signedIn ? SignInLine.life.signedIn : SignInLine.life.other
+            DispatchQueue.main.asyncAfter(deadline: .now() + life) { [weak self] in
+                guard let self, self.signInGenerations[id] == generation, case .said? = self.signIns[id] else { return }
+                self.signIns[id] = nil
+                self.tick += 1
             }
         }
     }
@@ -454,7 +463,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         draft = d; tick += 1
         // the draft's own folder, and no other: not another saved profile's, `~`, a relative path… (SignInWindow.folder)
         SignInWindow.start(claude, profile: picked, saved: saved, listed: false, wanted: email.map { SignedInAccount(email: $0, origin: .record) }, creating: true) { [weak self] end in
-            self?.newSignInEnded(end, generation: generation, folder: folder)
+            MainActor.assumeIsolated { self?.newSignInEnded(end, generation: generation, folder: folder) }
         }
     }
 
@@ -570,12 +579,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
 
     /// The model the Export and Import pages belong to, for cl_audit quitting (applicationWillTerminate).
     /// Held weakly: a window's model that is gone is no one's.
-    private(set) static var current: SettingsModel? {
-        get { shown.withLockUnchecked { $0.model } }
-        set { shown.withLockUnchecked { $0.model = newValue } }
-    }
-    private struct Shown { weak var model: SettingsModel? }
-    private static let shown = OSAllocatedUnfairLock(uncheckedState: Shown())
+    private(set) static weak var current: SettingsModel?
 
     /// cl_audit is quitting: every page lets go of its password and is told to stop; nothing is removed here. What was unpacked goes
     /// in SessionsImport.shutDown (off the main thread, two seconds at most; the next launch's sweep takes the rest), which also
@@ -716,7 +720,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     /// Each profile's newest switch, as its Accounts card last asked (Claude Code's own row says what is left of it).
     @Published private(set) var newestSwitches: [String: SwitchReceipt] = [:]
     /// Reads it off the main thread (as the Sessions card reads them).
-    @MainActor func loadNewestSwitch(_ id: String) async {
+    func loadNewestSwitch(_ id: String) async {
         let found = await Task.detached(priority: .utility) { SwitchLedger.receipts(profile: id).first }.value
         guard !Task.isCancelled, found != newestSwitches[id] else { return }
         newestSwitches[id] = found
@@ -930,21 +934,26 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         let since = Date()
         dockWatch?.invalidate()
         dockWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] t in
-            guard let self, self.dockRestarting == id, let e = self.accounts.first(where: { $0.id == id }) else { t.invalidate(); return }
-            // disabled meanwhile: its icon goes whatever the switch says, and the switch stays as it was just set
-            guard e.enabled else { t.invalidate(); self.dockRestarting = nil; return }
-            if Self.dockSettled(e, on) {
-                t.invalidate()
-                self.dockRestarting = nil
-                self.showSaved("Usage in the Dock \(on ? "on" : "off")")
-            } else if Date().timeIntervalSince(since) > Self.dockLimit {
-                t.invalidate()
-                self.dockRestarting = nil
-                self.dockFailed[id] = Self.dockWhy(on)
-                dockLog.log("\(id, privacy: .public): Usage in the Dock \(on ? "on" : "off", privacy: .public) not done in \(Int(Self.dockLimit), privacy: .public) s, put back")
-                if let i = self.accounts.firstIndex(where: { $0.id == id }) { self.accounts[i].iconHidden = on }
-            }
+            if MainActor.assumeIsolated({ self?.dockChangeOver(id, on, since: since) ?? true }) { t.invalidate() }
         }
+    }
+
+    /// One look at a Usage in the Dock change under way: whether it is over, done or given up.
+    private func dockChangeOver(_ id: String, _ on: Bool, since: Date) -> Bool {
+        guard dockRestarting == id, let e = accounts.first(where: { $0.id == id }) else { return true }
+        // disabled meanwhile: its icon goes whatever the switch says, and the switch stays as it was just set
+        guard e.enabled else { dockRestarting = nil; return true }
+        if Self.dockSettled(e, on) {
+            dockRestarting = nil
+            showSaved("Usage in the Dock \(on ? "on" : "off")")
+            return true
+        }
+        guard Date().timeIntervalSince(since) > Self.dockLimit else { return false }
+        dockRestarting = nil
+        dockFailed[id] = Self.dockWhy(on)
+        dockLog.log("\(id, privacy: .public): Usage in the Dock \(on ? "on" : "off", privacy: .public) not done in \(Int(Self.dockLimit), privacy: .public) s, put back")
+        if let i = accounts.firstIndex(where: { $0.id == id }) { accounts[i].iconHidden = on }
+        return true
     }
 
     // MARK: a profile on or off

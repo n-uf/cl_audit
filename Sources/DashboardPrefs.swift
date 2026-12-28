@@ -6,6 +6,7 @@ import audit_ui
 import Combine
 import Foundation
 
+@preconcurrency @MainActor
 final class DashboardPrefs: ObservableObject {
     static let shared = DashboardPrefs()
     private let d = UserDefaults.standard
@@ -15,9 +16,9 @@ final class DashboardPrefs: ObservableObject {
     /// import of a picked choice) writes `timeGoneKey`, so a Bar stored by an older version under the key before it ("dashboardTimeGone",
     /// which the older version wrote whatever was picked) counts as not chosen and reads as Mark.
     @Published var timeGone: TimeGone { didSet { d.set(timeGone.rawValue, forKey: Self.timeGoneKey) } }
-    static let timeGoneKey = "dashboardTimeGoneChoice"
+    nonisolated static let timeGoneKey = "dashboardTimeGoneChoice"
     /// The choice stored in `defaults` (nothing stored: Mark).
-    static func storedTimeGone(_ defaults: UserDefaults) -> TimeGone { TimeGone(rawValue: defaults.string(forKey: timeGoneKey) ?? "") ?? .mark }
+    nonisolated static func storedTimeGone(_ defaults: UserDefaults) -> TimeGone { TimeGone(rawValue: defaults.string(forKey: timeGoneKey) ?? "") ?? .mark }
     @Published var range: StatsRange { didSet { d.set(range.rawValue, forKey: "dashboardRange") } }
     @Published var showOverview: Bool { didSet { d.set(showOverview, forKey: "dashboardShowOverview") } }
     @Published var showHeatmap: Bool { didSet { d.set(showHeatmap, forKey: "dashboardShowHeatmap") } }
@@ -30,7 +31,7 @@ final class DashboardPrefs: ObservableObject {
     @Published var history: Bool {
         didSet { d.set(history, forKey: Self.historyKey); if !history { StatsScanner.forget() } }
     }
-    static let historyKey = HistoryPrefs.historyKey
+    nonisolated static let historyKey = HistoryPrefs.historyKey
 
     private init() {
         cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments

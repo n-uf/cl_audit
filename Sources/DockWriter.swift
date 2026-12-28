@@ -42,7 +42,7 @@ enum DockWriter {
     private static let backendHeld = OSAllocatedUnfairLock<Backend>(initialState: .dock)
     static var lockURL: URL {
         get { lockURLHeld.withLock { $0 } }
-        set { lockURLHeld.withLock { $0 = newValue } }
+        set { lockURLHeld.replace(with: newValue) }
     }
     private static let lockURLHeld = OSAllocatedUnfairLock(initialState: Store.folder.appendingPathComponent("dock.lock"))
     /// How long a change waits for another writer's to end, in seconds. A check's seam.

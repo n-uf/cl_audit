@@ -575,7 +575,10 @@ enum SessionsImport {
         if Tool.run("/usr/bin/hdiutil", ["detach", mnt.path, "-quiet"])?.status != 0 { _ = Tool.run("/usr/bin/hdiutil", ["detach", mnt.path, "-force", "-quiet"]) }
     })
     static func register(_ work: URL) { active.withLock { _ = $0.insert(work) } }
-    static func unregister(_ work: URL) { active.withLock { _ = $0.remove(work) } }
+    static func unregister(_ work: URL) {
+        let old = active.withLock { $0.remove(work) }
+        withExtendedLifetime(old) {}            // (let go of once the lock is free)
+    }
     /// Whether the folder with this stat is one of this process's work folders in use (by device and inode, so a different spelling of the
     /// same path can't hide it).
     static func inUse(_ st: stat) -> Bool {

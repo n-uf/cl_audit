@@ -161,7 +161,7 @@ enum CapacityPrefsStore {
     /// operator's real prefs (a suite lands in the real ~/Library/Preferences whatever the home is).
     static var domain: String {
         get { domainHeld.withLock { $0 } }
-        set { domainHeld.withLock { $0 = newValue } }
+        set { domainHeld.replace(with: newValue) }
     }
     private static let domainHeld = OSAllocatedUnfairLock(initialState: Installer.managerID)
     /// The app's bundle identifier: the process whose bundle it is reads `.standard`.
