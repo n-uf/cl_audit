@@ -84,7 +84,7 @@ import ProfileCore
     /// One round, off the main thread: each tool found signed in, asked once. True when something was written.
     @discardableResult
     func collectNow() async -> Bool {
-        await turn.run { [self] in
+        await turn.run { @MainActor [self] in
             var wrote = false
             for f in await found() where !closed.withLock({ $0 }) {
                 let request: RefreshRequest
@@ -108,8 +108,10 @@ import ProfileCore
         visible += 1
         if observer == nil {
             observer = DistributedNotificationCenter.default().addObserver(forName: SharedReadings.changed, object: nil, queue: .main) { [weak self] _ in
-                guard let self, self.visible > 0 else { return }
-                self.reload()
+                MainActor.assumeIsolated {
+                    guard let self, self.visible > 0 else { return }
+                    self.reload()
+                }
             }
         }
         reload()
@@ -119,9 +121,9 @@ import ProfileCore
     func reload() { Task { await publishCard() } }
 
     private func publishCard() async {
-        await turn.run { [self] in
+        await turn.run { @MainActor [self] in
             let rows = await rowsNow()
-            await MainActor.run { card.move(to: rows, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
+            card.move(to: rows, still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         }
     }
 

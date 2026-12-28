@@ -130,7 +130,7 @@ extension WeekReset {
     /// Waits for the end mark on the main run loop: found, it goes and the profile's usage is read now.
     static func watch(_ id: String, mark: URL, now: Date = Date()) {
         let until = now.addingTimeInterval(lookFor)
-        let look = { (t: Timer) in
+        let look: @Sendable (Timer) -> Void = { t in
             if FileManager.default.fileExists(atPath: mark.path) {
                 try? FileManager.default.removeItem(at: mark)
                 t.invalidate(); setWait(id, nil)
@@ -139,8 +139,8 @@ extension WeekReset {
                 t.invalidate(); setWait(id, nil)
             }
         }
-        let start = { setWait(id, Timer.scheduledTimer(withTimeInterval: lookEvery, repeats: true, block: look)) }
-        if Thread.isMainThread { start() } else { DispatchQueue.main.async(execute: start) }
+        let start: @Sendable () -> Void = { setWait(id, Timer.scheduledTimer(withTimeInterval: lookEvery, repeats: true, block: look)) }
+        if Thread.isMainThread { start() } else { DispatchQueue.main.async { start() } }
     }
 
     /// A profile's end mark is waited for now (for checking).

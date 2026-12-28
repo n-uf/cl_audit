@@ -83,7 +83,7 @@ extension DetailsInfo {
     /// The Dock icon's panel for a profile, all from its one value (ProfileShow): the numbers and their grey, the lamp, the
     /// line and the key in the panel's fixed width (the split's short line and short key), the age line: when the numbers
     /// were read (the split's too, though none show), else the words for none.
-    static func of(_ s: ProfileShow, name: String, icon: NSImage, problem: String?, refreshing: Bool = false) -> DetailsInfo {
+    @preconcurrency @MainActor static func of(_ s: ProfileShow, name: String, icon: NSImage, problem: String?, refreshing: Bool = false) -> DetailsInfo {
         let u = s.usage, d = s.display, e = s.entry
         var info = DetailsInfo(
             name: name, icon: icon, login: s.record?.loginEmail, expected: s.record?.expectedEmail, mismatch: d.otherAccount,
@@ -135,7 +135,7 @@ extension AgeWords {
 
 extension DetailsActions {
     /// The amber line's link goes through cl_audit's open-settings.
-    init(openClaude: @escaping () -> Void, refresh: @escaping () -> Void, settings: @escaping () -> Void, logIn: @escaping () -> Void,
+    @preconcurrency @MainActor init(openClaude: @escaping () -> Void, refresh: @escaping () -> Void, settings: @escaping () -> Void, logIn: @escaping () -> Void,
          close: @escaping () -> Void = {}, dashboard: @escaping () -> Void = {}, weekReset: @escaping () -> Void = {}) {
         self.init(openClaude: openClaude, refresh: refresh, settings: settings, logIn: logIn, close: close, dashboard: dashboard,
                   openLink: { Installer.openSettings($0) }, weekReset: weekReset)
@@ -166,7 +166,7 @@ extension CardLimits {
 
 extension DetailsController {
     /// A sample panel as a PNG, for checking the designs (`--render-panel`).
-    @MainActor static func renderSample(to path: String, design: PanelDesign, large: Bool) {
+    static func renderSample(to path: String, design: PanelDesign, large: Bool) {
         let m = TileModel(label: "MAIN", fiveHour: 24, weekly: 58, stale: false, style: .bars)
         let info = DetailsInfo(name: "main", icon: Painter.image(m, pixels: 128), login: "you@example.com", expected: nil,
                                mismatch: false, plan: "max", fiveHour: 24,
@@ -180,6 +180,7 @@ extension DetailsController {
     }
 }
 
+@preconcurrency @MainActor
 final class DetailsController {
     /// Posted (to every icon app) when one of them opens a panel, so the others close theirs.
     static let panelOpened = NoticeNames.app("panel-opened")
@@ -189,9 +190,12 @@ final class DetailsController {
     init() {
         othersObserver = DistributedNotificationCenter.default().addObserver(
             forName: Self.panelOpened, object: nil, queue: .main) { [weak self] note in
-            guard let self, (note.object as? String) != self.me else { return }
-            self.endPeek()
-            if self.isShown { self.close() }
+            let who = note.object as? String
+            MainActor.assumeIsolated {
+                guard let self, who != self.me else { return }
+                self.endPeek()
+                if self.isShown { self.close() }
+            }
         }
     }
 
@@ -281,7 +285,7 @@ final class DetailsController {
         peekPanel = p
         peekTimer?.invalidate()
         peekTimer = Timer.scheduledTimer(withTimeInterval: max(seconds, PeekDuration.range.lowerBound), repeats: false) { [weak self] _ in
-            self?.endPeek(animated: true)
+            MainActor.assumeIsolated { self?.endPeek(animated: true) }
         }
     }
 
@@ -290,7 +294,7 @@ final class DetailsController {
         guard let p = peekPanel, p.isVisible else { return }
         if animated {
             NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; p.animator().alphaValue = 0 },
-                                                 completionHandler: { p.orderOut(nil); p.alphaValue = 1 })
+                                                 completionHandler: { MainActor.assumeIsolated { self.peekPanel?.orderOut(nil); self.peekPanel?.alphaValue = 1 } })
         } else {
             p.orderOut(nil)
         }
@@ -334,7 +338,7 @@ final class DetailsController {
         p.setFrame(Self.frame(for: size), display: true)
         if observer == nil {
             observer = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: p,
-                                                              queue: .main) { [weak self] _ in self?.close() }
+                                                              queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.close() } }
         }
         panel = p
         p.hidesOnDeactivate = false

@@ -24,7 +24,8 @@ extension AccountSettings {
     /// nil otherwise: an older switch never names it, a closed one to another account neither, and a sign-in by hand has
     /// none. A linked switch says it for a day after it was linked (the resolver's split keeps the same day): after that the
     /// Claude app left on the other account is no longer "the finish line" of that switch.
-    static func switchTarget(goal: SwitchGoal?, newest: SwitchReceipt?, standby: [StandbyAccount],
+    /// (Values in, a word out: asked on any thread, though it stands with a view's words.)
+    nonisolated static func switchTarget(goal: SwitchGoal?, newest: SwitchReceipt?, standby: [StandbyAccount],
                              code: String?, codeAccount: String?, now: Date = Date()) -> String? {
         if let g = goal { return g.standby == nil || g.wantedEmail.isEmpty ? nil : g.wantedEmail }
         guard let r = newest, r.undone == nil, r.leftAsIs == nil else { return nil }

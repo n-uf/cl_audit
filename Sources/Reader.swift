@@ -24,25 +24,54 @@ import ProfileCore
 import Runs
 @preconcurrency import UserNotifications
 
-final class UsageReader {
-    private(set) var entry: AccountEntry
-    private(set) var account: Account
-    private let defaults: UserDefaults           // the agent's: alert marks and renewal times, per profile id
+/// Everything it decides, it decides on the main thread, which its timers and every answer come back to; the blocking work runs on queues of
+/// its own with values alone. What it holds is behind one lock (LockedFields), so the reader itself may cross to those queues and back.
+final class UsageReader: Sendable {
+    /// What changes in a reader; what each is, its property below says.
+    private struct Fields {
+        var entry: AccountEntry, account: Account, defaults: UserDefaults
+        var machine: ReaderMachine, credential: DirectCredential? = nil, lastStatus: Data? = nil
+        var alerting: Set<String> = [], roomWatch = CreditAlerts.RoomWatch(), signInHealth = SignInHealth(), renewFailures = 0
+        var resetRead: DispatchWorkItem?, signIn = SignInWatch(), planName: String?
+        var forceFresh = false, lastResolved: ResolvedAccount?
+        // the readings shared with other programs
+        var ownDeadline: Deadline?, directDeadline: Deadline?, leftOut = 0, lookedUp: [String: Seat] = [:]
+        var peer: (seen: SharedReadings.Seen, basis: Basis)?, looking = false, lookAgain = false, looked = false, lookedFor: Basis?
+        // waiting on you, and the sign-in's record
+        var waitWatch: WaitingWatch, pendingPrepared = false, loginStamp = RecordStamp.none
+        // Claude Code's own word
+        var readingSeen: (key: String, generation: Int, at: Date)?
+        var processWord: (word: SignedInAccount, generation: Int, folder: String, at: Date)?
+        var asking = false, lastAsk: Date, askedAbout: ShortAsk.State? = nil, askRetried: ShortAsk.State? = nil
+        var keptSignIn: (key: String, folder: String, generation: Int)?, readingOrganizationName: (key: String, name: String?)?
+        var nameFetchedFor: Date?
+    }
+    private let fields: LockedFields<Fields>
+
+    private(set) var entry: AccountEntry { get { fields.entry } set { fields.entry = newValue } }
+    private(set) var account: Account { get { fields.account } set { fields.account = newValue } }
+    private var defaults: UserDefaults { fields.defaults }           // the agent's: alert marks and renewal times, per profile id
 
     /// The reading's state and rules (whose numbers, the held reading, the schedule, the kept sign-in without its token).
-    private(set) var machine: ReaderMachine
+    private(set) var machine: ReaderMachine { get { fields.machine } set { fields.machine = newValue } }
     /// The kept sign-in with its token: here only. The machine knows it by its key (`keyHash8`).
-    private var credential: DirectCredential?
-    private var lastStatus: Data?
-    private var alerting: Set<String> = []       // alerts being handed to macOS
+    private var credential: DirectCredential? { get { fields.credential } set { fields.credential = newValue } }
+    private var lastStatus: Data? { get { fields.lastStatus } set { fields.lastStatus = newValue } }
+    /// Alerts being handed to macOS.
+    private var alerting: Set<String> { get { fields.alerting } set { fields.alerting = newValue } }
     private let limitMarker = LimitMarker()      // the paces and the newest jump for the card (LimitHistory.swift)
-    private var roomWatch = CreditAlerts.RoomWatch()   // the spend reading after reading, with the plan's room (noteCredits)
-    private var signInHealth = SignInHealth()     // the Terminal sign-in seen working, and its loss alerted (noteSignIn)
-    private var renewFailures = 0                 // cl_audit's own renewals failed while online, in a row, since it last worked
-    private var resetRead: DispatchWorkItem?     // reads again the moment a full limit resets
-    // Claude Code signed in to another account in this folder: .claude.json names another seat
-    private var signIn = SignInWatch()
-    private var planName: String?                // Claude's own name for the plan ("Ultra"), from that same .claude.json
+    /// The spend reading after reading, with the plan's room (noteCredits).
+    private var roomWatch: CreditAlerts.RoomWatch { get { fields.roomWatch } set { fields.roomWatch = newValue } }
+    /// The Terminal sign-in seen working, and its loss alerted (noteSignIn).
+    private var signInHealth: SignInHealth { get { fields.signInHealth } set { fields.signInHealth = newValue } }
+    /// cl_audit's own renewals failed while online, in a row, since it last worked.
+    private var renewFailures: Int { get { fields.renewFailures } set { fields.renewFailures = newValue } }
+    /// Reads again the moment a full limit resets.
+    private var resetRead: DispatchWorkItem? { get { fields.resetRead } set { fields.resetRead = newValue } }
+    /// Claude Code signed in to another account in this folder: .claude.json names another seat.
+    private var signIn: SignInWatch { get { fields.signIn } set { fields.signIn = newValue } }
+    /// Claude's own name for the plan ("Ultra"), from that same .claude.json.
+    private var planName: String? { get { fields.planName } set { fields.planName = newValue } }
 
     /// How the numbers name their source: the usage endpoint's, and Claude Code's (UsageSourceName).
     static let endpointSource = UsageSourceName.endpoint
@@ -71,13 +100,12 @@ final class UsageReader {
 
     /// `startIn`: seconds until the first fetch, so profiles don't all ask at once.
     init(_ e: AccountEntry, defaults: UserDefaults, startIn: TimeInterval = 0) {
-        entry = e
-        account = Account(e)
-        self.defaults = defaults
-        waitWatch = WaitingWatch(notified: Set(defaults.stringArray(forKey: Self.notifiedKey(e.id)) ?? []))
-        machine = ReaderMachine(timing: Self.timing(e), linked: e.seat, firstFetch: Date().addingTimeInterval(startIn))
         // (the first short ask no sooner than the profile's first read: the profiles' asks are staggered as their reads are)
-        lastAsk = Date().addingTimeInterval(startIn - ShortAsk.floor)
+        fields = LockedFields(Fields(
+            entry: e, account: Account(e), defaults: defaults,
+            machine: ReaderMachine(timing: Self.timing(e), linked: e.seat, firstFetch: Date().addingTimeInterval(startIn)),
+            waitWatch: WaitingWatch(notified: Set(defaults.stringArray(forKey: Self.notifiedKey(e.id)) ?? [])),
+            lastAsk: Date().addingTimeInterval(startIn - ShortAsk.floor)))
         LimitHistory.preload(e.id)               // its percent log read into memory, off this thread
         adoptSaved()                             // the numbers don't blank while the agent restarts
         Self.adoptOldMarks(e.id, into: defaults)
@@ -87,7 +115,8 @@ final class UsageReader {
 
     /// Hands an event to the machine and performs what it says.
     private func send(_ event: ReaderMachine.Event, keep: (() -> Void)? = nil) {
-        perform(machine.handle(event), keep: keep)
+        let actions = machine.handle(event)          // (the machine is in its place again before its actions are performed)
+        perform(actions, keep: keep)
     }
 
     /// The machine's actions, in order. `keep` stores a sign-in just read (its token stays in this class).
@@ -257,12 +286,12 @@ final class UsageReader {
 
     /// The next usage read goes to Anthropic, never a shared seat's reading (SharedReads): Refresh now, a read at a reset,
     /// another folder or interval.
-    private var forceFresh = false
+    private var forceFresh: Bool { get { fields.forceFresh } set { fields.forceFresh = newValue } }
 
     // MARK: another account signed in
 
     /// The last answer the resolver gave (its time kept while nothing else changed, so the record isn't rewritten).
-    private var lastResolved: ResolvedAccount?
+    private var lastResolved: ResolvedAccount? { get { fields.lastResolved } set { fields.lastResolved = newValue } }
 
     /// One look at the folder's .claude.json (ClaudeAuth's watch): the machine learns the account it names, and with
     /// `follow`, that Claude Code was signed in to another account since the last look (it starts over: the kept sign-in,
@@ -292,9 +321,9 @@ final class UsageReader {
         // is a verified word only while the record names nobody else since (readingVerified), so a reply for a sign-in read
         // before a sign-in or a switch never counts for the account after it
         let recordGeneration = Account.codeRecord(configDir: acct.configDir).generation
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let found = KeychainSignIn.read(acct)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 guard let self else { return }
                 // (read for a folder or account it no longer reads: dropped, read again; else kept, then asked with)
                 self.send(.signInRead(Self.described(found), generation: gen, now: Date())) {
@@ -357,13 +386,13 @@ final class UsageReader {
 
     /// How the usage endpoint is asked (the kept sign-in; its answer on any thread): a check that counts the asks gives its own.
     /// (Each seam here is kept under a lock and copied out of it: it is never called with the lock held, so it may set itself.)
-    typealias UsageSeam = (_ with: DirectCredential, _ done: @escaping (Data?, URLResponse?, Error?) -> Void) -> Void
+    typealias UsageSeam = (_ with: DirectCredential, _ done: @escaping @Sendable (Data?, URLResponse?, Error?) -> Void) -> Void
     private static let usageSeamState = OSAllocatedUnfairLock<UsageSeam>(uncheckedState: { credential, done in
         DirectTransport.send(request("usage", credential), done: done)
     })
     static var usageSeam: UsageSeam {
         get { usageSeamState.withLockUnchecked { $0 } }
-        set { usageSeamState.withLockUnchecked { $0 = newValue } }
+        set { usageSeamState.replace(with: newValue) }
     }
 
     // MARK: readings shared with other programs of this user (SharedReadings)
@@ -375,9 +404,9 @@ final class UsageReader {
     }
     /// The one Anthropic gave this reader itself (a 429's Retry-After): kept to until it passes or a direct read is answered, whatever
     /// the shared records say or couldn't be told.
-    private var ownDeadline: Deadline?
+    private var ownDeadline: Deadline? { get { fields.ownDeadline } set { fields.ownDeadline = newValue } }
     /// The latest in force for the direct read, whoever met it: what the next try is said by.
-    private var directDeadline: Deadline?
+    private var directDeadline: Deadline? { get { fields.directDeadline } set { fields.directDeadline = newValue } }
     private func live(_ d: Deadline?, now: Date = Date()) -> Date? {
         d.flatMap { $0.generation == machine.generation && $0.until > now ? $0.until : nil }
     }
@@ -386,9 +415,9 @@ final class UsageReader {
     /// Runs `ask` unless the provider told this Mac's user (this app, or another program) to wait: a scheduled read and Refresh now
     /// alike. Then the read ends with nothing changed: no failure, no other source asked in its place, the next one at the usual pace.
     /// Without an exchange (a check build) only this reader's own deadline counts.
-    private func whenAllowed(_ source: UsageSource, _ req: ReaderMachine.Request, _ ask: @escaping (UsageReader) -> Void) {
+    private func whenAllowed(_ source: UsageSource, _ req: ReaderMachine.Request, _ ask: @escaping @Sendable (UsageReader) -> Void) {
         let direct = source == .subscriptionAPI
-        let decide: (UsageReader, Date?) -> Void = { me, shared in
+        let decide: @Sendable (UsageReader, Date?) -> Void = { me, shared in
             guard me.stillFor(req) else { return }
             // (the scheduled read is the direct one: Claude Code's own deadline says nothing about when it comes next)
             let until = direct ? [shared, me.live(me.ownDeadline)].compactMap { $0 }.max() : shared
@@ -422,12 +451,12 @@ final class UsageReader {
 
     /// Scheduled reads left out in a row because another program had just read the same limits, and how many may be: the alerts, the
     /// history, a model's own limits and the credits come from this reader's own reads alone, so at least every third one is made.
-    private var leftOut = 0
+    private var leftOut: Int { get { fields.leftOut } set { fields.leftOut = newValue } }
     private static let leftOutAtMost = 2
 
     /// Runs `ask` unless this is a scheduled read (`fresh`: one asked for now) and another program read the seat's plan limits within
     /// this reader's interval: then the read ends, and that program's numbers show as its own (lookAtPeers).
-    private func unlessCovered(_ req: ReaderMachine.Request, fresh: Bool, _ ask: @escaping (UsageReader) -> Void) {
+    private func unlessCovered(_ req: ReaderMachine.Request, fresh: Bool, _ ask: @escaping @Sendable (UsageReader) -> Void) {
         guard !fresh, leftOut < Self.leftOutAtMost, let shared = SharedReadings.live, let seat = seat(for: req.key) else { ask(self); return }
         shared.covered(seat, folder: account.authFolder, within: Self.timing(entry).poll, noFiveHour: machine.usage?.noFiveHour ?? false) { [weak self] yes in
             guard let self, self.stillFor(req) else { return }
@@ -450,7 +479,7 @@ final class UsageReader {
 
     /// The seats the account lookups named, by the sign-in's key: known from the lookup on, before any numbers were read with it (a
     /// start, a sign-in just renewed).
-    private var lookedUp: [String: Seat] = [:]
+    private var lookedUp: [String: Seat] { get { fields.lookedUp } set { fields.lookedUp = newValue } }
     private func noteSeat(_ key: String, account: String?, organization: String?) {
         guard let seat = Self.whole(account, organization) else { return }
         if lookedUp.count > 20 { lookedUp = [:] }              // (one a renewal; only the newest is ever asked for)
@@ -503,12 +532,13 @@ final class UsageReader {
 
     /// What the other programs' records held for that basis, as last looked at. Never the machine's: no alert, no history, no schedule
     /// and no record of cl_audit's own comes from it.
-    private var peer: (seen: SharedReadings.Seen, basis: Basis)?
-    private var looking = false, lookAgain = false
+    private var peer: (seen: SharedReadings.Seen, basis: Basis)? { get { fields.peer } set { fields.peer = newValue } }
+    private var looking: Bool { get { fields.looking } set { fields.looking = newValue } }
+    private var lookAgain: Bool { get { fields.lookAgain } set { fields.lookAgain = newValue } }
     /// One look has come back in this run.
-    private var looked = false
+    private var looked: Bool { get { fields.looked } set { fields.looked = newValue } }
     /// The basis last looked at: another one is looked at as soon as it is saved.
-    private var lookedFor: Basis?
+    private var lookedFor: Basis? { get { fields.lookedFor } set { fields.lookedFor = newValue } }
 
     /// Looks at what the other programs wrote: when one says so, and at every tick (a notice can be lost).
     func lookAtPeers() {
@@ -552,7 +582,7 @@ final class UsageReader {
     /// Asked once among all of this user's programs when the seat is known (askTogether); alone, as ever, when it isn't.
     private func askThroughClaude(_ req: ReaderMachine.Request) {
         agentLog.log("reader \(self.id, privacy: .public): the usage read failed; asking Claude Code for the numbers")
-        let wanted: () -> Bool = { [weak self] in
+        let wanted: @Sendable () -> Bool = { [weak self] in
             guard let self else { return false }
             return !self.machine.stopped && self.machine.generation == req.generation && self.keptSignInHolds(req.key)
         }
@@ -566,19 +596,19 @@ final class UsageReader {
     /// Where `claude` is, for an ask made together with the other programs (looked for off the main thread). nil: never asked so (a check
     /// build runs no `claude`; a check gives a stand-in).
 #if CL_AUDIT_CHECKS
-    private static let claudeForAllState = OSAllocatedUnfairLock<(() -> String?)?>(uncheckedState: nil)
+    private static let claudeForAllState = OSAllocatedUnfairLock<(@Sendable () -> String?)?>(initialState: nil)
 #else
-    private static let claudeForAllState = OSAllocatedUnfairLock<(() -> String?)?>(uncheckedState: { ClaudeCLI.find() })
+    private static let claudeForAllState = OSAllocatedUnfairLock<(@Sendable () -> String?)?>(initialState: { ClaudeCLI.find() })
 #endif
-    static var claudeForAll: (() -> String?)? {
-        get { claudeForAllState.withLockUnchecked { $0 } }
-        set { claudeForAllState.withLockUnchecked { $0 = newValue } }
+    static var claudeForAll: (@Sendable () -> String?)? {
+        get { claudeForAllState.withLock { $0 } }
+        set { claudeForAllState.replace(with: newValue) }
     }
 
     /// The seat's numbers asked of Claude Code under the lock every program of this user takes for it (SharedReadings.askClaude), so two
     /// of them never run a `claude` each for one seat. Its own answer is this reader's reading, as from the ask alone; what another
     /// program found meanwhile shows as that one's, and the direct failure stands. The library files the outcome itself.
-    private func askTogether(_ req: ReaderMachine.Request, _ shared: SharedReadings, seat: Seat, claude: @escaping () -> String?, wanted: @escaping () -> Bool) {
+    private func askTogether(_ req: ReaderMachine.Request, _ shared: SharedReadings, seat: Seat, claude: @escaping @Sendable () -> String?, wanted: @escaping @Sendable () -> Bool) {
         shared.ask(seat: seat, folder: account.authFolder, claude: claude, stillWanted: wanted) { [weak self] asked in
             guard let self else { return }
             let now = Date()
@@ -604,7 +634,7 @@ final class UsageReader {
         }
     }
 
-    private func askThroughClaude(_ req: ReaderMachine.Request, wanted: @escaping () -> Bool) {
+    private func askThroughClaude(_ req: ReaderMachine.Request, wanted: @escaping @Sendable () -> Bool) {
         Self.claudeUsageSeam(account.authFolder, wanted) { [weak self] usage, noLimits in
             // (removed or disabled while Claude Code was asked: as `finish`)
             guard let self, !self.machine.stopped else { return }
@@ -646,7 +676,8 @@ final class UsageReader {
     /// How Claude Code is asked for a folder whose seat isn't known (the folder, whether the ask is still wanted; its numbers, or nil, on
     /// the main thread): a check build never runs `claude` (CL_AUDIT_CHECKS: no numbers, at once), and a check gives its own.
     /// (`done`'s `noLimits`: Claude Code answered, successfully, with no limits at all.)
-    typealias ClaudeUsageSeam = (_ folder: AuthFolder, _ stillWanted: @escaping () -> Bool, _ done: @escaping (Usage?, _ noLimits: Bool) -> Void) -> Void
+    typealias ClaudeUsageSeam = (_ folder: AuthFolder, _ stillWanted: @escaping @Sendable () -> Bool,
+                                 _ done: @escaping @Sendable (Usage?, _ noLimits: Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
     private static let claudeUsageSeamState = OSAllocatedUnfairLock<ClaudeUsageSeam>(uncheckedState: { _, _, done in done(nil, false) })
 #else
@@ -659,16 +690,16 @@ final class UsageReader {
 #endif
     static var claudeUsageSeam: ClaudeUsageSeam {
         get { claudeUsageSeamState.withLockUnchecked { $0 } }
-        set { claudeUsageSeamState.withLockUnchecked { $0 = newValue } }
+        set { claudeUsageSeamState.replace(with: newValue) }
     }
 
     /// While a profile waits for a sign-in to show up, it looks again this often.
     static let signInRetry: TimeInterval = 60
     // MARK: waiting on you
 
-    private var waitWatch = WaitingWatch()
+    private var waitWatch: WaitingWatch { get { fields.waitWatch } set { fields.waitWatch = newValue } }
     /// The log's pending folder was made or repaired in this agent run.
-    private var pendingPrepared = false
+    private var pendingPrepared: Bool { get { fields.pendingPrepared } set { fields.pendingPrepared = newValue } }
     /// The profile's sessions waiting on the person, as the last look worked them out (written into the record by save()).
     var waitingLines: [WaitingLine] { waitWatch.lines }
 
@@ -724,7 +755,7 @@ final class UsageReader {
     private static let testWaitingState = OSAllocatedUnfairLock<(([[String]]) -> Void)?>(uncheckedState: nil)
     static var testWaiting: (([[String]]) -> Void)? {
         get { testWaitingState.withLockUnchecked { $0 } }
-        set { testWaitingState.withLockUnchecked { $0 = newValue } }
+        set { testWaitingState.replace(with: newValue) }
     }
 
     /// cl_audit's own program with `args` (main.swift's modes), 20 s at most: its exit code, 1 when it couldn't run.
@@ -742,7 +773,7 @@ final class UsageReader {
     }
 
     /// The folder's .claude.json (Claude Code writes it as it signs in) as it was when the Keychain was last read.
-    private var loginStamp = RecordStamp.none
+    private var loginStamp: RecordStamp { get { fields.loginStamp } set { fields.loginStamp = newValue } }
 
     /// Every few seconds (the agent's sign-in watch): a profile with no readable sign-in looks at its folder's
     /// .claude.json, one stat, and when it changed since the last read, reads the Keychain at once, so the "no sign-in"
@@ -818,7 +849,7 @@ final class UsageReader {
     }
 
     /// How the profile endpoint is asked (the kept sign-in; its body and whether it was a 200, on any thread): a check gives its own.
-    typealias ProfileSeam = (_ with: DirectCredential, _ done: @escaping (Data?, Bool) -> Void) -> Void
+    typealias ProfileSeam = (_ with: DirectCredential, _ done: @escaping @Sendable (Data?, Bool) -> Void) -> Void
 #if CL_AUDIT_CHECKS
     private static let profileSeamState = OSAllocatedUnfairLock<ProfileSeam>(uncheckedState: { _, done in done(nil, false) })      // (a check build never asks the network)
 #else
@@ -830,7 +861,7 @@ final class UsageReader {
 #endif
     static var profileSeam: ProfileSeam {
         get { profileSeamState.withLockUnchecked { $0 } }
-        set { profileSeamState.withLockUnchecked { $0 = newValue } }
+        set { profileSeamState.replace(with: newValue) }
     }
 
     /// The account of the token `key` came back: it is the sign-in's address, and the owner of the numbers read with that
@@ -975,14 +1006,14 @@ final class UsageReader {
         send(.renewStarted(note: "Renewing the sign-in through Claude Code…"))
         let acct = account, gen = machine.generation, seat = entry.seat
         _ = Self.online()          // (starts the network watch, so it has the network's word by the time the renewal ends)
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let claude = ClaudeCLI.find()
             // (ClaudeAuth checks the folder's account again as it runs: never another account's sign-in renewed)
             let outcome = claude.map { Self.renewSeam?($0) ?? ClaudeCLI.renewOutcome($0, account: acct, expecting: seat) }
             let ok = outcome == .done
             // (asked once it ended: the Mac may have come online meanwhile, e.g. just after waking)
             let online = Self.online()
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 guard let self else { return }
                 // (renewed for a folder or account it no longer reads: its words would be about another sign-in, so the
                 // machine drops them; else it reads the sign-in again now)
@@ -1047,16 +1078,19 @@ final class UsageReader {
                 if let resets { c.body = "Resets \(Self.when(resets))" }
             }
             c.threadIdentifier = id
-            let me = id, d = defaults, kind = full ? "f" : "n", gen = generation
+            let me = id, kind = full ? "f" : "n", gen = generation, heading = c.title, body = c.body
             // sent by cl_audit's own program, so the alert comes from cl_audit in /Applications (the app System
             // Settings ▸ Notifications lists), not from this helper inside it
-            DispatchQueue.global(qos: .utility).async {
-                let code = Self.post(id: "\(me).\(kind)\(key).\(mark)", title: c.title, body: c.body, thread: me, offer: offer)
-                DispatchQueue.main.async { [weak self] in
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let code = Self.post(id: "\(me).\(kind)\(key).\(mark)", title: heading, body: body, thread: me, offer: offer)
+                DispatchQueue.main.async {
                     self?.alerting.remove(k)
                     if code != 0 { SharedReads.release(seat: seat, slot: slot, mark: mark, by: me) }    // another profile may send it
                     // marked only for the account it was about (not one read since a switch, whose marks were cleared)
-                    if code == 0, self?.machine.stopped != true, self?.generation == gen { d.set(mark, forKey: k); if full { d.set(mark, forKey: levelKey) } }
+                    if code == 0, let self, !self.machine.stopped, self.generation == gen {
+                        self.defaults.set(mark, forKey: k)
+                        if full { self.defaults.set(mark, forKey: levelKey) }
+                    }
                 }
                 switch code {
                 case 0: agentLog.log("\(me, privacy: .public): alert sent: \(title, privacy: .public) \(full ? "full" : "at \(Int(p.rounded()))%", privacy: .public)")
@@ -1130,9 +1164,9 @@ final class UsageReader {
         // a shared seat: once per window for the seat (its stamp: a reset's, or the moment credits started)
         guard SharedReads.claim(seat: seat, slot: slot, mark: stamp, by: me) else { return }
         alerting.insert(k)
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let code = Self.post(id: "\(me).\(slot).\(stamp)", title: title, body: body, thread: me)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 self?.alerting.remove(k)
                 if code != 0 { SharedReads.release(seat: seat, slot: slot, mark: stamp, by: me) }
             }
@@ -1229,29 +1263,24 @@ final class UsageReader {
     private static let onlineState = OSAllocatedUnfairLock<() -> Bool>(uncheckedState: { Online.now })
     static var online: () -> Bool {
         get { onlineState.withLockUnchecked { $0 } }
-        set { onlineState.withLockUnchecked { $0 = newValue } }
+        set { onlineState.replace(with: newValue) }
     }
 #if CL_AUDIT_CHECKS
     /// For the checks: a renewal's outcome without running claude (given the claude found).
-    private static let renewSeamState = OSAllocatedUnfairLock<((String) -> Authenticator.Outcome)?>(uncheckedState: nil)
-    static var renewSeam: ((String) -> Authenticator.Outcome)? {
-        get { renewSeamState.withLockUnchecked { $0 } }
-        set { renewSeamState.withLockUnchecked { $0 = newValue } }
+    private static let renewSeamState = OSAllocatedUnfairLock<(@Sendable (String) -> Authenticator.Outcome)?>(initialState: nil)
+    static var renewSeam: (@Sendable (String) -> Authenticator.Outcome)? {
+        get { renewSeamState.withLock { $0 } }
+        set { renewSeamState.replace(with: newValue) }
     }
 #else
-    static let renewSeam: ((String) -> Authenticator.Outcome)? = nil
+    static let renewSeam: (@Sendable (String) -> Authenticator.Outcome)? = nil
 #endif
 
     /// Tests only: takes the alerts instead of macOS (id, title, body, thread).
     /// (Copied out of its lock before it runs.)
     static var testPoster: ((String, String, String, String, String?) -> Int32)? {  // (…, thread, switch key)
         get { testPosterHeld.withLockUnchecked { $0 } }
-        set {
-            let old = testPosterHeld.withLockUnchecked { held -> ((String, String, String, String, String?) -> Int32)? in
-                let was = held; held = newValue; return was
-            }
-            withExtendedLifetime(old) {}        // (let go of once the lock is free)
-        }
+        set { testPosterHeld.replace(with: newValue) }
     }
     private static let testPosterHeld = OSAllocatedUnfairLock<((String, String, String, String, String?) -> Int32)?>(uncheckedState: nil)
 
@@ -1350,7 +1379,8 @@ final class UsageReader {
         // Claude's own service status, from the agent's one poll (ClaudeStatusPoller): the same for every profile, so the
         // app, the Dock tile and the widget read it from the record they already read
         // (the same value until its content changes or 15 minutes pass: a record isn't rewritten at every fetch)
-        status.claudeStatus = ClaudeStatusSetting.on ? ClaudeStatusPoller.shared.forRecords() : nil
+        // (the poll is the main actor's, as every save is made there)
+        status.claudeStatus = ClaudeStatusSetting.on ? MainActor.assumeIsolated { ClaudeStatusPoller.shared.forRecords() } : nil
         // the one answer about the account (AccountResolver), written here once for every surface to read: the numbers
         // stay, labelled with the account they were read for (no "otherAccount" state for the profile's own folder)
         var r = answer(shared: folder)
@@ -1388,23 +1418,29 @@ final class UsageReader {
 
     /// The reading's sign-in as this reader first saw it: its key (the token's short hash), the record's generation then
     /// (Account.records), and when.
-    private var readingSeen: (key: String, generation: Int, at: Date)?
+    private var readingSeen: (key: String, generation: Int, at: Date)? { get { fields.readingSeen } set { fields.readingSeen = newValue } }
     /// The short ask's answer: a short-lived claude's own `initialize` account on this folder, the record's generation it
     /// was asked at, the folder, and when it came.
-    private var processWord: (word: SignedInAccount, generation: Int, folder: String, at: Date)?
-    private var asking = false
+    private var processWord: (word: SignedInAccount, generation: Int, folder: String, at: Date)? {
+        get { fields.processWord }
+        set { fields.processWord = newValue }
+    }
+    private var asking: Bool { get { fields.asking } set { fields.asking = newValue } }
     /// When the last ask started (set at start-up so the first asks of the profiles come at their staggered first reads).
-    private var lastAsk = Date.distantPast
+    private var lastAsk: Date { get { fields.lastAsk } set { fields.lastAsk = newValue } }
     /// What the last ask (or the first look) was about.
-    private var askedAbout: ShortAsk.State?
+    private var askedAbout: ShortAsk.State? { get { fields.askedAbout } set { fields.askedAbout = newValue } }
     /// The state whose ask came back with no word and was tried once more (a failed ask is tried again once, after the floor).
-    private var askRetried: ShortAsk.State?
+    private var askRetried: ShortAsk.State? { get { fields.askRetried } set { fields.askRetried = newValue } }
     /// The kept sign-in as it was read: its key (the token's short hash), its folder, and the record's generation as the read
     /// started (readSignIn).
-    private var keptSignIn: (key: String, folder: String, generation: Int)?
+    private var keptSignIn: (key: String, folder: String, generation: Int)? { get { fields.keptSignIn } set { fields.keptSignIn = newValue } }
     /// The organisation's name in Anthropic's reply for a sign-in (its key): the short ask's word names its organisation by
     /// name only, so it is compared by it.
-    private var readingOrganizationName: (key: String, name: String?)?
+    private var readingOrganizationName: (key: String, name: String?)? {
+        get { fields.readingOrganizationName }
+        set { fields.readingOrganizationName = newValue }
+    }
 
     /// Forgets every word about the folder (another folder): asked afresh, the first look a baseline again.
     private func forgetWords() {
@@ -1511,9 +1547,9 @@ final class UsageReader {
         guard FolderGuard.mayLaunch("ask", dir) else { return }
         asking = true
         agentLog.log("reader \(self.id, privacy: .public): asking Claude Code which account it is on (a short claude, no message)")
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let word = Self.askSeam(folder)
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 guard let self else { return }
                 self.asking = false
                 guard !self.machine.stopped, self.account.configDir == dir else { return }
@@ -1545,7 +1581,7 @@ final class UsageReader {
     }
 
     /// The reading (its time) the organisation name was last fetched for: one fetch per read.
-    private var nameFetchedFor: Date?
+    private var nameFetchedFor: Date? { get { fields.nameFetchedFor } set { fields.nameFetchedFor = newValue } }
 
     /// After each save: the reply's organisation name for the kept sign-in, when the short ask's word (an organisation by
     /// name) can't be told from the reading (by id alone): fetched from Anthropic's profile reply, once per read. Until a
@@ -1572,7 +1608,7 @@ final class UsageReader {
 
     /// How the reply's organisation name is fetched (the profile endpoint with the kept sign-in; its data, or nil on a
     /// failure): a check build never goes to the network, and a check gives its own.
-    typealias NameSeam = (_ with: DirectCredential, _ done: @escaping (Data?) -> Void) -> Void
+    typealias NameSeam = (_ with: DirectCredential, _ done: @escaping @Sendable (Data?) -> Void) -> Void
 #if CL_AUDIT_CHECKS
     private static let nameSeamState = OSAllocatedUnfairLock<NameSeam>(uncheckedState: { _, done in done(nil) })
 #else
@@ -1584,7 +1620,7 @@ final class UsageReader {
 #endif
     static var nameSeam: NameSeam {
         get { nameSeamState.withLockUnchecked { $0 } }
-        set { nameSeamState.withLockUnchecked { $0 = newValue } }
+        set { nameSeamState.replace(with: newValue) }
     }
 
     /// How long the folder's record must have been left alone before the short ask (a check sets 0).
@@ -1602,7 +1638,7 @@ final class UsageReader {
 #endif
     static var askSeam: (AuthFolder) -> SignedInAccount? {
         get { askSeamState.withLockUnchecked { $0 } }
-        set { askSeamState.withLockUnchecked { $0 = newValue } }
+        set { askSeamState.replace(with: newValue) }
     }
 
     /// The short ask on a folder (blocks up to ClaudeAsk's timeout and its stop: off the main thread): `claude` found, run on

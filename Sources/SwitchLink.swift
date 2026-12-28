@@ -10,15 +10,12 @@ import ProfileCore
 enum SwitchLink {
     /// Called once a switch is settled (linked, undone, or left as it is), with its receipt: the app and the agent open the
     /// profile's Claude window again here when the switch closed it (ClaudeWindow.afterSwitch). Nothing by default (the checks).
-    /// The lock guards only which reopening is used; it runs outside it.
-    static var settled: (SwitchReceipt) -> Void {
-        get { onSettled.withLockUnchecked { $0 } }
-        set {
-            let old = onSettled.withLockUnchecked { now in let was = now; now = newValue; return was }
-            withExtendedLifetime(old) {}                    // (let go of once the lock is free)
-        }
+    /// The lock guards only which reopening is used; it runs outside it, on the thread that settled the switch.
+    static var settled: @Sendable (SwitchReceipt) -> Void {
+        get { onSettled.withLock { $0 } }
+        set { onSettled.replace(with: newValue) }
     }
-    private static let onSettled = OSAllocatedUnfairLock<(SwitchReceipt) -> Void>(uncheckedState: { _ in })
+    private static let onSettled = OSAllocatedUnfairLock<@Sendable (SwitchReceipt) -> Void>(initialState: { _ in })
 
     /// The unsettled switch that closed this window, if any: it moved sessions that aren't linked yet, so the Claude app must
     /// not run on them; the window stays closed until the switch is settled (Launcher.openClaude asks the same of SwitchLedger).

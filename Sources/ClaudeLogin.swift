@@ -80,7 +80,7 @@ enum ClaudeLogin {
 
     /// Log in… in the agent's surfaces (the menu bar): Claude Code's own sign-in in Terminal for the profile's
     /// one folder, with the record's address filled in.
-    static func logIn(profile e: AccountEntry) {
+    @preconcurrency @MainActor static func logIn(profile e: AccountEntry) {
         // the Claude app on another account than Claude Code (the split): Claude Code logs in to the app's account, and
         // only ever with the app's own address (none when it isn't known, never Claude Code's): the one value's
         logIn(Account(e), email: ProfileShow.load(e).loginAddress)
@@ -111,10 +111,13 @@ enum ClaudeLogin {
     }
     private static let goneHeld = OSAllocatedUnfairLock<((String) -> Void)?>(uncheckedState: nil)
 
-    /// The agent's surfaces have no line of their own: an alert, like the one for a missing Claude Code.
+    /// The agent's surfaces have no line of their own: an alert, like the one for a missing Claude Code. From any thread.
     static func tellGone(_ line: String) {
         if let seam = goneSeam { seam(line); return }
-        guard Thread.isMainThread else { DispatchQueue.main.async { tellGone(line) }; return }
+        if Thread.isMainThread { MainActor.assumeIsolated { alert(line) } } else { DispatchQueue.main.async { alert(line) } }
+    }
+
+    @MainActor private static func alert(_ line: String) {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = line

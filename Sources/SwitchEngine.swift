@@ -259,7 +259,7 @@ enum SwitchEngine {
 
     // (what is said once a switch is settled, and which window stays closed until then: SwitchLink's, which the agent has too)
 
-    static var settled: (SwitchReceipt) -> Void {
+    static var settled: @Sendable (SwitchReceipt) -> Void {
         get { SwitchLink.settled }
         set { SwitchLink.settled = newValue }
     }

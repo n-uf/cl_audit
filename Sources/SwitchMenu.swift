@@ -22,12 +22,12 @@ enum SwitchMenu {
     }
 
     /// "ultra-1": under the profile's name in the menu bar icon's menu (no "in use": showing it says so).
-    static func inUseLine(_ v: AccountView) -> String? { v.inUseLine }
+    @preconcurrency @MainActor static func inUseLine(_ v: AccountView) -> String? { v.inUseLine }
 
     /// Every standby account, in the order a full limit offers them (the card's and the Switch page's, SwitchOffer), each with
     /// when it was last in use. `notOffered`: listed but never the one a full limit offers (in the split, Terminal's own
     /// account: the full numbers are its, SwitchOffer.fullOffer).
-    static func lines(_ e: AccountEntry, notOffered: (StandbyAccount) -> Bool = { _ in false }, now: Date = Date()) -> [Line] {
+    @preconcurrency @MainActor static func lines(_ e: AccountEntry, notOffered: (StandbyAccount) -> Bool = { _ in false }, now: Date = Date()) -> [Line] {
         let offers = SwitchOffer.all(for: e, now: now)
         let best = AccountBook.best(offers.map(\.standby).filter { !notOffered($0) }, now: now)
         return offers.map { o in

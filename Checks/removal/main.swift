@@ -410,11 +410,12 @@ do {
     // (the wait's clock is the kit's, tried in 1) the question comes from the run loop: asked inside the watcher's block of the main queue,
     // the clean-up would wait for ever for work that needs that queue
     let agent = text("AgentDelegate.swift")
-    check(agent.contains("RunLoop.main.perform { [weak self] in self?.askAboutTrash() }") && agent.components(separatedBy: "askAboutTrash()").count == 3, "the agent asks from the run loop, and from nowhere else")
+    check(agent.contains("RunLoop.main.perform { [weak self] in MainActor.assumeIsolated { self?.askAboutTrash() } }") && agent.components(separatedBy: "askAboutTrash()").count == 3, "the agent asks from the run loop, and from nowhere else")
     check(u.contains("Move Data to Trash") && u.contains("Keep Data") && u.contains("NSApp.abortModal()"), "the question has its two answers and takes itself back")
     // the agent's question is Uninstall's, word for word, and its program reaches none of Uninstall
-    let t = text("AgentTrash.swift"), said = u.components(separatedBy: "\n").filter { $0.contains("a.messageText = app == nil") || $0.contains("a.informativeText = \"Its settings, saved usage") || $0.contains("NSApp.abortModal()") }
-    check(said.count == 3 && said.allSatisfy(t.contains) && t.contains("a.addButton(withTitle: \"Move Data to Trash\")") && t.contains("a.addButton(withTitle: \"Keep Data\")"), "the agent asks in the same words, and takes the question back the same way")
+    let t = text("AgentTrash.swift"), said = u.components(separatedBy: "\n").filter { $0.contains("a.messageText = app == nil") || $0.contains("a.informativeText = \"Its settings, saved usage") }
+    let back = "if !gone() { NSApp.abortModal() }"
+    check(said.count == 2 && said.allSatisfy(t.contains) && u.contains(back) && t.contains(back) && t.contains("a.addButton(withTitle: \"Move Data to Trash\")") && t.contains("a.addButton(withTitle: \"Keep Data\")"), "the agent asks in the same words, and takes the question back the same way")
     let code = (agent + t + text("AppTrash.swift")).components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.map { $0.components(separatedBy: " // ")[0] }
     check(!code.contains { $0.contains("Uninstall.") || $0.contains("SwitchEngine") }, "the agent's sources name neither Uninstall nor what moves sessions")
     // it holds the flows' lock before it stops anything, and lets it go only for the program that takes it next

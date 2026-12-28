@@ -276,8 +276,13 @@ extension AuthReturn {
     /// A sign-in started (Terminal opened, or its window): the newest replaces any earlier.
     static func begin(_ s: Start, now: Date = Date()) {
         AuthReturnStore.save(Pending(folder: s.folder, profile: s.profile, place: s.place, startedAt: now, endedAt: nil))
-        let post = { NotificationCenter.default.post(name: beganNote, object: s.profile) }
-        if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
+        tell(beganNote, s.profile)
+    }
+
+    /// Posts a note of this process on the main thread: at once there, else in its turn.
+    private static func tell(_ note: Notification.Name, _ profile: String?) {
+        let post: @Sendable () -> Void = { NotificationCenter.default.post(name: note, object: profile) }
+        if Thread.isMainThread { post() } else { DispatchQueue.main.async { post() } }
     }
 
     /// Posted in this process when a sign-in began (the settings app starts to look at it).
@@ -305,8 +310,7 @@ extension AuthReturn {
         var p = old
         p.endedAt = now
         guard AuthReturnStore.replace(old, with: p) else { return }          // (another process began a new one meanwhile: it stays)
-        let post = { NotificationCenter.default.post(name: endedNote, object: p.profile) }
-        if Thread.isMainThread { post() } else { DispatchQueue.main.async(execute: post) }
+        tell(endedNote, p.profile)
     }
 
     /// Posted in this process when a pending return's sign-in ended (object: the profile id, if one owns the folder).

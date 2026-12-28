@@ -19,11 +19,11 @@ enum ClaudeWindow {
     struct Instance: Equatable { var pid: pid_t; var started: Int? }
 
     /// How windows are found, quit and opened (a check's seam; the real ones by default).
-    struct Seams {
-        var find: (Account) -> [Instance]
-        var quit: (pid_t) -> Void
-        var open: (Account, Bool) -> Void
-        var isRunning: (Instance) -> Bool
+    struct Seams: Sendable {
+        var find: @Sendable (Account) -> [Instance]
+        var quit: @Sendable (pid_t) -> Void
+        var open: @MainActor @Sendable (Account, Bool) -> Void
+        var isRunning: @Sendable (Instance) -> Bool
 
         static let real = Seams(
             // (isTerminated is updated on the main thread only: the process table says whether it still runs, from any thread)
@@ -34,10 +34,10 @@ enum ClaudeWindow {
             isRunning: { i in Processes.runs(i.pid) && Processes.startTime(of: i.pid) == i.started })
     }
     /// (Copied out of the lock and called outside it: a seam may set the seams itself.)
-    private static let seamsState = OSAllocatedUnfairLock<Seams>(uncheckedState: .real)
+    private static let seamsState = OSAllocatedUnfairLock<Seams>(initialState: .real)
     static var seams: Seams {
-        get { seamsState.withLockUnchecked { $0 } }
-        set { seamsState.withLockUnchecked { $0 = newValue } }
+        get { seamsState.withLock { $0 } }
+        set { seamsState.replace(with: newValue) }
     }
 
     /// The window's instances now.
@@ -45,7 +45,7 @@ enum ClaudeWindow {
     static func isOpen(_ a: Account) -> Bool { !instances(a).isEmpty }
 
     /// Brings the window to the front, or starts it (behind the window in front with `activate` false).
-    static func open(_ a: Account, activate: Bool = true) { seams.open(a, activate) }
+    @preconcurrency @MainActor static func open(_ a: Account, activate: Bool = true) { seams.open(a, activate) }
 
     /// Asks the window to quit (Claude's own quit: it may ask about work under way), and doesn't wait. The instances asked.
     @discardableResult
@@ -71,7 +71,7 @@ enum ClaudeWindow {
     static func afterSwitch(_ r: SwitchReceipt, activate: Bool) {
         guard r.closedWindow == true else { return }
         let until = Date().addingTimeInterval(reopenWait)
-        func attempt() {
+        @MainActor func attempt() {
             guard let e = Store.load().first(where: { $0.id == r.profile }), e.claudeWindow else { return }
             let a = Account(e)
             if SwitchMarker.blocks(a) {
@@ -105,6 +105,7 @@ enum ClaudeWindow {
 }
 
 /// One flow's hold on a profile's Claude window: its mark, its close, and reopening what it closed. Main thread only.
+@preconcurrency @MainActor
 final class WindowHold {
     let account: Account
     /// The profile has its Claude window on (a window it closed is reopened only then).
@@ -139,7 +140,7 @@ final class WindowHold {
         self.profile = profile; self.run = run
     }
 
-    deinit { timer?.invalidate(); watch?.invalidate() }
+    // (let go of while its window closes, the watch ends itself at its next look; a late one keeps the hold until it is over)
 
     /// The window has no instance now.
     var isClosed: Bool { !ClaudeWindow.isOpen(account) }
@@ -152,7 +153,7 @@ final class WindowHold {
     /// Asks the window to quit and watches it close: `closed` once every instance asked is gone and none is there (at once when
     /// it was already closed: then this hold didn't close it, unless `askedBefore`: an earlier try of the same flow asked it to
     /// quit and it closed by its own answer since); `stalled` after `stallAfter` seconds, the mark let go first.
-    func close(askedBefore: Bool = false, closed: @escaping () -> Void, stalled: @escaping () -> Void) {
+    func close(askedBefore: Bool = false, closed: @escaping @MainActor @Sendable () -> Void, stalled: @escaping @MainActor @Sendable () -> Void) {
         stopWatching()
         if isClosed { closedByUs = askedBefore; closed(); return }
         closedByUs = true
@@ -161,13 +162,18 @@ final class WindowHold {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.every, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
-            if ClaudeWindow.closed(self.asked, self.account) { t.invalidate(); self.timer = nil; closed(); return }
-            if Date().timeIntervalSince(started) > Self.stallAfter {
-                t.invalidate(); self.timer = nil
-                self.release()
-                self.closedByUs = false                       // still open: nothing to reopen
-                stalled()
-            }
+            MainActor.assumeIsolated { self.lookClosing(since: started, closed: closed, stalled: stalled) }
+        }
+    }
+
+    /// One look of `close`'s watch.
+    private func lookClosing(since started: Date, closed: () -> Void, stalled: () -> Void) {
+        if ClaudeWindow.closed(asked, account) { timer?.invalidate(); timer = nil; closed(); return }
+        if Date().timeIntervalSince(started) > Self.stallAfter {
+            timer?.invalidate(); timer = nil
+            release()
+            closedByUs = false                       // still open: nothing to reopen
+            stalled()
         }
     }
 
@@ -189,7 +195,7 @@ final class WindowHold {
     /// close within `lateCloseFor` seconds it is opened again (unless `busy` says a new run took it meanwhile). Whether a late
     /// close is being watched for (the profile has its Claude window on).
     @discardableResult
-    func cancelClosing(busy: @escaping () -> Bool = { false }, watched: (() -> Void)? = nil) -> Bool {
+    func cancelClosing(busy: @escaping @MainActor @Sendable () -> Bool = { false }, watched: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
         timer?.invalidate(); timer = nil
         release()
         let was = closedByUs
@@ -198,21 +204,25 @@ final class WindowHold {
         let since = Date()
         stopWatching()
         // (the watch keeps this hold alive until it ends, at most `lateCloseFor`: its caller may have let go of it already)
-        watch = Timer.scheduledTimer(withTimeInterval: Self.every, repeats: true) { t in
-            let over: Bool = {
-                guard !busy() else { return true }
-                if self.isClosed {
-                    if !SwitchMarker.blocks(self.account) { ClaudeWindow.open(self.account) }
-                    return true
-                }
-                return Date().timeIntervalSince(since) > Self.lateCloseFor
-            }()
-            guard over else { return }
-            t.invalidate()
-            self.watch = nil
-            watched?()
+        watch = Timer.scheduledTimer(withTimeInterval: Self.every, repeats: true) { _ in
+            MainActor.assumeIsolated { self.lookLate(since: since, busy: busy, watched: watched) }
         }
         return true
+    }
+
+    /// One look of `cancelClosing`'s watch.
+    private func lookLate(since: Date, busy: () -> Bool, watched: (() -> Void)?) {
+        let over: Bool = {
+            guard !busy() else { return true }
+            if isClosed {
+                if !SwitchMarker.blocks(account) { ClaudeWindow.open(account) }
+                return true
+            }
+            return Date().timeIntervalSince(since) > Self.lateCloseFor
+        }()
+        guard over else { return }
+        watch?.invalidate(); watch = nil
+        watched?()
     }
 
     /// Stops watching for a late close (a new run starts).

@@ -402,10 +402,11 @@ enum Installer {
     static let authReturnNote = ManagerOpen.authReturnNote
     static let openSwitchNote = ManagerOpen.switchNote
     static func settingsArguments(account: String?, section: String?) -> [String] { ManagerOpen.settingsArguments(account: account, section: section) }
-    static func openDashboard() { ManagerOpen.dashboard() }
-    static func openSettings(account: String? = nil, section: String? = nil) { ManagerOpen.settings(account: account, section: section) }
+    // (On the main actor, as ManagerOpen's are; the rest of Installer is not.)
+    @preconcurrency @MainActor static func openDashboard() { ManagerOpen.dashboard() }
+    @preconcurrency @MainActor static func openSettings(account: String? = nil, section: String? = nil) { ManagerOpen.settings(account: account, section: section) }
     /// Open Settings where a link points (SettingsLink): the profile's page, at its section.
-    static func openSettings(_ link: SettingsLink) { openSettings(account: link.profile, section: link.section) }
+    @preconcurrency @MainActor static func openSettings(_ link: SettingsLink) { openSettings(account: link.profile, section: link.section) }
 
     /// A check's stand-in for the open (so a check never starts or notifies the real app). The lock guards only which one is used;
     /// it runs outside it.
@@ -420,14 +421,14 @@ enum Installer {
 
     /// Opens cl_audit on the place a pending sign-in of this profile left (a cl_audit that isn't running starts and finds the
     /// pending return itself: AuthReturn.Event.launch).
-    static func openAuthReturn(profile: String, inPlaceOf front: NSRunningApplication? = nil) {
+    @preconcurrency @MainActor static func openAuthReturn(profile: String, inPlaceOf front: NSRunningApplication? = nil) {
         if let seam = authReturnSeam { seam(profile); return }
         ManagerOpen.open(authReturnNote, object: profile, inPlaceOf: front)
     }
 
     /// Open cl_audit on the Switch page for `key` ("<profile>~<standby account>"): from the menu bar icon's menu, or the alert's
     /// Switch button.
-    static func openSwitch(_ key: String, inPlaceOf front: NSRunningApplication? = nil) {
+    @preconcurrency @MainActor static func openSwitch(_ key: String, inPlaceOf front: NSRunningApplication? = nil) {
         ManagerOpen.open(openSwitchNote, object: key, arguments: ["--switch=\(key)"], inPlaceOf: front)
     }
 

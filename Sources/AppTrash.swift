@@ -14,7 +14,7 @@ enum AppTrash {
     /// Blocks until `work` is done. On the main thread its run loop goes on meanwhile, as something in the work may need it: call it there
     /// from the run loop (RunLoop.perform, a timer) or a command line, never inside a block of the main queue, which holds back every other
     /// block of it and so what the work waits for.
-    static func waited<T>(_ work: @escaping () async -> T) -> T {
+    @preconcurrency static func waited<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T {
         let ended = DispatchGroup()
         ended.enter()
         let out = OSAllocatedUnfairLock<T?>(uncheckedState: nil)

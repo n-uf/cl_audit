@@ -14,6 +14,7 @@
 
 import Foundation
 
+@preconcurrency @MainActor
 final class CapacityGathering {
     private(set) var made: [Capacity.Model]?
     /// Asked after each new result lands (the item draws it).
@@ -27,14 +28,14 @@ final class CapacityGathering {
     /// The model in force at `now`: the newest made at or before it (the first one when `now` is before them all: a clock set back).
     func model(at now: Date) -> Capacity.Model? { Self.model(in: made ?? [], at: now) }
 
-    static func model(in models: [Capacity.Model], at now: Date) -> Capacity.Model? {
+    nonisolated static func model(in models: [Capacity.Model], at now: Date) -> Capacity.Model? {
         models.last(where: { $0.at <= now }) ?? models.first
     }
 
     /// The model with each line's history cut to what CapacityCardBuilder reads of a finished model: the first and the newest reading that
     /// carries a week (where the chart's solid line starts, and how old the newest is). The pace and the timeline were worked out from the
     /// whole history when the model was made, and are in the model.
-    static func trimmed(_ m: Capacity.Model) -> Capacity.Model {
+    nonisolated static func trimmed(_ m: Capacity.Model) -> Capacity.Model {
         var m = m
         for i in m.lines.indices {
             let h = m.lines[i].history

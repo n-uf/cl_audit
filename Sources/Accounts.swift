@@ -30,7 +30,7 @@ extension AccountBook {
 extension AccountNote {
     /// "ultra-3 came from Work's standby accounts: it signed in to this profile's folder." / "ultra-3 left for Main: it
     /// signed in to Main's folder, so it's Main's account now."
-    var words: String {
+    @preconcurrency @MainActor var words: String {
         let a = AddressSettings.words(email.isEmpty ? "An account" : email)
         switch kind {
         case .came: return "\(a) came from \(profile)'s standby accounts: it signed in to this profile's folder."

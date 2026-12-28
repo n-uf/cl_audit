@@ -10,7 +10,8 @@ import UserNotifications
 import os
 
 /// The agent role's app delegate: no window, no Dock icon. Reads every profile's usage on a 30 s tick and writes
-/// the mark each time.
+/// the mark each time. On the main actor, as its timers, notices and answers all come on the main thread.
+@preconcurrency @MainActor
 final class AgentDelegate: NSObject, NSApplicationDelegate {
     let started = Date()
     let myBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
@@ -79,7 +80,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         if let until = pausedUntil {
             agentLog.error("agent: started \(Self.recentStarts(self.defaults)) times in 10 min, waiting until \(until, privacy: .public)")
             DispatchQueue.main.asyncAfter(deadline: .now() + until.timeIntervalSinceNow) { [weak self] in self?.begin() }
-            timer = Timer.scheduledTimer(withTimeInterval: Agent.beatSeconds, repeats: true) { [weak self] _ in self?.beat() }
+            timer = Timer.scheduledTimer(withTimeInterval: Agent.beatSeconds, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
         } else {
             begin()
         }
@@ -89,15 +90,18 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         pausedUntil = nil
         listen()                             // (never while paused: the lease says that it answers. What is asked now is answered after this)
         let dn = DistributedNotificationCenter.default()
-        observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in self?.reload() })
+        observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.reload() } })
         observers.append(dn.addObserver(forName: Installer.refreshAllNote, object: nil, queue: .main) { [weak self] note in
-            self?.refresh(note.object as? String)
+            let id = note.object as? String
+            MainActor.assumeIsolated { self?.refresh(id) }
         })
         // another program of this user (or this one) wrote a reading: its newer numbers are shown (SharedReadings). A notice that is lost
         // is made up for by the next tick
         observers.append(dn.addObserver(forName: SharedReadings.changed, object: nil, queue: .main) { [weak self] _ in
-            guard let self, !self.away else { return }
-            self.readers.values.forEach { $0.lookAtPeers() }
+            MainActor.assumeIsolated {
+                guard let self, !self.away else { return }
+                self.readers.values.forEach { $0.lookAtPeers() }
+            }
         })
         // each profile's own menu bar icon, as its settings say (MenuBarItems.swift); the single item older versions had
         // carries over once
@@ -105,13 +109,16 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         menuBar = MenuBarItems(profiles: { [weak self] in self?.menuBarProfiles() ?? [] }, refresh: { [weak self] id in self?.refresh(id) })
         dockPanels = DockIconPanels(away: { [weak self] in self?.away ?? true })
         // what cl_audit's own quick chat left behind: once, the empty folders go to the Trash (OldQuickChats)
-        let entries = Store.load(), defaults = self.defaults
-        DispatchQueue.global(qos: .utility).async { OldQuickChats.tidyOnce(entries, defaults: defaults) }
+        let entries = Store.load()
+        DispatchQueue.global(qos: .utility).async { OldQuickChats.tidyOnce(entries, defaults: .standard) }
         // Quick chat from the menu of a Dock icon whose app isn't running (its plug-in asks, object: the profile id); its app asks by
         // a command (answer)
         observers.append(DistributedNotificationCenter.default().addObserver(forName: ClQuick.openNote, object: nil, queue: .main) { [weak self] note in
-            guard let self, !self.away, let id = note.object as? String else { return }
-            self.quickChat(id)
+            let id = note.object as? String
+            MainActor.assumeIsolated {
+                guard let self, !self.away, let id else { return }
+                self.quickChat(id)
+            }
         })
         // The Capacity widget's file (usage-n-uf/public-summaries/capacity.json): worked out again when a reading is saved or the profiles change (throttled), when
         // the capacity or billing choices change (looked at every beat) and, at once, when Show emails changes: the file never holds an address
@@ -119,7 +126,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // The menu bar's Capacity item takes the model the writer works out (one gathering, one model: CapacityGathering), and draws it
         // as it stands at its own moment: no second reading and no second sum. It stands after the profiles' icons (MenuBarItems).
         let gathering = CapacityGathering()
-        let widget = CapacityWidgetWriter(blur: { AddressPrivacy.shared.blur }, share: gathering)
+        let widget = CapacityWidgetWriter(blur: { MainActor.assumeIsolated { AddressPrivacy.shared.blur } }, share: gathering)
         capacityWidget = widget
         menuBar?.capacity = CapacityBarItem(gathering: gathering)
         // (a new model redraws the Capacity item and an open profile menu's line only: not every profile's icon, which reads files)
@@ -127,7 +134,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // The Capacity choices were saved in the app (Menu bar item: Always, Only when little is left, Off; the level): the item follows at
         // once, from the app's own preferences; a change of the compared plan or of a price is the writer's, which looks again as well.
         observers.append(dn.addObserver(forName: CapacityBarItem.changeNote, object: nil, queue: .main) { [weak self, weak widget] _ in
-            self?.menuBar?.update()
+            MainActor.assumeIsolated { self?.menuBar?.update() }
             widget?.changed()
         })
         observers.append(dn.addObserver(forName: Store.statusChanged, object: nil, queue: .main) { [weak widget] _ in widget?.changed() })
@@ -143,7 +150,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak widget] in widget?.start() }
         // the Mac's accent colour changed: the icons in Accent are drawn again
         observers.append(NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil,
-                                                                queue: .main) { [weak self] _ in self?.menuBar?.update() })
+                                                                queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.menuBar?.update() } })
         reload()
         // Opening and closing and Usage in the Dock (Rules.swift)
         let r = AgentRules(defaults: defaults)
@@ -153,18 +160,20 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         }
         rules = r
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: Agent.beatSeconds, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: Agent.beatSeconds, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         signInTimer?.invalidate()
         signInTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            guard let self, !self.away else { return }
-            // save: the account answer (AccountResolver) kept current, and the sessions waiting on you (Waiting.swift)
-            self.readers.values.forEach { $0.watchSignIn(); $0.watchWaiting(); $0.save() }
-            self.noteAccounts()
+            MainActor.assumeIsolated {
+                guard let self, !self.away else { return }
+                // save: the account answer (AccountResolver) kept current, and the sessions waiting on you (Waiting.swift)
+                self.readers.values.forEach { $0.watchSignIn(); $0.watchWaiting(); $0.save() }
+                self.noteAccounts()
+            }
         }
         // the accounts found on this Mac: at the start and every minute
         discoverTimer?.invalidate()
         discoverAccounts()
-        discoverTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.discoverAccounts() }
+        discoverTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.discoverAccounts() } }
         // whether the Claude Code processes' environments are read: counts logged now and when they change over the next
         // few minutes, then no more reads (Processes)
         Processes.watchEnvironment()
@@ -184,10 +193,12 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         }
         // the clean-up again after every saved change (a moment later, once) and every 6 hours
         observers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.cleanupWork?.cancel()
-            let w = DispatchWorkItem { Cleanup.runSoon("after a change") }
-            self?.cleanupWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
+            MainActor.assumeIsolated {
+                self?.cleanupWork?.cancel()
+                let w = DispatchWorkItem { Cleanup.runSoon("after a change") }
+                self?.cleanupWork = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
+            }
         })
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Cleanup.runSoon("every 6 hours") }
     }
@@ -375,7 +386,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     // MARK: cl_audit.app in the Trash (the agent runs inside it)
 
     /// The wait before anything is asked (cl_kit's; TrashWatch.swift says what "in its place" is).
-    private lazy var trash = TrashWatcher(gone: { [weak self] in self?.gone ?? false })
+    /// (It asks and answers on the main queue.)
+    private lazy var trash = TrashWatcher(gone: { [weak self] in MainActor.assumeIsolated { self?.gone ?? false } })
     /// The question stands.
     private var askingAboutTrash = false
     /// From the first look that finds it in the Trash until it is back, the question's time included: nothing is read, asked or written.
@@ -390,12 +402,14 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         agentLog.log("agent: cl_audit is in the Trash; waiting to see whether it comes back")
         defer { lease?.release(); lease = nil }
         trash.begin { [weak self] answer in
-            guard let self else { return }
-            guard answer == .ask else { self.backFromTrash(); return }
-            self.askingAboutTrash = true
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard answer == .ask else { self.backFromTrash(); return }
+                self.askingAboutTrash = true
+            }
             // (from the run loop, not from this block of the main queue: while a block of it runs no other does, and the clean-up waits for
             // some, AppTrash.waited)
-            RunLoop.main.perform { [weak self] in self?.askAboutTrash() }
+            if answer == .ask { RunLoop.main.perform { [weak self] in MainActor.assumeIsolated { self?.askAboutTrash() } } }
         }
     }
 

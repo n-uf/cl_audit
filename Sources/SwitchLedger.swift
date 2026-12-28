@@ -62,28 +62,30 @@ enum SwitchLedger {
 
     /// The store's receipts `include` takes, newest first, each decoded again only when its file changed: the agent's and
     /// the pages' ticks ask every few seconds, and most of the time nothing has. An id `include` takes that is no longer
-    /// there leaves the cache, on a profile's read as on the whole list's.
-    private static func cachedList(_ include: @escaping (String) -> Bool) -> [SwitchReceipt] {
-        let s = store
-        let ids = s.ids(include)
-        return cache.withLock { cache in
-            cache = cache.filter { ids.contains($0.key) || !include($0.key) }
-            var out: [ReceiptStore<SwitchReceipt>.Ordered] = []
-            for id in ids {
-                var st = stat()
-                guard Darwin.lstat(s.url(id).path, &st) == 0 else { cache[id] = nil; continue }
-                if let c = cache[id], c.ino == st.st_ino, c.size == st.st_size,
-                   c.mtime.tv_sec == st.st_mtimespec.tv_sec, c.mtime.tv_nsec == st.st_mtimespec.tv_nsec {
-                    if let r = c.receipt { out.append(r) }
-                    continue
-                }
-                let r = s.loadOrdered(id)
-                cache[id] = Cached(ino: st.st_ino, size: st.st_size, mtime: st.st_mtimespec, receipt: r)
-                if let r { out.append(r) }
+    /// there leaves the cache, on a profile's read as on the whole list's. The files are looked at with no lock held: of two askers at
+    /// once each reads for itself, and what the slower one keeps is told by the file again at the next ask.
+    private static func cachedList(_ include: @escaping @Sendable (String) -> Bool) -> [SwitchReceipt] {
+        let s = store, known = cache.withLock { $0 }
+        var there: [String: Cached] = [:]
+        for id in s.ids(include) {
+            var st = stat()
+            guard Darwin.lstat(s.url(id).path, &st) == 0 else { continue }
+            if let c = known[id], c.ino == st.st_ino, c.size == st.st_size,
+               c.mtime.tv_sec == st.st_mtimespec.tv_sec, c.mtime.tv_nsec == st.st_mtimespec.tv_nsec {
+                there[id] = c
+            } else {
+                there[id] = Cached(ino: st.st_ino, size: st.st_size, mtime: st.st_mtimespec, receipt: s.loadOrdered(id))
             }
-            // (the store's own order: two switches started in one second in the order they were made)
-            return out.sorted(by: ReceiptStore<SwitchReceipt>.newestFirst).map(\.receipt)
         }
+        let kept = there
+        let old = cache.withLock { cache -> [String: Cached] in
+            let was = cache
+            cache = was.filter { !include($0.key) }.merging(kept) { _, new in new }
+            return was
+        }
+        withExtendedLifetime(old) {}            // (let go of once the lock is free)
+        // (the store's own order: two switches started in one second in the order they were made)
+        return kept.values.compactMap(\.receipt).sorted(by: ReceiptStore<SwitchReceipt>.newestFirst).map(\.receipt)
     }
 
     /// A profile's switches that moved something and were neither linked nor undone, newest first.

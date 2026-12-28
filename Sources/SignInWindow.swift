@@ -57,29 +57,29 @@ enum SignInWindow {
         NSHomeDirectory().contains("/Checks/.work/") ? TerminalProfiles(read: { nil }, write: { _ in }) : .system)
     static var terminalProfiles: TerminalProfiles {
         get { terminalProfilesState.withLockUnchecked { $0 } }
-        set { terminalProfilesState.withLockUnchecked { $0 = newValue } }
+        set { terminalProfilesState.replace(with: newValue) }
     }
     #if CL_AUDIT_TESTING
     /// The processes ClaudeSignIn's login guard looks through, for a check that must not depend on what else runs on this Mac
     /// (another session's stand-in `claude auth login` whose folder can't be told refuses every sign-in). A seam only a test
     /// build has (-D CL_AUDIT_TESTING): the shipped app always reads the kernel's table.
-    private static let processTableState = OSAllocatedUnfairLock<(() -> [ProcessTable.Entry]?)?>(uncheckedState: nil)
-    static var processTable: (() -> [ProcessTable.Entry]?)? {
-        get { processTableState.withLockUnchecked { $0 } }
-        set { processTableState.withLockUnchecked { $0 = newValue } }
+    private static let processTableState = OSAllocatedUnfairLock<(@Sendable () -> [ProcessTable.Entry]?)?>(initialState: nil)
+    @preconcurrency static var processTable: (@Sendable () -> [ProcessTable.Entry]?)? {
+        get { processTableState.withLock { $0 } }
+        set { processTableState.replace(with: newValue) }
     }
     #endif
-    private static var guardTable: () -> [ProcessTable.Entry]? {
+    private static var guardTable: @Sendable () -> [ProcessTable.Entry]? {
         #if CL_AUDIT_TESTING
         if let seam = processTable { return seam }
         #endif
         return { ProcessTable.settledTable() }
     }
     /// Replaces the app's verified word (a check never asks the Keychain or Anthropic).
-    private static let wordSeamState = OSAllocatedUnfairLock<ClaudeSignIn.Confirm?>(uncheckedState: nil)
+    private static let wordSeamState = OSAllocatedUnfairLock<ClaudeSignIn.Confirm?>(initialState: nil)
     static var wordSeam: ClaudeSignIn.Confirm? {
-        get { wordSeamState.withLockUnchecked { $0 } }
-        set { wordSeamState.withLockUnchecked { $0 = newValue } }
+        get { wordSeamState.withLock { $0 } }
+        set { wordSeamState.replace(with: newValue) }
     }
 
     // MARK: how a sign-in ended
@@ -116,15 +116,18 @@ enum SignInWindow {
 
     // MARK: starting and stopping
 
-    private final class Active {
+    private final class Active: Sendable {
         let profile: String
         let folder: String
         let run: ClaudeSignIn
-        var cancelled = false
+        /// Set before the run is stopped, and so before it ends by that.
+        private let called = OSAllocatedUnfairLock(initialState: false)
+        var cancelled: Bool { called.withLock { $0 } }
+        func cancel() { called.withLock { $0 = true } }
         init(profile: String, folder: String, run: ClaudeSignIn) { self.profile = profile; self.folder = folder; self.run = run }
     }
-    /// The app's sign-in now, and the lock its `cancelled` is read and set under. Its run is started and stopped outside the lock.
-    private static let active = OSAllocatedUnfairLock<Active?>(uncheckedState: nil)
+    /// The app's sign-in now. It is started, cancelled and stopped outside the lock, and let go of there.
+    private static let active = OSAllocatedUnfairLock<Active?>(initialState: nil)
 
     /// The folder a sign-in is for: the picked profile's own, expanded, and nothing else. Pure. nil (refused) when:
     /// - the profile names no folder (an empty one would fall back to ~/.claude), or one that isn't an absolute path or
@@ -156,8 +159,9 @@ enum SignInWindow {
     /// profile), which the guard makes first (owner only); any other sign-in needs its folder there, and a folder the person
     /// deleted never comes back. `onState` and `onEnd` come on the main queue, `onEnd` once and always (a refused start ends
     /// `refused` or `failed`). Start from the main thread.
+    @preconcurrency
     static func start(_ claude: String, profile: AccountEntry, saved: [AccountEntry], listed: Bool, wanted: SignedInAccount?, creating: Bool = false,
-                      onState: @escaping (ClaudeSignIn.State) -> Void = { _ in }, onEnd: @escaping (End) -> Void) {
+                      onState: @escaping @Sendable (ClaudeSignIn.State) -> Void = { _ in }, onEnd: @escaping @Sendable (End) -> Void) {
         // a listed profile is launched as the SAVED entry spells its folder (the one the agent reads: the Keychain item's name
         // hashes the path), never the edited spelling of the same folder
         let account = Account(listed ? (saved.first { $0.id == profile.id } ?? profile) : profile)
@@ -182,15 +186,12 @@ enum SignInWindow {
                                locks: locks, poll: t.poll, processTable: guardTable)
         let mine = Active(profile: profile.id, folder: dir, run: run)
         AuthReturn.followWindow { runs(on: $0) }          // (before it is the active one: a look never misses it)
-        active.withLockUnchecked { $0 = mine }
+        active.replace(with: mine)
         // the person leaves for the browser: the page this was started from is where cl_audit lands on their way back (AuthReturn)
         AuthReturn.begin(AuthReturn.start(folder: account.configDir, origin: .window))
         run.start(onState: onState) { outcome in
-            let cancelled = active.withLockUnchecked { now -> Bool in
-                if now === mine { now = nil }
-                return mine.cancelled
-            }
-            let end = End(outcome, cancelled: cancelled)
+            active.withLock { now in if now === mine { now = nil } }       // (`mine` is held here: nothing is let go of in the lock)
+            let end = End(outcome, cancelled: mine.cancelled)
             switch end {
             case .replaced: break                                      // another sign-in started: its pending return is the one kept
             case .cancelled, .refused: AuthReturn.clear(folder: account.configDir)      // nothing to come back to
@@ -219,28 +220,27 @@ enum SignInWindow {
     /// This app's sign-in window is open (or being opened) on this folder: another sign-in there waits for it.
     static func runs(on configDir: String) -> Bool {
         // (the folders are compared outside the lock: their canonical form asks the disk)
-        guard let folder = active.withLockUnchecked({ $0?.folder }) else { return false }
+        guard let folder = active.withLock({ $0?.folder }) else { return false }
         return FolderKey.canonical(folder) == FolderKey.canonical(configDir)
     }
 
     /// This app's sign-in window is open for this profile.
     static func runs(profile id: String) -> Bool {
-        active.withLockUnchecked { $0?.profile == id }
+        active.withLock { $0?.profile == id }
     }
 
     /// cl_audit is quitting: the app's sign-in ends (window and login) and Terminal's kept profiles of cl_audit's sign-ins go.
     static func stopForQuit() {
-        let a = active.withLockUnchecked { now -> Active? in now?.cancelled = true; return now }
+        let a = active.withLock { $0 }
+        a?.cancel()
         a?.run.stopNow()
         sweepNow()
     }
 
     private static func take(profile id: String) -> Active? {
-        active.withLockUnchecked { now in
-            guard let a = now, a.profile == id else { return nil }
-            a.cancelled = true
-            return a
-        }
+        guard let a = active.withLock({ $0 }), a.profile == id else { return nil }
+        a.cancel()
+        return a
     }
 
     /// The app is starting: Terminal's kept profiles of earlier sign-ins go (off the main thread). Nothing is read of
@@ -278,17 +278,16 @@ enum SignInWindow {
     /// queue); the token goes to that one endpoint only.
     static func word(_ folder: AuthFolder) -> SignedInAccount? {
         guard case let .signedIn(credential) = KeychainSignIn.read(folder, tool: KeychainSignIn.runSecurity) else { return nil }
-        final class Box: @unchecked Sendable { var account: SignedInAccount? }
-        let box = Box(), done = DispatchSemaphore(value: 0), mutex = NSLock()
+        let account = OSAllocatedUnfairLock<SignedInAccount?>(initialState: nil), done = DispatchSemaphore(value: 0)
         DirectTransport.send(DirectTransport.oauthRequest("profile", credential)) { data, resp, err in
             if err == nil && (resp as? HTTPURLResponse)?.statusCode == 200, let data {
-                mutex.lock(); box.account = SignedInAccount.server(data); mutex.unlock()
+                let said = SignedInAccount.server(data)
+                account.withLock { $0 = said }          // (set once: nothing is replaced)
             }
             done.signal()
         }
         _ = done.wait(timeout: .now() + 25)
-        mutex.lock(); defer { mutex.unlock() }
-        return box.account
+        return account.withLock { $0 }
     }
 }
 
@@ -327,7 +326,7 @@ struct SignInSaid: Equatable {
     }
 
     /// The line. Never "Signed in." for an unconfirmed sign-in; no address is ever filled in by it.
-    var text: String { text(emailsShown: !AddressPrivacy.shared.blur) }
+    @preconcurrency @MainActor var text: String { text(emailsShown: !AddressPrivacy.shared.blur) }
 
     /// The same for a given "Show emails" setting (what a check hands in: never the real preference). The amber lines name
     /// accounts by their short names only.
@@ -375,5 +374,5 @@ struct SignInSaid: Equatable {
     /// The line's tone: "Signed in." is the result asked for, a fact (muted), whoever else has the account.
     var tone: BoxNote.Tone { danger ? .danger : kind == .signedIn ? .muted : .caution }
     /// The line as Settings ▸ Accounts' IN USE box draws it: in its tone, "Signed in." a size smaller like the box's other facts.
-    var note: BoxNote { BoxNote(text: text, size: kind == .signedIn ? 10.5 : 11.5, tone: tone) }
+    @preconcurrency @MainActor var note: BoxNote { BoxNote(text: text, size: kind == .signedIn ? 10.5 : 11.5, tone: tone) }
 }

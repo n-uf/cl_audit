@@ -13,12 +13,16 @@ import os
 /// What cl_audit does to the Dock, for `log show --predicate 'subsystem == "local.usage-n-uf"'`.
 let dockLog = Logger(subsystem: "local.usage-n-uf", category: "dock")
 
+@preconcurrency @MainActor
 final class DockPrefs: ObservableObject {
     static let shared = DockPrefs()
     private let d = UserDefaults.standard
 
-    enum Icons: String, CaseIterable { case together, leave }
-    enum ClaudePins: String, CaseIterable { case one, none, leave }
+    enum Icons: String, CaseIterable, Sendable { case together, leave }
+    enum ClaudePins: String, CaseIterable, Sendable { case one, none, leave }
+    /// The two choices as they are now, for the work off the main thread.
+    struct Choices: Sendable { var icons: Icons, claude: ClaudePins }
+    var choices: Choices { Choices(icons: icons, claude: claude) }
 
     @Published var manage: Bool { didSet { d.set(manage, forKey: "dockManage") } }
     @Published var icons: Icons { didSet { d.set(icons.rawValue, forKey: "dockIcons") } }
@@ -32,8 +36,12 @@ final class DockPrefs: ObservableObject {
 
     /// The pin list as it was before cl_audit's first change, and when it was saved.
     var backup: [[String: Any]]? {
-        guard let data = d.data(forKey: "dockBackup") else { return nil }
-        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [[String: Any]]
+        backupData.flatMap(Self.list)
+    }
+    /// The same as it is kept, and read back (on any thread).
+    var backupData: Data? { d.data(forKey: "dockBackup") }
+    nonisolated static func list(_ data: Data) -> [[String: Any]]? {
+        (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [[String: Any]]
     }
     var backupDate: Date? { d.object(forKey: "dockBackupDate") as? Date }
 
@@ -85,7 +93,7 @@ enum DockManager {
     }
 
     /// The batch operations `plan` and `tidy` apply via `DockBatchPlanner`.
-    private static func tidyOperations(for current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs) -> [DockBatchOperation] {
+    private static func tidyOperations(for current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs.Choices) -> [DockBatchOperation] {
         let claudeMode: DockClaudeMode
         switch prefs.claude {
         case .one: claudeMode = .one
@@ -124,8 +132,8 @@ enum DockManager {
     }
 
     /// The pin list as these settings want it, from the current one. Apps that aren't cl_audit's or Claude stay in place.
-    static func plan(_ current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs) -> [[String: Any]] {
-        let ops = tidyOperations(for: current, accounts: accounts, prefs: prefs)
+    @preconcurrency @MainActor static func plan(_ current: [[String: Any]], accounts: [AccountEntry], prefs: DockPrefs) -> [[String: Any]] {
+        let ops = tidyOperations(for: current, accounts: accounts, prefs: prefs.choices)
         return DockWriter.planBatch(ops, to: DockWriter.Lists(pinned: current, recent: [])).pinned
     }
 
@@ -212,7 +220,7 @@ enum DockManager {
     }
 
     /// One line for the card: whether the Dock already matches, and what differs.
-    static func status(accounts: [AccountEntry], prefs: DockPrefs) -> (tidy: Bool, text: String) {
+    @preconcurrency @MainActor static func status(accounts: [AccountEntry], prefs: DockPrefs) -> (tidy: Bool, text: String) {
         guard !Store.exists || Store.loadWhole() != nil else { return (false, "The profiles file can't be read") }
         guard let current = pins() else { return (false, "The Dock's list can't be read") }
         let claudePins = current.filter { path($0) == key(claudeURL) }.count
@@ -234,15 +242,17 @@ enum DockManager {
 
     /// Writes the planned list and restarts the Dock, only if it differs. Saves the original list first.
     @discardableResult
-    static func tidy(accounts: [AccountEntry], prefs: DockPrefs = .shared) -> Bool {
+    @preconcurrency @MainActor static func tidy(accounts: [AccountEntry], prefs given: DockPrefs? = nil) -> Bool {
+        let prefs = given ?? .shared
         guard !Store.exists || Store.loadWhole() != nil else { return false }
         guard let current = pins() else { return false }
         let wanted = plan(current, accounts: accounts, prefs: prefs)
         guard !same(current, wanted) else { return false }
         prefs.saveBackup(current)
+        let choices = prefs.choices
         DockWriter.updateBatch("arrange the Dock", operations: { l in
             guard !Store.exists || Store.loadWhole() != nil else { return [] }
-            let ops = tidyOperations(for: l.pinned, accounts: accounts, prefs: prefs)
+            let ops = tidyOperations(for: l.pinned, accounts: accounts, prefs: choices)
             let w = DockWriter.planBatch(ops, to: DockWriter.Lists(pinned: l.pinned, recent: [])).pinned
             return same(l.pinned, w) ? [] : ops
         })
@@ -250,7 +260,7 @@ enum DockManager {
     }
 
     /// After accounts change (Apply, add, remove, rename): tidy when "Manage the Dock" is on.
-    static func afterAccountsChanged(_ accounts: [AccountEntry]) {
+    @preconcurrency @MainActor static func afterAccountsChanged(_ accounts: [AccountEntry]) {
         guard DockPrefs.shared.manage else { return }
         tidy(accounts: accounts)
     }
@@ -265,7 +275,7 @@ enum DockManager {
 
     /// Usage in the Dock off: the app's pin and any recent-apps entry out, in one Dock write (one restart, none when
     /// it's in neither). Turned back on meanwhile, nothing is taken out. `done` runs on the main thread.
-    static func unpin(_ app: URL, done: @escaping () -> Void) {
+    @preconcurrency static func unpin(_ app: URL, done: @escaping @Sendable () -> Void) {
         let k = key(app)
         markChange(app)
         DockWriter.updateBatch("unpin \(k)", operations: { _ in
@@ -277,7 +287,8 @@ enum DockManager {
     /// Usage in the Dock on: pins the app at its remembered place (after `neighbour`; nil, or a neighbour that's gone:
     /// after the other cl_audit icons). In the background: it waits for the Dock to settle, pins, and checks after
     /// the Dock restarts.
-    static func pinInBackground(_ app: URL, after neighbour: String?, done: @escaping () -> Void = {}) {
+    /// (`done` on the main thread, at once when there is nothing to do: call this there.)
+    @preconcurrency static func pinInBackground(_ app: URL, after neighbour: String?, done: @escaping @Sendable () -> Void = {}) {
         markChange(app)
         guard !isPinned(app) else { dockLog.log("pin \(key(app), privacy: .public): already pinned"); done(); return }
         DispatchQueue.global(qos: .utility).async {
@@ -391,12 +402,12 @@ enum DockManager {
         let want = Dictionary(accounts.map { (Installer.bundleID($0), Installer.appURL($0)) }, uniquingKeysWith: { a, _ in a })
         let hidden = Set(accounts.filter { !$0.runs.dockIcon }.map(Installer.bundleID))
         let renewIDs = Set(renew.compactMap { Installer.info($0)?["CFBundleIdentifier"] as? String })
-        let resolveBundleID: ([String: Any]) -> String? = { t in
+        let resolveBundleID: @Sendable ([String: Any]) -> String? = { t in
             if let bid = (t["tile-data"] as? [String: Any])?["bundle-identifier"] as? String, !bid.isEmpty { return bid }
             guard let p = filePath(t), FileManager.default.fileExists(atPath: p) else { return nil }
             return Installer.info(URL(fileURLWithPath: p))?["CFBundleIdentifier"] as? String
         }
-        var loggedNotes = Set<String>()
+        let loggedNotes = OSAllocatedUnfairLock(initialState: Set<String>())
         DockWriter.updateBatch("Dock icons", resolveBundleID: resolveBundleID, postProcess: { l in
             // the recent apps part of the Dock can hold a renamed or removed app's old name too
             l.recent.removeAll { t in filePath(t).map { isIconAppPath(URL(fileURLWithPath: $0)) && !FileManager.default.fileExists(atPath: $0) } ?? false }
@@ -404,7 +415,7 @@ enum DockManager {
             let built = pinOperations(l.pinned, want: want, hidden: hidden, renew: renewIDs, resolveBundleID: resolveBundleID)
             if built.changed {
                 built.marked.forEach(markChange)
-                for note in built.notes where loggedNotes.insert(note).inserted {
+                for note in built.notes where loggedNotes.withLock({ $0.insert(note).inserted }) {
                     dockLog.log("\(note, privacy: .public)")
                 }
             }
@@ -476,10 +487,11 @@ enum DockManager {
     static func pinState(_ app: URL) -> Bool? { pins().map { $0.contains { path($0) == key(app) } } }
     static func isPinned(_ app: URL) -> Bool { pinState(app) ?? false }
 
-    static func restore(prefs: DockPrefs = .shared) {
-        guard let list = prefs.backup else { return }
-        DockWriter.update("restore the Dock", { l in if !same(l.pinned, list) { l.pinned = list } },
-                          done: { ok in if ok { prefs.clearBackup() } })
+    @preconcurrency @MainActor static func restore(prefs given: DockPrefs? = nil) {
+        let prefs = given ?? .shared
+        guard let kept = prefs.backupData, DockPrefs.list(kept) != nil else { return }
+        DockWriter.update("restore the Dock", { l in if let list = DockPrefs.list(kept), !same(l.pinned, list) { l.pinned = list } },
+                          done: { ok in if ok { MainActor.assumeIsolated { prefs.clearBackup() } } })
     }
 
 }

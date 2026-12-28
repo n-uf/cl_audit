@@ -114,17 +114,20 @@ final class SharedReadings: Sendable {
     }
 
     /// Until when this source is not to be asked (nil: it may be): `then` on the main thread.
-    func blocked(_ source: UsageSource, seat: Seat?, folder: AuthFolder, then: @escaping (Date?) -> Void) {
+    @preconcurrency
+    func blocked(_ source: UsageSource, seat: Seat?, folder: AuthFolder, then: @escaping @MainActor @Sendable (Date?) -> Void) {
         answer(then) { await self.blockedUntil(source, seat: seat, folder: folder) }
     }
 
     /// What the records hold of a seat now, or nil: `then` on the main thread. (`merged` says what of it is newer than one's own.)
-    func look(_ seat: Seat, folder: AuthFolder, peersOnly: Bool, then: @escaping (Seen?) -> Void) {
+    @preconcurrency
+    func look(_ seat: Seat, folder: AuthFolder, peersOnly: Bool, then: @escaping @MainActor @Sendable (Seen?) -> Void) {
         answer(then) { await self.seen(seat, folder: folder, peersOnly: peersOnly) }
     }
 
     /// Whether another program has read the seat's plan limits within `within`: `then` on the main thread.
-    func covered(_ seat: Seat, folder: AuthFolder, within: TimeInterval, noFiveHour: Bool, then: @escaping (Bool) -> Void) {
+    @preconcurrency
+    func covered(_ seat: Seat, folder: AuthFolder, within: TimeInterval, noFiveHour: Bool, then: @escaping @MainActor @Sendable (Bool) -> Void) {
         answer(then) { await self.coveredByPeers(seat, folder: folder, within: within, noFiveHour: noFiveHour) }
     }
 
@@ -132,7 +135,9 @@ final class SharedReadings: Sendable {
     /// it isn't known, and what comes back is the folder's own to show and shared with nobody. `claude`: where it is (looked for off the
     /// main thread). `stillWanted` is asked on the main thread just before the ask would start (a reader removed or its folder or account
     /// moved on while the ask waited): when it says no, nothing is started. `done` on the main thread.
-    func ask(seat: Seat?, folder: AuthFolder, claude: @escaping () -> String?, stillWanted: @escaping () -> Bool, done: @escaping (Asked) -> Void) {
+    @preconcurrency
+    func ask(seat: Seat?, folder: AuthFolder, claude: @escaping @Sendable () -> String?, stillWanted: @escaping @MainActor @Sendable () -> Bool,
+             done: @escaping @MainActor @Sendable (Asked) -> Void) {
         answer(done) { [self] in
             await asks.run {
                 guard await MainActor.run(body: stillWanted), let claude = await offMain({ FolderGuard.folderReady(folder.path) ? claude() : nil }) else { return .nothing }
@@ -144,7 +149,7 @@ final class SharedReadings: Sendable {
     /// An ask of Claude Code is stopped after this long.
     static let timeout: TimeInterval = 30
 
-    private func answer<T>(_ then: @escaping (T) -> Void, _ work: @escaping () async -> T) {
+    private func answer<T: Sendable>(_ then: @escaping @MainActor @Sendable (T) -> Void, _ work: @escaping @Sendable () async -> T) {
         Task { let r = await work(); await MainActor.run { then(r) } }
     }
 
@@ -445,7 +450,7 @@ extension Credits {
 }
 
 /// Blocking work on a queue for that, awaited: never on the main thread or one of Swift's.
-func offMain<T>(_ work: @escaping () -> T) async -> T {
+@preconcurrency func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     await withCheckedContinuation { c in DispatchQueue.global(qos: .utility).async { c.resume(returning: work()) } }
 }
 
@@ -476,7 +481,7 @@ extension LastUsed: Sendable where Value: Sendable {}
 /// One piece of work at a time, in the order asked.
 actor InTurn {
     private var last: Task<Void, Never>?
-    func run<T>(_ work: @escaping () async -> T) async -> T {
+    @preconcurrency func run<T: Sendable>(_ work: @escaping @Sendable () async -> T) async -> T {
         let before = last
         let mine = Task { await before?.value; return await work() }
         last = Task { _ = await mine.value }

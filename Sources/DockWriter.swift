@@ -21,25 +21,25 @@ enum DockWriter {
     }
 
     /// Where the lists live and how the Dock is restarted (the real Dock, or a stand-in for tests).
-    struct Backend {
+    struct Backend: Sendable {
         /// nil: the lists can't be read (never the same as a Dock with nothing pinned).
-        var read: () -> Lists?
-        var write: (Lists) -> Void
+        var read: @Sendable () -> Lists?
+        var write: @Sendable (Lists) -> Void
         /// Restarts the Dock and returns once the new one has started and settled.
-        var restart: () -> Void
+        var restart: @Sendable () -> Void
     }
 
     /// (Copied out of its lock and called outside it; one replaced is let go of outside it too.)
     static var backend: Backend {
-        get { backendHeld.withLockUnchecked { $0 } }
+        get { backendHeld.withLock { $0 } }
         set {
-            let old = backendHeld.withLockUnchecked { held -> Backend in
+            let old = backendHeld.withLock { held -> Backend in
                 let was = held; held = newValue; return was
             }
             withExtendedLifetime(old) {}        // (let go of once the lock is free)
         }
     }
-    private static let backendHeld = OSAllocatedUnfairLock<Backend>(uncheckedState: .dock)
+    private static let backendHeld = OSAllocatedUnfairLock<Backend>(initialState: .dock)
     static var lockURL: URL {
         get { lockURLHeld.withLock { $0 } }
         set { lockURLHeld.withLock { $0 = newValue } }
@@ -62,7 +62,8 @@ enum DockWriter {
 
     /// Changes the Dock's lists in the background (inline for command-line runs). `done` gets whether the Dock
     /// ended up as asked; it's called on the main thread.
-    static func update(_ what: String, _ change: @escaping (inout Lists) -> Void, done: ((Bool) -> Void)? = nil) {
+    @preconcurrency
+    static func update(_ what: String, _ change: @escaping @Sendable (inout Lists) -> Void, done: (@Sendable (Bool) -> Void)? = nil) {
         if inline { let ok = updateNow(what, change); done?(ok); return }
         queue.async {
             let ok = updateNow(what, change)
@@ -277,12 +278,13 @@ enum DockWriter {
     }
 
     /// Applies a batch in the background (inline when `DockWriter.inline` is true); `done` runs on the main thread.
+    @preconcurrency
     static func updateBatch(
         _ what: String,
-        resolveBundleID: @escaping ([String: Any]) -> String? = { _ in nil },
-        postProcess: @escaping (inout Lists) -> Void = { _ in },
-        operations: @escaping (Lists) -> [DockBatchOperation],
-        done: ((Bool) -> Void)? = nil
+        resolveBundleID: @escaping @Sendable ([String: Any]) -> String? = { _ in nil },
+        postProcess: @escaping @Sendable (inout Lists) -> Void = { _ in },
+        operations: @escaping @Sendable (Lists) -> [DockBatchOperation],
+        done: (@Sendable (Bool) -> Void)? = nil
     ) {
         if inline {
             let ok = applyBatchNow(what, resolveBundleID: resolveBundleID, postProcess: postProcess, operations: operations)

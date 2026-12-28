@@ -6,6 +6,8 @@
 // they are is Uninstall's to tell.
 //
 // Folders of Claude's are never touched here. Nothing starts while sessions are being moved or copied (FlowGate).
+//
+// The questions and the steps' order are the main actor's; the work itself (a program run, files moved) is done off it.
 
 import AppKit
 import AppLifecycle
@@ -25,7 +27,7 @@ enum AgentTrash {
     /// cl_audit.app is in the Trash (`app`) or gone (nil), and has stayed away for TrashWatch's wait: asks whether its data goes too. The
     /// question takes itself back when the app returns (`gone` says no), and only then does this return: go on as before. Either answer
     /// ends this process with 0, the agent unregistered. `before`: this process stops its own reads and writes.
-    static func offerTrashCleanup(app: URL?, gone: @escaping () -> Bool, before: @escaping () -> Void) {
+    @MainActor static func offerTrashCleanup(app: URL?, gone: @escaping @MainActor () -> Bool, before: @MainActor () -> Void) {
         var answer = ask(app: app, gone: gone)
         agentLog.log("trash: \(answer == .move ? "moving what belongs to cl_audit to the Trash" : answer == .keep ? "the data is kept" : "cl_audit is back", privacy: .public)")
         var stopped = false
@@ -70,7 +72,7 @@ enum AgentTrash {
 
     // MARK: the questions
 
-    private static func ask(app: URL?, gone: @escaping () -> Bool) -> Answer {
+    @MainActor private static func ask(app: URL?, gone: @escaping @MainActor () -> Bool) -> Answer {
         let apps = Installer.installed().count
         NSApp.setActivationPolicy(.accessory)
         NSApp.activate(ignoringOtherApps: true)
@@ -80,7 +82,7 @@ enum AgentTrash {
         a.addButton(withTitle: "Move Data to Trash")
         a.addButton(withTitle: "Keep Data")
         // (looked at twice a second while the question stands: Put Back or a new copy takes it away)
-        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in if !gone() { NSApp.abortModal() } }
+        let watch = Timer(timeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { if !gone() { NSApp.abortModal() } } }
         RunLoop.main.add(watch, forMode: .modalPanel)
         let said = a.runModal()
         watch.invalidate()
@@ -90,7 +92,7 @@ enum AgentTrash {
     }
 
     /// The first button of a note: true.
-    private static func say(_ title: String, _ text: String, _ buttons: String...) -> Bool {
+    @MainActor private static func say(_ title: String, _ text: String, _ buttons: String...) -> Bool {
         let a = NSAlert()
         a.messageText = title
         a.informativeText = text
@@ -98,13 +100,13 @@ enum AgentTrash {
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    private static func refused(_ why: String, gone: () -> Bool) -> Answer {
+    @MainActor private static func refused(_ why: String, gone: @MainActor () -> Bool) -> Answer {
         let again = say("cl_audit can't be uninstalled right now", why, "Try Again", "Keep Data")
         return !gone() ? .cameBack : again ? .move : .keep
     }
 
     /// What couldn't be moved. True: try again.
-    private static func sayProblem(_ why: String) -> Bool {
+    @MainActor private static func sayProblem(_ why: String) -> Bool {
         say("Some of cl_audit's data couldn't be moved to the Trash", why, "Try Again", "Done")
     }
 
@@ -157,7 +159,7 @@ enum AgentTrash {
     // MARK: by the agent itself
 
     /// Something still where it was, and why.
-    struct Left: Equatable {
+    struct Left: Equatable, Sendable {
         var what: String
         var url: URL
         var why: String
@@ -169,7 +171,7 @@ enum AgentTrash {
     }
 
     /// Everything, with another try as long as something is left and the person asks for it.
-    private static func moveOwn() {
+    @MainActor private static func moveOwn() {
         agentLog.log("trash clean-up: cl_audit's own program is gone too; the agent moves the data itself")
         var left = AppTrash.waited { await offMain { () -> [Left] in
             let apps = prepare()

@@ -13,7 +13,7 @@ extension DockTileMenu {
     /// profile and its numbers), the accounts then the actions. `windowOpen`: its Claude window runs; `appRunning`: the Dock
     /// icon app's own menu (Quit and keep is its own). Without the agent (`agentRuns` false: the Dock tile's) the actions, the
     /// agent's to do, are left out and the menu says so.
-    static func rows(_ e: AccountEntry, _ show: ProfileShow, windowOpen: Bool, agentRuns: Bool = true, appRunning: Bool = false,
+    @preconcurrency @MainActor static func rows(_ e: AccountEntry, _ show: ProfileShow, windowOpen: Bool, agentRuns: Bool = true, appRunning: Bool = false,
                      header: Bool = true, now: Date = Date()) -> [Row] {
         let p = e.pluginProfile
         return header ? dockRows(p, windowOpen: windowOpen, agentRuns: agentRuns, appRunning: appRunning)
@@ -29,7 +29,7 @@ extension DockTileMenu {
     /// The menu bar menu's accounts: the one in use ticked (with why its numbers aren't fresh, problemLine), in the split
     /// Terminal's account and the sign-in to the app's, each standby account, Sign in to another account…. `actions` false
     /// (no agent to do them): the account in use only.
-    static func accounts(_ e: AccountEntry, _ show: ProfileShow, actions: Bool = true, now: Date = Date()) -> [Row] {
+    @preconcurrency @MainActor static func accounts(_ e: AccountEntry, _ show: ProfileShow, actions: Bool = true, now: Date = Date()) -> [Row] {
         let d = show.display
         let listed = e.listed(by: show.view)                    // never the account in use on standby too
         // (in the split, and while a switch waits, Terminal's own account is listed but never offered: its numbers are the full ones)
@@ -81,14 +81,14 @@ extension DockTileMenu {
     // MARK: words
 
     /// Whether the row's address is hidden now (`blur`: a test override of the setting).
-    static func hidden(_ r: AddressRow, blur: Bool? = nil) -> Bool {
+    @preconcurrency @MainActor static func hidden(_ r: AddressRow, blur: Bool? = nil) -> Bool {
         AddressSettings.hides(r.address) && (blur ?? AddressPrivacy.shared.blur)
     }
 
     /// A row's words as plain text (a native item's title, the checks' lines): the address as it is, or "hidden address"
     /// while hidden (the menu bar draws a hidden one as the kit's account row, whose title this is). Only the address is cut to keep
     /// the row within 40 characters, never the words around it ("Sign Terminal in to …", " · Terminal").
-    static func words(_ r: AddressRow, blur: Bool? = nil) -> String {
+    @preconcurrency @MainActor static func words(_ r: AddressRow, blur: Bool? = nil) -> String {
         let shown = AddressSettings.words(r.address, blur: blur)
         let room = rowCharacters - r.prefix.count - r.suffix.count
         return r.prefix + (shown.count > room ? fit(shown, max: max(room, 9)) : shown) + r.suffix
@@ -96,7 +96,7 @@ extension DockTileMenu {
 
     /// The rows as plain lines, top to bottom (the checks read the menu this way): "✓ " before the ticked row, "▸" after a
     /// submenu's title and its rows indented.
-    static func lines(_ rows: [Row], blur: Bool? = nil) -> [String] {
+    @preconcurrency @MainActor static func lines(_ rows: [Row], blur: Bool? = nil) -> [String] {
         var out: [String] = []
         for row in rows {
             switch row {
@@ -115,19 +115,19 @@ extension DockTileMenu {
 
     /// The rows as an NSMenu (DockTileMenu.menu), its address rows drawn: `views`, a menu this process draws (the menu
     /// bar's), where a hidden address is the kit's row; false for a Dock menu (plain titles).
-    static func menu(_ rows: [Row], light: NSColor?, views: Bool, target: AnyObject, action: Selector) -> NSMenu {
+    @preconcurrency @MainActor static func menu(_ rows: [Row], light: NSColor?, views: Bool, target: AnyObject, action: Selector) -> NSMenu {
         menu(rows, light: light, target: target, action: action) { item($0, views: views, target: target, action: action) }
     }
 
     /// The rows' items added to `m` (the menu bar's menu adds them under its own row), its address rows drawn as `menu` does.
-    static func add(_ rows: [Row], to m: NSMenu, light: NSColor?, views: Bool, target: AnyObject, action: Selector) {
+    @preconcurrency @MainActor static func add(_ rows: [Row], to m: NSMenu, light: NSColor?, views: Bool, target: AnyObject, action: Selector) {
         add(rows, to: m, light: light, target: target, action: action) { item($0, views: views, target: target, action: action) }
     }
 
     /// An address row's item: the kit's account row (MenuRows' MenuAccountRowView) while its address is hidden in a menu this
     /// process draws, else a native item titled with its words. The account in use is ticked and enabled (so it doesn't read
     /// as broken); choosing it does nothing unless it has an act.
-    static func item(_ r: AddressRow, views: Bool, target: AnyObject, action: Selector) -> NSMenuItem {
+    @preconcurrency @MainActor static func item(_ r: AddressRow, views: Bool, target: AnyObject, action: Selector) -> NSMenuItem {
         let what = r.act.map { object($0, r.target) }
         let i: NSMenuItem
         if views, hidden(r) {

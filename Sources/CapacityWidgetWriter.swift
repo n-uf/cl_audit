@@ -33,7 +33,7 @@ import Foundation
 import ProfileCore
 import Runs
 
-final class CapacityWidgetWriter {
+final class CapacityWidgetWriter: Sendable {
     static let fileName = PublicSummaries.capacityName
     /// The widget's kind (Widget/Widget.swift).
     static let kind = CapacityWidgetFile.widgetKind
@@ -45,13 +45,12 @@ final class CapacityWidgetWriter {
     static let historyDays = 8.0
 
     private let folder: URL
-    private let defaults: UserDefaults
-    private let gather: () -> [Capacity.ProfileInput]
-    private let blur: () -> Bool
-    private let clock: () -> Date
+    private let gather: @Sendable () -> [Capacity.ProfileInput]
+    private let blur: @Sendable () -> Bool
+    private let clock: @Sendable () -> Date
     private let calendar: Calendar
     private let locale: Locale
-    private let ask: () -> Void
+    private let ask: @Sendable () -> Void
     private let background: Bool
     /// What it works out is handed on to the menu bar item too (CapacityGathering): one gathering, one model, two places that draw it.
     private let share: CapacityGathering?
@@ -59,30 +58,40 @@ final class CapacityWidgetWriter {
     private let askGap: TimeInterval
     private let queue = DispatchQueue(label: "local.usage-n-uf.capacity-widget", qos: .utility)
 
-    // all of these on the main thread
-    private var lastSignature: Int?
-    private var lastFrames: [CapacityWidgetFrame]?
-    private var lastPrefsData: Data?
-    private var lastRun = Date.distantPast
-    private var lastWritten = Date.distantPast
-    private var running = false, again = false, againForced = false, againRefresh = false
-    private var trailing: DispatchWorkItem?
-    private var lastAskedDigest: Int?
-    private var pendingDigest: Int?
-    private var lastAsk = Date.distantPast
-    private var askTrailing: DispatchWorkItem?
+    /// What changes: decided and set on the main thread only (the work on `queue` takes what it needs along, and its answer comes back there).
+    private struct Fields {
+        var defaults: UserDefaults
+        var lastSignature: Int?
+        var lastFrames: [CapacityWidgetFrame]?
+        var lastPrefsData: Data?
+        var lastRun = Date.distantPast
+        var lastWritten = Date.distantPast
+        var running = false, again = false, againForced = false, againRefresh = false
+        var trailing: DispatchWorkItem?
+        var lastAskedDigest: Int?
+        var pendingDigest: Int?
+        var lastAsk = Date.distantPast
+        var askTrailing: DispatchWorkItem?
+        var runs = 0, writes = 0, asks = 0
+    }
+    private let fields: LockedFields<Fields>
     /// How many times the model was worked out, the file written, a redraw asked for (seams for the checks).
-    private(set) var runs = 0, writes = 0, asks = 0
+    var runs: Int { fields.runs }
+    var writes: Int { fields.writes }
+    var asks: Int { fields.asks }
 
     /// `folder`: the agent's (a check passes its own); `defaults`: the app's preferences (the capacity and billing choices);
     /// `gather`, `blur`, `clock`, `calendar`, `locale` and `ask` are seams; `background`: off the main thread (the agent), or at once (a check).
+    /// (`blur`, `clock` and `ask` are called on the main thread, `gather` where the work is done.)
+    @preconcurrency
     init(folder: URL = AppPlaces.folder, defaults: UserDefaults = CapacityPrefsStore.defaults,
-         gather: @escaping () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) },
-         blur: @escaping () -> Bool, clock: @escaping () -> Date = { Date() },
+         gather: @escaping @Sendable () -> [Capacity.ProfileInput] = { Capacity.inputs(Store.load()) },
+         blur: @escaping @Sendable () -> Bool, clock: @escaping @Sendable () -> Date = { Date() },
          calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent,
-         ask: @escaping () -> Void = CapacityWidgetWriter.askMacOS, background: Bool = true, share: CapacityGathering? = nil,
+         ask: @escaping @Sendable () -> Void = { CapacityWidgetWriter.askMacOS() }, background: Bool = true, share: CapacityGathering? = nil,
          minGap: TimeInterval = 20, askGap: TimeInterval = 300) {
-        self.folder = folder; self.defaults = defaults; self.gather = gather; self.blur = blur; self.clock = clock
+        fields = LockedFields(Fields(defaults: defaults))
+        self.folder = folder; self.gather = gather; self.blur = blur; self.clock = clock
         self.calendar = calendar; self.locale = locale; self.ask = ask; self.background = background; self.share = share
         self.minGap = minGap; self.askGap = askGap
     }
@@ -91,7 +100,7 @@ final class CapacityWidgetWriter {
 
     /// The agent starts: what is there is looked at once, and the file made whatever its age (it may be from an older run).
     func start() {
-        lastPrefsData = defaults.data(forKey: CapacityPrefsStore.key)
+        fields.lastPrefsData = fields.defaults.data(forKey: CapacityPrefsStore.key)
         request(force: false, refresh: true)
     }
 
@@ -108,34 +117,37 @@ final class CapacityWidgetWriter {
     /// process), the file is made again once an hour whatever changed, and a quiet quarter of an hour still looks once (a note missed is not
     /// a number left old for long).
     func beat() {
-        let data = defaults.data(forKey: CapacityPrefsStore.key)
-        if data != lastPrefsData { lastPrefsData = data; request(force: false, refresh: false); return }
-        let now = clock()
-        if now.timeIntervalSince(lastWritten) >= Self.refreshEvery || now.timeIntervalSince(lastWritten) < -60 { request(force: false, refresh: true); return }
-        if now.timeIntervalSince(lastRun) > 15 * 60 { request(force: false, refresh: false) }
+        let data = fields.defaults.data(forKey: CapacityPrefsStore.key)
+        if data != fields.lastPrefsData { fields.lastPrefsData = data; request(force: false, refresh: false); return }
+        let now = clock(), written = now.timeIntervalSince(fields.lastWritten)
+        if written >= Self.refreshEvery || written < -60 { request(force: false, refresh: true); return }
+        if now.timeIntervalSince(fields.lastRun) > 15 * 60 { request(force: false, refresh: false) }
     }
 
     private func request(force: Bool, refresh: Bool) {
-        if running { again = true; againForced = againForced || force; againRefresh = againRefresh || refresh; return }
-        let since = clock().timeIntervalSince(lastRun)
+        if fields.running {
+            fields.again = true; fields.againForced = fields.againForced || force; fields.againRefresh = fields.againRefresh || refresh
+            return
+        }
+        let since = clock().timeIntervalSince(fields.lastRun)
         let wait = force ? 0 : minGap - since
         if wait > 0 && since >= 0 {
             // (what was asked for isn't dropped: one more look when the gap is over)
-            againRefresh = againRefresh || refresh
-            guard trailing == nil else { return }
+            fields.againRefresh = fields.againRefresh || refresh
+            guard fields.trailing == nil else { return }
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
-                self.trailing = nil
-                let r = self.againRefresh; self.againRefresh = false
+                self.fields.trailing = nil
+                let r = self.fields.againRefresh; self.fields.againRefresh = false
                 self.request(force: false, refresh: r)
             }
-            trailing = item
+            fields.trailing = item
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, wait), execute: item)
             return
         }
-        trailing?.cancel(); trailing = nil
-        run(force: force, refresh: refresh || againRefresh)
-        againRefresh = false
+        fields.trailing?.cancel(); fields.trailing = nil
+        run(force: force, refresh: refresh || fields.againRefresh)
+        fields.againRefresh = false
     }
 
     // MARK: what goes into the file
@@ -211,14 +223,14 @@ final class CapacityWidgetWriter {
     // MARK: one run
 
     private func run(force: Bool, refresh: Bool) {
-        running = true; runs += 1
+        fields.running = true; fields.runs += 1
         let now = clock(), prefsBlur = blur()
-        lastRun = now
-        let known = lastSignature
-        let cal = calendar, loc = locale, gather = self.gather, defaults = self.defaults
-        let work: () -> (Int, [Capacity.Model], CapacityPrefs)? = {
+        fields.lastRun = now
+        let known = fields.lastSignature
+        let cal = calendar, loc = locale, gather = self.gather, fields = self.fields
+        let work: @Sendable () -> (Int, [Capacity.Model], CapacityPrefs)? = {
             let ins = Self.trimmed(gather(), now: now)
-            let prefs = CapacityPrefsStore.load(defaults)
+            let prefs = CapacityPrefsStore.load(fields.defaults)
             let sig = Self.signature(ins, prefs: prefs, blur: prefsBlur, calendar: cal, locale: loc)
             if !force && !refresh && sig == known { return nil }
             return (sig, CapacityWidgetBuilder.models(ins, prefs: prefs, now: now, calendar: cal), prefs)
@@ -235,17 +247,21 @@ final class CapacityWidgetWriter {
 
     private func finish(_ out: (Int, [Capacity.Model], CapacityPrefs)?, now: Date, blur: Bool, force: Bool, refresh: Bool) {
         defer {
-            running = false
-            if again { let f = againForced, r = againRefresh; again = false; againForced = false; againRefresh = false; request(force: f, refresh: r) }
+            fields.running = false
+            if fields.again {
+                let f = fields.againForced, r = fields.againRefresh
+                fields.again = false; fields.againForced = false; fields.againRefresh = false
+                request(force: f, refresh: r)
+            }
         }
         guard let (sig, models, prefs) = out else { return }
         // (the models hold names as they are; whoever draws them says a name by the setting it sees then)
-        share?.publish(models)
+        if let share { MainActor.assumeIsolated { share.publish(models) } }
         // Show emails turned off (or on) while this was made: a file made with the old setting is never written; it is made again
-        if blur != self.blur() { again = true; againForced = true; return }
+        if blur != self.blur() { fields.again = true; fields.againForced = true; return }
         let file = CapacityWidgetBuilder.file(models, prefs: prefs, blur: blur, calendar: calendar, locale: locale, written: now)
         // (the same moments' words as the last file, and nothing that makes it due: nothing to say again)
-        if !force && !refresh, let last = lastFrames, last == file.frames { lastSignature = sig; return }
+        if !force && !refresh, let last = fields.lastFrames, last == file.frames { fields.lastSignature = sig; return }
         guard let data = file.encoded() else { fail("the file couldn't be encoded"); return }
         do {
             try Self.write(data, folder: folder)
@@ -253,8 +269,8 @@ final class CapacityWidgetWriter {
             fail("the file couldn't be written: \(PlainWords.why(error))")
             return                                   // (the signature stays: the next look tries again)
         }
-        writes += 1
-        lastWritten = now; lastSignature = sig; lastFrames = file.frames
+        fields.writes += 1
+        fields.lastWritten = now; fields.lastSignature = sig; fields.lastFrames = file.frames
         if let first = file.frames.first { maybeAsk(Self.digest(first), now: now, forced: force) }
     }
 
@@ -297,23 +313,23 @@ final class CapacityWidgetWriter {
     private func maybeAsk(_ digest: Int, now: Date, forced: Bool) {
         // (a change of Show emails asks whatever the digest says: a hidden name may be nowhere in what is drawn, and the widget still
         // draws from a file that was made again)
-        guard forced || digest != lastAskedDigest else { return }
-        pendingDigest = digest
-        let since = now.timeIntervalSince(lastAsk)
+        guard forced || digest != fields.lastAskedDigest else { return }
+        fields.pendingDigest = digest
+        let since = now.timeIntervalSince(fields.lastAsk)
         if forced || since >= askGap || since < 0 { doAsk(now: now); return }
-        guard askTrailing == nil else { return }
+        guard fields.askTrailing == nil else { return }
         let item = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.askTrailing = nil
-            if self.pendingDigest != self.lastAskedDigest { self.doAsk(now: self.clock()) }
+            self.fields.askTrailing = nil
+            if self.fields.pendingDigest != self.fields.lastAskedDigest { self.doAsk(now: self.clock()) }
         }
-        askTrailing = item
+        fields.askTrailing = item
         DispatchQueue.main.asyncAfter(deadline: .now() + max(1, askGap - since), execute: item)
     }
 
     private func doAsk(now: Date) {
-        askTrailing?.cancel(); askTrailing = nil
-        lastAsk = now; lastAskedDigest = pendingDigest; asks += 1
+        fields.askTrailing?.cancel(); fields.askTrailing = nil
+        fields.lastAsk = now; fields.lastAskedDigest = fields.pendingDigest; fields.asks += 1
         ask()
     }
 
