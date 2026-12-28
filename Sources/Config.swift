@@ -89,34 +89,66 @@ enum Store {
         let file: ConfigFile
     }
 
+    private struct CacheState: Sendable {
+        var held: Held?
+        var decodes = 0
+        /// Moves on each time something is held or forgotten: a read that began before then doesn't hold what it read.
+        var epoch: UInt64 = 0
+    }
+
     /// The lock guards only this: a file is looked at, read and decoded outside it, and what is replaced is let go of outside it.
-    private static let cache = OSAllocatedUnfairLock<(held: Held?, decodes: Int)>(initialState: (nil, 0))
+    private static let cache = OSAllocatedUnfairLock<CacheState>(initialState: CacheState())
 
     /// The file read and decoded through one descriptor, so the state it is held under is that of the very bytes decoded (one
-    /// written over it meanwhile is another state: the next look reads that). Opened non-blocking: a FIFO in its place says
-    /// nothing, it doesn't hang the reader.
+    /// written over it meanwhile is another state: the next look reads that). Bytes read while the file changed are given but not
+    /// held, and neither are those of a read that another store or `forget` overtook. Opened non-blocking: a FIFO in its place
+    /// says nothing, it doesn't hang the reader.
     private static func decodeFile(_ path: String) -> ConfigFile? {
+        let startEpoch = cache.withLock { $0.epoch }
         let fd = Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { forget(path); return nil }
         defer { _ = Darwin.close(fd) }
         var st = Darwin.stat()
         guard Darwin.fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
-              let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd(),
+              let data = readAll(fd),
               let file = try? JSONDecoder().decode(ConfigFile.self, from: data) else { forget(path); return nil }
-        let held = Held(generation: Generation(path: path, st), file: file)
+        let generation = Generation(path: path, st)
+        var after = Darwin.stat()
+        let stable = Darwin.fstat(fd, &after) == 0 && Generation(path: path, after) == generation
+            && st.st_size >= 0 && Int64(data.count) == st.st_size
+        let next = Held(generation: generation, file: file)
         let old = cache.withLock { now -> Held? in
-            let was = now.held
-            now.held = held
             now.decodes += 1
+            guard now.epoch == startEpoch, stable else { return nil }
+            let was = now.held
+            now.held = next
+            now.epoch &+= 1
             return was
         }
-        withExtendedLifetime(old) {}
+        withExtendedLifetime((old, next)) {}
         return file
+    }
+
+    /// Everything from `fd` to its end, or nil when it can't be read. Only an interrupted call is tried again: any other error,
+    /// "would block" among them, gives up, so this never spins.
+    private static func readAll(_ fd: Int32) -> Data? {
+        var data = Data()
+        var chunk = [UInt8](repeating: 0, count: 32 * 1024)
+        while true {
+            let n = Darwin.read(fd, &chunk, chunk.count)
+            if n == 0 { return data }
+            if n < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            data.append(contentsOf: chunk[..<n])
+        }
     }
 
     /// Lets go of what is held of the file at `path`.
     private static func forget(_ path: String) {
         let old = cache.withLock { now -> Held? in
+            now.epoch &+= 1
             guard let was = now.held, was.generation.path == path else { return nil }
             now.held = nil
             return was
