@@ -1046,6 +1046,92 @@ do {
         put(Store.configURL.path, "{ not json")
         check(AgentRules.removeUnlessWanted(id, app) == .wanted && there(app.path), "nor is it taken away on a file that can't be read")
     }
+
+    // Several switches turned together: the Dock is written and restarted once each way
+    let leftApp = URL(fileURLWithPath: "/Applications/Left.app"), rightApp = URL(fileURLWithPath: "/Applications/Right.app")
+    let left = DockManager.tile(leftApp), right = DockManager.tile(rightApp)
+    var writes = 0, restarts = 0
+    DockWriter.backend = DockWriter.Backend(read: { dock }, write: { dock = $0; writes += 1 }, restart: { restarts += 1 })
+    func order() -> [String] { dock.pinned.compactMap(DockManager.path) }
+    func profiles(_ ids: [String], on: Bool) -> [AccountEntry] {
+        ids.map {
+            var e = AccountEntry(id: $0, name: $0, label: $0.uppercased(), configDir: "~/.claude-\($0)")
+            e.iconHidden = !on
+            return e
+        }
+    }
+    func install(_ list: [AccountEntry]) {
+        for e in list {
+            let app = Installer.appURL(e)
+            put(app.path + "/Contents/keep.txt")
+            try! (["CFBundleIdentifier": Installer.bundleID(e), "UsageAccountID": e.id] as NSDictionary)
+                .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        }
+    }
+    // 11h. on, off, and one of them back on before the write
+    do {
+        try? fm.removeItem(at: apps)
+        let ids = ["batch-a", "batch-b", "batch-c"]
+        let offs = profiles(ids, on: false), ons = profiles(ids, on: true)
+        let bundles = ons.map(Installer.appURL), keys = bundles.map(DockManager.key)
+        dock = DockWriter.Lists(pinned: [left, right], recent: [])
+        save(offs)
+        let taker = Taker([.removed])
+        var launched: [String] = []
+        let rules = AgentRules(defaults: d, removeDockApp: { taker.take($0, $1) }, takeAwayRetry: 60,
+                               pinWait: 0, launchDock: { launched.append($0.path) })
+        install(ons)            // cl_audit makes them
+        // each remembers the one before it, which comes back in the same batch
+        for (i, place) in ([DockManager.key(leftApp)] + keys.dropLast()).enumerated() { d.set(place, forKey: "dockPlace.\(ids[i])") }
+        let allPinned = [DockManager.key(leftApp)] + keys + [DockManager.key(rightApp)]
+        say(rules, ons)
+        check(writes == 1 && restarts == 1, "three turned on: one Dock write and one restart (writes=\(writes), restarts=\(restarts))")
+        check(order() == allPinned, "…all three pinned in their places: \(order())")
+        check(rules.pinning.isEmpty && launched == bundles.map(\.path), "…none still being pinned, and each started once")
+
+        writes = 0; restarts = 0
+        say(rules, offs); spin { taker.calls.count == 3 && rules.removing.isEmpty }
+        check(writes == 1 && restarts == 1, "three turned off: one Dock write and one restart (writes=\(writes), restarts=\(restarts))")
+        check(order() == [leftApp, rightApp].map(DockManager.key), "…all three unpinned: \(order())")
+        check(taker.calls.count == 3 && Set(taker.calls.map(\.id)) == Set(ids) && taker.calls.allSatisfy { !$0.main } && rules.removing.isEmpty,
+              "…and all three apps taken away, off the main thread (\(taker.calls.map(\.id)))")
+        check(ids.map { d.string(forKey: "dockPlace.\($0)") } == [DockManager.key(leftApp)] + keys.dropLast(),
+              "…each place remembered as it was before any of them went")
+
+        say(rules, ons)
+        check(order() == allPinned, "on again: back where they were")
+        // the lock held by another writer, so the write for the three waits while one is turned on again
+        DockWriter.inline = false; DockWriter.lockWait = 30
+        let holder = Darwin.open(DockWriter.lockURL.path, O_RDWR | O_CREAT, 0o600)
+        check(holder >= 0 && flock(holder, LOCK_EX | LOCK_NB) == 0, "another one holds the Dock's lock")
+        writes = 0; restarts = 0
+        say(rules, offs)
+        check(rules.removing == Set(ids) && writes == 0, "three being removed, nothing written yet")
+        say(rules, [ons[0], offs[1], offs[2]])
+        check(rules.removing == Set(ids.dropFirst()), "one turned on meanwhile is no longer being removed")
+        flock(holder, LOCK_UN); close(holder)
+        spin(20) { taker.calls.count == 5 && rules.removing.isEmpty }
+        spin(0.3)
+        DockWriter.inline = true; DockWriter.lockWait = 0.2
+        check(writes == 1 && restarts == 1 && order() == [DockManager.key(leftApp), keys[0], DockManager.key(rightApp)],
+              "the other two go in one write, and it stays pinned (writes=\(writes), restarts=\(restarts), \(order()))")
+        check(taker.calls.count == 5 && Set(taker.calls.dropFirst(3).map(\.id)) == Set(ids.dropFirst()) && rules.removing.isEmpty,
+              "…its app is left, and only the other two are taken away (\(taker.calls.map(\.id)))")
+    }
+    // 11i. several found off when the agent starts
+    do {
+        try? fm.removeItem(at: apps)
+        let ids = ["tidy-a", "tidy-b", "tidy-c"], offs = profiles(ids, on: false)
+        install(offs)
+        dock = DockWriter.Lists(pinned: [left] + offs.map { DockManager.tile(Installer.appURL($0)) } + [right], recent: [])
+        save(offs)
+        writes = 0; restarts = 0
+        let taker = Taker([.removed])
+        let rules = AgentRules(defaults: d, removeDockApp: { taker.take($0, $1) }, takeAwayRetry: 60, pinWait: 0, launchDock: { _ in })
+        spin { taker.calls.count == 3 && rules.removing.isEmpty }
+        check(writes == 1 && restarts == 1 && order() == [leftApp, rightApp].map(DockManager.key) && Set(taker.calls.map(\.id)) == Set(ids),
+              "off when the agent starts: all three go with one Dock write (writes=\(writes), restarts=\(restarts))")
+    }
 }
 
 // MARK: 12. the clean-up once more, the data folder already gone (last: it closes this process's writers for good)

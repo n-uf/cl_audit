@@ -4067,6 +4067,60 @@ do {
         check(DockManager.key(nonExistentTmp) == expected && DockManager.path(tileTmp) == expected && expected == "tmp/nonexistent-dock-check/myapp.app",
               "DockManager.key and DockManager.path use lexical normalization matching DockPath.key without resolving /tmp symlink (\(DockManager.key(nonExistentTmp)))")
     }
+
+    // 33e. Several icons at once: DockManager.pinBatch / unpinBatch are one write and one restart
+    do {
+        let bundles = dockLock.deletingLastPathComponent().appendingPathComponent("apps")
+        /// An app folder that says whose Dock icon it is (no bundle id: no preference of its own is written).
+        func iconApp(_ name: String, id: String) -> URL {
+            let app = bundles.appendingPathComponent("cl_audit \(name).app")
+            try! fm.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+            (["UsageAccountID": id] as NSDictionary).write(to: app.appendingPathComponent("Contents/Info.plist"), atomically: true)
+            return app
+        }
+        var lists = DockWriter.Lists(pinned: [], recent: [])
+        var writes = 0, restarts = 0
+        DockWriter.backend = DockWriter.Backend(read: { lists }, write: { lists = $0; writes += 1 }, restart: { restarts += 1 })
+        func count(from pinned: [[String: Any]], recent: [[String: Any]] = []) {
+            lists = DockWriter.Lists(pinned: pinned, recent: recent); writes = 0; restarts = 0
+        }
+        let seated = iconApp("Seated", id: "seated")
+        let third = URL(fileURLWithPath: "/Applications/Third.app")
+
+        // B is given before the neighbour it remembers, which is pinned in the same batch
+        count(from: [stampedTile(otherURL, guid: 10), stampedTile(seated, guid: 11), stampedTile(third, guid: 12)])
+        DockManager.pinBatch([.init(app: appB, after: appA.path), .init(app: appA, after: nil), .init(app: appC, after: nil)], wait: 0)
+        let order = lists.pinned.compactMap(DockManager.path)
+        check(writes == 1 && restarts == 1, "pinBatch of three apps is one write and one restart (writes=\(writes), restarts=\(restarts))")
+        check(order == [otherURL, seated, appA, appB, appC, third].map(DockManager.key),
+              "pinBatch chains a neighbour from the same batch and puts the rest after the other icons: \(order)")
+        check(lists.pinned.first?["GUID"] as? Int == 10 && lists.pinned.last?["GUID"] as? Int == 12,
+              "pinBatch leaves third-party tiles as they were")
+
+        let flipped = iconApp("Flipped", id: "flipped")
+        var switched = AccountEntry(id: "flipped", name: "Flipped", label: "FLIP", configDir: "~/.claude-flipped")
+        try! Store.save([switched])
+        let requests = [appA, flipped, appC].map { DockManager.PinRequest(app: $0, after: nil) }
+        switched.iconHidden = true
+        try! Store.save([switched])          // turned off before the batch runs
+        count(from: [stampedTile(otherURL, guid: 10)])
+        DockManager.pinBatch(requests, wait: 0)
+        let kept = lists.pinned.compactMap(DockManager.path)
+        check(writes == 1 && restarts == 1 && kept == [otherURL, appA, appC].map(DockManager.key),
+              "pinBatch leaves out an app no longer wanted and pins the others in one write: \(kept)")
+        try? fm.removeItem(at: Store.configURL)
+
+        count(from: [stampedTile(otherURL, guid: 10), stampedTile(appA, guid: 11), stampedTile(appB, guid: 12), stampedTile(third, guid: 13)],
+              recent: [stampedTile(appC, guid: 14), stampedTile(otherURL, guid: 15), stampedTile(appA, guid: 16)])
+        var told = 0
+        DockManager.unpinBatch([appA, appB, appC]) { told += 1 }
+        let left = lists.pinned.compactMap(DockManager.path), recent = lists.recent.compactMap(DockManager.path)
+        check(writes == 1 && restarts == 1 && told == 1, "unpinBatch of three apps is one write and one restart (writes=\(writes), restarts=\(restarts))")
+        check(left == [otherURL, third].map(DockManager.key) && recent == [DockManager.key(otherURL)],
+              "unpinBatch takes all three out of the pins and the recent apps: \(left), \(recent)")
+        check(lists.pinned.compactMap { $0["GUID"] as? Int } == [10, 13] && lists.recent.first?["GUID"] as? Int == 15,
+              "unpinBatch leaves third-party tiles as they were")
+    }
 }
 
 print("checks: \(passed) passed, \(failed) failed")

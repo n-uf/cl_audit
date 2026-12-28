@@ -17,7 +17,7 @@
 //   agent records that, through the one locked write of the profiles file. A Dock that can't be read, is empty or lost
 //   several of them at once turns none off (DockFollow).
 // None of this touches the usage: the agent reads it for every enabled profile, always. Starting or quitting a Dock icon
-// never restarts the Dock; only a pin or unpin does, once, through DockWriter.
+// never restarts the Dock; only a pin or unpin does, once, through DockWriter (once for all the switches turned together).
 //
 // While the Dock draws a profile's tile itself (its Dock tile plug-in's heartbeat, TileTracker in DockTile.swift), the
 // rules above start no Dock icon app: the tile shows the usage, and the app runs only when you start it (a click). One the
@@ -53,7 +53,7 @@ final class AgentRules {
     private var gaveUpAt: [String: Date] = [:]          // the ones given up: tidy leaves them alone for a while
     static let maxTakeAwayAttempts = 5
     private static let restAfterGivingUp: TimeInterval = 3600
-    private var pinning: Set<String> = []
+    private(set) var pinning: Set<String> = []      // the ones whose pin is under way
     private var follow = DockFollow()                   // what the last looks at the Dock saw
     private var quietAt: [String: Date] = [:]           // a Dock icon asked to quit without its window
     private var seeded = false
@@ -72,14 +72,20 @@ final class AgentRules {
     /// Takes a profile's Dock icon app away; called off the main thread. The wait before another try. (A check hands in its own.)
     private let removeDockApp: @Sendable (_ id: String, _ app: URL) -> DockAppRemovalOutcome
     private let takeAwayRetry: TimeInterval
+    /// The wait for the Dock to settle before pinning, and how a Dock icon app is opened. (A check hands in its own.)
+    private let pinWait: TimeInterval
+    private let launchDock: (URL) -> Void
 
     init(defaults: UserDefaults, iconApp: @escaping (AccountEntry) -> NSRunningApplication? = Installer.iconApp,
          removeDockApp: @escaping @Sendable (_ id: String, _ app: URL) -> DockAppRemovalOutcome = AgentRules.removeUnlessWanted,
-         takeAwayRetry: TimeInterval = 30) {
+         takeAwayRetry: TimeInterval = 30, pinWait: TimeInterval = 4,
+         launchDock: @escaping (URL) -> Void = { Installer.run("/usr/bin/open", ["-g", $0.path, "--args", "--no-follow"]) }) {
         self.defaults = defaults
         self.iconApp = iconApp
         self.removeDockApp = removeDockApp
         self.takeAwayRetry = takeAwayRetry
+        self.pinWait = pinWait
+        self.launchDock = launchDock
         loginAt = Self.consoleLoginTime()
         let stored = defaults.double(forKey: "loginSession")
         // a new login session (not a restart of the agent within one); the very first run counts only right after
@@ -316,7 +322,7 @@ final class AgentRules {
         agentLog.log("agent: \(e.id, privacy: .public): starting its Dock icon (\(reason, privacy: .public))")
         startedByAgent[e.id] = Date()
         actions[e.id] = AgentAction(kind: .dockStarts, at: Date())
-        Installer.run("/usr/bin/open", ["-g", app.path, "--args", "--no-follow"])
+        launchDock(app)
     }
 
     // MARK: the Dock draws the tiles
@@ -368,7 +374,7 @@ final class AgentRules {
 
     /// Asks a Dock icon to quit without its window, waits for it (up to 3 s, then forced) and calls `done`, without
     /// holding up the main thread.
-    private func quitQuietly(_ e: AccountEntry, then done: @escaping () -> Void) {
+    private func quitQuietly(_ e: AccountEntry, then done: @escaping @MainActor () -> Void) {
         let apps = Installer.running(e)
         guard !apps.isEmpty else { done(); return }
         quietAt[e.id] = Date()
@@ -387,6 +393,9 @@ final class AgentRules {
     /// Usage in the Dock turned on or off (in cl_audit, or by dragging the icon): quit and unpin, or pin and start.
     /// A new profile's Dock icon is pinned after the other cl_audit icons once cl_audit has installed it.
     private func applyDockSwitches() {
+        // switches turned together are one Dock write each way
+        var toPin: [(id: String, request: DockManager.PinRequest)] = []
+        var toRemove: [AccountEntry] = []
         for e in accounts {
             let on = e.runs.dockIcon, app = Installer.appURL(e)
             let exists = FileManager.default.fileExists(atPath: app.path)
@@ -400,16 +409,23 @@ final class AgentRules {
                 agentLog.log("agent: \(e.id, privacy: .public): Usage in the Dock on, pinning \(place == nil ? "after the other icons" : "in its place", privacy: .public) and starting")
                 pinning.insert(e.id)
                 DockTile.setWindowOpen(e.id, lastOpen[e.id] ?? false)
-                DockManager.pinInBackground(app, after: place) { [weak self] in
-                    MainActor.assumeIsolated { self?.pinning.remove(e.id); self?.tiles.ready(e.id) }
-                }
+                toPin.append((e.id, DockManager.PinRequest(app: app, after: place)))
                 startDock(e, reason: "Usage in the Dock on")
             } else {
                 lastDock[e.id] = false
                 agentLog.log("agent: \(e.id, privacy: .public): Usage in the Dock off")
-                removeApp(e)
+                toRemove.append(e)
             }
         }
+        if !toPin.isEmpty {
+            let pinned = toPin.map(\.id)
+            DockManager.pinBatchInBackground(toPin.map(\.request), wait: pinWait) { [weak self] in
+                MainActor.assumeIsolated {
+                    for id in pinned { self?.pinning.remove(id); self?.tiles.ready(id) }
+                }
+            }
+        }
+        if !toRemove.isEmpty { removeApps(toRemove) }
         let ids = Set(accounts.map(\.id))
         lastDock = lastDock.filter { ids.contains($0.key) }
         lastOpen = lastOpen.filter { ids.contains($0.key) }
@@ -417,18 +433,39 @@ final class AgentRules {
         for id in removing.union(gaveUpAt.keys) where !ids.contains(id) { callOffTakeAway(id) }
     }
 
+    private func removeApp(_ e: AccountEntry) { removeApps([e]) }
+
     /// Usage in the Dock off: its place in the Dock remembered, the Dock icon quit (its window left alone), unpinned
     /// in one Dock write, and its app removed with what macOS keeps for it. Turned back on meanwhile, it stays.
-    private func removeApp(_ e: AccountEntry) {
-        let app = Installer.appURL(e)
-        guard FileManager.default.fileExists(atPath: app.path), !removing.contains(e.id) else { return }
-        let gen = callOffTakeAway(e.id)
-        removing.insert(e.id)
-        if let p = DockManager.place(of: app) { defaults.set(p, forKey: "dockPlace.\(e.id)") }
-        agentLog.log("agent: \(e.id, privacy: .public): quitting, unpinning and removing its Dock icon app")
-        quitQuietly(e) { [weak self] in
-            guard let self, self.takeAwayGen[e.id] == gen else { return }
-            DockManager.unpin(app) { [weak self] in MainActor.assumeIsolated { self?.takeAway(e.id, gen: gen, attempt: 1) } }
+    /// Several at once quit side by side, and the last one gone starts the one write for all of them.
+    private func removeApps(_ list: [AccountEntry]) {
+        var seen: Set<String> = []
+        let taken = list.filter {
+            FileManager.default.fileExists(atPath: Installer.appURL($0).path) && !removing.contains($0.id) && seen.insert($0.id).inserted
+        }
+        guard !taken.isEmpty else { return }
+        // (every place is read here, before any pin goes: a neighbour that goes too is still there to be named)
+        let batch: [(entry: AccountEntry, app: URL, gen: UInt64)] = taken.map { e in
+            let app = Installer.appURL(e)
+            if let p = DockManager.place(of: app) { defaults.set(p, forKey: "dockPlace.\(e.id)") }
+            let gen = callOffTakeAway(e.id)
+            removing.insert(e.id)
+            agentLog.log("agent: \(e.id, privacy: .public): quitting, unpinning and removing its Dock icon app")
+            return (e, app, gen)
+        }
+        var quitting = batch.count
+        for item in batch {
+            quitQuietly(item.entry) { [weak self] in
+                quitting -= 1
+                guard quitting == 0, let self else { return }
+                let stillValid = batch.filter { self.takeAwayGen[$0.entry.id] == $0.gen }
+                guard !stillValid.isEmpty else { return }
+                DockManager.unpinBatch(stillValid.map(\.app)) { [weak self] in
+                    MainActor.assumeIsolated {
+                        for item in stillValid { self?.takeAway(item.entry.id, gen: item.gen, attempt: 1) }
+                    }
+                }
+            }
         }
     }
 
@@ -520,12 +557,14 @@ final class AgentRules {
     /// removed is left for an hour, or until its switch is used: this look comes every 30 s.
     private func tidy() {
         guard let fresh = Store.loadChecked() else { return }
+        var toRemove: [AccountEntry] = []
         for e in fresh where !e.runs.dockIcon {
             if let at = gaveUpAt[e.id], abs(Date().timeIntervalSince(at)) < Self.restAfterGivingUp { continue }
             let app = Installer.appURL(e)
             guard FileManager.default.fileExists(atPath: app.path), !DockManager.changing(app) else { continue }
-            removeApp(e)
+            toRemove.append(e)
         }
+        removeApps(toRemove)
     }
 
     // MARK: the login session
