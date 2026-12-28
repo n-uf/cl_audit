@@ -7,7 +7,7 @@ final class NoticeTokens {
     private var held: [(center: NotificationCenter, token: NSObjectProtocol)] = []
 
     /// Hears `name` on the main queue, from `center`, for as long as this lives. `heard` runs on the main thread.
-    func hear(_ name: Notification.Name, from center: NotificationCenter, object: Any? = nil, _ heard: @escaping @MainActor @Sendable () -> Void) {
+    @MainActor func hear(_ name: Notification.Name, from center: NotificationCenter, object: Any? = nil, _ heard: @escaping @MainActor @Sendable () -> Void) {
         held.append((center, center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { heard() } }))
     }
 

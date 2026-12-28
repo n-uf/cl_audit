@@ -353,9 +353,9 @@ final class ManagerUI {
     func watchSwitch() {
         guard switchWatchTimer == nil else { return }
         // in the common modes, so it keeps looking while a menu is open
-        let t = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: 1.5, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
             MainActor.assumeIsolated {
-                guard let self else { return }
                 self.switchWatch.tick(running: self.settings.waitingSwitches, front: { self.switchPageInFront($0) })
             }
         }
@@ -551,9 +551,10 @@ final class ManagerUI {
         }
         CapacityBilling.shared.windowSeenChanged()        // (shown again after it was closed)
         if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] t in
+                guard let self else { t.invalidate(); return }
                 MainActor.assumeIsolated {
-                    guard let self, self.mainWindow?.isVisible == true || self.paletteShown else { return }
+                    guard self.mainWindow?.isVisible == true || self.paletteShown else { return }
                     self.model.reload()
                     self.ticks += 1
                     self.historyIfStale()                              // every minute, while it can be seen

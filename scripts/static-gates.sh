@@ -3,7 +3,7 @@
 # them (nuf.yaml's Linux runner, CI, a Mac). None of them uses the network.
 #   scripts/static-gates.sh [ui|leaks|launcher|package|net|ci|dag]...     (none named: all)
 #
-#   ui        scripts/ui-guard.sh: no view type and no SwiftUI file in Sources/, and no list of allowed ones. It judges the tree
+#   ui        scripts/ui-guard.sh: no view type and no SwiftUI file in Sources/ or Agent/, and no list of allowed ones. It judges the tree
 #             alone, never main's, so a clone of one commit is enough
 #   leaks     Checks/tools/leakscan.py over Checks/, the contract and its docs: real addresses, ids and personal paths. The key shapes
 #             are the app's own Swift code's (Sources/SecretScan.swift): Checks/run.sh scan looks for them, on a Mac. The personal
@@ -57,7 +57,7 @@ bad += [f'{s} is no suite of Checks/run.sh all' for s in sorted(set(ran) - every
 bad += [f'{s} is in two shards' for s in sorted({s for s in ran if ran.count(s) > 1})]
 static = re.search(r'^  static:\n((?:    .*\n|\s*\n)*)', flow, re.M)
 if not (static and re.search(r'^\s+(?:- )?run: scripts/static-gates\.sh$', static.group(1), re.M)):
-    bad.append("the static job doesn't run the whole of scripts/static-gates.sh: nobody keeps UI out of Sources/ there")
+    bad.append("the static job doesn't run the whole of scripts/static-gates.sh: nobody keeps UI out of Sources/ or Agent/ there")
 for b in bad: print('ci.yml: ' + b)
 if not bad: print(f'ci.yml: all {len(ran)} suites that need no screen run, each once; the static job runs every gate')
 sys.exit(1 if bad else 0)

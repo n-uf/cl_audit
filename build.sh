@@ -53,7 +53,7 @@ if [ "$clean" = 1 ]; then echo "removing the built modules ($mods)…"; rm -rf "
 # AddressPrivacy and the views (CLUI, audit_ui); the Dock tile plug-in and the Dock icon host ProfileCore and CLUITokens alone. The
 # read-only Keychain read is cl_audit's own (Sources/Keychain.swift).
 repo="$here"
-# All UI is in Modules/audit_ui/, none in Sources/ (scripts/ui-guard.sh): a view or a SwiftUI import there fails the build here
+# All UI is in Modules/audit_ui/, none in Sources/ or Agent/ (scripts/ui-guard.sh): a view or a SwiftUI import there fails the build here
 "$here/scripts/ui-guard.sh"
 . "$here/scripts/modules.sh"
 # agent-usage's consumer library (the usage logic: Vendor/AGENT_USAGE; vendor.sh --check above has it in place): linked into the app and

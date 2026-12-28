@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 // cl_audit's parts that stand on their own, as a SwiftPM package: for an editor (SourceKit-LSP) and for a quick typecheck after an edit
 // (`swift build`, or `scripts/package.sh`, which checks this file too). It ships nothing: build.sh is what builds cl_audit.app, with its own
-// flags (-Osize, -application-extension, the symbol files, the signing), and the app itself (Sources/, still the Swift 5 mode) isn't here.
+// flags (-Osize, -application-extension, the symbol files, the signing), and the app itself (Sources/) isn't here.
 //
 //   audit_ui          Modules/audit_ui/: every view of the app's
 //   DockTile          the Dock tile plug-in (DockTile/)

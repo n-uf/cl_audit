@@ -804,11 +804,19 @@ MainActor.assumeIsolated {
         guard r?.status == 0 else { return (nil, "file not made (status \(r.map { String($0.status) } ?? "none")): \(r?.err ?? "") \(r?.out ?? "")") }
         return (file, "")
     }
-    /// A doctored image opened by the import: "OPENED", or why it was refused.
-    func doctored(_ name: String, zip: Bool = false, edit: (inout SessionsBackup.Manifest, inout ExportManifest, URL) throws -> Void) -> String {
+    /// A doctored image opened by the import, once: what it gave (the caller's to discard), or why it was refused. (A check that goes on
+    /// to use the image takes this one: opening it a second time only attaches it again.)
+    func openDoctored(_ name: String, zip: Bool = false, edit: (inout SessionsBackup.Manifest, inout ExportManifest, URL) throws -> Void) -> (opened: SessionsImport.Opened?, why: String) {
         let made = doctoredFile(name, zip: zip, edit: edit)
-        guard let file = made.file else { return made.why }
-        do { let x = try Images.open(file, password: zip ? nil : pw, place: place); SessionsImport.discard(x.work); return "OPENED" } catch { return "\(error)" }
+        guard let file = made.file else { return (nil, made.why) }
+        do { return (try Images.open(file, password: zip ? nil : pw, place: place), "") } catch { return (nil, "\(error)") }
+    }
+    /// The same where only the answer counts: "OPENED", or why it was refused.
+    func doctored(_ name: String, zip: Bool = false, edit: (inout SessionsBackup.Manifest, inout ExportManifest, URL) throws -> Void) -> String {
+        let (opened, why) = openDoctored(name, zip: zip, edit: edit)
+        guard let opened else { return why }
+        SessionsImport.discard(opened.work)
+        return "OPENED"
     }
     func setConfig(_ m: inout SessionsBackup.Manifest, _ p: URL, _ data: Data) throws {
         try data.write(to: p.appendingPathComponent("config/claude_desktop_config.json"))
@@ -910,7 +918,7 @@ MainActor.assumeIsolated {
     // a crafted task: an id that climbs out, a filePath outside, a task that isn't an object: opens (the file's tasks are only data),
     // and none of them is ever written; nothing lands outside the profile's folders
     let craftedName = "w-crafted-tasks"
-    let crafted = doctored(craftedName) { m, _, p in
+    let crafted = openDoctored(craftedName) { m, _, p in
         guard let it = m.items.first(where: { $0.role == .window && $0.path.hasSuffix("/scheduled-tasks.json") }) else { return }
         let f = p.appendingPathComponent(it.path)
         var j = json(try Data(contentsOf: f)) ?? [:]
@@ -926,8 +934,8 @@ MainActor.assumeIsolated {
         try data.write(to: f)
         if let i = m.items.firstIndex(where: { $0.path == it.path }) { m.items[i].bytes = Int64(data.count) }
     }
-    check(crafted == "OPENED", "hostile (image): crafted tasks in the task file are only data: the file opens (\(crafted.prefix(80)))")
-    if crafted == "OPENED", let oc = try? Images.open(URL(fileURLWithPath: out + "/\(craftedName).dmg"), password: pw, place: place) {
+    check(crafted.opened != nil, "hostile (image): crafted tasks in the task file are only data: the file opens (\(crafted.why.prefix(200)))")
+    if let oc = crafted.opened {
         let (tG, dG, cG) = target("g")
         let stG = try! SessionsImport.materialize(oc, part: oc.parts[0], target: "g")
         let pG = SessionsRestore.plan(tG, stG.backup, addTasks: true)
@@ -947,7 +955,7 @@ MainActor.assumeIsolated {
     // its folder permission modes): permission opt-ins, trusted folders, consents, this Mac's paths and keys a later app adds, at the
     // top level and under preferences. The import plan names them as never added, and "Add them" writes the allowlist alone
     let sidebarName = "w-config-old-image"
-    let withSidebar = doctored(sidebarName) { m, _, p in
+    let withSidebar = openDoctored(sidebarName) { m, _, p in
         var j = config
         j["preferences"] = foreignPrefs.merging(["epitaxyPrefs": ["epitaxy-folder-permission-mode-v2.\(sid(3))": ["/w/project": "bypassPermissions"]]]) { a, _ in a }
         try setConfig(&m, p, try JSONSerialization.data(withJSONObject: j))
@@ -960,7 +968,7 @@ MainActor.assumeIsolated {
         try oldData.write(to: sb)
         if let i = m.items.firstIndex(where: { $0.role == .sidebar }) { m.items[i].bytes = Int64(oldData.count) }
     }
-    if withSidebar == "OPENED", let os = try? Images.open(URL(fileURLWithPath: out + "/\(sidebarName).dmg"), password: pw, place: place) {
+    if let os = withSidebar.opened {
         let (tS, dS, _) = target("s")
         let stS = try! SessionsImport.materialize(os, part: os.parts[0], target: "s")
         let bS = try! SessionsImport.commit(stS)
@@ -1003,13 +1011,13 @@ MainActor.assumeIsolated {
         check(got?["mcpServers"] != nil && got?["preferences"] == nil && !(read(dS + "/claude_desktop_config.json") ?? "permission-mode").contains("permission-mode"),
               "hostile (image): a config carrying the sidebar part (folder permission modes) is written without it")
         SessionsImport.discard(os.work)
-    } else { check(false, "hostile (image): the old-image config opens: \(withSidebar.prefix(80))") }
+    } else { check(false, "hostile (image): the old-image config opens: \(withSidebar.why.prefix(200))") }
 
     // an image whose config holds nothing on the allowlist (only keys off it, or an empty mcpServers): nothing is written, even on
     // "Add them", and the row says the file holds no MCP servers
     let offName = "w-config-off-list"
-    let offImage = doctored(offName) { m, _, p in try setConfig(&m, p, try JSONSerialization.data(withJSONObject: offList.merging(["mcpServers": [String: Any]()]) { a, _ in a })) }
-    if offImage == "OPENED", let oo = try? Images.open(URL(fileURLWithPath: out + "/\(offName).dmg"), password: pw, place: place) {
+    let offImage = openDoctored(offName) { m, _, p in try setConfig(&m, p, try JSONSerialization.data(withJSONObject: offList.merging(["mcpServers": [String: Any]()]) { a, _ in a })) }
+    if let oo = offImage.opened {
         let (tO, dO, _) = target("o")
         let stO = try! SessionsImport.materialize(oo, part: oo.parts[0], target: "o")
         let bO = try! SessionsImport.commit(stO)
@@ -1021,16 +1029,16 @@ MainActor.assumeIsolated {
         check(rO != nil && rO?.configAdded == false && !fm.fileExists(atPath: dO + "/claude_desktop_config.json"), "off-list image: Add them writes no claude_desktop_config.json")
         if let id = rO?.id { _ = try? SessionsRestore.undo(id, windowClosed: { true }) }
         SessionsImport.discard(oo.work)
-    } else { check(false, "off-list image: opens: \(offImage.prefix(80))") }
+    } else { check(false, "off-list image: opens: \(offImage.why.prefix(200))") }
 
     // read side, crafted JSON text: a duplicate key, an escaped key name, a value that isn't an object. Whatever the parser makes of
     // them, what "Add them" writes is the allowlist alone, and the servers the row lists are exactly the ones written
     /// The servers the plan lists and the file "Add them" writes, for an image whose config is `text` (an image the import refuses
     /// as not a JSON object writes nothing: listed none, written nil).
     func craftedRead(_ name: String, _ text: String) -> (listed: [String], written: Data?)? {
-        let opened = doctored(name, edit: { m, _, p in try setConfig(&m, p, Data(text.utf8)) })
-        if opened.contains("isn't a JSON object") { return ([], nil) }
-        guard opened == "OPENED", let o = try? Images.open(URL(fileURLWithPath: out + "/\(name).dmg"), password: pw, place: place) else { return nil }
+        let (opened, why) = openDoctored(name, edit: { m, _, p in try setConfig(&m, p, Data(text.utf8)) })
+        if why.contains("isn't a JSON object") { return ([], nil) }
+        guard let o = opened else { return nil }
         defer { SessionsImport.discard(o.work) }
         let (tC, dC, _) = target("c-\(name)")
         guard let st = try? SessionsImport.materialize(o, part: o.parts[0], target: "c-\(name)"), let b = try? SessionsImport.commit(st) else { return nil }
@@ -1064,7 +1072,7 @@ MainActor.assumeIsolated {
     // a task file of 300,000 tasks and a config of 100,000 servers: the plan keeps the first 200 of each for the page (and counts the
     // rest), and is made in a moment
     let hugeName = "w-huge-lists"
-    let hugeLists = doctored(hugeName) { m, _, p in
+    let hugeLists = openDoctored(hugeName) { m, _, p in
         guard let it = m.items.first(where: { $0.role == .window && $0.path.hasSuffix("/scheduled-tasks.json") }) else { return }
         var list = SessionsRestore.taskList(try Data(contentsOf: p.appendingPathComponent(it.path))) as [Any]
         for i in 0..<300_000 { list.append(["id": "t\(i)", "displayName": "Task \(i)", "filePath": "/x/scheduled-tasks/t\(i)/SKILL.md"]) }
@@ -1075,7 +1083,7 @@ MainActor.assumeIsolated {
         for i in 0..<100_000 { servers["s\(i)"] = ["command": "x"] }
         try setConfig(&m, p, try JSONSerialization.data(withJSONObject: ["mcpServers": servers]))
     }
-    if hugeLists == "OPENED", let oh = try? Images.open(URL(fileURLWithPath: out + "/\(hugeName).dmg"), password: pw, place: place) {
+    if let oh = hugeLists.opened {
         let (tH, _, _) = target("h")
         let stH = try! SessionsImport.materialize(oh, part: oh.parts[0], target: "h")
         let t0 = Date()
@@ -1085,7 +1093,7 @@ MainActor.assumeIsolated {
               && WindowWords.taskLines(pH.taskPlan).count <= 202 && WindowWords.config(pH.config).contains("100000 MCP servers") && took < 60,
               "huge lists: the plan keeps 200 tasks and 200 servers for the page and counts the rest, in \(String(format: "%.1f", took)) s")
         SessionsImport.discard(oh.work)
-    } else { check(false, "huge lists: the image opens: \(hugeLists.prefix(80))") }
+    } else { check(false, "huge lists: the image opens: \(hugeLists.why.prefix(200))") }
 
     // ---- names like an entry that aren't one (ClaudeFiles' one rule): a backup copies them and says "other files"; an export leaves them out, said
     do {

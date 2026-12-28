@@ -18,11 +18,11 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   `module_rules` in `scripts/modules.sh` is the lint, and it fails the build before the module compiles.
 - To add a type: put it in `Modules/audit_ui/<File>.swift`, mark what the app uses `public` (the type, its `init`, `body`,
   static members) and nothing else (a suite reaches the rest with `@testable import`), put `import audit_ui` in each Sources/ or Checks/ file that uses it.
-- The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh`) fails the build for any view type in `Sources/` (a subclass of a
+- The guard enforces it: `scripts/ui-guard.sh` (run by `build.sh`) fails the build for any view type in `Sources/` or `Agent/` (a subclass of a
   view type, a conformance given in an extension, a `*Style`, a `Layout`, an `NSMenu`, a CALayer count too) and any file there that
   imports SwiftUI. There is no list of allowed ones and no key that makes one: the old list, `scripts/ui-legacy.txt`, fails the
   build if it comes back. It judges the tree alone, whatever main holds. `Checks/run.sh uiguard` proves the guard, with no
-  compile; `scripts/ui-guard.sh --list` prints what `Sources/` holds (nothing).
+  compile; `scripts/ui-guard.sh --list` prints what `Sources/` and `Agent/` hold (nothing).
 - What the guard can't see: UI put together in `Sources/` from plain AppKit objects, with no class of its own (labels added to a
   view by hand). Review catches it, not the build. It still belongs in `audit_ui`.
 - Not scanned, exempt: `Widget/WidgetViews.swift`, `DockTile/Plugin.swift` and `DockTile/TileView.swift` (the AppKit view a tile is
