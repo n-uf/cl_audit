@@ -1022,6 +1022,34 @@ enum ToolProfilesCheckMain {
                   "another folder: the old folder's reading and seat key are let go of")
             check(stamp(accountsURL) == before, "a folder change leaves accounts.json as it was")
 
+            // a reading that began before the folder changed is dropped; one of the folder as it is now is written
+            _ = try ToolCatalogEditor.edit(id, in: store) { $0.enabled = true }
+            func reading(_ source: String) throws -> ToolStatusRecord? {
+                try store.saveReading(for: id, source: source, seatKey: "local-new") { latest, _ in
+                    ToolStatusRecord(profileID: latest.id, provider: latest.provider, state: "ok", updatedAt: Date())
+                }
+            }
+            let stale = ToolProfileEntry(id: id, provider: .codex, name: "Old", label: "OLD", folder: dir + "/codex-a").sourceID
+            let tools = stamp(store.toolsURL)
+            check(try reading(stale) == nil && store.loadStatus(for: id) == nil && stamp(store.toolsURL) == tools,
+                  "a reading of the old folder writes neither a status nor a seat key")
+            check(try reading(try store.load().profiles[0].sourceID) != nil && store.load().profiles[0].cachedSeatKey == "local-new",
+                  "a reading of the folder as it is now writes both")
+            _ = try ToolCatalogEditor.edit(id, in: store) { $0.agyPath = "/usr/local/bin/agy" }
+            check(try store.loadStatus(for: id) == nil && store.load().profiles[0].cachedSeatKey == nil, "another command: reading and seat key let go of")
+            _ = try ToolCatalogEditor.edit(id, in: store) { $0.agyPath = nil }
+
+            // the leave to run agy is for one Antigravity home
+            for name in ["home-a/.gemini/antigravity-cli", "home-b"] { try makeFolder(dir + "/" + name) }
+            let agy = try ToolCatalogEditor.add(ToolProfileEntry(provider: .antigravity, name: "Agy", label: "AGY", folder: dir + "/home-a",
+                                                                 probeConsent: true), to: store).added.id
+            func consent() throws -> Bool { try store.load().profiles.first { $0.id == agy }?.probeConsent == true }
+            _ = try ToolCatalogEditor.setFolder(dir + "/home-a/.gemini/antigravity-cli", of: agy, in: store)
+            check(try consent(), "another folder of the same home keeps the leave")
+            _ = try ToolCatalogEditor.setFolder(dir + "/home-b", of: agy, in: store)
+            check(try !consent(), "another home has to be allowed again")
+            _ = try ToolCatalogEditor.remove(agy, from: store)
+
             let second = try ToolCatalogEditor.add(try manual(.codex, "Codex 2", dir + "/codex-c", among: try store.load().profiles), to: store)
             let claude = [ClaudeProfileSummary(id: "work", name: "Work", label: "W")]
             let wanted = [CatalogProfileID(provider: .codex, localID: second.added.id), CatalogProfileID(provider: .claude, localID: "work"),

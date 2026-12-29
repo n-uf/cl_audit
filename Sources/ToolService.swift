@@ -194,8 +194,10 @@ actor ToolService {
     private func reread() async -> [ToolProfileEntry] {
         let store = self.store
         guard let profiles = await offActor({ try? store.load().profiles }) else { return [] }
-        let ids = Set(profiles.map(\.id)), kept = alertStates()
-        if kept.keys.contains(where: { !ids.contains($0) }) { keep(kept.filter { ids.contains($0.key) }) }
+        // (nor what was kept about a folder or a command the profile no longer has)
+        let sources = Dictionary(profiles.map { ($0.id, $0.sourceID) }, uniquingKeysWith: { a, _ in a }), kept = alertStates()
+        let current = kept.filter { sources[$0.key] != nil && sources[$0.key] == $0.value.source }
+        if current.count != kept.count { keep(current) }
         return profiles
     }
 
@@ -308,7 +310,10 @@ actor ToolService {
     private func evaluate(_ record: ToolStatusRecord) async {
         let store = self.store, id = record.profileID
         guard !closed.withLock({ $0 }), let profile = await offActor({ (try? store.load())?.profiles.first { $0.id == id } }) else { return }
-        let now = clock(), prior = alertStates()[id] ?? ToolAlertState()
+        // (a reading of what the profile no longer is, is told to nobody)
+        guard record.extraFields[ToolStatusRecord.sourceFieldName] == .string(profile.sourceID) else { return }
+        let now = clock(), kept = alertStates()[id], fresh = ToolAlertState(source: profile.sourceID)
+        let prior = kept?.source == profile.sourceID ? kept ?? fresh : fresh
         let config = ToolAlertConfig(notifyPercent: Double(profile.effectiveNotifyPercent), notifyBack: profile.effectiveNotifyBack)
         let found = ToolAlertEvaluator.evaluate(profile: profile, windows: record.limits, observedAt: record.updatedAt, now: now, config: config, priorState: prior)
         var next = found.nextState
@@ -322,7 +327,7 @@ actor ToolService {
                 next.slots[slot] = prior.slots[slot]
             }
         }
-        guard next != prior else { return }
+        guard next != kept ?? fresh else { return }
         var states = alertStates()
         states[id] = next
         keep(states)

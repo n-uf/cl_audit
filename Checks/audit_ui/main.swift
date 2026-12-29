@@ -1134,6 +1134,7 @@ MainActor.assumeIsolated {
     final class Adding: ObservableObject {
         @Published var provider = NewProfileView.claude
         @Published var consent = false
+        @Published var noFolder = false
         var locked = false
     }
     struct AddPage: View {
@@ -1152,7 +1153,7 @@ MainActor.assumeIsolated {
                     v.antigravity = provider == NewProfileView.antigravity
                     v.name = v.antigravity ? "Antigravity" : "Codex"; v.label = v.antigravity ? "AGY" : "CDX"
                     v.colours = TileSamples.colours; v.colour = "a"
-                    v.folder = v.antigravity ? "~" : "~/.codex"
+                    v.folder = adding.noFolder ? nil : v.antigravity ? "~" : "~/.codex"
                     v.folderNote = v.antigravity ? nil : "No sessions here yet: limits appear once Codex has run with this folder."
                     v.program = "~/.local/bin/agy"; v.consent = adding.consent
                     v.hint = v.antigravity && !adding.consent ? "Added without running agy; you can allow it later." : "Its session logs are read once it is added."
@@ -1206,6 +1207,21 @@ MainActor.assumeIsolated {
         settle(locked)
         check(adding.provider == NewProfileView.claude, "a Claude setup with a folder made holds the switch")
         lockedWindow.contentView = nil
+    }
+    // the folder button, before and after a folder is chosen
+    for provider in [NewProfileView.codex, NewProfileView.antigravity] {
+        for width in [CGFloat(360), 876] {
+            let adding = Adding(); adding.provider = provider; adding.noFolder = true
+            let (w, host) = window(AddPage(adding: adding).frame(width: width, height: 700).face(.std), CGSize(width: width, height: 700))
+            settle(host)
+            func button(_ title: String) -> CGRect? { elements(host).first { $0.name == title }?.frame }
+            let was = button("Choose folder…")
+            adding.noFolder = false
+            settle(host); settle(host)
+            let now = button("Change…")
+            check(was != nil && same(was, now), "add \(provider), \(Int(width)) pt: the folder button keeps its frame once a folder is chosen (\(String(describing: was)) → \(String(describing: now)))")
+            w.contentView = nil
+        }
     }
     check(FaceTheme.of(.std).animation(.standard, reduceMotion: true) == nil, "the switch between pages is at once with Reduce motion")
 }

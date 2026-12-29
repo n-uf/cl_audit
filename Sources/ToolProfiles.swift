@@ -184,6 +184,10 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         set { compactProjection = CompactLimitProjection(groupID: newValue) }
     }
 
+    /// What a reading of this profile is read from: the program, its folder and the picked command. A reading or an alert
+    /// state of another source is not this profile's.
+    var sourceID: String { [provider.rawValue, folder, agyPath ?? ""].joined(separator: "\u{0}") }
+
     /// Strict probing gate:
     /// requires a probe-capable provider, `enabled == true`, and explicit `probeConsent` when `requiresOptIn` is true.
     var canProbe: Bool {
@@ -458,6 +462,9 @@ struct ToolProfilesDocument: Codable, Equatable, Sendable {
 
 /// Pre-evaluated status record for one non-Claude tool profile, stored in `tool-status/<id>.json`.
 struct ToolStatusRecord: Codable, Equatable, Sendable {
+    /// The extra field that keeps the `sourceID` of the profile as it was read.
+    static let sourceFieldName = "readFrom"
+
     var profileID: String
     var provider: ProviderKind
     var state: String
@@ -1037,6 +1044,7 @@ struct ToolProfilesStore: Sendable {
 
     /// Acquires the fail-closed lock, loads `tools.json`, applies `mutate`, and writes atomically (`0600`).
     /// Refuses to edit an on-disk `tools.json` with a newer `schemaVersion`.
+    /// A profile whose source (`sourceID`) the edit changed loses its seat key and its reading under the same lock.
     @discardableResult
     func edit(_ mutate: (inout ToolProfilesDocument) throws -> Void) throws -> ToolProfilesDocument {
         try lock.withLock {
@@ -1048,9 +1056,52 @@ struct ToolProfilesStore: Sendable {
                     supported: ToolProfilesDocument.currentSchemaVersion
                 )
             }
+            let sources = Dictionary(doc.profiles.map { ($0.id, $0.sourceID) }, uniquingKeysWith: { a, _ in a })
             try mutate(&doc)
+            for i in doc.profiles.indices {
+                let id = doc.profiles[i].id
+                guard let was = sources[id], was != doc.profiles[i].sourceID else { continue }
+                doc.profiles[i].cachedSeatKey = nil
+                if Self.isValidStatusID(id) {
+                    try ToolAtomicIO.removeRegularFile(at: statusDirectoryURL.appendingPathComponent("\(id).json"))
+                }
+            }
             try saveUnlocked(doc)
             return doc
+        }
+    }
+
+    /// Writes what was read from `source`: the status record, and a new seat key in `tools.json`. Both only while the
+    /// profile is still there, may still be read and still has that source, checked and written under one lock.
+    /// `nil`: the reading is of something the profile no longer is, and nothing was written.
+    func saveReading(
+        for profileID: String,
+        source: String,
+        seatKey: String?,
+        record make: (ToolProfileEntry, ToolStatusRecord?) -> ToolStatusRecord
+    ) throws -> ToolStatusRecord? {
+        let url = try statusURL(for: profileID)
+        return try lock.withLock {
+            var doc = try load()
+            guard let i = doc.profiles.firstIndex(where: { $0.id == profileID }) else {
+                throw ToolStoreError.profileNotFound(profileID)
+            }
+            let profile = doc.profiles[i]
+            guard profile.canProbe, profile.sourceID == source else { return nil }
+            let record = make(profile, try? loadStatus(for: profileID))
+            let data: Data
+            do {
+                data = try Self.makeEncoder().encode(record)
+            } catch {
+                throw ToolStoreError.encodeFailed("\(error)")
+            }
+            try ToolAtomicIO.writeAtomic(data, to: url, mode: 0o600, directoryMode: 0o700)
+            if let seatKey, profile.cachedSeatKey != seatKey {
+                try checkOnDiskSchemaVersionUnlocked()
+                doc.profiles[i].cachedSeatKey = seatKey
+                try saveUnlocked(doc)
+            }
+            return record
         }
     }
 

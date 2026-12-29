@@ -896,9 +896,18 @@ MainActor.assumeIsolated {
     _ = symlink(home + "/.codex", home + "/codex-link")
 
     var reads: [String] = []
+    final class Asked { var alerts = 0 }
+    let asked = Asked()
     let model = SettingsModel()
     check(model.tools.isEmpty && model.toolStore == nil, "offscreen: no tool store is read or written")
-    model.useTools(store, home: home, read: { reads.append($0) })
+    check(model.askRead == nil, "…and no agent is asked")
+    model.useTools(store, home: home, read: { reads.append($0) }, alerts: { asked.alerts += 1 })
+    /// What the agent writes when it has read `id`.
+    func answer(_ id: String, _ provider: ProviderKind) {
+        try! store.saveStatus(ToolStatusRecord(profileID: id, provider: provider, state: "ok", updatedAt: Date(),
+                                               extraFields: [ToolAttemptTimestamp.fieldName: .string(ToolAttemptTimestamp.encode(Date().addingTimeInterval(-60)))]))
+        model.reloadTools()
+    }
     func accountsFile() -> String { disk(Store.folder.path)["accounts.json"] ?? "gone" }
     let untouched = accountsFile()
     func saved() -> [ToolProfileEntry] { (try? store.load().profiles) ?? [] }
@@ -914,7 +923,21 @@ MainActor.assumeIsolated {
     check(codex != nil && saved().map(\.id) == model.tools.map(\.id) && model.selection == ToolKeys.key(codex?.id ?? "") && model.draft == nil,
           "added, saved in tools.json, its page open and the untouched Claude setup gone")
     check(codex.map { $0.notify && $0.iconHidden && !$0.menuBar } == true && accountsFile() == untouched, "alerts on, no icons, accounts.json as it was")
-    check(pump { reads == [codex?.id ?? ""] }, "Codex is read once it is added (\(reads))")
+    check(pump { reads == [codex?.id ?? ""] }, "the agent is asked to read Codex once it is added (\(reads))")
+    check(asked.alerts == 1, "added with alerts on: macOS is asked to allow them (\(asked.alerts))")
+    check(model.readingTools == [codex!.id] && (try? store.loadStatus(for: codex!.id)) == nil, "Reading… and nothing read or written here")
+    answer(codex!.id, .codex)
+    check(model.readingTools.isEmpty, "the agent's record ends Reading…")
+    model.editTool(codex!.id) { $0.notify = false }
+    check(asked.alerts == 1, "alerts off asks for nothing")
+    model.editTool(codex!.id) { $0.notify = true }
+    check(asked.alerts == 2, "alerts on again asks (\(asked.alerts))")
+    model.editTool(codex!.id) { $0.name = "Codex" }
+    check(asked.alerts == 2, "another change doesn't")
+    model.readPatience = 0.2
+    model.refreshTool(codex!.id)
+    check(model.readingTools == [codex!.id] && pump { model.readingTools.isEmpty }, "without an answer Reading… ends by itself")
+    model.readPatience = 45
 
     // the same folder under other spellings
     model.startNew(); model.pickNewProvider(.codex)
@@ -983,9 +1006,21 @@ MainActor.assumeIsolated {
     check(reads.isEmpty, "Refresh now does nothing while it isn't allowed")
     act.setConsent(true)
     pump(0.2) { false }
-    check(saved().first { $0.id == agy.id }?.probeConsent == true && reads.isEmpty && !fm.fileExists(atPath: agyRan), "allowing it reads nothing by itself")
+    check(saved().first { $0.id == agy.id }?.probeConsent == true && reads.isEmpty && !fm.fileExists(atPath: agyRan),
+          "allowing it: Settings itself reads nothing and asks for no read (the agent reads what is due)")
     act.refresh()
-    check(pump { reads == [agy.id] }, "Refresh now reads it once allowed")
+    check(pump { reads == [agy.id] }, "Refresh now asks the agent once allowed")
+    check((try? store.loadStatus(for: agy.id)) == nil && !fm.fileExists(atPath: agyRan), "…and runs and writes nothing itself")
+    // another Antigravity home has to be allowed again
+    put(home + "/other-home/.gemini/antigravity-cli/settings.json", "{}")
+    check(chmod(home + "/other-home", 0o700) == 0, "another home")
+    model.setToolFolder(agy.id, home + "/.gemini/antigravity-cli")
+    check(saved().first { $0.id == agy.id }?.probeConsent == true, "another folder of the same home keeps the leave")
+    model.setToolFolder(agy.id, home + "/other-home")
+    check(saved().first { $0.id == agy.id }.map { !$0.probeConsent && $0.folder == home + "/other-home" && $0.cachedSeatKey == nil } == true
+          && !model.readingTools.contains(agy.id), "another home: not allowed any more, and nothing waited for")
+    model.setToolFolder(agy.id, home)
+    act.setConsent(true)
     act.setEnabled(false)
     reads = []
     act.refresh()
