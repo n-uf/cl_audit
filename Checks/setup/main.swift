@@ -238,6 +238,21 @@ MainActor.assumeIsolated {
         check(!names(out).contains { $0.hasPrefix(".E2-retry") }, "export (image): no temp file is left by the failed tries: \(names(out).filter { $0.hasPrefix(".") })")
     }
 
+    // ---- which devices `hdiutil info` says an image's file holds (made-up paths, nothing asked of hdiutil)
+    do {
+        func block(_ path: String, _ disk: Int) -> String {
+            "================================================\nimage-path      : \(path)\nimage-type      : read-only\n/dev/disk\(disk)\tGUID_partition_scheme\t\n/dev/disk\(disk)s1\tApple_APFS\t\n"
+        }
+        let head = "framework       : 1\ndriver          : 1\n"
+        let info = head + block("/none-e2/other.dmg", 3) + block("/none-e2/a b.dmg", 4) + block("/private/var/none-e2/p.dmg", 5) + block("/var/none-e2/v.dmg", 6)
+        check(Images.devices(in: info, for: "/none-e2/a b.dmg") == ["/dev/disk4"], "images: an image's file is found by its path, its first device only, not another image's: \(Images.devices(in: info, for: "/none-e2/a b.dmg"))")
+        check(Images.devices(in: info, for: "/var/none-e2/p.dmg") == ["/dev/disk5"] && Images.devices(in: info, for: "/private/var/none-e2/v.dmg") == ["/dev/disk6"],
+              "images: a path in /private is the same with it or without, on either side")
+        check(Images.devices(in: info + block("/none-e2/a b.dmg", 7) + block("/none-e2/a b.dmg", 4), for: "/none-e2/a b.dmg") == ["/dev/disk4", "/dev/disk7"],
+              "images: every block of the file, each device once, in order")
+        check(Images.devices(in: info, for: "/none-e2/gone.dmg") == [] && Images.devices(in: head, for: "/none-e2/a b.dmg") == [], "images: no block of the file, no device")
+    }
+
     // ---- the suites' own way with images (support/Images.swift): a busy moment is waited for, a few times; nothing else is
     do {
         let busy = home + "/hdiutil-busy", calls = home + "/hdiutil-busy-calls", folder = home + "/busy-src", image = out + "/busy.dmg"
@@ -245,6 +260,8 @@ MainActor.assumeIsolated {
         write(busy, """
         #!/bin/sh
         # a stand-in for hdiutil: fails as many times as the file "times" says, with the words in "words", then is hdiutil
+        # (the look for a left-over device between two tries isn't one of the calls counted)
+        [ "$1" = info ] && exec /usr/bin/hdiutil "$@"
         n=$(cat '\(calls)/n'); n=$((n + 1)); echo "$n" > '\(calls)/n'
         if [ "$n" -le "$(cat '\(calls)/times')" ]; then cat '\(calls)/words' >&2; exit 1; fi
         exec /usr/bin/hdiutil "$@"
