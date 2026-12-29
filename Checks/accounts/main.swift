@@ -4097,6 +4097,13 @@ do {
         check(lists.pinned.first?["GUID"] as? Int == 10 && lists.pinned.last?["GUID"] as? Int == 12,
               "pinBatch leaves third-party tiles as they were")
 
+        // an app that names itself as its neighbour is no pending neighbour of its own: it goes after the other icons
+        count(from: [stampedTile(otherURL, guid: 10), stampedTile(seated, guid: 11), stampedTile(third, guid: 12)])
+        DockManager.pinBatch([.init(app: appA, after: appA.path)], wait: 0)
+        let selfOrder = lists.pinned.compactMap(DockManager.path)
+        check(selfOrder == [otherURL, seated, appA, third].map(DockManager.key),
+              "pinBatch doesn't pin an app after itself: \(selfOrder)")
+
         let flipped = iconApp("Flipped", id: "flipped")
         var switched = AccountEntry(id: "flipped", name: "Flipped", label: "FLIP", configDir: "~/.claude-flipped")
         try! Store.save([switched])

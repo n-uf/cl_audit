@@ -1,8 +1,8 @@
 // Disk images as the suites make, open and let go of them: every hdiutil call of a suite's goes through here, the app's own included.
 //
 // macOS mounts and lets go of an image through daemons that are busy now and then (often on a shared CI machine): hdiutil then fails with
-// "Resource busy", or with no word at all, and the same call a second later works. Those failures, and only those, are tried again: five
-// tries at most, half a second to four seconds apart. A refusal of the app's, a wrong password or a full disk is what it is at once.
+// "Resource busy", or with no word at all, and the same call a second later works. Those failures, and only those, are tried again: seven
+// tries at most, half a second to eight seconds apart. A refusal of the app's, a wrong password or a full disk is what it is at once.
 //
 // The app detaches an image with one try and one forced one. In a suite the app's way out is `Images.detach` instead (put in place by the
 // first image a suite makes or opens), so a busy moment leaves no image attached. What a program that was stopped leaves is
@@ -12,7 +12,7 @@ import Foundation
 
 enum Images {
     /// The waits between tries, in seconds.
-    nonisolated(unsafe) static var waits: [Double] = [0.5, 1, 2, 4]
+    nonisolated(unsafe) static var waits: [Double] = [0.5, 1, 2, 4, 8, 8]
     /// A check's stand-in for hdiutil.
     nonisolated(unsafe) static var tool = "/usr/bin/hdiutil"
 

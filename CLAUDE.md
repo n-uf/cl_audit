@@ -59,14 +59,16 @@ cl_audit: a macOS app (settings window, menu bar, Dock icons) in Swift, AppKit a
   modules; a module whose sources, flags and imports are unchanged is skipped). Never plain `./build.sh`.
 - Suites: `~/.claude/bin/heavy.sh --local-only-why="Mac only swift build" -- Checks/run.sh <suite>`, one at a time; never a full render run (`RENDER_ONLY=<prefix>`
   for pictures). `Checks/run.sh audit_ui` checks the UI module on its own, `uiguard` the guard.
-- Static gates: `./scripts/static-gates.sh` (`ui`, `leaks`, `launcher`, `package`, `net`, `ci`, `dag`) reads the repository only (seconds, no compiler, same on Linux and macOS; `nuf.yaml` declares it for free Linux runners). Remote `$0` macOS offload via `nuf-run --macos` will apply once macOS check sets land in `nuf.yaml` on `main`.
+- Static gates: `./scripts/static-gates.sh` (`ui`, `leaks`, `launcher`, `package`, `net`, `ci`, `dag`) reads the repository only (seconds, no compiler, same on Linux and macOS; `nuf.yaml` declares it for free Linux runners). For `$0` macOS offload via `nuf-run --macos`, `nuf.yaml` on `main` declares `mac-build`, `mac-package`, `mac-fast-suites` and `mac-suites-1a`, `1b`, `2a`, `2b`, `3a`, `3b`, `4a`, `4b`.
 - Everything that ships is built in the Swift 6 mode, with no warning of it and no `nonisolated(unsafe)`: the app (`UsageDock`, all of
   `Sources/`: `build.sh`), the agent (`UsageDockAgent`, `Agent/AgentMain.swift` and the list in `scripts/agent-program.sh`),
   `Modules/audit_ui/`, `DockTile/`, `IconHost/` and `Widget/`. The check suites link `Sources/` as one module built in the Swift 6 mode
   too (`UsageDockChecks`, compiled once: `Checks/README.md`); the own files of the suites that link it (`compile()` in `Checks/run.sh`)
   are in the Swift 5 mode, so a main-actor type or entry point they call is `@preconcurrency @MainActor`. The standalone suites that
   compile a few sources of their own (`storage`, `storagecas`, `toolprofiles`, `auditipc`, `auditstore`, `dockbatcher`,
-  `iconhostintegrity`, `toolcollector`) are built in the Swift 6 mode, suite files and all.
+  `iconhostintegrity`, `toolcollector`) are built in the Swift 6 mode, suite files and all. `audit_ui` and `gallery` neither link
+  `UsageDockChecks` nor use `compile()`: their suite programs (`Checks/audit_ui/main.swift`, cl_ui's `Gallery/main.swift`) are built
+  in the Swift 5 mode, against modules built in the Swift 6 mode.
   - Models, runners and preferences of the pages are on the main actor; the engines (sessions, backups, scans, the switch, Uninstall, Doctor)
     stay off it, and never `DispatchQueue.main.sync`. What the work asks back of a page's object is one `nonisolated` value behind a lock.
   - Shared state: `OSAllocatedUnfairLock`, `LockedFields`, an `actor` or `@MainActor`; no new `@unchecked Sendable`. What a change replaces is

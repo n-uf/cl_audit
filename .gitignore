@@ -4,6 +4,8 @@ dist/
 # what `swift build` and an editor make of Package.swift
 .build/
 .swiftpm/
+# what running scripts/dag-ratchet.py leaves
+scripts/__pycache__/
 # the vendored cl_kit's suites' throwaway homes (Checks/run.sh kit)
 Vendor/cl_kit-*/Checks/.work/
 # the vendored cl_ui's own gallery run (scripts/gallery.sh in the copy)
