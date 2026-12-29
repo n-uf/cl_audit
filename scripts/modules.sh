@@ -4,15 +4,15 @@
 # cl_kit (n-uf/cl_kit 2.0, the logic shared with cl_quick), from the tag Vendor/CL_KIT names (Vendor/cl_kit-<tag>/; scripts/vendor.sh
 # copies one):
 #
-#   build_modules OUT [swiftc flags...]                        the six layers: ProfileCore, SafeFS (both as an app extension may use
-#                                                              them), Runs, ClaudeAuth, ClaudeHooks, AppLifecycle
+#   build_modules OUT [swiftc flags...]                        the seven layers: ProfileCore, SafeFS (both as an app extension may use
+#                                                              them), Runs, ClaudeAuth, ClaudeHooks, SafeNet, AppLifecycle
 #   build_direct OUT [swiftc flags...]                         AgentUsageExchange and AgentUsageDirect, after build_modules into OUT:
 #                                                              the two that call agent-usage's library
 #   build_privacy OUT [swiftc flags...]                        AddressPrivacy (as an app extension may use it)
 #   build_menurows OUT [swiftc flags...]                       MenuRows, after build_privacy into OUT
 #   app_link OUT LIBRARY                                       the flags that link all of them and agent-usage's consumer LIBRARY into
 #                                                              the app, one per line, each before the ones it needs
-#   modules_link, privacy_link, menurows_link OUT              the same for the six layers, AddressPrivacy, MenuRows alone
+#   modules_link, privacy_link, menurows_link OUT              the same for the seven layers, AddressPrivacy, MenuRows alone
 #   module_sources Core|SafeFS|Run|… [left-out names...]       a module's sources, one path per line
 #   modules_kit, modules_tag, modules_ident                    the folder it is built from, its tag, what the stamps count
 #
@@ -127,10 +127,10 @@ module_fresh() {
 
 build_modules() {
   local out="$1"; shift
-  local s m f=(); s="$( { for m in Core SafeFS Run Auth Hooks Lifecycle; do kit_sources "$m"; done; } | module_stamp kit "$out" "$modules_ident $*")"
-  for m in ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks AppLifecycle; do f+=("lib$m.a" "$m.swiftmodule"); done
+  local s m f=(); s="$( { for m in Core SafeFS Run Auth Hooks Net Lifecycle; do kit_sources "$m"; done; } | module_stamp kit "$out" "$modules_ident $*")"
+  for m in ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks SafeNet AppLifecycle; do f+=("lib$m.a" "$m.swiftmodule"); done
   if module_fresh kit "$out" "$s" "${f[@]}"; then
-    echo "  ProfileCore, SafeFS, Runs, ClaudeAuth, ClaudeHooks, AppLifecycle: unchanged, skipped"; return 0
+    echo "  ProfileCore, SafeFS, Runs, ClaudeAuth, ClaudeHooks, SafeNet, AppLifecycle: unchanged, skipped"; return 0
   fi
   mkdir -p "$out"; rm -f "$out/kit.stamp"
   kit_build "$out" "$@" || return 1
@@ -223,7 +223,7 @@ module_rules() {
 # The stamp of a kit or local module NAME imports, by its import name (none for the system's).
 module_dep_stamp() {
   case "$1" in
-    ProfileCore|SafeFS|Runs|ClaudeAuth|ClaudeHooks|AppLifecycle) echo kit ;;
+    ProfileCore|SafeFS|Runs|ClaudeAuth|ClaudeHooks|SafeNet|AppLifecycle) echo kit ;;
     AgentUsageExchange|AgentUsageDirect) echo direct ;;
     CLUITokens|CLUI|cl_ui) echo cl_ui ;;
     AddressPrivacy) echo privacy ;;
