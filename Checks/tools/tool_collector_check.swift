@@ -203,6 +203,7 @@ enum ToolCollectorCheck {
         testManualProfileValidation()
         await testProfileCollectorGateAndSerialization()
         await testProfileCollectorSeatKeyPreservesConcurrentEdits()
+        await testProfileCollectorDropsStaleSource()
         await testProfileCollectorCloseDrainZeroPostCloseWrites()
         await testProfileCollectorCollectDue()
         await testProfileCollectorReloadsQueuedProfiles()
@@ -1036,6 +1037,45 @@ enum ToolCollectorCheck {
             _ = await emptyKeyCollector.collect(profile: updated)
             let afterEmpty = try store.load().profiles.first(where: { $0.id == initial.id })
             check(afterEmpty?.cachedSeatKey == "local-agy-seat-777", "empty seatKey leaves existing cachedSeatKey untouched")
+        }
+    }
+
+    static func testProfileCollectorDropsStaleSource() async {
+        await withTempDirAsync { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            let initial = ToolProfileEntry(id: "tool-moved", provider: .codex, name: "Codex", label: "CDX", folder: "/opt/mock/old")
+            let changes: [(String, @Sendable (inout ToolProfileEntry) -> Void)] = [
+                ("another folder", { $0.folder = "/opt/mock/new" }),
+                ("another command", { $0.agyPath = "/opt/mock/agy" }),
+                ("turned off", { $0.enabled = false }),
+            ]
+            for (what, change) in changes {
+                try? store.save(ToolProfilesDocument(profiles: [initial]))
+                let entered = AsyncGate(), finish = AsyncGate()
+                let collector = ToolProfileCollector(store: store, runner: { _ in
+                    await entered.open()
+                    await finish.wait()
+                    return .ok(limits: [], seatKey: "local-old-seat")
+                })
+                let task = Task { await collector.collect(profileID: initial.id) }
+                await entered.wait()
+                _ = try? store.edit { change(&$0.profiles[0]) }
+                await finish.open()
+                let result = await task.value
+                check(result == .superseded(profileID: initial.id), "\(what) while it is read: dropped (\(result))")
+                check((try? store.loadStatus(for: initial.id)) == nil && (try? store.load())?.profiles.first?.cachedSeatKey == nil,
+                      "\(what): neither a status nor a seat key is written")
+            }
+
+            // a new folder is due at once, whenever the old one was read
+            try? store.save(ToolProfilesDocument(profiles: [initial]))
+            let script = OutcomeScript(.ok(limits: []))
+            let collector = ToolProfileCollector(store: store, runner: { _ in await script.run() })
+            _ = await collector.collect(profileID: initial.id)
+            _ = try? store.edit { $0.profiles[0].folder = "/opt/mock/new" }
+            _ = await collector.collect(profileID: initial.id)
+            let runs = await script.runs
+            check(runs == 2, "another folder is read at once (\(runs))")
         }
     }
 

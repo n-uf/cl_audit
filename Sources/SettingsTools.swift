@@ -5,11 +5,13 @@
 import Foundation
 
 extension SettingsModel {
-    /// A check's store, home and stand-in for a read, in place of the Mac's own.
-    func useTools(_ store: ToolProfilesStore?, home: String, read: (@MainActor @Sendable (String) async -> Void)?) {
+    /// A check's store, home and stand-ins for asking the agent to read and macOS to allow alerts, in place of the Mac's own.
+    func useTools(_ store: ToolProfilesStore?, home: String, read: (@MainActor @Sendable (String) -> Void)?,
+                  alerts: @escaping @MainActor @Sendable () -> Void = {}) {
         toolStore = store
         toolHome = home
-        readTool = read
+        askRead = read
+        askToolAlerts = alerts
         reloadTools()
     }
 
@@ -28,11 +30,20 @@ extension SettingsModel {
         var found: [String: ToolStatusRecord] = [:]
         for tool in tools { found[tool.id] = try? toolStore.loadStatus(for: tool.id) }
         if found != toolStatus { toolStatus = found }
+        // (a new record is the agent's answer)
+        for (id, ask) in readAsks where found[id] != ask.before { endReading(id) }
+    }
+
+    private func endReading(_ id: String) {
+        readAsks[id] = nil
+        readingTools.remove(id)
     }
 
     private func takeTools(_ list: [ToolProfileEntry]) {
         guard list != tools else { return }
         tools = list
+        // (nothing is waited for from a profile that can't be read, or is another source now)
+        for (id, ask) in readAsks where tool(id).map({ !$0.canProbe || $0.sourceID != ask.source }) ?? true { endReading(id) }
         refreshFirstRun()
         if !isValid(selection) { selection = homeSelection }
     }
@@ -121,11 +132,13 @@ extension SettingsModel {
 
     /// A change made on a tool's page, of the profile as the file has it now.
     func editTool(_ id: String, saved what: String = "settings", _ change: (inout ToolProfileEntry) -> Void) {
-        writeTools(what) { try ToolCatalogEditor.edit(id, in: $0, change) }
+        let alerted = tool(id).map { $0.enabled && $0.notify } ?? false
+        guard writeTools(what, { try ToolCatalogEditor.edit(id, in: $0, change) }) else { return }
+        if !alerted, let now = tool(id), now.enabled, now.notify { askToolAlerts() }
     }
 
-    /// Adds a tool profile and opens its page. Codex is read at once (its own files). Antigravity waits for Refresh now or the
-    /// agent's next round: adding starts no program here.
+    /// Adds a tool profile and opens its page. The agent is asked to read Codex at once (its own files). Antigravity waits
+    /// for Refresh now or the agent's next round: adding starts no program here.
     @discardableResult
     func addToolProfile(_ entry: ToolProfileEntry) -> Bool {
         var added: ToolProfileEntry?
@@ -140,6 +153,7 @@ extension SettingsModel {
         // (the Claude setup that ＋ opened goes with it, unless something was typed or made there)
         if let d = draft, d.name.isEmpty, !d.started, !d.signInRunning { draft = nil }
         message = "Added \(added.name)"
+        if added.enabled && added.notify { askToolAlerts() }
         if added.canProbe && !added.capabilities.requiresOptIn { refreshTool(added.id) }
         return true
     }
@@ -201,15 +215,25 @@ extension SettingsModel {
 
     // MARK: reading
 
-    /// Refresh now: this one tool is read, when its gate lets it be.
+    /// Refresh now: the agent is asked to read this one tool, when its gate lets it be. "Reading…" ends with the record it
+    /// writes, or after a while without one.
     func refreshTool(_ id: String) {
-        guard let readTool, let entry = tool(id), entry.canProbe, !readingTools.contains(id) else { return }
+        guard let askRead, let entry = tool(id), entry.canProbe, !readingTools.contains(id) else { return }
+        loadToolStatus()
+        let before = toolStatus[id]
+        // (the collector refuses an attempt just after one and writes nothing: that isn't waited out)
+        let justRead = before.flatMap { ToolAttemptTimestamp.lastAttempt(in: $0) }
+            .map { abs($0.timeIntervalSinceNow) < ToolProfileCollector.defaultMinForcedGap } ?? false
+        let patience = justRead ? min(2, readPatience) : readPatience
+        readAskCount += 1
+        let number = readAskCount
+        readAsks[id] = (entry.sourceID, before, number)
         readingTools.insert(id)
+        askRead(id)
         Task { [weak self] in
-            await readTool(id)
-            guard let self else { return }
-            self.readingTools.remove(id)
-            self.reloadTools()
+            try? await Task.sleep(nanoseconds: UInt64(patience * 1_000_000_000))
+            guard let self, self.readAsks[id]?.number == number else { return }
+            self.endReading(id)
         }
     }
 }

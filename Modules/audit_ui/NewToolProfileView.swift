@@ -82,6 +82,7 @@ public struct NewToolProfileView: View {
 
     static let consentLabel = "Allow cl_audit to run agy usage --json for this home"
     static let addTitle = "Add profile"
+    static let chooseFolderTitle = "Choose folder…", changeFolderTitle = "Change…"
 
     public var body: some View {
         let v = live.value
@@ -120,8 +121,10 @@ public struct NewToolProfileView: View {
             SRow(label: v.antigravity ? "Home folder" : "CODEX_HOME", first: true, stacked: true) {
                 VStack(alignment: .leading, spacing: 6) {
                     PathText(path: v.folder ?? "", none: "No folder chosen")
-                    Button(v.folder == nil ? "Choose folder…" : "Change…") { actions.chooseFolder() }
-                        .buttonStyle(PillButtonStyle(tint: nil, compact: true))
+                    Button { actions.chooseFolder() } label: {
+                        SteadyTitle(title: v.folder == nil ? Self.chooseFolderTitle : Self.changeFolderTitle, other: Self.chooseFolderTitle)
+                    }
+                    .buttonStyle(PillButtonStyle(tint: nil, compact: true))
                 }
             }
             if let note = v.folderNote { SRowLine(text: note) }

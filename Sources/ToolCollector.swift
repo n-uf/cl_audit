@@ -916,6 +916,8 @@ enum ToolCollectionResult: Equatable, Sendable {
     case notDue(profileID: String, nextDueDate: Date)
     case skippedClosed(profileID: String)
     case profileRemoved(profileID: String)
+    /// The profile's folder, command or leave changed while it was read: what came back is dropped, nothing was written.
+    case superseded(profileID: String)
     /// The calling task was cancelled; nothing was written.
     case cancelled(profileID: String)
     /// The runner didn't finish in time and was cancelled; the attempt is recorded as a failure.
@@ -936,8 +938,9 @@ enum ToolCollectionResult: Equatable, Sendable {
 ///   end. A runner that ignores its cancellation is waited for `cancellationGrace` seconds, no longer. Nothing is
 ///   written to `ToolProfilesStore` after `close()` returned.
 /// - Store calls block on file locks and disk syncs, so they run on a private serial queue, never on Swift's
-///   cooperative threads. Status goes through `saveStatus(_:)` (`0600`), then `cachedSeatKey` through `edit(_:)`,
-///   only when a non-empty `seatKey` came back, preserving concurrent edits to `tools.json`.
+///   cooperative threads. Status (`0600`) and `cachedSeatKey` (only when a non-empty `seatKey` came back) go
+///   through `saveReading`: one lock, concurrent edits to `tools.json` preserved, and nothing written when the
+///   profile's source or leave changed while it was read.
 actor ToolProfileCollector {
     typealias Runner = @Sendable (ToolProfileEntry) async -> ToolCollectionOutcome
     typealias Clock = @Sendable () -> Date
@@ -986,8 +989,9 @@ actor ToolProfileCollector {
     private var closeWaiters: [CheckedContinuation<Void, Never>] = []
     private var activeRun: ActiveRun?
     private var lastID: UInt64 = 0
-    /// Attempts made by this collector. They hold the schedule even when a status file couldn't be written.
-    private var lastAttemptByProfile: [String: Date] = [:]
+    /// Attempts made by this collector, each of the source it read. They hold the schedule even when a status file
+    /// couldn't be written.
+    private var lastAttemptByProfile: [String: (source: String, at: Date)] = [:]
 
     /// - Parameters:
     ///   - minForcedGap: seconds after an attempt in which even a forced collection is refused.
@@ -1094,7 +1098,7 @@ actor ToolProfileCollector {
         let now = clock()
         var lastAttempts: [String: Date] = [:]
         for profile in profiles {
-            lastAttempts[profile.id] = lastAttempt(for: profile.id, status: statuses[profile.id], now: now)
+            lastAttempts[profile.id] = lastAttempt(for: profile, status: statuses[profile.id], now: now)
         }
         return schedule.nextDueDate(for: profiles, lastAttempts: lastAttempts, now: now)
     }
@@ -1237,7 +1241,7 @@ actor ToolProfileCollector {
             return .denied(profileID: profileID, reason: gate)
         }
         let now = clock()
-        let previousAttempt = lastAttempt(for: profileID, status: status, now: now)
+        let previousAttempt = lastAttempt(for: profile, status: status, now: now)
         if force {
             if let previousAttempt, now < previousAttempt.addingTimeInterval(minForcedGap) {
                 return .notDue(profileID: profileID, nextDueDate: previousAttempt.addingTimeInterval(minForcedGap))
@@ -1249,7 +1253,7 @@ actor ToolProfileCollector {
 
         let verdict = await runWithDeadline(profile)
         let attemptTime = clock()
-        lastAttemptByProfile[profileID] = attemptTime
+        lastAttemptByProfile[profileID] = (profile.sourceID, attemptTime)
         // Closed or cancelled while the runner was in flight: nothing is written.
         if let stop = interruption(profileID) { return stop }
 
@@ -1275,19 +1279,14 @@ actor ToolProfileCollector {
         let trimmedSeatKey = outcome.seatKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let newSeatKey = (trimmedSeatKey?.isEmpty == false) ? trimmedSeatKey : nil
 
-        // Write 1: the status snapshot (`0600` atomic, verifies profile membership).
-        let record: ToolStatusRecord
+        // Both writes at once, only while the profile is still what was read (`saveReading`).
+        let source = profile.sourceID
+        let record: ToolStatusRecord?
         do {
             record = try await onStoreQueue { store in
-                let record = Self.statusRecord(
-                    for: profile,
-                    outcome: outcome,
-                    newSeatKey: newSeatKey,
-                    prior: try? store.loadStatus(for: profileID),
-                    attemptTime: attemptTime
-                )
-                try store.saveStatus(record)
-                return record
+                try store.saveReading(for: profileID, source: source, seatKey: newSeatKey) { latest, prior in
+                    Self.statusRecord(for: latest, outcome: outcome, newSeatKey: newSeatKey, prior: prior, attemptTime: attemptTime)
+                }
             }
         } catch ToolStoreError.profileNotFound {
             lastAttemptByProfile[profileID] = nil
@@ -1296,25 +1295,7 @@ actor ToolProfileCollector {
             return .storeFailed(profileID: profileID, message: "\(error)")
         }
 
-        // Write 2: `cachedSeatKey`, only a new one, in the latest `tools.json` so concurrent user edits are preserved.
-        if let newSeatKey {
-            if closed {
-                return .skippedClosed(profileID: profileID)
-            }
-            do {
-                try await onStoreQueue { store in
-                    let current = (try? store.load())?.profiles.first { $0.id == profileID }
-                    guard let current, current.cachedSeatKey != newSeatKey else { return }
-                    try store.edit { doc in
-                        guard let idx = doc.profiles.firstIndex(where: { $0.id == profileID }) else { return }
-                        doc.profiles[idx].cachedSeatKey = newSeatKey
-                    }
-                }
-            } catch {
-                return .storeFailed(profileID: profileID, message: "\(error)")
-            }
-        }
-
+        guard let record else { return .superseded(profileID: profileID) }
         return .collected(record)
     }
 
@@ -1351,14 +1332,17 @@ actor ToolProfileCollector {
             record.extraFields = (lastGood?.extraFields ?? [:]).merging(outcome.extraFields) { _, new in new }
         }
         record.extraFields[ToolAttemptTimestamp.fieldName] = .string(ToolAttemptTimestamp.encode(attemptTime))
+        record.extraFields[ToolStatusRecord.sourceFieldName] = .string(profile.sourceID)
         return record
     }
 
     /// The latest attempt known, from this collector or from the status file. Times too far in the future (the clock
     /// was set back) don't count, so the profile is due again instead of stalling.
-    private func lastAttempt(for profileID: String, status: ToolStatusRecord?, now: Date) -> Date? {
+    private func lastAttempt(for profile: ToolProfileEntry, status: ToolStatusRecord?, now: Date) -> Date? {
         let latestCredible = now.addingTimeInterval(schedule.maxClockSkew)
-        return [lastAttemptByProfile[profileID], status.flatMap { ToolAttemptTimestamp.lastAttempt(in: $0) }]
+        // (an attempt at another folder or command says nothing about when this one is due)
+        let own = lastAttemptByProfile[profile.id].flatMap { $0.source == profile.sourceID ? $0.at : nil }
+        return [own, status.flatMap { ToolAttemptTimestamp.lastAttempt(in: $0) }]
             .compactMap { $0 }
             .filter { $0 <= latestCredible }
             .max()
@@ -1441,8 +1425,11 @@ struct ToolAlertSlotState: Equatable, Hashable, Codable, Sendable {
 /// Alert state across evaluations, tracked independently per `(profileID, groupID, windowKind)`.
 struct ToolAlertState: Equatable, Codable, Sendable {
     var slots: [ToolAlertSlotKey: ToolAlertSlotState]
+    /// The `sourceID` of the profile these alerts were about; the state of another source is not carried over.
+    var source: String?
 
-    init(slots: [ToolAlertSlotKey: ToolAlertSlotState] = [:]) {
+    init(slots: [ToolAlertSlotKey: ToolAlertSlotState] = [:], source: String? = nil) {
+        self.source = source
         self.slots = slots
     }
 }

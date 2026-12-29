@@ -62,7 +62,7 @@ enum ToolFolderRules {
     }
 
     /// One folder under two spellings (a disk that ignores case keeps the spelling asked for).
-    private static func same(_ a: String, _ b: String) -> Bool {
+    static func same(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
         guard let x = file(a), let y = file(b) else { return false }
         return ToolDirectorySecurity.isSameFile(x, y)
@@ -141,22 +141,23 @@ enum ToolCatalogEditor {
         }
     }
 
-    /// Another folder for a profile: checked as a new one's, and what was read from the old folder let go of.
+    /// Another folder for a profile: checked as a new one's. The store lets go of what was read from the old one; the
+    /// leave to run `agy` was for the old Antigravity home, so another home has to be allowed again.
     static func setFolder(_ folder: String, of id: String, in store: ToolProfilesStore) throws -> ToolProfilesDocument {
-        var moved = false
-        let document = try store.edit { latest in
+        try store.edit { latest in
             guard let i = latest.profiles.firstIndex(where: { $0.id == id }) else { throw ToolCatalogError.unknownProfile }
-            switch ToolFolderRules.check(provider: latest.profiles[i].provider, folder: folder, among: latest.profiles, excluding: id) {
+            let old = latest.profiles[i]
+            switch ToolFolderRules.check(provider: old.provider, folder: folder, among: latest.profiles, excluding: id) {
             case .failure(let why): throw ToolCatalogError.folder(why)
             case .success(let path):
-                guard path != latest.profiles[i].folder else { return }
+                guard path != old.folder else { return }
+                if old.provider == .antigravity, !ToolFolderRules.same(ToolFolderRules.accountFolder(provider: old.provider, folder: old.folder),
+                                                                       ToolFolderRules.accountFolder(provider: old.provider, folder: path)) {
+                    latest.profiles[i].probeConsent = false
+                }
                 latest.profiles[i].folder = path
-                latest.profiles[i].cachedSeatKey = nil
-                moved = true
             }
         }
-        if moved, ToolProfilesStore.isValidStatusID(id) { try store.deleteStatus(for: id) }
-        return document
     }
 
     /// Takes the profile out of tools.json with its reading; its folder is left as it is.

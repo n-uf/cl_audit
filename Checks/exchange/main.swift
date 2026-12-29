@@ -899,6 +899,26 @@ do {
     check(runs(asked.home) == 2 && asked.sent.all.count == 1, "a person asks: read again, the same window not told twice (\(asked.sent.all.count))")
     moment = now
 
+    // allowed on its page: the agent's round that the change starts reads it at once
+    let allowed = mac("allowed")
+    agy(allowed.home)
+    check(off { await allowed.service.migrateOnce() } && off { await allowed.service.collectDue() }.count == 1 && runs(allowed.home) == 0, "not allowed yet: nothing is run")
+    try! allowed.service.store.edit { $0.profiles[0].probeConsent = true }
+    check(records(off { await allowed.service.collectDue() }).count == 1 && runs(allowed.home) == 1, "allowed: due at once, without a Refresh now")
+
+    // another folder: what was told about the old one says nothing of it
+    let moving = mac("moving")
+    codex(moving.home)
+    make(moving.home + "/codex-two/sessions/2026/12/23/rollout-b.jsonl", event)
+    check(off { await moving.service.migrateOnce() }, "Codex, to be moved")
+    try! moving.service.store.edit { $0.profiles[0].notify = true; $0.profiles[0].notifyPercent = 30 }
+    _ = off { await moving.service.collectDue() }
+    check(moving.sent.all.count == 1, "told once of the first folder (\(moving.sent.all.map(\.title)))")
+    try! moving.service.store.edit { $0.profiles[0].folder = moving.home + "/codex-two" }
+    check((try? moving.service.store.loadStatus(for: "tool-codex-default")) == nil, "moved: the old reading is gone")
+    _ = off { await moving.service.collectDue() }
+    check(moving.sent.all.count == 2, "the new folder is read at once and told of by itself (\(moving.sent.all.count))")
+
     // closed
     off { await asked.service.close() }
     try! fm.removeItem(at: asked.owner)

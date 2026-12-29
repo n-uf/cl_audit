@@ -116,7 +116,8 @@ struct PathText: View {
             .font(path.isEmpty ? .system(size: 12) : .system(size: 11.5, design: .monospaced))
             .foregroundStyle(path.isEmpty ? face.muted : face.soft)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // (the two fonts differ by a point: a line is as tall either way, so nothing under it moves once there is a path)
+            .frame(maxWidth: .infinity, minHeight: 15, alignment: .leading)
     }
 }
 
@@ -309,7 +310,8 @@ struct ToolProfileSettingsPage: View {
             SRow(label: "Menu bar", info: "A menu bar icon showing this profile's usage.") {
                 SSwitch(isOn: Binding(get: { s.menuBar }, set: { actions.setMenuBar($0) }), on: "shows the usage", off: "no icon")
             }
-            SRowLine(text: "Saved for this profile. Tool profiles have no icons yet.")
+            SRowLine(text: s.compact == nil ? "Saved for this profile. Tool profiles have no Dock or menu bar icons yet."
+                     : "Saved for this profile. Compact display, the Dock icon and the menu bar are not shown for tool profiles yet.")
         }
     }
 }

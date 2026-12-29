@@ -41,8 +41,16 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     @Published var toolStatus: [String: ToolStatusRecord] = [:]
     /// Where they are kept; nil: none is read, written or listened for (offscreen renders).
     var toolStore: ToolProfilesStore?
-    /// Reads one tool now (ToolService); nil: nothing is read.
-    var readTool: (@MainActor @Sendable (String) async -> Void)?
+    /// Asks the agent to read one tool now; nil: nothing is asked. This window reads no tool itself: the agent's reading
+    /// is the one that can alert, and one written from here would put its next one off.
+    var askRead: (@MainActor @Sendable (String) -> Void)?
+    /// Asks macOS to let cl_audit notify, when a tool's alerts come on.
+    var askToolAlerts: @MainActor @Sendable () -> Void = {}
+    /// What each tool in `readingTools` was asked about: its source, the record it had then, and which ask this is.
+    var readAsks: [String: (source: String, before: ToolStatusRecord?, number: Int)] = [:]
+    var readAskCount = 0
+    /// How long "Reading…" waits for the agent's word.
+    var readPatience: TimeInterval = 45
     /// The home the tools' folders and `agy` are looked for in.
     var toolHome = NSHomeDirectory()
     /// The tools a Refresh now is under way for.
@@ -223,7 +231,8 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         accounts = saved
         if Self.followsDock {
             toolStore = ToolService.shared.store
-            readTool = { _ = await ToolService.shared.refresh(id: $0) }
+            askRead = { DistributedNotificationCenter.default().postNotificationName(Installer.refreshAllNote, object: $0, userInfo: nil, deliverImmediately: true) }
+            askToolAlerts = { WaitingOnYou.askNotifications() }
         }
         tools = (try? toolStore?.load().profiles) ?? []
         isFirstRun = tools.isEmpty && FirstRun.needed(saved)          // decided here and at the events below, not on every redraw
