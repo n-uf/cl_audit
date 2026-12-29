@@ -46,6 +46,11 @@ enum ToolProfilesCheckMain {
         testAtomicStorePermissionsAndIsolation()
         testSymlinkRefusalAndFailClosedLock()
         testPositionAnchorMergeAndNoCollision()
+        testAlertLevelFields()
+        testSettingsEditsLeaveAccountsAlone()
+        testFolderRulesAndDuplicates()
+        testToolOrderPlacement()
+        testNewToolDraft()
 
         let (passed, failed) = tally.withLock { $0 }
         print("tool_profiles_check: \(passed) passed, \(failed) failed")
@@ -915,5 +920,230 @@ enum ToolProfilesCheckMain {
         check(ProfileCatalog.allDisabled(allOff), "allDisabled true when all Claude + tool profiles disabled")
         check(ProfileCatalog.enabled(allOff).isEmpty, "enabled() empty when all disabled")
         check(!ProfileCatalog.allDisabled([]), "allDisabled false for empty catalog")
+    }
+
+    // MARK: 10. Alert level and back notice: omitted until chosen, clamped, round-tripped
+
+    static func testAlertLevelFields() {
+        let fresh = ToolProfileEntry(id: "tool-a", provider: .codex, name: "Codex", label: "CDX")
+        check(fresh.notifyPercent == nil && fresh.notifyBack == nil, "no alert level or back notice is written until one is chosen")
+        check(fresh.effectiveNotifyPercent == 90 && fresh.effectiveNotifyBack, "the defaults are 90% and the back notice on")
+        let encoder = ToolProfilesStore.makeEncoder(), decoder = ToolProfilesStore.makeDecoder()
+        do {
+            let text = String(decoding: try encoder.encode(fresh), as: UTF8.self)
+            check(!text.contains("notifyPercent") && !text.contains("notifyBack"), "…and neither is in the JSON")
+            var chosen = fresh
+            chosen.notifyPercent = 75
+            chosen.notifyBack = false
+            let back = try decoder.decode(ToolProfileEntry.self, from: try encoder.encode(chosen))
+            check(back == chosen && back.effectiveNotifyPercent == 75 && !back.effectiveNotifyBack, "a chosen level and back notice round-trip")
+            check(back.extraFields.isEmpty, "…as known fields, not as unknown ones")
+            chosen.notifyPercent = 3
+            check(chosen.notifyPercent == 10, "a level under 10 is held at 10")
+            chosen.notifyPercent = 400
+            check(chosen.notifyPercent == 100, "a level over 100 is held at 100")
+            let odd = Data(#"{"id":"tool-b","provider":"codex","name":"B","notifyPercent":5}"#.utf8)
+            let read = try decoder.decode(ToolProfileEntry.self, from: odd)
+            check(read.notifyPercent == 10 && read.effectiveNotifyPercent == 10, "a level outside the bounds in the file reads clamped")
+            check(String(decoding: try encoder.encode(read), as: UTF8.self).contains("\"notifyPercent\" : 5"), "…and is written back as it was")
+        } catch {
+            check(false, "alert fields: \(error)")
+        }
+    }
+
+    // MARK: 11. Settings' own writes: tools.json alone, accounts.json byte for byte
+
+    /// A temporary folder `ToolDirectorySecurity` can walk, without a link in its path: under `TMPDIR` when every folder
+    /// above it may be read, else under `/private/tmp` (as the collector's checks: under the guard the account's own
+    /// temporary folder has a parent that may not be read).
+    static func withWalkableDir(_ body: (String) throws -> Void) {
+        var base = "/private/tmp"
+        if let env = ProcessInfo.processInfo.environment["TMPDIR"], let real = ToolFolderRules.real(env),
+           let opened = try? ToolDirectorySecurity.openVerifiedOwnedDirectory(at: real) {
+            _ = Darwin.close(opened.fd)
+            base = opened.normalizedPath
+        }
+        let dir = base + "/cl-audit-tool-catalog-\(UUID().uuidString)"
+        do {
+            try makeFolder(dir)
+            defer { try? FileManager.default.removeItem(atPath: dir) }
+            try body(dir)
+        } catch {
+            check(false, "unexpected error in temp dir: \(error)")
+        }
+    }
+
+    static func makeFolder(_ path: String) throws {
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    static func stamp(_ url: URL) -> String {
+        var st = stat()
+        guard lstat(url.path, &st) == 0, let data = try? Data(contentsOf: url) else { return "gone" }
+        return "\(Array(data)) \(st.st_mtimespec.tv_sec).\(st.st_mtimespec.tv_nsec) \(st.st_ino)"
+    }
+
+    static func manual(_ provider: ProviderKind, _ name: String, _ folder: String, among: [ToolProfileEntry]) throws -> ToolProfileEntry {
+        try ToolMigrationPlanner.makeManualProfile(provider: provider, name: name, label: "TL", folder: folder, existingProfiles: among)
+    }
+
+    static func testSettingsEditsLeaveAccountsAlone() {
+        withWalkableDir { dir in
+            let accountsURL = URL(fileURLWithPath: dir + "/accounts.json")
+            try Data("{\"accounts\":[{\"id\":\"work\",\"name\":\"Work\"}]}\n".utf8).write(to: accountsURL)
+            let before = stamp(accountsURL)
+            for name in ["codex-a", "codex-b", "codex-c"] { try makeFolder(dir + "/" + name + "/sessions") }
+            try Data("secret".utf8).write(to: URL(fileURLWithPath: dir + "/codex-a/auth.json"))
+            check(chmod(dir + "/codex-a/auth.json", 0) == 0, "an auth.json nobody can open, so an open would fail")
+            let store = ToolProfilesStore(baseFolder: URL(fileURLWithPath: dir))
+            try store.edit { $0.dismissedDefaults = ["codex"] }
+
+            let made = try ToolCatalogEditor.add(try manual(.codex, "Codex", dir + "/codex-a", among: []), to: store)
+            let id = made.added.id
+            check(made.document.profiles.map(\.folder) == [dir + "/codex-a"], "the added profile is in tools.json")
+            check(made.document.dismissedDefaults.isEmpty, "adding a program no longer counts it dismissed")
+            check(made.added.notify && made.added.iconHidden && !made.added.menuBar && !made.added.autoDiscovered,
+                  "a profile added by hand: alerts on, no Dock or menu bar icon")
+            check(stamp(accountsURL) == before, "add leaves accounts.json as it was, byte for byte")
+
+            _ = try ToolCatalogEditor.edit(id, in: store) { $0.name = "Codex work"; $0.notifyPercent = 70; $0.notifyBack = false }
+            let edited = try store.load().profiles[0]
+            check(edited.name == "Codex work" && edited.notifyPercent == 70 && edited.notifyBack == false, "an edit is written")
+            check(stamp(accountsURL) == before, "edit leaves accounts.json as it was")
+            _ = try ToolCatalogEditor.edit(id, in: store) { $0.enabled = false }
+            check(try store.load().profiles[0].canProbe == false && stamp(accountsURL) == before, "disable leaves accounts.json as it was")
+
+            try store.saveStatus(ToolStatusRecord(profileID: id, provider: .codex, state: "ok", updatedAt: Date(), limits: []))
+            _ = try ToolCatalogEditor.edit(id, in: store) { $0.cachedSeatKey = "local-old" }
+            _ = try ToolCatalogEditor.setFolder(dir + "/codex-a/", of: id, in: store)
+            check(try store.loadStatus(for: id) != nil && store.load().profiles[0].cachedSeatKey == "local-old", "the same folder again changes nothing")
+            _ = try ToolCatalogEditor.setFolder(dir + "/codex-b", of: id, in: store)
+            check(try store.loadStatus(for: id) == nil && store.load().profiles[0].cachedSeatKey == nil && store.load().profiles[0].folder == dir + "/codex-b",
+                  "another folder: the old folder's reading and seat key are let go of")
+            check(stamp(accountsURL) == before, "a folder change leaves accounts.json as it was")
+
+            let second = try ToolCatalogEditor.add(try manual(.codex, "Codex 2", dir + "/codex-c", among: try store.load().profiles), to: store)
+            let claude = [ClaudeProfileSummary(id: "work", name: "Work", label: "W")]
+            let wanted = [CatalogProfileID(provider: .codex, localID: second.added.id), CatalogProfileID(provider: .claude, localID: "work"),
+                          CatalogProfileID(provider: .codex, localID: id)]
+            try store.edit { $0.profiles = ToolOrder.placing(wanted, claude: claude, tools: $0.profiles) }
+            check(ProfileCatalog.merge(claudeProfiles: claude, toolProfiles: try store.load().profiles).map(\.id) == wanted, "a tool-only reorder is kept")
+            check(stamp(accountsURL) == before, "tool-only reorder leaves accounts.json as it was")
+
+            try store.saveStatus(ToolStatusRecord(profileID: id, provider: .codex, state: "ok", updatedAt: Date(), limits: []))
+            _ = try ToolCatalogEditor.remove(id, from: store)
+            check(try store.load().profiles.map(\.id) == [second.added.id] && store.loadStatus(for: id) == nil, "remove takes the entry and its reading")
+            check(try store.load().dismissedDefaults.isEmpty, "a profile added by hand is not counted dismissed when removed")
+            check(FileManager.default.fileExists(atPath: dir + "/codex-b/sessions") && FileManager.default.fileExists(atPath: dir + "/codex-a/auth.json"),
+                  "the program's folders are left as they are")
+            check(stamp(accountsURL) == before, "remove leaves accounts.json as it was")
+        }
+    }
+
+    // MARK: 12. One profile per real folder, on add and on a folder change
+
+    static func testFolderRulesAndDuplicates() {
+        withWalkableDir { dir in
+            for name in ["codex-a", "codex-b", "home/.gemini/antigravity-cli", "shared"] { try makeFolder(dir + "/" + name) }
+            check(symlink(dir + "/codex-a", dir + "/link-a") == 0 && symlink(dir + "/codex-b", dir + "/link-b") == 0, "links to the folders")
+            check(chmod(dir + "/shared", 0o777) == 0, "a folder anyone may write to")
+            try Data().write(to: URL(fileURLWithPath: dir + "/a-file"))
+            let store = ToolProfilesStore(baseFolder: URL(fileURLWithPath: dir))
+            let first = try ToolCatalogEditor.add(try manual(.codex, "First", dir + "/codex-a", among: []), to: store).added
+
+            func refused(_ entry: ToolProfileEntry, _ why: ToolFolderProblem, _ what: String, line: Int = #line) {
+                let was = stamp(store.toolsURL)
+                do {
+                    _ = try ToolCatalogEditor.add(entry, to: store)
+                    check(false, what + ": added", line: line)
+                } catch {
+                    check(error as? ToolCatalogError == .folder(why), "\(what): \(error)", line: line)
+                }
+                check(stamp(store.toolsURL) == was, what + ": tools.json untouched", line: line)
+            }
+            // (built past makeManualProfile, which refuses a `..` and a spelling it already knows: the store's own rule)
+            func spelled(_ folder: String, _ provider: ProviderKind = .codex) -> ToolProfileEntry {
+                ToolProfileEntry(provider: provider, name: "Again", label: "AG", folder: folder)
+            }
+            refused(spelled(dir + "/link-a"), .taken("First"), "a link to a taken folder")
+            refused(spelled(dir + "/codex-b/../codex-a"), .taken("First"), "the same folder through ..")
+            refused(spelled(dir + "/codex-a/"), .taken("First"), "the same folder with a trailing slash")
+            refused(spelled(dir + "/nowhere"), .notFound, "a folder that isn't there")
+            refused(spelled(dir + "/a-file"), .notFolder, "a file")
+            refused(spelled(dir + "/shared"), .notSafe, "a folder others can write to")
+
+            let linked = try ToolCatalogEditor.add(spelled(dir + "/link-b"), to: store).added
+            check(linked.folder == dir + "/codex-b", "a link to a free folder is kept as the folder it leads to")
+            do {
+                _ = try ToolCatalogEditor.setFolder(dir + "/link-a", of: linked.id, in: store)
+                check(false, "a folder change to a taken folder was made")
+            } catch {
+                check(error as? ToolCatalogError == .folder(.taken("First")), "a folder change is held to the same rule: \(error)")
+            }
+            check(try store.load().profiles.first { $0.id == linked.id }?.folder == dir + "/codex-b", "…and nothing changed")
+            check((try ToolCatalogEditor.setFolder(dir + "/link-a", of: first.id, in: store)).profiles.count == 2, "its own folder under another name is its own")
+
+            // Antigravity: the home and the folders inside it are one account
+            let found = ToolProfileEntry(provider: .antigravity, name: "Found", label: "AGY", folder: dir + "/home/.gemini/antigravity-cli")
+            _ = try ToolCatalogEditor.add(found, to: store)
+            refused(spelled(dir + "/home", .antigravity), .taken("Found"), "the home of a taken Antigravity folder")
+            refused(spelled(dir + "/home/.gemini", .antigravity), .taken("Found"), "another folder of the same home")
+            check(ToolFolderRules.holder(provider: .codex, folder: dir + "/home", among: try store.load().profiles) == nil, "another program may have the folder")
+        }
+    }
+
+    // MARK: 13. Where a tool stands among the Claude profiles
+
+    static func testToolOrderPlacement() {
+        let claude = [ClaudeProfileSummary(id: "a", name: "A", label: "A"), ClaudeProfileSummary(id: "b", name: "B", label: "B")]
+        let x = ToolProfileEntry(id: "x", provider: .codex, name: "X", label: "X")
+        let y = ToolProfileEntry(id: "y", provider: .antigravity, name: "Y", label: "Y")
+        let cA = CatalogProfileID(provider: .claude, localID: "a"), cB = CatalogProfileID(provider: .claude, localID: "b")
+        let tX = CatalogProfileID(provider: .codex, localID: "x"), tY = CatalogProfileID(provider: .antigravity, localID: "y")
+        func placed(_ wanted: [CatalogProfileID], _ tools: [ToolProfileEntry], _ claudeNow: [ClaudeProfileSummary]) -> [ToolProfileEntry] {
+            let out = ToolOrder.placing(wanted, claude: claudeNow, tools: tools)
+            let inOrder = claudeNow.sorted { (wanted.firstIndex(of: CatalogProfileID(provider: .claude, localID: $0.id)) ?? 0)
+                < (wanted.firstIndex(of: CatalogProfileID(provider: .claude, localID: $1.id)) ?? 0) }
+            check(ProfileCatalog.merge(claudeProfiles: inOrder, toolProfiles: out).map(\.id) == wanted, "the merge gives back \(wanted)")
+            return out
+        }
+        check(ToolOrder.placing([cA, cB, tX, tY], claude: claude, tools: [x, y]) == [x, y], "an order already so changes nothing")
+        check(placed([tX, cA, cB, tY], [x, y], claude).map(\.position) == [.start, .end], "before every Claude profile: at the start")
+        check(placed([cA, tY, tX, cB], [x, y], claude).map(\.position) == [.after("claude:a"), .after("claude:a")], "between: after the Claude profile before it")
+        check(placed([cA, tX, cB, tY], [x, y], claude).map(\.position) == [.after("claude:a"), .end], "one between, one last")
+        check(placed([tY, tX, cA, cB], [x, y], claude).map(\.id) == ["y", "x"], "tools swapped: their order in the file follows")
+        // a Claude profile moved alone keeps a tool where it is seen
+        check(placed([cB, cA, tX], [x], claude).map(\.position) == [.end], "Claude profiles swapped, the tool last")
+        check(placed([tY, tX], [x, y], []).map(\.id) == ["y", "x"], "with no Claude profile: the file's order")
+        check(placed([tY, tX], [x, y], []).map(\.position) == [.end, .end], "…with nothing placed at the start")
+    }
+
+    // MARK: 14. A tool profile being added
+
+    static func testNewToolDraft() {
+        withWalkableDir { home in
+            try makeFolder(home + "/.codex")
+            let empty = NewToolDraft.make(.codex, takenNames: ["codex"], usedAccents: ["orange", "yellow"], tools: [], home: home)
+            check(empty.name == "Codex 2" && empty.accent == "lime" && empty.label == "CDX", "a free name, the next unused colour, the program's label")
+            check(empty.folder == home + "/.codex", "the usual Codex folder is filled in while no profile has it")
+            check(!ToolFolderRules.hasSessions(home + "/.codex"), "no sessions there yet")
+            check(empty.wait(takenNames: [], tools: []) == nil, "it can be added as it is")
+            let added = try empty.entry(tools: [])
+            check(added.folder == home + "/.codex" && added.notify && added.iconHidden && !added.menuBar && !added.probeConsent && added.agyPath == nil,
+                  "added: alerts on, no icons, no consent")
+            let second = NewToolDraft.make(.codex, takenNames: ["Codex"], usedAccents: [], tools: [added], home: home)
+            check(second.folder == nil && second.wait(takenNames: [], tools: [added]) == "Choose a folder first.", "a taken folder is not filled in")
+            var named = empty
+            named.name = "  "
+            check(named.wait(takenNames: [], tools: []) == "Name the profile first.", "a name is needed")
+            named.name = "Work"
+            check(named.wait(takenNames: ["work"], tools: []) == "Another profile has this name.", "names are one of a kind, whatever the case")
+            var agy = NewToolDraft.make(.antigravity, takenNames: [], usedAccents: [], tools: [added], home: home)
+            check(agy.folder == home && !agy.consent && agy.label == "AGY", "Antigravity: the home, and agy not allowed by itself")
+            check(try agy.entry(tools: [added]).probeConsent == false, "…so it is added without consent")
+            check(try ToolCollectionGate.evaluate(agy.entry(tools: [added])) == .missingProbeConsent, "…and nothing is run for it")
+            agy.consent = true
+            check(try agy.entry(tools: [added]).probeConsent, "allowed only when switched on")
+        }
     }
 }

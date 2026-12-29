@@ -878,5 +878,252 @@ MainActor.assumeIsolated {
           "…and Auto takes it out of the file")
 }
 
+// ============ 7. the Codex and Antigravity profiles in Settings: tools.json alone, and no program started while they are set up ============
+MainActor.assumeIsolated {
+    let store = ToolProfilesStore(baseFolder: Store.folder)
+    try? fm.removeItem(at: store.toolsURL)
+    let ann = profile("ann", 70), ben = profile("ben", 71)
+    signIn(ann); signIn(ben)
+    try! Store.save([ann, ben])
+    // Codex's folder, with a sign-in file that can't be opened; an agy that leaves a mark when it is ever run
+    put(home + "/.codex/sessions/rollout.jsonl", "")
+    put(home + "/.codex/auth.json", "sign-in")
+    check(chmod(home + "/.codex/auth.json", 0) == 0, "Codex's sign-in file can't be opened by anyone")
+    let agyRan = home + "/agy-ran"
+    put(home + "/.local/bin/agy", "#!/bin/sh\n: > \"\(agyRan)\"\n")
+    check(chmod(home + "/.local/bin/agy", 0o700) == 0 && chmod(home, 0o700) == 0, "an agy of its own")
+    put(home + "/codex-two/sessions/rollout.jsonl", "")
+    _ = symlink(home + "/.codex", home + "/codex-link")
+
+    var reads: [String] = []
+    let model = SettingsModel()
+    check(model.tools.isEmpty && model.toolStore == nil, "offscreen: no tool store is read or written")
+    model.useTools(store, home: home, read: { reads.append($0) })
+    func accountsFile() -> String { disk(Store.folder.path)["accounts.json"] ?? "gone" }
+    let untouched = accountsFile()
+    func saved() -> [ToolProfileEntry] { (try? store.load().profiles) ?? [] }
+
+    // ＋ Add profile ▸ Codex
+    model.startNew()
+    check(model.newProvider == .claude && model.draft != nil, "＋ opens on Claude")
+    model.pickNewProvider(.codex)
+    check(model.toolDraft(.codex).folder == home + "/.codex" && model.toolDraft(.codex).name == "Codex" && model.newToolValue(.codex).ready,
+          "Codex: its usual folder filled in, ready to add")
+    model.addNewTool(.codex)
+    let codex = model.tools.first { $0.provider == .codex }
+    check(codex != nil && saved().map(\.id) == model.tools.map(\.id) && model.selection == ToolKeys.key(codex?.id ?? "") && model.draft == nil,
+          "added, saved in tools.json, its page open and the untouched Claude setup gone")
+    check(codex.map { $0.notify && $0.iconHidden && !$0.menuBar } == true && accountsFile() == untouched, "alerts on, no icons, accounts.json as it was")
+    check(pump { reads == [codex?.id ?? ""] }, "Codex is read once it is added (\(reads))")
+
+    // the same folder under other spellings
+    model.startNew(); model.pickNewProvider(.codex)
+    check(model.toolDraft(.codex).folder == nil, "a taken folder isn't filled in")
+    for spelled in [home + "/codex-link", home + "/.codex/", home + "/.local/../.codex"] {
+        model.pickToolFolder(.codex, spelled)
+        check(model.toolDraft(.codex).folder == nil && model.toolDraft(.codex).problem == "That folder is already the profile “Codex”.",
+              "refused on add: \(spelled.dropFirst(home.count)) (\(model.toolDraft(.codex).problem ?? "taken"))")
+    }
+    model.pickToolFolder(.codex, home + "/codex-two")
+    reads = []
+    model.addNewTool(.codex)
+    let second = model.tools.first { $0.id != codex?.id }
+    check(pump { reads == [second?.id ?? ""] }, "…and it is read once added too")
+    check(second?.name == "Codex 2" && second?.folder == home + "/codex-two", "another folder is another profile")
+    model.setToolFolder(second?.id ?? "", home + "/codex-link")
+    check(model.toolProblems[second?.id ?? ""] == "That folder is already the profile “Codex”." && saved().first { $0.id == second?.id }?.folder == home + "/codex-two",
+          "refused on a folder change too, and nothing changed")
+
+    // ＋ Add profile ▸ Antigravity: consent off, and nothing run
+    reads = []
+    model.startNew(); model.pickNewProvider(.antigravity)
+    let value = model.newToolValue(.antigravity)
+    check(value.program?.hasSuffix(".local/bin/agy") == true && !value.consent && value.ready, "Antigravity: agy found by looking, not allowed yet, ready to add")
+    model.pickToolDraftProgram(.antigravity, home + "/.local/bin/agy")
+    check(model.toolDraft(.antigravity).agyPath == home + "/.local/bin/agy" && model.newToolValue(.antigravity).programPicked, "a picked agy is kept")
+    model.pickToolDraftProgram(.antigravity, nil)
+    model.addNewTool(.antigravity)
+    guard let agy = model.tools.first(where: { $0.provider == .antigravity }) else { check(false, "the Antigravity profile was added"); return }
+    check(!agy.probeConsent && agy.agyPath == nil && agy.folder == home, "added without consent")
+    pump(0.3) { false }
+    check(reads.isEmpty && !fm.fileExists(atPath: agyRan), "adding it reads nothing and runs no agy")
+
+    // its page: its own cards, none of Claude's
+    let page = SavedTool(id: agy.id, model: model)
+    let claudeOnly = Set(ClaudeOnlyFeature.allCases.map(\.rawValue))
+    check(page.value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display"], "Antigravity's cards (\(page.value.cardTitles))")
+    check(SavedTool(id: codex!.id, model: model).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces"], "Codex's cards")
+    check(claudeOnly.isDisjoint(with: page.value.cardTitles) && claudeOnly.isDisjoint(with: SavedTool(id: codex!.id, model: model).value.cardTitles),
+          "no Claude card on either")
+    check(page.value.alerts?.pollChoices.first == 5 && page.value.alerts?.resting == true && page.value.source?.canRefresh == false,
+          "no interval under 5 minutes; alerts at rest and no Refresh until it is allowed")
+    check(SavedTool(id: codex!.id, model: model).value.alerts?.pollChoices.first == 1, "Codex may be read every minute")
+    let act = page.actions
+    act.setPollMinutes(1)
+    check(saved().first { $0.id == agy.id }?.pollMinutes == 5, "asked for 1 minute: 5")
+    act.setPollMinutes(90)
+    check(saved().first { $0.id == agy.id }?.pollMinutes == 60, "asked for 90: 60")
+    act.setGroup("group:gemini", false)
+    act.setGroup("group:claude-gpt", false)
+    check(saved().first { $0.id == agy.id }?.hiddenGroups == ["group:gemini"], "the last shown group can't be hidden")
+    act.setGroup("group:gemini", true)
+    act.setCompact("group:claude-gpt")
+    check(saved().first { $0.id == agy.id }?.compactProjection == .pinnedGroup("group:claude-gpt"), "one group for the compact places")
+    act.setCompact("")
+    check(saved().first { $0.id == agy.id }?.compactProjection == .worstAcrossVisibleGroups, "…or the fullest again")
+    act.setNotifyPercent(75); act.setNotifyBack(false); act.setDockIcon(true); act.setMenuBar(true)
+    let kept = saved().first { $0.id == agy.id }
+    check(kept?.notifyPercent == 75 && kept?.notifyBack == false && kept?.iconHidden == false && kept?.menuBar == true, "alert level, back notice and surfaces are saved")
+    check(act.rename("Ann") == "Another profile has this name." && act.rename("  ") == "A profile needs a name.", "a name is one of a kind, and needed")
+    check(act.rename("Gem") == nil && act.relabel("GEM") == nil && saved().first { $0.id == agy.id }?.name == "Gem", "renamed and relabelled")
+    act.pickAccent("pink"); act.pickBadgeSymbol("leaf")
+    check(saved().first { $0.id == agy.id }.map { $0.accent == "pink" && $0.badgeSymbol == "leaf" } == true && page.value.badge?.symbol == "leaf", "colour and badge")
+    act.refresh()
+    pump(0.2) { false }
+    check(reads.isEmpty, "Refresh now does nothing while it isn't allowed")
+    act.setConsent(true)
+    pump(0.2) { false }
+    check(saved().first { $0.id == agy.id }?.probeConsent == true && reads.isEmpty && !fm.fileExists(atPath: agyRan), "allowing it reads nothing by itself")
+    act.refresh()
+    check(pump { reads == [agy.id] }, "Refresh now reads it once allowed")
+    act.setEnabled(false)
+    reads = []
+    act.refresh()
+    pump(0.2) { false }
+    check(page.value.alerts?.resting == true && page.value.source?.canRefresh == false && reads.isEmpty && accountsFile() == untouched,
+          "disabled: at rest, no read, accounts.json as it was")
+    act.setEnabled(true)
+
+    // badges say the program once there are two
+    check(page.value.badge?.providerPip?.label == "Antigravity" && savedProfile(ann, model).value.badgePreview?.providerPip?.label == "Claude",
+          "two programs and more: every badge says which")
+
+    // one order for all: a tool moved writes tools.json alone
+    let keys = [agy.id, codex!.id, second!.id].map { ToolKeys.key($0) }
+    check(model.stripIDs == ["ann", "ben", keys[1], keys[2], keys[0]], "the tools follow the Claude profiles as they were added (\(model.stripIDs))")
+    model.moveProfile(keys[0], to: 0)
+    check(model.stripIDs == [keys[0], "ann", "ben", keys[1], keys[2]] && saved().first { $0.id == agy.id }?.position == .start && accountsFile() == untouched,
+          "a tool to the front: tools.json alone")
+    model.stepProfile(keys[0], by: 1)
+    check(model.stripIDs == ["ann", keys[0], "ben", keys[1], keys[2]] && saved().first { $0.id == agy.id }?.position == .after("claude:ann")
+          && accountsFile() == untouched, "a tool one place right: after that Claude profile (\(model.stripIDs))")
+    check(SettingsModel().stripIDs == ["ann", "ben"] && { let m = SettingsModel(); m.useTools(store, home: home, read: nil); return m.stripIDs == model.stripIDs }(),
+          "a window opened again shows the same order")
+    model.moveProfile("ben", to: 0)
+    check(model.stripIDs == ["ben", "ann", keys[0], keys[1], keys[2]] && Store.load().map(\.id) == ["ben", "ann"] && accountsFile() != untouched,
+          "a Claude profile moved: accounts.json's order, and the tools where they are seen (\(model.stripIDs))")
+
+    // removed: the tool's folder stays
+    let moved = accountsFile()
+    model.askRemoveTool(codex!.id)
+    check(model.pendingToolRemoval?.id == codex!.id, "Remove asks first")
+    model.selection = keys[1]
+    model.removeToolProfile(codex!.id)
+    check(model.pendingToolRemoval == nil && !saved().contains { $0.id == codex!.id } && model.selection == keys[0] && accountsFile() == moved
+          && fm.fileExists(atPath: home + "/.codex/auth.json") && fm.fileExists(atPath: home + "/.codex/sessions/rollout.jsonl"),
+          "removed from tools.json alone: its folder stays, and the tile before it opens (\(model.selection ?? "none"))")
+    model.removeKeepingToolOrder("ann")
+    check(model.stripIDs == ["ben", keys[0], keys[2]], "a Claude profile removed: the tool after it keeps its place (\(model.stripIDs))")
+
+    // tools and no Claude profile: not a first run; nothing at all: first run again
+    try! Store.save([])
+    let alone = SettingsModel()
+    alone.useTools(store, home: home, read: nil)
+    check(!alone.isFirstRun && alone.selection == SettingsModel.dashboardID, "with tool profiles alone there is no first-run page")
+    // a kind this version doesn't know is kept, read only
+    try! store.edit { $0.profiles.append(ToolProfileEntry(id: "tool-later", provider: .unsupported("future-ai"), name: "Later", label: "LTR")) }
+    alone.reloadTools()
+    check(SavedTool(id: "tool-later", model: alone).value.cardTitles == ["Profile", "future-ai Source"]
+          && ToolTile.value(alone.tool("tool-later")!, model: alone).sub.hasSuffix("can't read"), "an unknown program: its profile and what it is")
+    for tool in alone.tools { alone.removeToolProfile(tool.id) }
+    check(alone.isFirstRun && alone.selection == SettingsModel.firstRunID && !fm.fileExists(atPath: agyRan), "the last one gone: set up again; agy was never run")
+}
+
+// ============ 8. a tool's page and tile: switched, no control moves ============
+MainActor.assumeIsolated {
+    func read(_ o: NSObject, _ name: String) -> Any? { o.responds(to: NSSelectorFromString(name)) ? o.value(forKey: name) : nil }
+    func elements(_ host: NSView) -> [(name: String, object: NSObject, frame: CGRect)] {
+        var out: [(name: String, object: NSObject, frame: CGRect)] = []
+        func walk(_ e: Any) {
+            guard let o = e as? NSObject else { return }
+            let role = read(o, "accessibilityRole") as? String ?? ""
+            if ["AXButton", "AXCheckBox", "AXMenuButton", "AXPopUpButton", "AXTextField", "AXRadioButton"].contains(role) {
+                let words = ["accessibilityLabel", "accessibilityTitle"].compactMap { read(o, $0) as? String }.first { !$0.isEmpty }
+                out.append((role + " " + (words ?? ""), o, (read(o, "accessibilityFrame") as? NSValue)?.rectValue ?? .null))
+            }
+            for c in (read(o, "accessibilityChildren") as? [Any]) ?? [] { walk(c) }
+        }
+        walk(host)
+        return out
+    }
+    func settle(_ host: NSView) { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.9)); host.layoutSubtreeIfNeeded() }
+    let store = ToolProfilesStore(baseFolder: Store.folder)
+    try? fm.removeItem(at: store.toolsURL)
+    let one = profile("page", 72)
+    signIn(one); record(one, week: 40)
+    try! Store.save([one])
+    try! store.edit {
+        $0.profiles = [ToolProfileEntry(id: "tool-agy", provider: .antigravity, name: "Antigravity", label: "AGY", folder: home),
+                       ToolProfileEntry(id: "tool-next", provider: .codex, name: "Following", label: "NXT", folder: home + "/.codex")]
+    }
+    struct Page: View {
+        @ObservedObject var model: SettingsModel
+        let width: CGFloat
+        var body: some View {
+            VStack(alignment: .leading, spacing: 10) {
+                ProfileTiles(model: model)
+                ToolProfileSettings(tool: "tool-agy", model: model, width: width)
+            }.frame(width: width, alignment: .topLeading).face(.std)
+        }
+    }
+    for width in [CGFloat(340), 460, 760, 1200] {
+        try! store.edit { $0.profiles[0].probeConsent = false; $0.profiles[0].enabled = true }
+        let model = SettingsModel()
+        model.useTools(store, home: home, read: { _ in })
+        model.selection = ToolKeys.key("tool-agy")
+        let host = NSHostingView(rootView: Page(model: model, width: width))
+        host.frame = CGRect(x: 0, y: 0, width: width, height: 4200)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.contentView = host
+        settle(host)
+        let first = elements(host), size = host.fittingSize
+        check(first.contains { $0.name == "AXCheckBox Enabled" } && first.contains { $0.name == "AXCheckBox Allow reading via agy" },
+              "\(Int(width)) pt: the tool's page is there (\(first.count) controls)")
+        func nextTile() -> [CGRect] { elements(host).filter { $0.name.uppercased().contains("FOLLOWING") }.map(\.frame) }
+        let tileWas = nextTile()
+        check(!tileWas.isEmpty, "\(Int(width)) pt: the next tile is found")
+        func press(_ control: String, _ what: String, done: () -> Bool) {
+            _ = elements(host).first { $0.name == control }?.object.perform(NSSelectorFromString("accessibilityPerformPress"))
+            settle(host)
+            check(done(), "\(Int(width)) pt: \(what)")
+            // (a switch is drawn a point deeper while off, from the same top left corner; the tile's name says Disabled)
+            func places(_ l: [(name: String, object: NSObject, frame: CGRect)]) -> [String: [CGRect]] {
+                Dictionary(grouping: l.filter { !$0.name.uppercased().contains("ANTIGRAVITY ·") && !$0.name.uppercased().hasPrefix("AXBUTTON ANTIGRAVITY") }, by: \.name)
+                    .mapValues { $0.map(\.frame) }
+            }
+            let a = places(first), b = places(elements(host))
+            var off: [String] = []
+            for (name, was) in a where !name.uppercased().contains("FOLLOWING") {
+                guard let here = b[name], here.count == was.count else { off.append(name + " gone"); continue }
+                for (x, y) in zip(was, here) where abs(x.minX - y.minX) > 0.5 || abs(x.maxY - y.maxY) > 0.5 || abs(x.width - y.width) > 0.5
+                    || (abs(x.height - y.height) > 0.5 && !name.hasPrefix("AXCheckBox")) {
+                    off.append("\(name) \(x) → \(y)")
+                }
+            }
+            check(off.isEmpty, "\(Int(width)) pt, \(what): no control moves or changes its size (\(off.prefix(4)))")
+            check(abs(host.fittingSize.height - size.height) <= 0.5 && abs(host.fittingSize.width - size.width) <= 0.5, "\(Int(width)) pt, \(what): nor does the page (\(size) → \(host.fittingSize))")
+            let tile = nextTile()
+            check(tile.count == tileWas.count && zip(tileWas, tile).allSatisfy { abs($0.minX - $1.minX) <= 0.5 && abs($0.maxY - $1.maxY) <= 0.5 && abs($0.width - $1.width) <= 0.5 && abs($0.height - $1.height) <= 0.5 },
+                  "\(Int(width)) pt, \(what): nor the next tile (\(tileWas) → \(tile))")
+        }
+        press("AXCheckBox Allow reading via agy", "agy allowed") { model.tool("tool-agy")?.probeConsent == true }
+        press("AXCheckBox Enabled", "disabled") { model.tool("tool-agy")?.enabled == false }
+        press("AXCheckBox Enabled", "enabled again") { model.tool("tool-agy")?.enabled == true }
+        press("AXCheckBox Alert", "alerts off") { model.tool("tool-agy")?.notify == false }
+        press("AXCheckBox Alert", "alerts on") { model.tool("tool-agy")?.notify == true }
+        window.contentView = nil
+    }
+}
+
 print("profiles: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -14,6 +14,8 @@ public struct ProfileTiles: View {
     let step: (_ id: String, _ by: Int) -> Void
     @GestureState(resetTransaction: ProfileDragGesture.reset) private var drag: ProfileDrag? = nil
     @State private var landing = ProfileDragLanding()
+    @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
     /// Offscreen renders only: a tile shown mid-drag (never saved).
     @MainActor static var renderDrag: ProfileDrag?
 
@@ -34,8 +36,11 @@ public struct ProfileTiles: View {
                     .profileDragItem(lifted: d?.id == id, live: drag != nil, scale: 1.03, shadow: 2.5,
                                      gesture: ProfileDragGesture.make(id, state: $drag, enabled: ids.count > 1, landing: landing, drop: move),
                                      overOwnClicks: true) { step(id, $0) }
+                    .transition(.opacity)
             }
         }
+        // a profile added or removed: its tile fades and the others move over
+        .animation(face.animation(.standard, reduceMotion: still), value: ids)
         .animation(.easeOut(duration: 0.16), value: d)
     }
 }

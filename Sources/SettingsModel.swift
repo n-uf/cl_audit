@@ -33,6 +33,27 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     @Published var message = ""
     @Published var tick = 0                 // bumped every few seconds so icon status re-reads
     private(set) var saved: [AccountEntry]
+    // MARK: the Codex and Antigravity profiles (SettingsTools.swift)
+
+    /// As tools.json has them: a change is written as it is made.
+    @Published var tools: [ToolProfileEntry] = []
+    /// What was last read of each, from tool-status.
+    @Published var toolStatus: [String: ToolStatusRecord] = [:]
+    /// Where they are kept; nil: none is read, written or listened for (offscreen renders).
+    var toolStore: ToolProfilesStore?
+    /// Reads one tool now (ToolService); nil: nothing is read.
+    var readTool: (@MainActor @Sendable (String) async -> Void)?
+    /// The home the tools' folders and `agy` are looked for in.
+    var toolHome = NSHomeDirectory()
+    /// The tools a Refresh now is under way for.
+    @Published var readingTools: Set<String> = []
+    /// Why a folder or a program picked for a tool was refused, until the next pick.
+    @Published var toolProblems: [String: String] = [:]
+    /// The tool waiting for "Remove" to be confirmed.
+    @Published var pendingToolRemoval: ToolProfileEntry?
+    /// ＋ Add profile: whose profile is being added, and what is chosen for a tool's.
+    @Published var newProvider: ProviderKind = .claude
+    @Published var toolDrafts: [ProviderKind: NewToolDraft] = [:]
     var configFolders: [FolderChoice] { Detect.configFolders() }
     var dataFolders: [FolderChoice] { Detect.desktopDataFolders() }
     // MARK: Claude Code on this Mac (ClaudeLocator.swift)
@@ -200,9 +221,15 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         saved = Store.load()
         // No profiles is no profile: a fresh install gets the first-run page (FirstRun.swift), not an automatic "main"
         accounts = saved
-        isFirstRun = FirstRun.needed(saved)          // decided here and at the events below, not on every redraw
+        if Self.followsDock {
+            toolStore = ToolService.shared.store
+            readTool = { _ = await ToolService.shared.refresh(id: $0) }
+        }
+        tools = (try? toolStore?.load().profiles) ?? []
+        isFirstRun = tools.isEmpty && FirstRun.needed(saved)          // decided here and at the events below, not on every redraw
         selection = isFirstRun ? Self.firstRunID : Self.dashboardID
         firstRun.color = TileColor.accents.first ?? .purple
+        loadToolStatus()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
             MainActor.assumeIsolated {
@@ -225,6 +252,8 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         // saved elsewhere (the agent recording a Dock icon dragged out by hand): take it in at once, so this copy never
         // saves an older one over it
         notices.hear(Store.changed, from: DistributedNotificationCenter.default()) { [weak self] in self?.takeInOutsideChanges() }
+        // tools.json or a tool's reading written by the agent (or by this window)
+        if Self.followsDock { notices.hear(ToolService.changed, from: DistributedNotificationCenter.default()) { [weak self] in self?.reloadTools() } }
         emailsWatch = AddressPrivacy.shared.$blur.map { !$0 }.dropFirst().removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] on in self?.showNote(SettingNotes.emails(on)) }
@@ -328,6 +357,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
             || (id == Self.exportID && accounts.contains { $0.id == exportingProfile })
             || (id == Self.importID && accounts.contains { $0.id == importingProfile })
             || accounts.contains { $0.id == id }
+            || ToolKeys.id(id).map { tool in tools.contains { $0.id == tool } } == true
     }
 
     /// The default-profile page (DefaultProfilePage.swift): the offer, and its steps once started.
@@ -748,12 +778,14 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     /// from the page keeps it until Done.
     @Published private(set) var isFirstRun = false
     func refreshFirstRun() {
-        let now = FirstRun.needed(accounts, signedInCounts: !isFirstRun)
+        let now = tools.isEmpty && FirstRun.needed(accounts, signedInCounts: !isFirstRun)
         if now != isFirstRun { isFirstRun = now }
     }
 
     func startNew() {
         if draft == nil {
+            newProvider = .claude
+            toolDrafts = [:]
             var d = NewAccountDraft()
             let used = Set(accounts.map(\.color))
             d.color = TileColor.accents.first { !used.contains($0) } ?? .purple
@@ -769,7 +801,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     @Published var discarding = false
     func cancelNew() {
         guard let d = draft else { return }
-        guard d.started else { draft = nil; selection = accounts.first?.id; return }
+        guard d.started else { draft = nil; selection = accounts.first?.id ?? homeSelection; return }
         discarding = true
         newSignInGeneration += 1                       // a sign-in window of this setup ends with it (below), its end is ignored
         let started = newSignInProfile
@@ -788,7 +820,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
                     self.message = NewAccountSetup.windowKept; return
                 }
                 self.draft = nil
-                self.selection = self.accounts.first?.id
+                self.selection = self.accounts.first?.id ?? self.homeSelection
                 // what it made went; a connected folder stays as it was, signed in or not (NewAccountSetup.keptWords)
                 let name = d.name.isEmpty ? "the new profile" : d.name
                 // one folder made (the window's, beside a connected one) or both; the sign-in only with the Claude Code folder
@@ -834,7 +866,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
     /// waiting for Apply are applied with it.
     func removeAccount(_ e: AccountEntry, deleteFolders: Bool) {
         cancelSignIn(e.id)                                   // its sign-in window ends and its line goes, as cancelling New profile does
-        remove(e.id)
+        removeKeepingToolOrder(e.id)
         DefaultProfile.noteOldRemoved(profile: e.id)         // a default-profile move that carried it over can't be undone now
         var hidden = UserDefaults.standard.stringArray(forKey: "dashboardHidden") ?? []
         hidden.removeAll { $0 == e.id }
@@ -863,7 +895,7 @@ final class SettingsModel: ObservableObject, SwitchHost, ExportHost, ImportHost,
         accounts.remove(at: i)
         refreshFirstRun()
         if isFirstRun { selection = Self.firstRunID }       // the last profile is gone: Set up cl_audit again
-        else if selection == id { selection = accounts.isEmpty ? Self.firstRunID : accounts[max(0, i - 1)].id }
+        else if selection == id { selection = accounts.isEmpty ? homeSelection : accounts[max(0, i - 1)].id }
     }
 
     func revert() {

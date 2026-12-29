@@ -966,6 +966,41 @@ do {
     }
     check(shutTold.all.isEmpty && !fm.fileExists(atPath: shut.owner.path), "closed: the tool profiles are told nothing, and nothing is written for them (\(shutTold.all))")
 
+    // close waits for a choice already on its way to the tool profiles
+    let holding = mac("holding"), entered = Seen()
+    MainActor.assumeIsolated {
+        let t = OtherProducts(owner: URL(fileURLWithPath: holding.home + "/card"), home: holding.home, defaults: holding.defaults, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() })
+        t.tellToolsForChecks = { _ in
+            entered.add(true)
+            for _ in 0..<1000 where !entered.isReleased(1) { try? await Task.sleep(nanoseconds: 10_000_000) }
+            entered.add(false)
+        }
+        t.show("antigravity")
+        check(pump(10) { entered.all.count == 1 }, "the choice is on its way to the tool profiles")
+        var closed = false
+        Task { await t.close(); closed = true }
+        pump(0.3) { false }
+        check(!closed && entered.all == [true], "close waits while it is being written")
+        entered.release(1)
+        check(pump(10) { closed } && entered.all == [true, false], "…and returns once it is done (\(entered.all))")
+    }
+
+    // the alert level and the back notice a profile has are the ones alerted by
+    for back in [false, true] {
+        let level = mac("level-\(back)")
+        codex(level.home)
+        check(off { await level.service.migrateOnce() }, "a profile with its own alert level")
+        try! level.service.store.edit { $0.profiles[0].notify = true; $0.profiles[0].notifyPercent = 30; $0.profiles[0].notifyBack = back }
+        _ = off { await level.service.collectDue() }
+        check(level.sent.all.map(\.title) == ["Codex: 5-hour limit at 38%"], "the chosen level is the one alerted at (\(level.sent.all.map(\.title)))")
+        try! level.service.store.edit { $0.profiles[0].notifyPercent = 60 }
+        moment = now.addingTimeInterval(120)
+        _ = off { await level.service.refresh(id: "tool-codex-default") }
+        moment = now
+        check(level.sent.all.map(\.title) == ["Codex: 5-hour limit at 38%"] + (back ? ["Codex: 5-hour limit has room again"] : []),
+              "room again is told only with the back notice on (\(back): \(level.sent.all.map(\.title)))")
+    }
+
     // two asks for one profile at once: still a person's ask until the last is done
     // (its clock goes on 20 s at every look, so the second ask is past the collector's shortest gap between two)
     let ticks = Seen(), start = now

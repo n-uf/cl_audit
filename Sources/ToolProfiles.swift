@@ -152,6 +152,24 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
     var iconHidden: Bool
     var menuBar: Bool
 
+    /// The alert level as the file has it (`nil`: none written). Kept as read, so a value outside the bounds round-trips.
+    private var _notifyPercent: Int?
+    /// The use, in percent, an alert is sent at; clamped to `notifyPercentBounds`. `nil`: the default, omitted from JSON.
+    var notifyPercent: Int? {
+        get { _notifyPercent.map(Self.clampedNotifyPercent) }
+        set { _notifyPercent = newValue.map(Self.clampedNotifyPercent) }
+    }
+    /// Whether a limit that has room again is told about. `nil`: the default, omitted from JSON.
+    var notifyBack: Bool?
+
+    static let notifyPercentBounds: ClosedRange<Int> = 10...100
+    static let defaultNotifyPercent = 90
+    static func clampedNotifyPercent(_ percent: Int) -> Int {
+        min(notifyPercentBounds.upperBound, max(notifyPercentBounds.lowerBound, percent))
+    }
+    var effectiveNotifyPercent: Int { notifyPercent ?? Self.defaultNotifyPercent }
+    var effectiveNotifyBack: Bool { notifyBack ?? true }
+
     /// Unknown fields preserved verbatim across decode -> encode round-trips.
     var extraFields: [String: ToolJSONValue]
 
@@ -192,6 +210,8 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         cachedSeatKey: String? = nil,
         iconHidden: Bool? = nil,
         menuBar: Bool? = nil,
+        notifyPercent: Int? = nil,
+        notifyBack: Bool? = nil,
         extraFields: [String: ToolJSONValue] = [:]
     ) {
         let caps = provider.capabilities
@@ -218,6 +238,8 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.cachedSeatKey = cachedSeatKey
         self.iconHidden = iconHidden ?? !caps.dockIconDefaultEnabled
         self.menuBar = menuBar ?? caps.menuBarDefaultEnabled
+        self._notifyPercent = notifyPercent.map(Self.clampedNotifyPercent)
+        self.notifyBack = notifyBack
         self.extraFields = extraFields
     }
 
@@ -241,6 +263,8 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         case cachedSeatKey
         case iconHidden
         case menuBar
+        case notifyPercent
+        case notifyBack
 
         static let allNames: Set<String> = Set(allCases.map(\.rawValue))
     }
@@ -274,6 +298,8 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         let cachedSeatKey = try c.decodeIfPresent(String.self, forKey: .cachedSeatKey)
         let iconHidden = try c.decodeIfPresent(Bool.self, forKey: .iconHidden) ?? !caps.dockIconDefaultEnabled
         let menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? caps.menuBarDefaultEnabled
+        let notifyPercent = try c.decodeIfPresent(Int.self, forKey: .notifyPercent)
+        let notifyBack = try c.decodeIfPresent(Bool.self, forKey: .notifyBack)
 
         let dynamic = try decoder.container(keyedBy: ToolDynamicCodingKey.self)
         var extras: [String: ToolJSONValue] = [:]
@@ -312,6 +338,8 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.cachedSeatKey = cachedSeatKey
         self.iconHidden = iconHidden
         self.menuBar = menuBar
+        self._notifyPercent = notifyPercent
+        self.notifyBack = notifyBack
         self.extraFields = extras
     }
 
@@ -358,6 +386,8 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         }
         try c.encode(iconHidden, forKey: .iconHidden)
         try c.encode(menuBar, forKey: .menuBar)
+        if let _notifyPercent { try c.encode(_notifyPercent, forKey: .notifyPercent) }
+        if let notifyBack { try c.encode(notifyBack, forKey: .notifyBack) }
     }
 }
 

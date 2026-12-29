@@ -8,6 +8,10 @@ the notes before updating.
 
 ## Unreleased
 
+- **Codex and Antigravity profiles in Settings**: their tiles stand beside the Claude profiles in one order you can drag, and each
+  has its own page: name, colour and badge, on or off, the folder it reads, alerts (level and "back" notice), and for Antigravity
+  whether cl_audit may run `agy`. **＋ Add profile** asks whose profile it is: Claude, Codex or Antigravity. Removing one removes it
+  from cl_audit only; the program's folder is left as it is. Badges say the program once there are two.
 - **Newer shared libraries**: cl_audit is now built with cl_kit 26.12.7, cl_ui 26.12.3 and agent-usage 0.4.0. The update check's
   request now goes through cl_kit's SafeNet: HTTPS only, a capped reply, and nothing cached or kept.
 - **Encrypted `.dmg` exports require a longer password**: new encrypted `.dmg` exports now require at least 12 characters for the

@@ -81,8 +81,9 @@
 #             wrong anywhere, the first format taken over and its originals' two starts, sweeps in any order), which may go
 #             (Sources/BackupRetention.swift), the billing journal put away by month (Sources/JournalRotation.swift) and the page's
 #             words and pictures (Checks/.work/storagecas/out). It prints its seed; none of the app's other sources is compiled
-#   toolprofiles  the non-Claude tool profiles sidecar store (Sources/ToolProfiles.swift) and provider capabilities
-#             (Sources/ProviderCapabilities.swift): Foundation + Darwin only, no app or kit compile, so it takes seconds
+#   toolprofiles  the non-Claude tool profiles sidecar store (Sources/ToolProfiles.swift), provider capabilities
+#             (Sources/ProviderCapabilities.swift) and Settings' writes to it (Sources/ToolCatalog.swift): Foundation + Darwin
+#             only, no app or kit compile, so it takes seconds
 #   auditipc  the agent lease and UNIX-domain IPC server/client (Sources/AuditIPC.swift): Swift 6, Foundation + Darwin only
 #   auditstore  the accounts JSON store, three-way merge and lock discipline (Sources/AuditStore.swift): Swift 6, Foundation + Darwin only
 #   dockbatcher  the Dock batch planner, vanish quarantine and locked reconciler (Sources/DockBatcher.swift): Swift 6, Foundation + Darwin only
@@ -736,7 +737,7 @@ run_toolprofiles() {
     rm -f "$bin"
     /usr/bin/lockf -k "$LOCK" swiftc -Onone -swift-version 6 -target arm64-apple-macos13.0 -parse-as-library -o "$bin" \
       "$HERE/tools/tool_profiles_check.swift" "$APP/Sources/ProviderCapabilities.swift" "$APP/Sources/ToolProfiles.swift" \
-      2>&1 | grep -E "error" || true
+      "$APP/Sources/ToolCollector.swift" "$APP/Sources/ToolCatalog.swift" 2>&1 | grep -E "error" || true
   fi
   [[ -x "$bin" ]] || { echo "compile failed: $bin" >&2; return 1; }
   run_binary "$dir" "$bin"

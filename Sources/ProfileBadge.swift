@@ -15,6 +15,16 @@ enum ProfileBadge {
         return TokenColor((color == .usage ? TileColor.orange : color).color(fiveHour: nil, stale: false))
     }
 
+    /// Whose program a profile is, for the badge's corner: each with a symbol of its own, as two names start alike.
+    static func pip(_ provider: ProviderKind) -> IdentityProviderPip {
+        switch provider {
+        case .claude: return IdentityProviderPip(label: provider.displayName, tint: .hex(0xd97757), glyph: "sparkles")
+        case .codex: return IdentityProviderPip(label: provider.displayName, tint: .hex(0x10a37f), glyph: "terminal")
+        case .antigravity: return IdentityProviderPip(label: provider.displayName, tint: .hex(0x4285f4), glyph: "paperplane")
+        case .unsupported: return IdentityProviderPip(label: provider.displayName, tint: neutral)
+        }
+    }
+
     /// The symbol a profile shows with the Symbol style and none picked: the same one for the same id on every run and Mac
     /// (FNV-1a over the id's UTF-8 bytes; Swift's own hashes differ from run to run).
     static func automaticSymbol(id: String) -> String {
@@ -45,9 +55,18 @@ enum ProfileBadge {
 }
 
 extension AccountEntry {
-    /// The profile's badge with `style` picked for all profiles. (One provider today, so no provider marker.)
-    func identityBadge(style: IdentityBadgeStyle, size: IdentityBadgeSize = .large) -> IdentityBadgeSpec {
+    /// The profile's badge with `style` picked for all profiles; `providers`: how many programs the profiles listed with it
+    /// are of (from two on the corner says Claude).
+    func identityBadge(style: IdentityBadgeStyle, size: IdentityBadgeSize = .large, providers: Int = 1) -> IdentityBadgeSpec {
         ProfileBadge.spec(id: id, name: name, label: label, ownColor: ownColor, badgeSymbol: badgeSymbol, globalStyle: style,
-                          size: size, enabled: enabled)
+                          size: size, providerPip: ProfileBadge.pip(.claude), providers: providers, enabled: enabled)
+    }
+}
+
+extension ToolProfileEntry {
+    /// A tool profile's badge, as `AccountEntry.identityBadge`.
+    func identityBadge(style: IdentityBadgeStyle, size: IdentityBadgeSize = .large, providers: Int = 1) -> IdentityBadgeSpec {
+        ProfileBadge.spec(id: id, name: name, label: label, ownColor: TileColor(rawValue: accent), badgeSymbol: badgeSymbol, globalStyle: style,
+                          size: size, providerPip: ProfileBadge.pip(provider), providers: providers, enabled: enabled)
     }
 }

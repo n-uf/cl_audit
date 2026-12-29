@@ -62,14 +62,14 @@ enum ProfileOrder {
 // MARK: - Saving a new order
 
 extension SettingsModel {
-    /// Moves a profile to `index` among the profiles and saves the order at once: the file is read fresh and only its
-    /// order changes, so nothing saved elsewhere meanwhile is lost. Everything that lists the profiles follows; the
-    /// Dock is left alone.
+    /// Moves a tile (a profile's id, or a tool's key) to `index` among all the tiles and saves the order at once: each
+    /// file is read fresh and only what says the order changes, so nothing saved elsewhere meanwhile is lost. Everything
+    /// that lists the profiles follows; the Dock is left alone.
     func moveProfile(_ id: String, to index: Int) {
-        setOrder(ProfileOrder.moving(id, to: index, in: accounts.map(\.id)))
+        setStripOrder(ProfileOrder.moving(id, to: index, in: stripIDs))
     }
 
-    /// The one save behind every move (the tile bar's, the dashboard's cards'): the profiles in the order of `wanted`
+    /// The one save behind every move of a Claude profile (the tile bar's, the dashboard's cards'): the profiles in the order of `wanted`
     /// (any it doesn't name after them, as they are). False when that order isn't what's saved now.
     @discardableResult
     func setOrder(_ wanted: [String]) -> Bool {
@@ -89,7 +89,8 @@ extension SettingsModel {
 
     /// One place left or right (VoiceOver's Move left / Move right).
     func stepProfile(_ id: String, by step: Int) {
-        guard let i = accounts.firstIndex(where: { $0.id == id }), accounts.indices.contains(i + step) else { return }
+        let ids = stripIDs
+        guard let i = ids.firstIndex(of: id), ids.indices.contains(i + step) else { return }
         moveProfile(id, to: i + step)
     }
 }
@@ -130,10 +131,11 @@ extension StatsModel {
 // MARK: - The lists that are dragged (audit_ui's), on the app's profiles
 
 extension ProfileTiles {
-    /// The tile bar's tiles.
+    /// The tile bar's tiles: every profile, Claude's and the tools', in their one order.
     init(model: SettingsModel) {
-        self.init(live: LiveValue([model]) { model.accounts.map(\.id) }, move: { model.moveProfile($0, to: $1) }, step: { model.stepProfile($0, by: $1) }) { id in
+        self.init(live: LiveValue([model]) { model.stripIDs }, move: { model.moveProfile($0, to: $1) }, step: { model.stepProfile($0, by: $1) }) { id in
             if let a = model.accounts.first(where: { $0.id == id }) { AccountTile(entry: a, selected: a.id == model.selection, model: model) }
+            else if let t = ToolKeys.id(id).flatMap({ model.tool($0) }) { ToolTile(entry: t, model: model) }
         }
     }
 }

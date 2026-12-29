@@ -505,6 +505,13 @@ enum ToolMigrationPlanner {
     /// The accents a new profile's color is picked from (`ToolMigrationInput.defaultAccentPalette`).
     static let defaultAccentPalette = ToolMigrationInput.defaultAccentPalette
 
+    /// The HOME of an Antigravity profile's folder: what holds `.gemini/antigravity-cli` or `.gemini`, or the folder
+    /// itself. `agy` is run with it, so two folders of one home are one account.
+    static func antigravityHome(_ folder: String) -> String {
+        for tail in ["/.gemini/antigravity-cli", "/.gemini"] where folder.hasSuffix(tail) { return String(folder.dropLast(tail.count)) }
+        return folder
+    }
+
     /// Stat-only passive Codex folder probe.
     ///
     /// Verification steps:

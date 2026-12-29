@@ -80,7 +80,7 @@ struct SavedProfile {
         v.choices = ProfileChoices(entry)
         v.accent = entry.accentColor.rawValue; v.accents = TileColor.accents.map { ColourOption($0) }
         let icons = DashboardPrefs.shared.profileBadgeStyle
-        v.badgeSymbol = entry.badgeSymbol; v.badgePreview = entry.identityBadge(style: icons)
+        v.badgeSymbol = entry.badgeSymbol; v.badgePreview = entry.identityBadge(style: icons, providers: model.providerCount)
         if icons == .usageTile { v.badgeTile = Painter.image(icon(entry.style, status), pixels: 96) }
         v.accounts = accounts(status)
         v.accountsID = AuthReturn.accountsCard; v.bandID = SettingsLink.splitBand

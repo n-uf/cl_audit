@@ -18,6 +18,8 @@ public enum SettingsDetail {
     /// `id`: one identity per profile: switching tabs starts with fresh view state (a half-typed name, the Dock restart pulse, an open
     /// (i)), so nothing from one profile shows up, or is saved, on another.
     case profile(AccountSettings, id: String)
+    /// A Codex or Antigravity profile's page, one identity per profile as `profile`'s.
+    case toolProfile(ToolProfileSettings, id: String)
 }
 
 public struct SettingsPageValue: Equatable {
@@ -32,6 +34,8 @@ public struct SettingsPageValue: Equatable {
     public var scrollTo: String?
     /// The sheets: the profile waiting for Remove to be confirmed, Uninstall, the help to install Claude Code, Diagnostics.
     public var removing: String?, uninstalls = false, installHelp = false, diagnostics = false
+    /// The tool profile waiting for Remove to be confirmed.
+    public var removingTool: String?
     public init() {}
 }
 
@@ -40,6 +44,7 @@ public struct SettingsPageActions {
     /// The section was scrolled to, or the page left before it was.
     public var scrolled: () -> Void = {}
     public var closeRemoval: () -> Void = {}, setUninstall: (Bool) -> Void = { _ in }, setInstallHelp: (Bool) -> Void = { _ in }, setDiagnostics: (Bool) -> Void = { _ in }
+    public var closeToolRemoval: () -> Void = {}
     public init() {}
 }
 
@@ -47,16 +52,17 @@ public struct SettingsPageParts {
     let firstRun: (_ width: CGFloat) -> FirstRunPage
     let tiles: () -> ProfileTiles
     let detail: (_ width: CGFloat) -> SettingsDetail?
-    let newProfile: () -> NewAccountView
+    let newProfile: () -> NewProfileView
     let removal: () -> RemoveAccountSheet?
+    let toolRemoval: () -> RemoveToolSheet?
     let uninstall: () -> UninstallSheet
     let install: () -> ClaudeInstallSheet
     let diagnostics: () -> DoctorView
     public init(firstRun: @escaping (_ width: CGFloat) -> FirstRunPage, tiles: @escaping () -> ProfileTiles, detail: @escaping (_ width: CGFloat) -> SettingsDetail?,
-                newProfile: @escaping () -> NewAccountView, removal: @escaping () -> RemoveAccountSheet?, uninstall: @escaping () -> UninstallSheet,
-                install: @escaping () -> ClaudeInstallSheet, diagnostics: @escaping () -> DoctorView) {
+                newProfile: @escaping () -> NewProfileView, removal: @escaping () -> RemoveAccountSheet?, toolRemoval: @escaping () -> RemoveToolSheet?,
+                uninstall: @escaping () -> UninstallSheet, install: @escaping () -> ClaudeInstallSheet, diagnostics: @escaping () -> DoctorView) {
         self.firstRun = firstRun; self.tiles = tiles; self.detail = detail; self.newProfile = newProfile; self.removal = removal
-        self.uninstall = uninstall; self.install = install; self.diagnostics = diagnostics
+        self.toolRemoval = toolRemoval; self.uninstall = uninstall; self.install = install; self.diagnostics = diagnostics
     }
 }
 
@@ -70,6 +76,7 @@ public struct SettingsPage: View {
 
     /// The sheet of a removal, kept as it was asked for while it closes.
     private struct Removal: Identifiable { let id: String, sheet: RemoveAccountSheet }
+    private struct ToolRemoval: Identifiable { let id: String, sheet: RemoveToolSheet }
 
     public var body: some View {
         let v = live.value
@@ -81,6 +88,7 @@ public struct SettingsPage: View {
             } else { page(v) }
         }
         .sheet(item: Binding(get: { v.removing.flatMap { id in parts.removal().map { Removal(id: id, sheet: $0) } } }, set: { if $0 == nil { actions.closeRemoval() } })) { $0.sheet }
+        .sheet(item: Binding(get: { v.removingTool.flatMap { id in parts.toolRemoval().map { ToolRemoval(id: id, sheet: $0) } } }, set: { if $0 == nil { actions.closeToolRemoval() } })) { $0.sheet }
         .sheet(isPresented: Binding(get: { v.uninstalls }, set: { actions.setUninstall($0) })) { parts.uninstall() }
         .sheet(isPresented: Binding(get: { v.installHelp }, set: { actions.setInstallHelp($0) })) { parts.install() }
         .sheet(isPresented: Binding(get: { v.diagnostics }, set: { actions.setDiagnostics($0) })) { parts.diagnostics() }
@@ -138,6 +146,7 @@ public struct SettingsPage: View {
         case .export(let p): p
         case .importing(let p): p
         case .profile(let p, let id): p.id(id)
+        case .toolProfile(let p, let id): p.id(id)
         }
     }
 
@@ -274,5 +283,42 @@ public struct AccountTile: View {
             // flush on its right
             display()
         }
+    }
+}
+
+/// A Codex or Antigravity profile's tile: its badge, its name and its program's folder.
+public struct ToolTile: View {
+    public struct Value {
+        public let name: String, sub: String
+        /// The longest the second line can get while the page is used: the tile keeps its width.
+        public let widest: String
+        public let light: NSColor?, selected: Bool, disabled: Bool
+        public let badge: IdentityBadgeSpec
+        public init(name: String, sub: String, widest: String, light: NSColor?, selected: Bool, disabled: Bool, badge: IdentityBadgeSpec) {
+            self.name = name; self.sub = sub; self.widest = widest; self.light = light; self.selected = selected; self.disabled = disabled; self.badge = badge
+        }
+    }
+    @ObservedObject var live: LiveValue<Value>
+    let choose: () -> Void
+    let remove: () -> Void
+
+    public init(live: LiveValue<Value>, choose: @escaping () -> Void, remove: @escaping () -> Void) {
+        self.live = live; self.choose = choose; self.remove = remove
+    }
+
+    public var body: some View {
+        let v = live.value
+        TileKey(selected: v.selected, leading: 5) {
+            HStack(spacing: 9) {
+                BadgeSlot(spec: v.badge)
+                ZStack(alignment: .leading) {
+                    TileText(title: v.name, sub: v.widest, lamp: AnyView(ProfileLED(light: v.light))).hidden().accessibilityHidden(true)
+                    ProfileTileText(name: v.name, sub: v.sub, light: v.light, disabled: v.disabled)
+                }
+            }
+        }
+        .help(v.disabled ? "\(v.name) is disabled (\(v.sub)): turn it on in Profile ▸ Enabled" : "")
+        .onTapGesture(perform: choose)
+        .contextMenu { Button("Remove \(v.name)…", role: .destructive, action: remove) }
     }
 }
