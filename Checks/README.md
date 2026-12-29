@@ -28,7 +28,8 @@ files of it (`kit`, `audit_ui`, `storage`, `storagecas`, `toolprofiles` …), do
 
 It is built in the Swift 6 mode, as the app is, so a main-actor method or closure of the app's that is called on another thread stops
 the suite (`Trace/BPT trap`) as it would stop the app. The own files of the suites that link it are in the Swift 5 mode; the standalone
-suites that compile a few sources of their own (`storage`, `storagecas`, `toolprofiles` …) are in the Swift 6 mode. Every seam only a test build has
+suites that compile a few sources of their own (`storage`, `storagecas`, `toolprofiles` …) are in the Swift 6 mode. The suite programs of
+`audit_ui` and `gallery` are in the Swift 5 mode, against modules built in the Swift 6 mode. Every seam only a test build has
 (`CL_AUDIT_TESTING`) is in it for every suite, and does nothing until a suite sets it. A name that both the app and a shared module
 declare is ambiguous in a suite that imports both: say which one with a `typealias` (`UsageDockChecks.PlanFacts`, in `reader`).
 

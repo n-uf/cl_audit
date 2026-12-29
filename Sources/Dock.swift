@@ -508,7 +508,8 @@ enum DockManager {
             guard !wanted.isEmpty else { return [] }
             let pendingKeys = Set(wanted.map { key($0.app) })
             return wanted.map {
-                .pin(bundleID: nil, path: $0.app.path, afterPath: resolvedAfterPath(in: l.pinned, after: $0.after, pendingKeys: pendingKeys))
+                .pin(bundleID: nil, path: $0.app.path,
+                     afterPath: resolvedAfterPath(in: l.pinned, after: $0.after, pendingKeys: pendingKeys.subtracting([key($0.app)])))
             }
         }
     }

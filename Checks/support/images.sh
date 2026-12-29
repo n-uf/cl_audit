@@ -1,12 +1,12 @@
 # Sourced by Checks/run.sh and Checks/backup/vol.sh: hdiutil for a check's own images (the suites' programs have support/Images.swift).
 #
-#   image_try ARGS...        hdiutil ARGS, tried again while it is busy (five tries at most, half a second to four seconds apart); any
+#   image_try ARGS...        hdiutil ARGS, tried again while it is busy (seven tries at most, half a second to eight seconds apart); any
 #                            other failure is one at once. What it said is printed when it fails for good
 #   image_detach WHAT        lets go of an image, by its mount point or its device: asked, then by force
 #   images_let_go DIR...     lets go of every image whose file, or whose mount point, is in one of the folders: what a program that was
 #                            stopped half-way left. Never another image of this Mac's. Names each one; fails when one stays
 
-image_waits=(0.5 1 2 4)
+image_waits=(0.5 1 2 4 8 8)
 
 image_try() {
   local said st wait
