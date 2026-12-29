@@ -177,6 +177,9 @@ public struct AccountSettingsValue {
     public var choices = ProfileChoices()
     /// Its colour inside cl_audit, and the ones to pick from.
     public var accent = "", accents: [ColourOption] = []
+    /// The symbol picked for its badge (nil: Auto), the badge as it shows (nil: no preview), and the Dock icon's picture, shown in
+    /// its place with Profile icons ▸ Dock tile.
+    public var badgeSymbol: String? = nil, badgePreview: IdentityBadgeSpec? = nil, badgeTile: NSImage? = nil
     public var accounts = AccountsValue()
     /// The view id a sign-in's way back scrolls to (the Accounts card), and a link's (the split's band).
     public var accountsID = "", bandID = ""
@@ -193,6 +196,7 @@ public struct AccountSettingsActions {
     public var rename: (String) -> String? = { _ in nil }, relabel: (String) -> String? = { _ in nil }, dropEdit: () -> Void = {}
     public var choose: (_ now: ProfileChoices, _ was: ProfileChoices) -> Void = { _, _ in }
     public var pickAccent: (String) -> Void = { _ in }
+    public var pickBadgeSymbol: (String?) -> Void = { _ in }
     public var remove: () -> Void = {}
     public var useFolder: (String) -> Void = { _ in }, chooseFolder: () -> Void = {}
     // accounts
@@ -335,6 +339,15 @@ struct AccountSettingsPage: View {
                 SRow(label: "Colour", info: "This profile's colour inside cl_audit: the dot by its name on the dashboard and in the launcher, its Show key, its share of the history charts and the dot on its usage panel. The Dock icon's own colour is under Icon.", stacked: columnWidth < NewAccountView.swatchesInline) {
                     SwatchRow(options: v.accents, selected: v.accent) { if let c = $0 { actions.pickAccent(c) } }
                 }
+            }
+            SRow(label: "Badge icon", info: "The symbol on this profile's badge, on its dashboard card and in the launcher. Auto: as General ▸ Dashboard cards ▸ Profile icons says. A symbol picked here takes the place of Monogram or Ring too; with Dock tile the Dock icon's picture shows instead. The Dock icon itself doesn't change.", stacked: true) {
+                HStack(alignment: .top, spacing: 10) {
+                    if let badge = v.badgePreview { BadgeSlot(spec: badge, tile: v.badgeTile) }
+                    BadgeSymbolPicker(selected: v.badgeSymbol, pick: actions.pickBadgeSymbol)
+                        .padding(.top, 3)                                // (its first line level with the preview's middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.bottom, 4)
             }
             SRow(label: "Fable's limit", info: "Fable's own weekly limit (Max and Ultra plans, premium Team and Enterprise seats): shown on this profile's dashboard card, usage panels, Dock and menu bar menus and the widget, with its alerts. Off: left out everywhere; it still counts in Anthropic's limits.") {
                 SSwitch(isOn: bind(\.showFable), on: "shown and alerted", off: "left out")

@@ -942,6 +942,87 @@ MainActor.assumeIsolated {
         }
     }
     check(FaceTheme.of(.std).animation(.standard, reduceMotion: true) == nil && FaceTheme.of(.std).animation(.standard, reduceMotion: false) != nil, "the dimming is animated, and at once with Reduce motion")
+
+    // ---- the profile badge: the style for all (General) and the symbol of one (its page). A press moves no control
+    final class Picked: ObservableObject { @Published var style = IdentityBadgeStyle.monogram; @Published var symbol: String? }
+    let picked = Picked()
+    let tiles = (0..<3).map { _ in tileIcon }
+    struct Badges: View {
+        @ObservedObject var picked: Picked
+        let width: CGFloat, tiles: [NSImage]
+        private var value: AccountSettingsValue {
+            var v = AccountSettingsValue()
+            v.name = "Work"; v.label = "WORK"; v.shownName = "Work"
+            v.accents = ["a", "b", "c"].map { ColourOption(id: $0, title: $0, colors: [.systemPink]) }; v.accent = "a"
+            v.badgeSymbol = picked.symbol
+            v.badgePreview = IdentityBadgeSpec(name: "Work", style: picked.symbol != nil ? .emblem : picked.style, tint: .hex(0x3b82f6), symbol: picked.symbol, size: .large)
+            v.badgeTile = picked.style == .usageTile ? tiles[0] : nil
+            return v
+        }
+        var body: some View {
+            var actions = AccountSettingsActions()
+            actions.pickBadgeSymbol = { picked.symbol = $0 }
+            let parts = AccountSettingsParts(waiting: { fatalError() }, sessions: { fatalError() }, menuBar: { fatalError() }, claudeMissing: { fatalError() }, strip: { fatalError() },
+                                             ended: { fatalError() }, billing: { fatalError() }, folders: { [] }, runsWords: { "" })
+            return VStack(alignment: .leading, spacing: 10) {
+                SCard(title: "Dashboard cards") {
+                    SRow(label: "Profile icons", first: true, stacked: true) {
+                        ProfileIconsChoice(style: picked.style, tiles: picked.style == .usageTile ? tiles : [], pick: { picked.style = $0 })
+                    }
+                }
+                AccountSettingsPage(v: value, actions: actions, parts: parts, privacy: AddressPrivacy.shared, width: width, picked: nil).accountCard
+                    .environment(\.settingsColumnWidth, width)
+            }
+            .frame(width: width, alignment: .topLeading)
+            .background(ChassisBackground())
+        }
+    }
+    let symbolKeys = [BadgeSymbolPicker.title(nil)] + IdentityBadgeSymbols.all.map { BadgeSymbolPicker.title($0) }
+    check(Set(symbolKeys).count == 17 && IdentityBadgeSymbols.all.allSatisfy { BadgeSymbolPicker.titles[$0] != nil }, "every curated symbol has a name of its own")
+    for face in [Face.std, .silver] {
+        for width in [CGFloat(340), 460, 708] {
+            let name = "badge, \(face.rawValue), \(Int(width)) pt"
+            picked.style = .monogram; picked.symbol = nil
+            var cut: [CutLabel] = []
+            let (w, host) = window(Badges(picked: picked, width: width, tiles: tiles).face(face).collectingCutLabels(edges: true) { cut = $0 }, CGSize(width: width, height: 900))
+            settle(host)
+            let first = elements(host), height = host.fittingSize.height
+            let found = symbolKeys.filter { title in first.contains { $0.name == "Badge icon \(title)" } }
+            check(found.count == 17, "\(name): Auto and the sixteen symbols are keys a screen reader finds (\(found.count))")
+            func press(_ control: String, _ done: () -> Bool) {
+                _ = elements(host).first { $0.name.caseInsensitiveCompare(control) == .orderedSame }?.object.perform(presses)
+                settle(host)
+                let now = elements(host)
+                let moved = zip(first, now).filter { a, b in !same(a.frame, b.frame) }
+                check(done() && cut.isEmpty && first.count == now.count && moved.isEmpty && abs(host.fittingSize.height - height) <= 0.5,
+                      "\(name): after \(control), no control moves and nothing is cut (done \(done()), \(cut), \(moved.map { "\($0.0.name) \($0.0.frame) \($0.1.frame)" }))")
+            }
+            func shot(_ state: String) {
+                guard width != 460 else { return }
+                host.appearance = NSAppearance(named: FaceTheme.of(face).light ? .aqua : .darkAqua)
+                settle(host)
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    let out = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent().appendingPathComponent("out")
+                    try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("badge-\(face.rawValue)-\(Int(width))-\(state).png"))
+                }
+            }
+            shot("monogram")
+            press("Ring") { picked.style == .ring }
+            shot("ring")
+            press("Symbol") { picked.style == .emblem }
+            shot("symbol")
+            press("Dock tile") { picked.style == .usageTile }
+            shot("tile")
+            press("Monogram") { picked.style == .monogram }
+            press("Badge icon Leaf") { picked.symbol == "leaf" }
+            shot("leaf")
+            press("Badge icon Paper plane") { picked.symbol == "paperplane" }
+            press("Badge icon Auto") { picked.symbol == nil }
+            w.contentView = nil
+        }
+    }
 }
 
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")

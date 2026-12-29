@@ -12,9 +12,11 @@ public struct GeneralChoices: Equatable {
     public var face: Face
     public var cardStyle: PanelDesign
     public var timeGone: TimeGoneLook
+    public var profileBadgeStyle: IdentityBadgeStyle = .monogram
 
-    public init(history: Bool, face: Face, cardStyle: PanelDesign, timeGone: TimeGoneLook) {
+    public init(history: Bool, face: Face, cardStyle: PanelDesign, timeGone: TimeGoneLook, profileBadgeStyle: IdentityBadgeStyle = .monogram) {
         self.history = history; self.face = face; self.cardStyle = cardStyle; self.timeGone = timeGone
+        self.profileBadgeStyle = profileBadgeStyle
     }
 }
 
@@ -84,8 +86,11 @@ public struct GeneralReadings {
     let usage: () -> BackgroundUsage
     let backups: () -> BackupsKept
     let about: () -> AboutValue
-    public init(usage: @escaping () -> BackgroundUsage, backups: @escaping () -> BackupsKept, about: @escaping () -> AboutValue) {
-        self.usage = usage; self.backups = backups; self.about = about
+    /// The Dock tile pictures of the Profile icons preview's made-up profiles.
+    let sampleTiles: () -> [NSImage]
+    public init(usage: @escaping () -> BackgroundUsage, backups: @escaping () -> BackupsKept, about: @escaping () -> AboutValue,
+                sampleTiles: @escaping () -> [NSImage] = { [] }) {
+        self.usage = usage; self.backups = backups; self.about = about; self.sampleTiles = sampleTiles
     }
 }
 
@@ -114,14 +119,17 @@ public struct GeneralActions {
     public var openRelease: () -> Void
     public var diagnostics: () -> Void
     public var uninstall: () -> Void
+    public var setProfileBadgeStyle: (IdentityBadgeStyle) -> Void = { _ in }
 
-    public init(refreshAlerts: @escaping () -> Void, allowAlerts: @escaping () -> Void, startReading: @escaping () -> Void,
+    public init(refreshAlerts:@escaping () -> Void, allowAlerts: @escaping () -> Void, startReading: @escaping () -> Void,
                 setHistory: @escaping (Bool) -> Void, setStatusShown: @escaping (Bool) -> Void, changePlace: @escaping () -> Place,
                 showPlace: @escaping () -> Void, defaultPlace: @escaping () -> Void, dismissNote: @escaping () -> Void,
                 setLast: @escaping (Int) -> Void, setDays: @escaping (Int) -> Void, setFace: @escaping (Face) -> Void,
                 setCardStyle: @escaping (PanelDesign) -> Void, setTimeGone: @escaping (TimeGoneLook) -> Void,
                 whatsNew: @escaping () -> Void, setUpdates: @escaping (Bool) -> Void, openRelease: @escaping () -> Void,
-                diagnostics: @escaping () -> Void, uninstall: @escaping () -> Void) {
+                diagnostics: @escaping () -> Void, uninstall: @escaping () -> Void,
+                setProfileBadgeStyle: @escaping (IdentityBadgeStyle) -> Void = { _ in }) {
+        self.setProfileBadgeStyle = setProfileBadgeStyle
         self.refreshAlerts = refreshAlerts; self.allowAlerts = allowAlerts; self.startReading = startReading
         self.setHistory = setHistory; self.setStatusShown = setStatusShown; self.changePlace = changePlace; self.showPlace = showPlace
         self.defaultPlace = defaultPlace; self.dismissNote = dismissNote; self.setLast = setLast; self.setDays = setDays
@@ -399,6 +407,10 @@ public struct DashboardSettings: View {
             if v.cardStyle.drawsTimeGone {
                 TimeGoneRow(options: [TimeGoneLook.mark, .bar], selection: Binding(get: { v.timeGone }, set: { actions.setTimeGone($0) }),
                             title: { $0 == .mark ? "Mark" : "Bar" })
+            }
+            SRow(label: "Profile icons", info: "How a profile is marked at the top of its dashboard card and in its launcher row. Monogram: its letters on its colour. Ring: the letters inside a ring of its colour. Symbol: a symbol on its colour. Dock tile: the Dock icon's own picture, with its usage. A symbol picked for one profile (its settings ▸ Profile ▸ Badge icon) shows in place of Monogram or Ring; Dock tile shows the picture for every profile. The Dock icons don't change.", stacked: true) {
+                ProfileIconsChoice(style: v.profileBadgeStyle, tiles: v.profileBadgeStyle == .usageTile ? read.sampleTiles() : [],
+                                   pick: actions.setProfileBadgeStyle)
             }
         }
     }

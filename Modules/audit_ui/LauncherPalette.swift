@@ -18,6 +18,8 @@ public struct PaletteValue {
     public struct Row: Identifiable {
         public let id: String
         public var name = "", icon: NSImage, light: NSColor?
+        /// The profile's badge at the row's left; nil, or the Dock tile style: the Dock icon's picture (`icon`).
+        public var identityBadge: IdentityBadgeSpec? = nil
         /// Its Claude window runs; the account, or why there is none, and that it asks for a sign-in.
         public var open = false, subtitle = "", needsSignIn = false
         /// While a limit is full, how long until it's back.
@@ -62,6 +64,26 @@ struct OpenBadge: View {
         .padding(.horizontal, 5).padding(.vertical, 1)
         .background(Color.green.opacity(0.14), in: Capsule())
         .help("Its Claude desktop window is running")
+    }
+}
+
+/// A row's left: the profile's badge in a slot of one width, so the rows' words start level; or the Dock icon's picture.
+private struct PaletteRowIdentity: View {
+    let row: PaletteValue.Row
+    let palette: Face
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var badge: IdentityBadgeSpec? { row.identityBadge.flatMap { $0.style == .usageTile ? nil : $0 } }
+
+    var body: some View {
+        ZStack {
+            if let badge {
+                IdentityBadgeView(badge).frame(width: 32).face(palette).transition(.opacity)
+            } else {
+                Image(nsImage: row.icon).resizable().frame(width: 42, height: 42).transition(.opacity)
+            }
+        }
+        .animation(FaceTheme.of(palette).animation(.standard, reduceMotion: still), value: badge == nil)
     }
 }
 
@@ -211,7 +233,7 @@ public struct PaletteView: View {
             }
             ForEach(Array(v.rows.enumerated()), id: \.element.id) { i, row in
                 HStack(spacing: 10) {
-                    Image(nsImage: row.icon).resizable().frame(width: 42, height: 42)
+                    PaletteRowIdentity(row: row, palette: v.face)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             ProfileLED(light: row.light)

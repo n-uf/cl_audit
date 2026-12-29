@@ -28,6 +28,7 @@ enum MoveLive {
         let dash = DashboardPrefs.shared
         dash.cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments
         dash.timeGone = DashboardPrefs.storedTimeGone(d)
+        dash.profileBadgeStyle = DashboardPrefs.storedProfileBadgeStyle(d)
         dash.range = StatsRange(rawValue: d.string(forKey: "dashboardRange") ?? "") ?? .week
         dash.showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true
         dash.showTokens = d.object(forKey: "dashboardShowTokens") as? Bool ?? true

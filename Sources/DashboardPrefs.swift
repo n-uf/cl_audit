@@ -3,6 +3,7 @@
 // depends on that page.
 
 import audit_ui
+import CLUITokens
 import Combine
 import Foundation
 
@@ -19,6 +20,13 @@ final class DashboardPrefs: ObservableObject {
     nonisolated static let timeGoneKey = "dashboardTimeGoneChoice"
     /// The choice stored in `defaults` (nothing stored: Mark).
     nonisolated static func storedTimeGone(_ defaults: UserDefaults) -> TimeGone { TimeGone(rawValue: defaults.string(forKey: timeGoneKey) ?? "") ?? .mark }
+    /// Settings ▸ General ▸ Dashboard cards ▸ Profile icons: how a profile's badge looks on its card and in the launcher.
+    @Published var profileBadgeStyle: IdentityBadgeStyle { didSet { d.set(profileBadgeStyle.rawValue, forKey: Self.profileBadgeStyleKey) } }
+    nonisolated static let profileBadgeStyleKey = "dashboardProfileBadgeStyle"
+    /// The style stored in `defaults` (nothing stored, or one this version doesn't know: Monogram).
+    nonisolated static func storedProfileBadgeStyle(_ defaults: UserDefaults) -> IdentityBadgeStyle {
+        IdentityBadgeStyle(rawValue: defaults.string(forKey: profileBadgeStyleKey) ?? "") ?? .standard
+    }
     @Published var range: StatsRange { didSet { d.set(range.rawValue, forKey: "dashboardRange") } }
     @Published var showOverview: Bool { didSet { d.set(showOverview, forKey: "dashboardShowOverview") } }
     @Published var showHeatmap: Bool { didSet { d.set(showHeatmap, forKey: "dashboardShowHeatmap") } }
@@ -36,6 +44,7 @@ final class DashboardPrefs: ObservableObject {
     private init() {
         cardStyle = PanelDesign(rawValue: d.string(forKey: "dashboardCardStyle") ?? "") ?? .segments
         timeGone = Self.storedTimeGone(d)
+        profileBadgeStyle = Self.storedProfileBadgeStyle(d)
         range = StatsRange(rawValue: d.string(forKey: "dashboardRange") ?? "") ?? .week
         showOverview = d.object(forKey: "dashboardShowOverview") as? Bool ?? true
         showHeatmap = d.object(forKey: "dashboardShowHeatmap") as? Bool ?? true

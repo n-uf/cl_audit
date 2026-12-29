@@ -16,7 +16,7 @@ extension AccountSettings {
         self.init(
             // (its lines and notes name the accounts by the setting: drawn again when it changes; what the folders from before hold is
             // counted off the main thread)
-            live: LiveValue([model, runner, LeftoverCounts.shared, AddressPrivacy.shared]) { page.value }, actions: page.actions,
+            live: LiveValue([model, runner, LeftoverCounts.shared, AddressPrivacy.shared, DashboardPrefs.shared]) { page.value }, actions: page.actions,
             parts: AccountSettingsParts(
                 waiting: { WaitingCard(entry: entry, set: { choice in edit { $0.waiting = choice } }, renderState: nil, renderDenied: false) },
                 sessions: { SessionsCard(entry: entry, model: model) },
@@ -79,6 +79,9 @@ struct SavedProfile {
         v.name = entry.name; v.label = entry.label; v.shownName = name
         v.choices = ProfileChoices(entry)
         v.accent = entry.accentColor.rawValue; v.accents = TileColor.accents.map { ColourOption($0) }
+        let icons = DashboardPrefs.shared.profileBadgeStyle
+        v.badgeSymbol = entry.badgeSymbol; v.badgePreview = entry.identityBadge(style: icons)
+        if icons == .usageTile { v.badgeTile = Painter.image(icon(entry.style, status), pixels: 96) }
         v.accounts = accounts(status)
         v.accountsID = AuthReturn.accountsCard; v.bandID = SettingsLink.splitBand
         v.folder = entry.configDir
@@ -361,6 +364,7 @@ struct SavedProfile {
             if now.enabled != was.enabled { model.setEnabled(id, now.enabled) } else { edit { $0.take(now, was: was) } }
         }
         a.pickAccent = { c in if let c = TileColor(rawValue: c) { edit { $0.accent = c } } }
+        a.pickBadgeSymbol = { s in edit { $0.badgeSymbol = s } }
         a.remove = { model.askRemove(id) }
         a.useFolder = { useFolder($0) }
         a.chooseFolder = { useFolder(pickFolder()) }
