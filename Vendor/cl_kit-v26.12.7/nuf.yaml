@@ -1,0 +1,26 @@
+# Checks for the public, free-only nuf runners (no secrets):
+#   - Linux (`remote-check`, `quick` / `full`): static gates (tools/static-gates.py).
+#   - macOS (`remote-check-macos`, `mac-*`): SwiftPM build/tests, agent-usage split, app-extension checks, and Checks/run.sh.
+version: 1
+ceilings:
+  total: 19m
+env:
+  CI: "1"
+  PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+  LANG: "C.UTF-8"
+checks:
+  quick:
+    - { name: self-test, run: [python3, -I, -B, tools/static-gates.py, --self-test], timeout: 1m, proving: true }
+    - { name: source, run: [python3, -I, -B, tools/static-gates.py, keychain, tokens, apps, unsafe, network, imports], timeout: 1m, proving: true }
+    - { name: package, run: [python3, -I, -B, tools/static-gates.py, library, package, tools], timeout: 1m, proving: true }
+    - { name: secrets, run: [python3, -I, -B, tools/static-gates.py, secrets], timeout: 1m, proving: true }
+  full: [self-test, source, package, secrets]
+  mac-package:
+    - { name: mac-swift-build, run: [swift, build], timeout: 5m, proving: true }
+    - { name: mac-swift-test, run: [swift, test, --parallel, --skip, RedactorPropertyTests], timeout: 4m, proving: true }
+    - { name: mac-swift-test-redactor, run: [swift, test, --skip-build, --filter, RedactorPropertyTests], timeout: 4m, proving: true }
+    - { name: mac-agent-usage-split, run: [bash, tools/agent-usage.sh, split], timeout: 2m, proving: true }
+    - { name: mac-extensions, run: [bash, tools/package-mac.sh, extensions], timeout: 3m, proving: true }
+  mac-checks:
+    - { name: mac-scripts-build, run: [bash, scripts/build.sh], timeout: 6m, proving: true }
+    - { name: mac-checks-all, run: [bash, Checks/run.sh, all], timeout: 12m, proving: true }

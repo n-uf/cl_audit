@@ -1,0 +1,18 @@
+# Checks for the public, free-only nuf runners (no secrets):
+#   - Linux (`remote-check`, `quick` / `full`): static import/boundary lint and self-test (scripts/lint.sh).
+#   - macOS (`remote-check-macos`, `mac-*`): SwiftPM package/extension/test checks and the visual gallery.
+version: 1
+ceilings:
+  total: 19m
+env:
+  CI: "1"
+  PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+  LANG: "C.UTF-8"
+checks:
+  full:
+    - { name: lint, run: [bash, scripts/lint.sh], timeout: 2m, proving: true }
+  quick: [lint]
+  mac-package:
+    - { name: mac-check-package, run: [bash, scripts/check-package.sh], timeout: 10m, proving: true }
+  mac-gallery:
+    - { name: mac-run-gallery, run: [bash, scripts/gallery.sh], timeout: 16m, proving: true }

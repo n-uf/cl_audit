@@ -15,6 +15,7 @@ builds from the folders the pins name.
 | `Run/` | Runs | the one runner, the cleaned environment, the process table. The app alone |
 | `Auth/` | ClaudeAuth | one folder's Claude Code sign-in and ClaudeSignIn. It reads no Keychain: that is cl_audit's `Sources/Keychain.swift`. The app alone |
 | `Hooks/` | ClaudeHooks | Waiting on you: the helper, its log and Claude Code's settings. The app alone |
+| `Net/` | SafeNet | https requests that keep nothing: a capped reply, redirects only as the caller allows, the process's shared URL cache off. It holds no token. AppLifecycle imports it, for the update check |
 | `Lifecycle/` | AppLifecycle | the wait before anything is asked of an app in the Trash, and an ordered removal behind a closed gate. The app, and the wait in the Dock icon apps |
 | `Exchange/` | AgentUsageExchange | the readings programs of one user share, over agent-usage's library. The app alone |
 | `Direct/` | AgentUsageDirect | a credential that can't be printed, and agent-usage's rules and reader as Swift types. The app alone |

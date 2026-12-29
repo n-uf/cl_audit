@@ -256,7 +256,7 @@ screens_lib+=(-lProfileCore)
 # look only, with no -D flag of an app's; cl_audit's own modules (Modules/<name>/) at -Onone -enable-testing with the suites'
 # -D flags: so a suite can reach their internals with @testable import.
 build_kit() {
-  local m kit_modules=(ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks AppLifecycle AgentUsageExchange AgentUsageDirect AddressPrivacy MenuRows CLUITokens CLUI cl_ui)
+  local m kit_modules=(ProfileCore SafeFS Runs ClaudeAuth ClaudeHooks SafeNet AppLifecycle AgentUsageExchange AgentUsageDirect AddressPrivacy MenuRows CLUITokens CLUI cl_ui)
   if [[ $build -eq 0 ]]; then
     for m in "${kit_modules[@]}"; do [[ -f "$MODS/lib$m.a" ]] || { echo "no $m at $MODS (run without --no-build)" >&2; return 1; }; done
     return 0
