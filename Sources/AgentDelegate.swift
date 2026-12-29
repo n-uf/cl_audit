@@ -26,8 +26,6 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     /// Every few seconds: a profile waiting for a sign-in looks at its folder's record (Reader.watchSignIn).
     private var signInTimer: Timer?
     private var discoverTimer: Timer?
-    /// When the other AI tools signed in on this Mac are read next (OtherProducts.swift).
-    private var nextOtherProducts = Date.distantPast
     private var signInWatch: SignInFiles?
     private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBarItems.swift)
     var dockPanels: DockIconPanels?                     // the Dock icons' panels, asked for by their apps (DockIconPanel.swift)
@@ -95,6 +93,22 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             let id = note.object as? String
             MainActor.assumeIsolated { self?.refresh(id) }
         })
+        // the other AI tools' profiles (ToolService): made once, from files alone, then read as each is due (tick); what another
+        // program wrote of them is taken in at once
+        observers.append(dn.addObserver(forName: ToolService.changed, object: nil, queue: .main) { [weak self] note in
+            let own = note.object as? String == "\(Darwin.getpid())"
+            MainActor.assumeIsolated {
+                guard let self, !self.away, !own else { return }
+                Task {
+                    await ToolService.shared.reload()
+                    await ToolService.shared.collectDue()
+                }
+            }
+        })
+        Task {
+            await ToolService.shared.migrateOnce()
+            await ToolService.shared.collectDue()
+        }
         // another program of this user (or this one) wrote a reading: its newer numbers are shown (SharedReadings). A notice that is lost
         // is made up for by the next tick
         observers.append(dn.addObserver(forName: SharedReadings.changed, object: nil, queue: .main) { [weak self] _ in
@@ -444,10 +458,8 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         if let p = AppTrash.currentExecutablePath(), AppTrash.inTrash(p), gone { waitForTrash(); return }
         if server != nil { listen() }        // (only once it has begun, and not after stopEverything)
         for id in order { readers[id]?.tick() }
-        if Date() >= nextOtherProducts {
-            nextOtherProducts = Date().addingTimeInterval(OtherProducts.every)
-            Task { @MainActor in await OtherProducts.shared.collectNow() }
-        }
+        // (who is due is the collector's to say; nothing is read while a round is still under way)
+        Task { await ToolService.shared.collectDue() }
         // Claude's service status: the Mac's one poll (at most every 5 minutes), only while there is a profile to read for
         if ClaudeStatusSetting.on {
             if !order.isEmpty {
@@ -475,6 +487,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         } else {
             order.forEach { readers[$0]?.refreshNow() }
         }
+        Task { await ToolService.shared.refresh(id: id) }       // (a Claude profile's id is none of its own)
         beat()
     }
 

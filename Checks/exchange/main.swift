@@ -758,5 +758,135 @@ do {
     UserDefaults.standard.removePersistentDomain(forName: suite)
 }
 
+// MARK: 7. the tool profiles (Sources/ToolService.swift): made once from files, read only when the gate lets them be, told about by group
+do {
+    clear()
+    moment = now
+    /// The alerts it sent.
+    final class Sent: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: [ToolService.Alert] = []
+        func take(_ a: ToolService.Alert) -> Int32 { lock.lock(); defer { lock.unlock() }; held.append(a); return 0 }
+        var all: [ToolService.Alert] { lock.lock(); defer { lock.unlock() }; return held }
+    }
+    func make(_ path: String, _ text: String, mode m: Int = 0o600) {
+        try! fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try! Data(text.utf8).write(to: URL(fileURLWithPath: path)); try! fm.setAttributes([.posixPermissions: m], ofItemAtPath: path)
+    }
+    var suites: [String] = []
+    /// A Mac of its own: a home, a data folder, and what the old card had been told.
+    func mac(_ name: String, choice: String? = nil) -> (home: String, owner: URL, sent: Sent, service: ToolService, defaults: UserDefaults) {
+        let h = home + "/tool-macs/\(name)", own = URL(fileURLWithPath: h + "/data")
+        try? fm.removeItem(atPath: h)
+        try! fm.createDirectory(atPath: h, withIntermediateDirectories: true)
+        let suite = "cl-audit-exchange-service-\(name)-\(getpid())", d = UserDefaults(suiteName: suite)!, sent = Sent()
+        suites.append(suite)
+        if let choice { d.set(choice, forKey: ToolService.legacyAntigravityKey) }
+        let service = ToolService(owner: own, home: h, defaults: d, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() }, announce: {}, send: { sent.take($0) })
+        return (h, own, sent, service, d)
+    }
+    let event = "{\"timestamp\":\"\(UTCInstant(at(60))!.text)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":38,\"window_minutes\":300,\"resets_at\":\(Int(fiveEnd.timeIntervalSince1970))},\"secondary\":{\"used_percent\":12.5,\"window_minutes\":10080,\"resets_at\":\(Int(weekEnd.timeIntervalSince1970))}}}}\n"
+    func codex(_ h: String) {
+        make(h + "/.codex/sessions/2026/12/23/rollout-a.jsonl", event)
+        make(h + "/.codex/auth.json", "{}", mode: 0o000)          // (there, and never opened)
+    }
+    func agy(_ h: String) {
+        make(h + "/.gemini/antigravity-cli/settings.json", "{}")
+        make(h + "/.local/bin/agy", """
+        #!/bin/sh
+        echo "$*" >> "\(h)/agy-ran"
+        echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.05,"reset_time":"\(iso(fiveEnd))"}]},{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.4,"reset_time":"\(iso(weekEnd))"}]}]}}}'
+        """, mode: 0o700)
+    }
+    func runs(_ h: String) -> Int { (try? String(contentsOfFile: h + "/agy-ran", encoding: .utf8))?.split(separator: "\n").count ?? 0 }
+    func records(_ results: [ToolCollectionResult]) -> [ToolStatusRecord] {
+        results.compactMap { if case .collected(let r) = $0 { return r } else { return nil } }
+    }
+
+    // a Mac with Claude alone
+    let plain = mac("claude-only")
+    signIn(seat, plain.home + "/.claude-a")
+    check(!off { await plain.service.migrateOnce() } && off { await plain.service.collectDue() }.isEmpty && off { await plain.service.refresh() }.isEmpty,
+          "a Mac with Claude alone: no tool profile is made and nothing is read")
+    check(!fm.fileExists(atPath: plain.owner.path), "…and nothing is written, tools.json least of all")
+
+    // Codex, signed in
+    let dev = mac("codex")
+    codex(dev.home)
+    check(off { await dev.service.migrateOnce() }, "Codex signed in: its profile is made")
+    let made = (try? dev.service.store.load()) ?? ToolProfilesDocument()
+    check(made.profiles.map(\.id) == ["tool-codex-default"] && made.profiles.first?.notify == false && made.profiles.first?.autoDiscovered == true
+          && made.profiles.first?.folder == dev.home + "/.codex", "…one, found by cl_audit, its alerts off (\(made.profiles.map(\.id)))")
+    check(mode(dev.service.store.toolsURL.path) == 0o600, "…in tools.json, the owner's alone")
+    check(!off { await dev.service.migrateOnce() }, "…once: a second look changes nothing")
+    let read = records(off { await dev.service.collectDue() })
+    check(read.first?.state == "ok" && read.first?.limits.map(\.usedPercent).sorted() == [12.5, 38], "its session files are read (\(read.first?.limits ?? []))")
+    check(mode((try? dev.service.store.statusURL(for: "tool-codex-default").path) ?? "") == 0o600, "…into tool-status, the owner's alone")
+    let looker = UsageExchange(.init(owner: dev.owner, home: dev.home, notificationPrefix: "test.\(getpid()).n-uf"))
+    let key = off { try? await looker.localSeatKey(vendor: "openai", product: .codex, profile: ToolService.seatProfile(folder: dev.home + "/.codex", usual: ".codex")) }
+    check(key != nil && read.first?.cachedSeatKey == key?.rawValue && (try? dev.service.store.load())?.profiles.first?.cachedSeatKey == key?.rawValue,
+          "…under the seat key of this Mac's folder, as agent-usage names it (\(read.first?.cachedSeatKey ?? "-") / \(key?.rawValue ?? "-"))")
+    check(ToolService.seatProfile(folder: "/made-up/ann/.codex", usual: ".codex", userHome: "/made-up/ann") == "default"
+          && ToolService.seatProfile(folder: "/made-up/ann/elsewhere", usual: ".codex", userHome: "/made-up/ann").hasPrefix("folder-"),
+          "…\"default\" for the usual folder of the account's own home")
+    check(off { await dev.service.collectDue() }.allSatisfy { if case .notDue = $0 { return true } else { return false } } && dev.sent.all.isEmpty,
+          "read again only when due, and a profile with alerts off tells nobody")
+
+    // Antigravity: what the old card was told
+    let hidden = mac("hidden", choice: "hidden")
+    agy(hidden.home)
+    check(off { await hidden.service.migrateOnce() }, "stopped on the old card: remembered")
+    let kept = (try? hidden.service.store.load()) ?? ToolProfilesDocument()
+    check(kept.profiles.isEmpty && kept.dismissedDefaults == ["antigravity"], "…as dismissed, with no profile (\(kept.dismissedDefaults))")
+    _ = off { await hidden.service.collectDue() }
+    check(runs(hidden.home) == 0, "…and its command isn't started")
+
+    let unasked = mac("unasked")
+    agy(unasked.home)
+    check(off { await unasked.service.migrateOnce() } && (try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [false],
+          "never asked: a profile without consent")
+    let denied = off { await unasked.service.collectDue() } + off { await unasked.service.refresh() }
+    check(denied == Array(repeating: .denied(profileID: "tool-antigravity-default", reason: .missingProbeConsent), count: 2)
+          && runs(unasked.home) == 0 && !fm.fileExists(atPath: unasked.service.store.statusDirectoryURL.path) && !fm.fileExists(atPath: unasked.owner.appendingPathComponent("readings").path),
+          "…which starts nothing and writes nothing, asked by a person too (\(denied))")
+    off { await unasked.service.applyLegacyAntigravity(shown: true) }
+    check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [true] && runs(unasked.home) == 0, "Show limits on the card: consent, kept on the profile")
+    try! unasked.service.store.edit { $0.profiles[0].enabled = false }
+    check(off { await unasked.service.collectDue() } == [.denied(profileID: "tool-antigravity-default", reason: .disabled)]
+          && runs(unasked.home) == 0 && !fm.fileExists(atPath: unasked.service.store.statusDirectoryURL.path), "turned off: nothing is started or written")
+    try! unasked.service.store.edit { $0.profiles[0].enabled = true }
+    off { await unasked.service.applyLegacyAntigravity(shown: false) }
+    check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [false], "Stop takes the consent back")
+
+    off { await hidden.service.applyLegacyAntigravity(shown: true) }
+    let again = (try? hidden.service.store.load()) ?? ToolProfilesDocument()
+    check(again.profiles.map(\.id) == ["tool-antigravity-default"] && again.profiles.first?.probeConsent == true && again.dismissedDefaults.isEmpty,
+          "Show limits after Stop: the profile is made then")
+
+    // asked for on the old card before: read, and told about once, by name and group
+    let asked = mac("shown", choice: "shown")
+    agy(asked.home)
+    check(off { await asked.service.migrateOnce() } && (try? asked.service.store.load())?.profiles.map(\.probeConsent) == [true] && runs(asked.home) == 0,
+          "shown on the old card: consent carries over, and making the profile starts nothing")
+    try! asked.service.store.edit { $0.profiles[0].notify = true }
+    let first = records(off { await asked.service.collectDue() })
+    check(runs(asked.home) == 1 && first.first?.limits.map(\.group).sorted() == ["group:claude-gpt", "group:gemini"], "due: its command runs once (\(first.first?.limits ?? []))")
+    check(asked.sent.all.map(\.title) == ["Antigravity · Gemini: 5-hour limit at 95%"] && asked.sent.all.first?.thread == "tool-antigravity-default",
+          "…and the limit over the threshold is told, with its group (\(asked.sent.all.map(\.title)))")
+    moment = now.addingTimeInterval(60)
+    _ = off { await asked.service.refresh(id: "tool-antigravity-default") }
+    check(runs(asked.home) == 2 && asked.sent.all.count == 1, "a person asks: read again, the same window not told twice (\(asked.sent.all.count))")
+    moment = now
+
+    // closed
+    off { await asked.service.close() }
+    try! fm.removeItem(at: asked.owner)
+    check(off { await asked.service.collectDue() }.isEmpty && off { await asked.service.refresh() }.isEmpty && !off { await asked.service.migrateOnce() },
+          "closed: nothing is read or made")
+    off { await asked.service.applyLegacyAntigravity(shown: true) }
+    check(!fm.fileExists(atPath: asked.owner.path) && runs(asked.home) == 2, "…and the data folder is not made again")
+    for s in suites { UserDefaults.standard.removePersistentDomain(forName: s) }
+}
+
 print(failed == 0 ? "exchange: \(passed) checks passed" : "exchange: \(failed) FAILED, \(passed) passed")
 exit(failed == 0 ? 0 : 1)

@@ -214,6 +214,50 @@ do {
     d.removePersistentDomain(forName: suite)
 }
 
+// MARK: 5c. a tool profile being read as the folder goes (ToolService)
+do {
+    let (apps, _) = world()
+    let dev = home + "/dev-tools", ran = dev + "/agy-ran"
+    try? fm.removeItem(atPath: dev)
+    put(dev + "/.gemini/antigravity-cli/settings.json", "{}")
+    put(dev + "/.local/bin/agy", """
+    #!/bin/sh
+    echo run >> "\(ran)"
+    /bin/sleep 1.5
+    echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.95,"reset_time":"\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(7200)))"}]}]}}}'
+    """)
+    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dev + "/.local/bin/agy")
+    let suite = "cl-audit-removal-service-\(getpid())", d = UserDefaults(suiteName: suite)!
+    d.set("shown", forKey: ToolService.legacyAntigravityKey)
+    let service = ToolService(owner: Store.folder, home: dev, defaults: d, prefix: "test.\(getpid()).n-uf", announce: {}, send: { _ in 0 })
+    check(Uninstall.waited { await service.migrateOnce() } && there(service.store.toolsURL.path) && !there(ran), "a consented tool profile, nothing started yet")
+    Task.detached { await service.collectDue() }
+    let from = Date()
+    while !there(ran), Date().timeIntervalSince(from) < 10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    check(there(ran), "its command is running")
+    Uninstall.waited { await service.close() }
+    /// Every file of the data folder, with when it was last written.
+    func written() -> [String] {
+        (fm.enumerator(atPath: Store.folder.path)?.allObjects as? [String] ?? []).sorted().map {
+            "\($0) \((try? fm.attributesOfItem(atPath: Store.folder.path + "/" + $0))?[.modificationDate] as? Date ?? .distantPast)"
+        }
+    }
+    let atClose = written()
+    RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+    check(written() == atClose && !there(service.store.statusDirectoryURL.path), "close waits for the command under way, and nothing is written after it returns")
+    check(Uninstall.moveData(apps: apps, folder: Store.folder, places: []).allSatisfy { $0.outcome == .trashed } && !there(Store.folder.path), "then the data goes to the Trash")
+    check(there(dev + "/.gemini/antigravity-cli/settings.json"), "…and the tool's own folder stays")
+    Uninstall.waited {
+        _ = await service.collectDue()
+        _ = await service.refresh()
+        await service.applyLegacyAntigravity(shown: false)
+        _ = await service.migrateOnce()
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    check(!there(Store.folder.path) && (try? String(contentsOfFile: ran, encoding: .utf8)) == "run\n", "no later call makes the folder again or starts anything")
+    d.removePersistentDomain(forName: suite)
+}
+
 // MARK: 6. what can't be moved is said, kept and tried again
 do {
     let (apps, _) = world()
@@ -394,8 +438,9 @@ do {
     func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
     let u = text("Uninstall.swift")
     check(!u.isEmpty && !u.contains("removeItem(at: Store.folder)") && !u.contains("removeItem(at: url)"), "Uninstall deletes neither the data folder nor a Dock icon app")
-    if let close = u.range(of: "SharedReadings.live?.close()"), let tools = u.range(of: "OtherProducts.shared.close()"), let move = u.range(of: "moveData(apps:") {
-        check(max(close.lowerBound, tools.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
+    if let close = u.range(of: "SharedReadings.live?.close()"), let tools = u.range(of: "OtherProducts.shared.close()"), let profiles = u.range(of: "ToolService.shared.close()"),
+       let move = u.range(of: "moveData(apps:") {
+        check(max(close.lowerBound, tools.lowerBound, profiles.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
     }
     else { check(false, "Uninstall's steps found") }
     // the flows' lock comes first on every way in: before run's steps, before the command line quits cl_audit, before the agent stops itself
@@ -601,6 +646,24 @@ do {
     } else {
         check(false, "DefaultProfileRunner.makeDefaultProfile succeeds with unread id 'claude'")
     }
+
+    // 9f. the other AI tools' profiles (tools.json) are profiles to the clean-up: nothing of theirs is taken for a removed one's
+    put(Store.configURL.path, #"{"accounts":["# + alphaJSON + "]}")
+    let tools = ToolProfilesStore(baseFolder: Store.folder)
+    let tool = ToolProfileEntry(id: "tool-codex-default", provider: .codex, name: "Codex", label: "CDX", folder: home + "/.codex")
+    try! tools.save(ToolProfilesDocument(profiles: [tool]))
+    try! tools.saveStatus(ToolStatusRecord(profileID: tool.id, provider: .codex, state: "ok"))
+    let status = try! tools.statusURL(for: tool.id).path
+    let own = AccountRemoval.libraryFiles(bundleID: "\(Installer.managerID).\(tool.id)")[0]
+    let orphan = AccountRemoval.libraryFiles(bundleID: "\(Installer.managerID).tool-gone")[0]
+    put(own.appendingPathComponent("x").path); put(orphan.appendingPathComponent("x").path)
+    let cleaned = Cleanup.run("check")
+    check(there(tools.toolsURL.path) && there(status) && there(own.path), "Cleanup.run keeps tools.json, tool-status and what is kept under a tool profile's id (\(cleaned))")
+    check(!there(orphan.path), "…while what no profile of either kind owns still goes")
+    put(tools.toolsURL.path, "{ not json")
+    put(orphan.appendingPathComponent("x").path)
+    check(Cleanup.run("check").isEmpty && there(orphan.path) && there(own.path) && there(status), "with a tools file that can't be read, nothing is removed")
+    for path in [tools.toolsURL.path, tools.statusDirectoryURL.path, own.path, orphan.path] { try? fm.removeItem(atPath: path) }
 }
 
 // MARK: 10. a Dock icon app made, changed, renamed and taken away (Installer, AccountRemoval)

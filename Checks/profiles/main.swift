@@ -865,6 +865,8 @@ MainActor.assumeIsolated {
     // the card's and the launcher row's, and a pick on the profile's page saved
     let row = AccountRow(entry: e, show: ProfileShow.load(e))
     check(PaletteValue.Row(row, icons: .ring).identityBadge == e.identityBadge(style: .ring), "the launcher's row has the profile's badge")
+    check(CardFacts(row: row).value(DashboardPrefs.shared).identityBadge == e.identityBadge(style: DashboardPrefs.shared.profileBadgeStyle),
+          "…and so has its Dashboard card")
     try! Store.save([e])
     let model = SettingsModel()
     let page = SavedProfile(entry: e, edit: { model.edit("main", $0) }, model: model)
