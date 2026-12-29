@@ -107,7 +107,7 @@ extension PaletteFit {
 
 extension PaletteView {
     init(model: LauncherModel, week: WeekSummary, actions: LauncherActions, rowsCap: CGFloat? = nil) {
-        let capacity = CapacityBilling.shared, face = FacePrefs.shared
+        let capacity = CapacityBilling.shared, face = FacePrefs.shared, prefs = DashboardPrefs.shared
         var a = PaletteActions()
         a.open = { id in if let row = model.rows.first(where: { $0.id == id }) { actions.open(row) } }
         a.select = { model.selected = $0 }
@@ -118,9 +118,9 @@ extension PaletteView {
         a.dismiss = actions.dismiss
         // the capacity block on top: whether the launcher shows it (Settings ▸ General ▸ Capacity ▸ In the launcher) and whether there is
         // anything to say (no profile: no block and no gap); the block observes its own value
-        self.init(live: LiveValue([model, capacity.choices, capacity.present, face]) {
+        self.init(live: LiveValue([model, capacity.choices, capacity.present, face, prefs]) {
             var v = PaletteValue()
-            v.rows = model.filtered.map { PaletteValue.Row($0) }
+            v.rows = model.filtered.map { PaletteValue.Row($0, icons: prefs.profileBadgeStyle) }
             v.selected = model.selected; v.profiles = model.rows.count; v.query = model.query
             v.allDisabled = model.allDisabledWords
             v.showsBlock = capacity.choices.value.launcher && capacity.present.value && !model.rows.isEmpty
@@ -132,9 +132,11 @@ extension PaletteView {
 }
 
 extension PaletteValue.Row {
-    init(_ row: AccountRow) {
+    /// `icons`: Profile icons, how the row's badge looks.
+    init(_ row: AccountRow, icons: IdentityBadgeStyle = .standard) {
         self.init(id: row.id, icon: row.icon)
         name = row.entry.name; light = ProfileLED.lamp(row.entry.ownColor).color
+        identityBadge = row.entry.identityBadge(style: icons)
         open = row.activity.desktopOpen; subtitle = row.subtitle; needsSignIn = row.needsLogin
         full = row.full.map { .init(words: $0.countdown() ?? "full", help: "\($0.title) · \($0.both())") }
         guard !row.show.planEnded else { return }
@@ -328,6 +330,7 @@ struct CardFacts {
                                  badge: PlanBadge(plan: show.plan, updated: row.status?.updatedAt, tone: tone, oldSince: old?.at, ended: show.planEnded, endedSince: show.planEndedSince),
                                  controls: ProfileControlsValue(row))
         v.name = row.entry.name; v.light = ProfileLED.lamp(row.entry.ownColor).color
+        v.identityBadge = row.entry.identityBadge(style: prefs.profileBadgeStyle)
         if let n = show.claudeNotice(), n.hasMark { v.claudeDot = n.tone }
         v.ownWindow = row.entry.desktop == .separate && row.entry.claudeWindow ? DesktopMode.ownMark : nil
         // the split by hand: the line names Terminal's account (the one read), "· Terminal"; its lamp stays the usual one

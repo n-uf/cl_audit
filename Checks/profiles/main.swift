@@ -776,5 +776,105 @@ MainActor.assumeIsolated {
     }
 }
 
+// ============ 6. the profile's badge: what the file keeps of it, and what it shows ============
+MainActor.assumeIsolated {
+    let sorted = JSONEncoder(); sorted.outputFormatting = .sortedKeys
+    func written(_ e: AccountEntry) -> Data { try! sorted.encode(e) }
+    func keys(_ e: AccountEntry) -> [String] { ((try! JSONSerialization.jsonObject(with: written(e))) as! [String: Any]).keys.sorted() }
+
+    // the file: nothing of a badge while none is picked
+    var e = profile("main", 50)
+    let plain = written(e)
+    check(BadgeSymbolAllowlist.symbols == IdentityBadgeSymbols.all, "what the file keeps and what the picker offers are one list")
+    check(e.badgeSymbol == nil && !keys(e).contains("badgeSymbol"), "no symbol picked: the record has no badgeSymbol (\(keys(e)))")
+    check(written(try! JSONDecoder().decode(AccountEntry.self, from: plain)) == plain, "…and a record from before is written back byte for byte")
+    e.badgeSymbol = "house"; e.badgeSymbol = nil
+    check(written(e) == plain, "…as is one whose symbol was picked and put back to Auto")
+    for s in IdentityBadgeSymbols.all {
+        e.badgeSymbol = s
+        let back = try! JSONDecoder().decode(AccountEntry.self, from: written(e))
+        check(back.badgeSymbol == s && back == e && keys(e).contains("badgeSymbol"), "\(s): kept, and read back")
+    }
+    e.badgeSymbol = "flask"
+    check(e.badgeSymbol == nil && written(e) == plain, "a symbol that isn't one of the curated ones is not kept")
+    for odd in [#""flask""#, "5", "null", #"["house"]"#] {
+        var object = String(decoding: plain, as: UTF8.self); object.removeLast()
+        let file = try? JSONDecoder().decode(ConfigFile.self, from: Data("{\"accounts\":[\(object),\"badgeSymbol\":\(odd)}]}".utf8))
+        check(file?.accounts.map(\.id) == ["main"] && file?.unread.isEmpty == true && file?.accounts.first?.badgeSymbol == nil,
+              "badgeSymbol \(odd) in the file: the profile is read, with Auto")
+    }
+
+    // a move to another Mac carries the symbol and the choice for all
+    e.badgeSymbol = "cpu"
+    let moved = SessionsMove.make([e], parts: [:], all: [e], move: true)
+    check(SessionsMove.read(moved)?.profiles.first?.entry.badgeSymbol == "cpu", "a move carries the profile's symbol")
+    let hostile = String(decoding: moved, as: UTF8.self).replacingOccurrences(of: #""cpu""#, with: #""flask""#)
+    let read = SessionsMove.read(Data(hostile.utf8))?.profiles.first
+    check(read?.entry.badgeSymbol == nil && read?.notes.contains { $0.contains("can't be read") } == true, "…and says so of one it doesn't know")
+    let carried = SessionsMove.known.first { $0.key == DashboardPrefs.profileBadgeStyleKey }
+    check(carried?.def == "monogram" && carried.map { k in IdentityBadgeStyle.allCases.allSatisfy { SessionsMove.normalized(k, $0.rawValue) == $0.rawValue } } == true,
+          "…and Profile icons travels with the General settings")
+
+    // the choice for all, as it is stored
+    let suite = "cl-audit-profiles-badge-\(getpid())", defaults = UserDefaults(suiteName: suite)!
+    check(DashboardPrefs.storedProfileBadgeStyle(defaults) == .monogram, "Profile icons with nothing stored: Monogram")
+    for style in IdentityBadgeStyle.allCases {
+        defaults.set(style.rawValue, forKey: DashboardPrefs.profileBadgeStyleKey)
+        check(DashboardPrefs.storedProfileBadgeStyle(defaults) == style, "…\(style.rawValue) stored: \(style.rawValue)")
+    }
+    defaults.set("holograph", forKey: DashboardPrefs.profileBadgeStyleKey)
+    check(DashboardPrefs.storedProfileBadgeStyle(defaults) == .monogram, "…one this version doesn't know: Monogram")
+    defaults.removePersistentDomain(forName: suite)
+
+    // what shows: every style, with a symbol picked and without
+    e.badgeSymbol = nil; e.color = .blue; e.accent = nil
+    for style in [IdentityBadgeStyle.monogram, .ring] {
+        let b = e.identityBadge(style: style)
+        check(b.style == style && b.symbol == nil && b.tint == .hex(0x3b82f6) && b.name == "Main" && b.size == .large && b.providerPip == nil && b.enabled,
+              "\(style.rawValue), Auto: that style, in the profile's colour, with no provider marker (\(b))")
+    }
+    check(e.identityBadge(style: .emblem).style == .emblem && e.identityBadge(style: .emblem).symbol == ProfileBadge.automaticSymbol(id: "main"), "Symbol, Auto: the profile's automatic symbol")
+    check(e.identityBadge(style: .usageTile).style == .usageTile && e.identityBadge(style: .usageTile).symbol == nil, "Dock tile: the Dock icon's picture")
+    e.badgeSymbol = "house"
+    for style in [IdentityBadgeStyle.monogram, .ring, .emblem] {
+        let b = e.identityBadge(style: style)
+        check(b.style == .emblem && b.symbol == "house", "a symbol picked for the profile shows with \(style.rawValue) for all")
+    }
+    check(e.identityBadge(style: .usageTile).style == .usageTile && e.identityBadge(style: .usageTile).symbol == nil, "…but Dock tile for all wins")
+
+    // the automatic symbol is the same on every run, one of the sixteen, and ids differ
+    check(["main", "work", "lab"].map { ProfileBadge.automaticSymbol(id: $0) } == ["star", "globe", "leaf"], "the automatic symbol of an id never changes")
+    let ids = (1...40).map { "p\($0)" }, symbols = ids.map { ProfileBadge.automaticSymbol(id: $0) }
+    check(symbols.allSatisfy(IdentityBadgeSymbols.contains) && Set(symbols).count > 8, "…is a curated one, and differs between profiles (\(Set(symbols).count) of 40 ids)")
+
+    // the colour, the letters, a disabled profile, the provider marker
+    check(TileColor.accents.allSatisfy { ProfileBadge.tint($0) == TokenColor($0.color(fiveHour: nil, stale: false)) }, "every accent is its own tint")
+    check(ProfileBadge.tint(.usage) == ProfileBadge.tint(.orange) && ProfileBadge.tint(nil) == ProfileBadge.neutral, "by usage takes orange; no colour of its own, a neutral grey")
+    var none = e; none.color = .graphite
+    check(none.ownColor == nil && none.identityBadge(style: .monogram).tint == ProfileBadge.neutral, "…never an orange that isn't the profile's")
+    var short = e; short.badgeSymbol = nil; short.label = "W2"
+    check(short.identityBadge(style: .monogram).letters == "W2" && e.identityBadge(style: .monogram).letters == "MA", "an icon label of up to three letters is the badge's, else the name's")
+    var off = e; off.enabled = false
+    check(!off.identityBadge(style: .ring).enabled, "a disabled profile's badge is muted")
+    let pip = IdentityProviderPip(label: "First", tint: .black)
+    func marked(_ providers: Int) -> IdentityProviderPip? {
+        ProfileBadge.spec(id: "a", name: "A", label: "A", ownColor: nil, badgeSymbol: nil, globalStyle: .monogram, providerPip: pip, providers: providers).providerPip
+    }
+    check(marked(1) == nil && marked(2) == pip, "the provider is marked only where there are two or more")
+
+    // the card's and the launcher row's, and a pick on the profile's page saved
+    let row = AccountRow(entry: e, show: ProfileShow.load(e))
+    check(PaletteValue.Row(row, icons: .ring).identityBadge == e.identityBadge(style: .ring), "the launcher's row has the profile's badge")
+    try! Store.save([e])
+    let model = SettingsModel()
+    let page = SavedProfile(entry: e, edit: { model.edit("main", $0) }, model: model)
+    check(page.value.badgeSymbol == "house" && page.value.badgePreview?.symbol == "house", "the profile's page shows what is picked")
+    page.actions.pickBadgeSymbol("leaf")
+    check(pump { entry("main")?.badgeSymbol == "leaf" }, "a pick on the page is saved")
+    page.actions.pickBadgeSymbol(nil)
+    check(pump { entry("main").map { $0.badgeSymbol == nil } == true } && !String(decoding: fm.contents(atPath: Store.configURL.path)!, as: UTF8.self).contains("badgeSymbol"),
+          "…and Auto takes it out of the file")
+}
+
 print("profiles: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

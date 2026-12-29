@@ -149,6 +149,11 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable, Sendable {
     /// `enabled` as the file has it: written only while the profile is disabled, so an enabled one's record (here, and in a move's receipts)
     /// is byte for byte what it was before there was a switch. nil: enabled.
     private var enabledChoice: Bool? = nil
+    /// The symbol picked for this profile's badge (Settings ▸ the profile ▸ Profile ▸ Badge icon); nil: Auto. Only a curated one is
+    /// kept (BadgeSymbolAllowlist): anything else is nil.
+    var badgeSymbol: String? { get { badgeChoice } set { badgeChoice = BadgeSymbolAllowlist.validated(newValue) } }
+    /// `badgeSymbol` as the file has it: written only while one is picked, as `enabledChoice`.
+    private var badgeChoice: String? = nil
 
     init(id: String, name: String, label: String, configDir: String) {
         self.id = id; self.name = name; self.label = label; self.configDir = configDir
@@ -157,6 +162,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, label, configDir, desktop, desktopDataDir, style, pollMinutes, notify, notifyPercent, notifyBack, autoRenew, color, frame, accent, dockOpensClaude, peekSeconds, longPressDetails, panelDesign, timeGone, windowDot, iconHidden, dockRuns, seat, claudeWindow, showFable, menuBar, menuBarLook, standby, leftoverFolders, accountNote, forgotten, waiting
         case enabledChoice = "enabled"
+        case badgeChoice = "badgeSymbol"
     }
     private enum LegacyKeys: String, CodingKey { case clickShowsDetails, clickAction, opensFromDock, openAtLogin, lifecycle, keptFolder }
 
@@ -234,6 +240,7 @@ struct AccountEntry: Codable, Identifiable, Equatable, Hashable, Sendable {
         forgotten = ((try? c.decodeIfPresent([String].self, forKey: .forgotten)) ?? nil) ?? []
         waiting = (try? c.decodeIfPresent(WaitingChoice.self, forKey: .waiting)) ?? nil
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabledChoice) ?? true     // (a file from before it: every profile is on)
+        badgeSymbol = (try? c.decodeIfPresent(String.self, forKey: .badgeChoice)) ?? nil     // (a symbol this version doesn't know: Auto)
     }
 
     /// Open Claude from a file before it (26.12.x and earlier), read once: Opens from ▸ Only when asked → off, whatever the

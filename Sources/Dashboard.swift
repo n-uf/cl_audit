@@ -21,13 +21,14 @@ extension DashboardSettings {
         self.init(
             width: width,
             live: LiveValue([prefs, facePrefs, backups, starter, alerts, AppUpdates.shared]) {
-                GeneralChoices(history: prefs.history, face: facePrefs.face, cardStyle: prefs.cardStyle, timeGone: prefs.timeGone.look)
+                GeneralChoices(history: prefs.history, face: facePrefs.face, cardStyle: prefs.cardStyle, timeGone: prefs.timeGone.look,
+                               profileBadgeStyle: prefs.profileBadgeStyle)
             },
             read: GeneralReadings(usage: Self.usage, backups: {
                 BackupsKept(place: backups.placeWords, custom: !backups.place.isEmpty,
                             note: !backups.place.isEmpty && BackupPrefs.noteDue(place: backups.place) ? BackupPrefs.pickedNote : nil,
                             last: backups.last, days: backups.days)
-            }, about: Self.about),
+            }, about: Self.about, sampleTiles: Self.sampleTiles),
             actions: GeneralActions(
                 refreshAlerts: { alerts.refresh() }, allowAlerts: { AlertsPermission.openSettings() },
                 startReading: { starter.start(reason: "Settings") },
@@ -38,7 +39,8 @@ extension DashboardSettings {
                 whatsNew: { NSWorkspace.shared.open(URL(string: "https://github.com/n-uf/cl_audit/blob/main/CHANGELOG.md")!) },
                 setUpdates: { AppUpdates.shared.isOn = $0 }, openRelease: { AppUpdates.shared.openPage() },
                 diagnostics: { DiagnosticsUI.shared.show = true },
-                uninstall: { UninstallUI.shared.show = true }),
+                uninstall: { UninstallUI.shared.show = true },
+                setProfileBadgeStyle: { prefs.profileBadgeStyle = $0 }),
             cards: GeneralCards(
                 defaultProfile: {
                     guard let m = model, DefaultProfile.situation(m.accounts) != nil || DefaultProfile.unfinished() != nil else { return nil }
@@ -51,6 +53,13 @@ extension DashboardSettings {
                 billing: BillingCard(source: capacity.source, appear: { capacity.shown() }, disappear: { capacity.hidden() }),
                 widget: WidgetCard(), appIcon: AppIconPicker(), dock: DockCard(), oldChats: OldQuickChatsLine()),
             statusShown: ClaudeStatusSetting.on, privacy: AddressPrivacy.shared)
+    }
+
+    /// The Dock tiles of the Profile icons preview's made-up profiles (their colours, at made-up numbers).
+    private static func sampleTiles() -> [NSImage] {
+        zip(["WORK", "HOME", "SIDE"], [TileColor.orange, .blue, .purple]).map { label, tint in
+            Painter.image(TileModel(label: label, fiveHour: 34, weekly: 61, stale: false, style: .bars, tint: tint), pixels: 96)
+        }
     }
 
     /// Offscreen renders only: a made-up state for the card (the real agent is never touched).

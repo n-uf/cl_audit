@@ -19,6 +19,8 @@ public struct AccountCardValue {
     }
     public let id: String
     public var name = "", icon: NSImage, light: NSColor?
+    /// The profile's badge at the head's left; nil, or the Dock tile style: the Dock icon's picture (`icon`).
+    public var identityBadge: IdentityBadgeSpec? = nil
     /// Claude reports a problem: a small dot after the name.
     public var claudeDot: ClaudeStatusTone?
     /// The mark of a profile on its own Claude window; nil: none.
@@ -78,9 +80,25 @@ private struct AccountCardBody: View {
     /// The slots of its row on the dashboard (CardSlots), else nil.
     @Environment(\.cardSlots) private var rowSlots
     @Environment(\.face) private var face
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var fullBox: CGFloat? = nil          // the full box's width (FullBoxWidth), for Switch account under it
 
     private var notice: UsageNotice? { v.notice }
+
+    /// The badge that stands where the Dock icon's picture would.
+    private var badge: IdentityBadgeSpec? { v.identityBadge.flatMap { $0.style == .usageTile ? nil : $0 } }
+
+    private var identity: some View {
+        ZStack {
+            if let badge {
+                IdentityBadgeView(badge).frame(minWidth: 32, minHeight: 32).contentShape(Rectangle()).transition(.opacity)
+            } else {
+                Image(nsImage: v.icon).resizable().frame(width: 48, height: 48)
+                    .shadow(color: .black.opacity(0.3), radius: 4, y: 2).transition(.opacity)
+            }
+        }
+        .animation(face.animation(.standard, reduceMotion: still), value: badge == nil)
+    }
 
     private func limits(credits: Bool) -> CardLimits {
         CardLimits(limits: v.limits, design: v.design, credits: credits ? v.credits : nil, creditsOld: credits && v.creditsOld, look: v.timeGone)
@@ -91,12 +109,10 @@ private struct AccountCardBody: View {
           VStack(alignment: .leading, spacing: 12) {
            VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Button(action: actions.open) {
-                    Image(nsImage: v.icon).resizable().frame(width: 48, height: 48)
-                        .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
-                }
+                Button(action: actions.open) { identity }
                 .buttonStyle(.plain)
                 .help("Open Claude \(v.name)")
+                .accessibilityLabel("Open Claude \(v.name)")
                 VStack(alignment: .leading, spacing: 2) {
                     // the name on one line; OWN WINDOW beside it, or under it when the card is too narrow (the plan badge
                     // has a fixed width)

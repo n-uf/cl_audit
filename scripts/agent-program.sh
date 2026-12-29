@@ -36,7 +36,7 @@ agent_sources=(
   Sources/ManagerOpen.swift Sources/MenuBar.swift Sources/MenuBarItems.swift Sources/MenuBarOrder.swift Sources/MenuBarSlots.swift
   Sources/Model.swift Sources/OldQuickChats.swift Sources/OpenClaude.swift Sources/OtherProducts.swift Sources/Painter.swift
   Sources/PlainWords.swift Sources/PlanFacts.swift Sources/PluginProfile.swift Sources/Processes.swift Sources/ProcessRole.swift
-  Sources/ProfileLED.swift Sources/ProfileShow.swift Sources/PublicSummaries.swift Sources/PublicSummariesWriter.swift
+  Sources/ProfileLED.swift Sources/ProfileShow.swift Sources/ProviderCapabilities.swift Sources/PublicSummaries.swift Sources/PublicSummariesWriter.swift
   Sources/Reader.swift Sources/ReaderMachine.swift Sources/Reading.swift Sources/Removal.swift Sources/Reply.swift Sources/Rules.swift
   Sources/SafeFiles.swift Sources/SafeRead.swift Sources/SharedReadings.swift Sources/SignInFiles.swift Sources/SignInHealth.swift
   Sources/SignInWindow.swift Sources/StatsScanner.swift Sources/StatusFace.swift Sources/StatusRecord.swift Sources/StatusStyles.swift
