@@ -31,7 +31,11 @@ struct BadgeSlot: View {
     var body: some View {
         ZStack {
             if let picture {
-                Image(nsImage: picture).resizable().frame(width: Self.side, height: Self.side).accessibilityLabel(spec.spoken).transition(.opacity)
+                // (a disabled profile's picture is muted, as the badge itself is)
+                Image(nsImage: picture).resizable().frame(width: Self.side, height: Self.side)
+                    .grayscale(spec.enabled ? 0 : 0.85).opacity(spec.enabled ? 1 : 0.55)
+                    .animation(face.animation(.standard, reduceMotion: still), value: spec.enabled)
+                    .accessibilityLabel(spec.spoken).accessibilityValue(spec.enabled ? "" : "unavailable").transition(.opacity)
             } else {
                 IdentityBadgeView(spec).transition(.opacity)
             }

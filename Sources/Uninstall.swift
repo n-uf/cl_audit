@@ -78,6 +78,8 @@ enum Uninstall {
                     if !agentWaits { log("Stopping the cl_audit agent") }
                     await SharedReadings.live?.close()
                     await OtherProducts.shared.close()
+                    // (tools.json and tool-status/ go with the data folder; the tools' own folders are never touched)
+                    await ToolService.shared.close()
                 },
                 .init("cl_audit and its data") {
                     let made = await offMain { remove(deleteConfig: deleteConfig, deleteWindow: deleteWindow, trash: app, claude: claude, agentWaits: agentWaits, log: log) }

@@ -9,8 +9,8 @@
 // - Neither names an account, so a reading is this Mac's own ("local-" keys): kept in cl_audit's own folder, compared with nothing,
 //   in no total, no alert and no schedule of a Claude profile.
 //
-// The agent collects (every 5 minutes; Antigravity every 15), the window reads what is kept. All of it off the main thread, one piece of
-// work at a time (InTurn).
+// The agent collects through the tool profiles (ToolService.swift), which the card's choice is passed on to; the window reads what is
+// kept. All of it off the main thread, one piece of work at a time (InTurn).
 
 import AgentUsageExchange
 import AppKit
@@ -59,14 +59,21 @@ import ProfileCore
     /// Show limits: read now, and by the agent from now on.
     func show(_ product: String) {
         defaults.set(Choice.shown.rawValue, forKey: Self.key(product))
-        Task { await collectNow(); await publishCard() }
+        Task { await collectNow(); await publishCard(); await tellTools(product, shown: true) }
     }
     func hide(_ product: String) {
         defaults.set(Choice.hidden.rawValue, forKey: Self.key(product))
         reload()
+        Task { await tellTools(product, shown: false) }
     }
 
-    // MARK: the agent's side
+    /// The agent reads by the tool profiles (ToolService): the card's choice is kept on Antigravity's.
+    private func tellTools(_ product: String, shown: Bool) async {
+        guard product == Self.antigravity, self === Self.shared else { return }
+        await ToolService.shared.applyLegacyAntigravity(shown: shown)
+    }
+
+    // MARK: collecting
 
     nonisolated static let every: TimeInterval = 300
     private nonisolated static let askEvery: TimeInterval = 900

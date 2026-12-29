@@ -9,6 +9,7 @@
 // icon apps of profiles with Usage in the Dock off are removed by the opening rules (Rules.swift), which also keep
 // their Dock place, as are a disabled profile's: to this clean-up it is a profile like any other. Fail safe: with the
 // profiles file missing, or it or one profile in it unreadable, nothing is removed, and an app installed or renamed in the last minute is left alone.
+// The other AI tools' profiles (tools.json, ToolProfiles.swift) count as profiles; with that file there and unreadable, nothing is removed either.
 
 import AppKit
 import ProfileCore
@@ -41,9 +42,17 @@ enum Cleanup {
             agentLog.log("clean-up (\(reason, privacy: .public)): skipped, the profiles file is missing or can't be read whole")
             return []
         }
+        // the other AI tools' profiles (tools.json) are profiles too: nothing of theirs is taken for a removed one's
+        let tools: [ToolProfileEntry]
+        do { tools = try ToolProfilesStore(baseFolder: Store.folder).load().profiles }
+        catch {
+            agentLog.log("clean-up (\(reason, privacy: .public)): skipped, the tools file can't be read")
+            return []
+        }
+        let claude = accounts.map { ClaudeProfileSummary(id: $0.id, name: $0.name, label: $0.label) }
         let fm = FileManager.default
         var removed: [String] = []
-        let ids = Set(accounts.map(\.id))
+        let ids = Set(ProfileCatalog.merge(claudeProfiles: claude, toolProfiles: tools).map(\.localID))
         let wanted = Dictionary(accounts.map { ($0.id, Installer.appURL($0).standardizedFileURL) }, uniquingKeysWith: { a, _ in a })
         func recent(_ u: URL) -> Bool {
             let d = (try? fm.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date

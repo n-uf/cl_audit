@@ -42,7 +42,8 @@ agent_sources=(
   Sources/SignInWindow.swift Sources/StatsScanner.swift Sources/StatusFace.swift Sources/StatusRecord.swift Sources/StatusStyles.swift
   Sources/Switch.swift Sources/SwitchFiles.swift Sources/SwitchGoal.swift Sources/SwitchLedger.swift Sources/SwitchLink.swift
   Sources/SwitchMarker.swift Sources/SwitchMenu.swift Sources/SwitchReceipt.swift Sources/SwitchSidebar.swift Sources/TaskRegistry.swift
-  Sources/TileCountdown.swift Sources/TrashWatch.swift Sources/UsageReplies.swift Sources/UsageSourceName.swift Sources/WaitingOnYou.swift
+  Sources/TileCountdown.swift Sources/ToolCollector.swift Sources/ToolProfiles.swift Sources/ToolService.swift Sources/TrashWatch.swift
+  Sources/UsageReplies.swift Sources/UsageSourceName.swift Sources/WaitingOnYou.swift
   Sources/WaitingTypes.swift Sources/WaitingViews.swift Sources/WeekReset.swift)
 
 build_agent_program() {

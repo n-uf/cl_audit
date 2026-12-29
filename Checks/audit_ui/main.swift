@@ -955,7 +955,9 @@ MainActor.assumeIsolated {
             v.name = "Work"; v.label = "WORK"; v.shownName = "Work"
             v.accents = ["a", "b", "c"].map { ColourOption(id: $0, title: $0, colors: [.systemPink]) }; v.accent = "a"
             v.badgeSymbol = picked.symbol
-            v.badgePreview = IdentityBadgeSpec(name: "Work", style: picked.symbol != nil ? .emblem : picked.style, tint: .hex(0x3b82f6), symbol: picked.symbol, size: .large)
+            // (Dock tile for all wins over a profile's symbol, as in the app: ProfileBadge.spec)
+            let style: IdentityBadgeStyle = picked.style == .usageTile ? .usageTile : (picked.symbol != nil ? .emblem : picked.style)
+            v.badgePreview = IdentityBadgeSpec(name: "Work", style: style, tint: .hex(0x3b82f6), symbol: picked.symbol, size: .large)
             v.badgeTile = picked.style == .usageTile ? tiles[0] : nil
             return v
         }
