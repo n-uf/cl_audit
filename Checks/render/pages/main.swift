@@ -800,6 +800,28 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
                  "labels-newprofile-\(f.rawValue)-w\(Int(w))", w, 900)
     } }
     model.draft = nil
+    // a Codex and an Antigravity profile: their pages, the tiles beside a Claude one's, and ＋ Add profile's pages for them
+    model.tools = [ToolProfileEntry(id: "tool-codex", provider: .codex, name: "Codex", label: "CDX", accent: "teal", folder: "/made-up/sam/.codex"),
+                   ToolProfileEntry(id: "tool-agy", provider: .antigravity, name: "Antigravity", label: "AGY", accent: "blue", folder: "/made-up/sam",
+                                    probeConsent: true),
+                   ToolProfileEntry(id: "tool-off", provider: .antigravity, name: "Antigravity side", label: "AGS", accent: "pink", folder: "/made-up/sam/side")]
+    for f in [Face.std, .silver] {
+        for w in [CGFloat(1180), 876, 460, 340] {
+            for t in model.tools {
+                snapshot(framed(ToolProfileSettings(tool: t.id, model: model, width: w), f, w), "labels-\(t.id)-\(f.rawValue)-w\(Int(w))", w + 32, w < 800 ? 2200 : 1200)
+            }
+        }
+        snapshot(framed(ProfileTiles(model: model), f, 900), "labels-tooltiles-\(f.rawValue)", 932, 110)
+        for w in [CGFloat(1180), 876] {
+            let face = FaceTheme.of(f)
+            for provider in [ProviderKind.codex, .antigravity] {
+                snapshot(NewToolProfileView(model: model, provider: provider).frame(width: w, height: 700)
+                            .background(face.light ? Color(white: 0.86) : Color(white: 0.1)).environment(\.face, face).environment(\.colorScheme, face.light ? .light : .dark),
+                         "labels-newtool-\(provider.rawValue)-\(f.rawValue)-w\(Int(w))", w, 700)
+            }
+        }
+    }
+    model.tools = []
 }
 MainActor.assumeIsolated { labelRenders() }
 if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); exit(0) }

@@ -1025,7 +1025,193 @@ MainActor.assumeIsolated {
             w.contentView = nil
         }
     }
+
+    // ---- a Codex or Antigravity profile's page, and ＋ Add profile's switch between Claude and a tool's page
+    let out = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent().appendingPathComponent("out")
+    try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    func picture(_ host: NSView, _ face: Face, _ name: String) {
+        host.appearance = NSAppearance(named: FaceTheme.of(face).light ? .aqua : .darkAqua)
+        settle(host)
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name + ".png"))
+    }
+    final class Tool: ObservableObject {
+        let kind: ToolProfileSettingsValue.Source.Kind
+        @Published var consent = false
+        @Published var enabled = true
+        @Published var notify = true
+        init(_ kind: ToolProfileSettingsValue.Source.Kind) { self.kind = kind }
+        var value: ToolProfileSettingsValue {
+            var v = ToolProfileSettingsValue()
+            v.name = "Work"; v.label = "WRK"; v.shownName = "Work"; v.enabled = enabled
+            v.accents = ["a", "b", "c"].map { ColourOption(id: $0, title: $0, colors: [.systemTeal]) }; v.accent = "a"
+            let pip = IdentityProviderPip(label: "Codex", tint: .hex(0x10a37f), glyph: "terminal")
+            v.badge = IdentityBadgeSpec(name: "Work", tint: .hex(0x14b8a6), size: .large, providerPip: pip, enabled: enabled)
+            var s = ToolProfileSettingsValue.Source(kind: kind)
+            let antigravity = kind == .antigravity
+            s.title = antigravity ? "Antigravity" : "Codex"; s.provider = s.title
+            s.folder = antigravity ? "~" : "~/.codex"
+            s.canRefresh = enabled && (!antigravity || consent)
+            s.status = !enabled ? "Disabled: not read." : s.canRefresh ? "Last reading 11:38" : "Not read until you allow agy."
+            if antigravity {
+                s.consent = consent; s.program = "~/.local/bin/agy"
+                s.groups = [.init(id: "group:gemini", title: "Gemini", shown: true), .init(id: "group:claude-gpt", title: "Claude and GPT", shown: true)]
+            }
+            v.source = s
+            var a = ToolProfileSettingsValue.Alerts()
+            a.pollMinutes = antigravity ? 15 : 5; a.pollChoices = antigravity ? [5, 10, 15] : [1, 5, 10]; a.notify = notify; a.resting = !s.canRefresh
+            v.alerts = a
+            var f = ToolProfileSettingsValue.Surfaces()
+            if antigravity { f.compact = ""; f.compactChoices = [ChoiceOption(id: "", title: "Worst across visible groups")] }
+            v.surfaces = f
+            return v
+        }
+    }
+    struct ToolPage: View {
+        @ObservedObject var tool: Tool
+        let width: CGFloat
+        var body: some View {
+            var actions = ToolProfileSettingsActions()
+            actions.setConsent = { tool.consent = $0 }
+            actions.setEnabled = { tool.enabled = $0 }
+            actions.setNotify = { tool.notify = $0 }
+            return ToolProfileSettings(live: LiveValue([tool]) { tool.value }, actions: actions, width: width)
+                .padding(8).frame(width: width + 16, alignment: .topLeading).background(ChassisBackground())
+        }
+    }
+    let claudeCards = ["Claude Code", "Claude window", "Waiting on you", "Sessions", "Fable", "Capacity/Billing", "Stats"]
+    check(Tool(.codex).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces"]
+          && Tool(.antigravity).value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display"]
+          && claudeCards.allSatisfy { card in !Tool(.codex).value.cardTitles.contains(card) && !Tool(.antigravity).value.cardTitles.contains(card) },
+          "a tool's page has its own cards and none of Claude's")
+    func on(_ host: NSView, _ name: String) -> (name: String, object: NSObject, frame: CGRect)? { elements(host).first { $0.name == name } }
+    for face in [Face.std, .black, .silver] {
+        for contrast in [false, true] {
+            for width in [CGFloat(340), 460, 708, 1100] {
+                for state in ["codex", "antigravity-off", "antigravity-on", "disabled"] {
+                    let name = "tool page, \(state), \(face.rawValue)\(contrast ? ", high contrast" : ""), \(Int(width)) pt"
+                    let tool = Tool(state == "codex" ? .codex : .antigravity)
+                    tool.consent = state == "antigravity-on" || state == "disabled"
+                    tool.enabled = state != "disabled"
+                    var cut: [CutLabel] = []
+                    let (w, host) = window(ToolPage(tool: tool, width: width).face(face, highContrast: contrast).collectingCutLabels(edges: true) { cut = $0 },
+                                           CGSize(width: width + 16, height: width < 700 ? 1900 : 1200))
+                    settle(host)
+                    check(cut.isEmpty, "\(name): no label is cut (\(cut))")
+                    check(elements(host).contains { $0.name == "Refresh now" } && elements(host).contains { $0.name == "Remove profile" }, "\(name): its keys are there")
+                    if (width == 340 || width == 1100 || width == 708) && face != .black {
+                        picture(host, face, "tool-\(state)-\(face.rawValue)\(contrast ? "-hc" : "")-\(Int(width))")
+                    }
+                    w.contentView = nil
+                }
+            }
+        }
+    }
+    for width in [CGFloat(340), 460, 1100] {
+        let tool = Tool(.antigravity)
+        let (w, host) = window(ToolPage(tool: tool, width: width).face(.std), CGSize(width: width + 16, height: 1900))
+        settle(host)
+        let first = elements(host), height = host.fittingSize.height
+        for (control, done) in [("Allow reading via agy", { tool.consent }), ("Enabled", { !tool.enabled }), ("Enabled", { tool.enabled }),
+                                ("Alert", { !tool.notify }), ("Alert", { tool.notify })] {
+            _ = on(host, control)?.object.perform(presses)
+            settle(host); settle(host)          // (a switch takes no second press while it pulses)
+            let now = elements(host)
+            // (a switch is drawn a point deeper while off)
+            func places(_ l: [(name: String, object: NSObject, frame: CGRect)]) -> [String: [CGRect]] { Dictionary(grouping: l, by: \.name).mapValues { $0.map(\.frame) } }
+            let was = places(first), here = places(now)
+            let moved = was.filter { name, frames in
+                guard let same = here[name], same.count == frames.count else { return true }
+                return zip(frames, same).contains { a, b in abs(a.minX - b.minX) > 0.5 || abs(a.maxY - b.maxY) > 0.5 || abs(a.width - b.width) > 0.5 }
+            }
+            check(done() && moved.isEmpty && abs(host.fittingSize.height - height) <= 0.5,
+                  "tool page, \(Int(width)) pt: after \(control), no control moves (done \(done()), \(moved.prefix(4)), \(height) → \(host.fittingSize.height))")
+        }
+        w.contentView = nil
+    }
+
+    final class Adding: ObservableObject {
+        @Published var provider = NewProfileView.claude
+        @Published var consent = false
+        var locked = false
+    }
+    struct AddPage: View {
+        @ObservedObject var adding: Adding
+        var body: some View {
+            let claude = {
+                NewAccountView(owner: LiveOwner(Adding()), live: LiveValue {}, value: { _ in NewAccountValue() }, actions: { _ in NewAccountActions() },
+                               folders: { _ in [] }, shareSources: { [] }, claudeMissing: { ClaudeMissingLine(live: LiveValue { nil }, install: {}, shown: {}, gone: {}) },
+                               privacy: AddressPrivacy.shared)
+            }
+            let tool = { (provider: String) in
+                var actions = NewToolProfileActions()
+                actions.setConsent = { adding.consent = $0 }
+                return NewToolProfileView(live: LiveValue([adding]) {
+                    var v = NewToolProfileValue()
+                    v.antigravity = provider == NewProfileView.antigravity
+                    v.name = v.antigravity ? "Antigravity" : "Codex"; v.label = v.antigravity ? "AGY" : "CDX"
+                    v.colours = TileSamples.colours; v.colour = "a"
+                    v.folder = v.antigravity ? "~" : "~/.codex"
+                    v.folderNote = v.antigravity ? nil : "No sessions here yet: limits appear once Codex has run with this folder."
+                    v.program = "~/.local/bin/agy"; v.consent = adding.consent
+                    v.hint = v.antigravity && !adding.consent ? "Added without running agy; you can allow it later." : "Its session logs are read once it is added."
+                    v.ready = true
+                    return v
+                }, actions: actions)
+            }
+            return NewProfileView(live: LiveValue([adding]) { NewProfileValue(provider: adding.provider, locked: adding.locked) }, pick: { adding.provider = $0 },
+                                  claudePage: claude, toolPage: tool)
+                .background(ChassisBackground())
+        }
+    }
+    for face in [Face.std, .black, .silver] {
+        for contrast in [false, true] {
+            for size in [CGSize(width: 360, height: 520), CGSize(width: 876, height: 700), CGSize(width: 1180, height: 760)] {
+                for provider in [NewProfileView.codex, NewProfileView.antigravity] {
+                    let name = "add \(provider), \(face.rawValue)\(contrast ? ", high contrast" : ""), \(Int(size.width))×\(Int(size.height))"
+                    let adding = Adding(); adding.provider = provider
+                    var cut: [CutLabel] = []
+                    let (w, host) = window(AddPage(adding: adding).frame(width: size.width, height: size.height).face(face, highContrast: contrast)
+                        .collectingCutLabels(edges: true) { cut = $0 }, size)
+                    settle(host)
+                    check(cut.isEmpty, "\(name): no label is cut (\(cut))")
+                    check(elements(host).contains { $0.name == "Add profile" } && elements(host).contains { $0.name == "Cancel" }, "\(name): Add and Cancel are there")
+                    if face != .black { picture(host, face, "add-\(provider)-\(face.rawValue)\(contrast ? "-hc" : "")-\(Int(size.width))") }
+                    w.contentView = nil
+                }
+            }
+        }
+    }
+    do {
+        let adding = Adding()
+        let (w, host) = window(AddPage(adding: adding).frame(width: 876, height: 700).face(.std), CGSize(width: 876, height: 700))
+        settle(host)
+        func key(_ title: String) -> (name: String, object: NSObject, frame: CGRect)? { elements(host).first { $0.name.caseInsensitiveCompare(title) == .orderedSame } }
+        let keys = ["Claude", "Codex", "Antigravity"]
+        let first = keys.compactMap { key($0)?.frame }
+        check(first.count == 3, "the switch has Claude, Codex and Antigravity (\(first.count))")
+        for title in ["Codex", "Antigravity", "Claude"] {
+            _ = key(title)?.object.perform(presses)
+            settle(host); settle(host)
+            let now = keys.compactMap { key($0)?.frame }
+            check(adding.provider == title.lowercased() && now.count == 3 && zip(first, now).allSatisfy { same($0, $1) },
+                  "after \(title) the switch's keys stay where they are (\(adding.provider), \(now))")
+        }
+        w.contentView = nil
+        adding.locked = true
+        let (lockedWindow, locked) = window(AddPage(adding: adding).frame(width: 876, height: 700).face(.std), CGSize(width: 876, height: 700))
+        settle(locked)
+        _ = elements(locked).first { $0.name.caseInsensitiveCompare("Codex") == .orderedSame }?.object.perform(presses)
+        settle(locked)
+        check(adding.provider == NewProfileView.claude, "a Claude setup with a folder made holds the switch")
+        lockedWindow.contentView = nil
+    }
+    check(FaceTheme.of(.std).animation(.standard, reduceMotion: true) == nil, "the switch between pages is at once with Reduce motion")
 }
+
+/// Colours for the pictures of a tool's page.
+enum TileSamples { static let colours = ["a", "b", "c", "d", "e"].map { ColourOption(id: $0, title: $0, colors: [.systemTeal]) } }
 
 print(failures == 0 ? "audit_ui: all passed" : "audit_ui: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

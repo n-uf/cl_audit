@@ -17,6 +17,7 @@ extension SettingsPage {
         actions.addProfile = { model.startNew() }
         actions.scrolled = { if model.scrollTo != nil { model.scrollTo = nil } }
         actions.closeRemoval = { model.pendingRemoval = nil }
+        actions.closeToolRemoval = { model.pendingToolRemoval = nil }
         actions.setUninstall = { uninstall.show = $0 }
         actions.setInstallHelp = { model.installHelp = $0 }
         actions.setDiagnostics = { diagnostics.show = $0 }
@@ -28,10 +29,14 @@ extension SettingsPage {
             v.problem = model.problem ?? model.unsaved; v.message = model.message
             v.scrollTo = model.scrollTo
             v.removing = model.pendingRemoval?.id; v.uninstalls = uninstall.show; v.installHelp = model.installHelp; v.diagnostics = diagnostics.show
+            v.removingTool = model.pendingToolRemoval?.id
             return v
         }, actions: actions, parts: SettingsPageParts(
             firstRun: { FirstRunPage(model: model, width: $0) }, tiles: { ProfileTiles(model: model) }, detail: { Self.detail(model, width: $0) },
-            newProfile: { NewAccountView(model: model) }, removal: { model.pendingRemoval.map { RemoveAccountSheet(entry: $0, model: model) } },
+            newProfile: { NewProfileView(model: model) }, removal: { model.pendingRemoval.map { RemoveAccountSheet(entry: $0, model: model) } },
+            toolRemoval: { model.pendingToolRemoval.map { t in
+                RemoveToolSheet(name: t.name, folder: tildeNoIds(t.folder), remove: { model.removeToolProfile(t.id) })
+            } },
             uninstall: { UninstallSheet(model: model) }, install: { ClaudeInstallSheet(model: model) }, diagnostics: { DoctorView() }))
     }
 
@@ -51,6 +56,7 @@ extension SettingsPage {
             if let e = profile(model.importingProfile) { return .importing(ImportPage(entry: e, model: model, runner: model.importRunner(for: e.id), width: w)) }
         default: break
         }
+        if let t = model.selectedTool { return .toolProfile(ToolProfileSettings(tool: t.id, model: model, width: w), id: t.id) }
         return profile(model.selection).map { e in .profile(AccountSettings(entry: e, edit: { model.edit(e.id, $0) }, model: model, width: w), id: e.id) }
     }
 }
@@ -88,6 +94,7 @@ extension SettingsStatus {
         default: break
         }
         if let e = model.accounts.first(where: { $0.id == model.selection }) { return profile(e) }
+        if let t = model.selectedTool { return tool(t) }
         // idle: the version and build, as About's Version row has them (the help says settings save as you change)
         let v = DashboardSettings.appVersion
         return Value(text: v.version, dim: "· build \(v.build)", copies: true)
@@ -97,13 +104,7 @@ extension SettingsStatus {
     private static func profile(_ e: AccountEntry) -> Value {
         if !e.enabled { return Value(text: "Disabled", dim: "· not read, all kept") }
         // the agent first, in the dashboard's words
-        switch Agent.health() {
-        case .stopped:
-            return AgentStarter.shared.failures >= 3 && !AgentStarter.shared.starting ? Value(text: "Not updating", dim: "· agent won't start", tone: .warn)
-                : Value(text: "Starting the agent…", tone: .amber)
-        case .paused(let until): return Value(text: "Not updating", dim: "· agent paused until \(StripState.time(until))", tone: .amber)
-        default: break
-        }
+        if let trouble = agentTrouble() { return trouble }
         switch UsageIconState.of(e) {
         case .off: return Value(text: "Reading usage", dim: "· every \(max(e.pollMinutes, 1)) min", tone: .ok)
         case .missing: return Value(text: "Missing", dim: "· reinstall", tone: .warn, dimTone: .warn)
@@ -112,6 +113,25 @@ extension SettingsStatus {
         case .notRunning:
             return DockManager.isPinned(Installer.appURL(e)) ? Value(text: "Stopped", dim: "· in the Dock") : Value(text: "Stopped", dim: "· not in the Dock", dimTone: .amber)
         }
+    }
+
+    /// Why nothing is read at the moment, when the agent is stopped or paused.
+    private static func agentTrouble() -> Value? {
+        switch Agent.health() {
+        case .stopped:
+            return AgentStarter.shared.failures >= 3 && !AgentStarter.shared.starting ? Value(text: "Not updating", dim: "· agent won't start", tone: .warn)
+                : Value(text: "Starting the agent…", tone: .amber)
+        case .paused(let until): return Value(text: "Not updating", dim: "· agent paused until \(StripState.time(until))", tone: .amber)
+        default: return nil
+        }
+    }
+
+    /// The same for a Codex or Antigravity profile.
+    private static func tool(_ t: ToolProfileEntry) -> Value {
+        if !t.enabled { return Value(text: "Disabled", dim: "· not read, all kept") }
+        if !t.capabilities.supportsProbing { return Value(text: "Unsupported", dim: "· not read", tone: .amber) }
+        if !t.canProbe { return Value(text: "Consent needed", dim: "· agy is not run", tone: .amber) }
+        return agentTrouble() ?? Value(text: "Reading usage", dim: "· every \(t.effectivePollMinutes) min", tone: .ok)
     }
 }
 

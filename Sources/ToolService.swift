@@ -96,6 +96,9 @@ actor ToolService {
 #endif
     }
 
+    /// Says tools.json was written by someone else than the service (Settings), so the agent takes it in at once.
+    static func postChanged() { post() }
+
     // MARK: what the program calls
 
     /// Makes tools.json from what this Mac has, when it isn't there: files and the old card's choice, nothing started. A Mac with
@@ -306,7 +309,8 @@ actor ToolService {
         let store = self.store, id = record.profileID
         guard !closed.withLock({ $0 }), let profile = await offActor({ (try? store.load())?.profiles.first { $0.id == id } }) else { return }
         let now = clock(), prior = alertStates()[id] ?? ToolAlertState()
-        let found = ToolAlertEvaluator.evaluate(profile: profile, windows: record.limits, observedAt: record.updatedAt, now: now, priorState: prior)
+        let config = ToolAlertConfig(notifyPercent: Double(profile.effectiveNotifyPercent), notifyBack: profile.effectiveNotifyBack)
+        let found = ToolAlertEvaluator.evaluate(profile: profile, windows: record.limits, observedAt: record.updatedAt, now: now, config: config, priorState: prior)
         var next = found.nextState
         let grouped = profile.capabilities.supportsMultiGroupLimits || found.visibleGroups.count > 1
         for event in found.events {
@@ -352,10 +356,7 @@ actor ToolService {
     static func agyPlaces(home: String) -> [String] { [home + "/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"] }
 
     /// The HOME `agy` is run with for a profile's folder: the folder's own home, or the folder itself.
-    static func antigravityHome(_ folder: String) -> String {
-        for tail in ["/" + antigravityFolder, "/.gemini"] where folder.hasSuffix(tail) { return String(folder.dropLast(tail.count)) }
-        return folder
-    }
+    static func antigravityHome(_ folder: String) -> String { ToolMigrationPlanner.antigravityHome(folder) }
 
     /// The profile name a folder's local seat key is made from, as agent-usage makes it: "default" for the tool's usual folder in
     /// the user's own home (the account's, whatever $HOME says), else a short hash of the real path.
