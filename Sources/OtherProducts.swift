@@ -59,18 +59,32 @@ import ProfileCore
     /// Show limits: read now, and by the agent from now on.
     func show(_ product: String) {
         defaults.set(Choice.shown.rawValue, forKey: Self.key(product))
-        Task { await collectNow(); await publishCard(); await tellTools(product, shown: true) }
+        Task { await collectNow(); await publishCard(); await tellTools(product) }
     }
     func hide(_ product: String) {
         defaults.set(Choice.hidden.rawValue, forKey: Self.key(product))
         reload()
-        Task { await tellTools(product, shown: false) }
+        Task { await tellTools(product) }
     }
 
-    /// The agent reads by the tool profiles (ToolService): the card's choice is kept on Antigravity's.
-    private func tellTools(_ product: String, shown: Bool) async {
-        guard product == Self.antigravity, self === Self.shared else { return }
-        await ToolService.shared.applyLegacyAntigravity(shown: shown)
+#if CL_AUDIT_CHECKS
+    /// Takes the place of the tool profiles, so a check sees what they would be told.
+    var tellToolsForChecks: (@MainActor @Sendable (Bool) async -> Void)?
+#endif
+
+    /// The agent reads by the tool profiles (ToolService): the card's choice is kept on Antigravity's. In turn with the rest, and the
+    /// choice is read when the turn comes: an earlier Show limits still being read can't undo a later Stop, and `close` waits for it.
+    private func tellTools(_ product: String) async {
+        guard product == Self.antigravity else { return }
+        await turn.run { @MainActor [self] in
+            guard !closed.withLock({ $0 }) else { return }
+            let shown = choice(product) == .shown
+#if CL_AUDIT_CHECKS
+            if let tellToolsForChecks { return await tellToolsForChecks(shown) }
+#endif
+            guard self === Self.shared else { return }
+            await ToolService.shared.applyLegacyAntigravity(shown: shown)
+        }
     }
 
     // MARK: collecting

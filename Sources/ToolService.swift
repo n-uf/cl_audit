@@ -51,8 +51,13 @@ actor ToolService {
     private let send: @Sendable (Alert) -> Int32
     /// The moment a `collectDue(now:)` or `refresh(id:now:)` is taken to run at.
     private let moment: OSAllocatedUnfairLock<Date?>
-    /// The profiles a person asked about, while they are read.
-    private let asked: OSAllocatedUnfairLock<Set<String>>
+    /// The profiles a person asked about, while they are read: how many asks of each are under way.
+    private let asked: OSAllocatedUnfairLock<[String: Int]>
+#if CL_AUDIT_CHECKS
+    /// Called as a tool is about to be read, with whether a person asked: a check holds the read there.
+    nonisolated let readingForChecks = OSAllocatedUnfairLock<(@Sendable (Bool) async -> Void)?>(initialState: nil)
+    nonisolated var askedForChecks: [String: Int] { asked.withLock { $0 } }
+#endif
     private let closed = OSAllocatedUnfairLock(initialState: false)
     /// Every call that may write, so that `close` can wait for them.
     private let calls = LifecycleGate()
@@ -64,11 +69,15 @@ actor ToolService {
     init(owner: URL, home: String, defaults: UserDefaults, prefix: String = SharedReadings.notificationPrefix, gate: LifecycleGate? = nil,
          clock: @escaping @Sendable () -> Date = { Date() }, announce: @escaping @Sendable () -> Void = { ToolService.post() },
          send: @escaping @Sendable (Alert) -> Int32 = { UsageReader.post(id: $0.id, title: $0.title, body: $0.body, thread: $0.thread) }) {
-        let moment = OSAllocatedUnfairLock<Date?>(initialState: nil), asked = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+        let moment = OSAllocatedUnfairLock<Date?>(initialState: nil), asked = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
         let time: @Sendable () -> Date = { moment.withLock { $0 } ?? clock() }
         let store = ToolProfilesStore(baseFolder: owner)
         let exchange = UsageExchange(.init(owner: owner, home: home, notificationPrefix: prefix, gate: gate, clock: time))
+#if CL_AUDIT_CHECKS
+        let probe = Probe(exchange: exchange, home: home, asked: asked, reading: readingForChecks)
+#else
         let probe = Probe(exchange: exchange, home: home, asked: asked)
+#endif
         self.store = store
         self.exchange = exchange
         collector = ToolProfileCollector(store: store, clock: time, runner: { await probe.read($0) })
@@ -171,9 +180,9 @@ actor ToolService {
         defer { moment.withLock { $0 = nil } }
         var results: [ToolCollectionResult] = []
         for one in ids {
-            asked.withLock { _ = $0.insert(one) }
+            asked.withLock { $0[one, default: 0] += 1 }
             results.append(await collector.collect(profileID: one, force: true))
-            asked.withLock { _ = $0.remove(one) }
+            asked.withLock { $0[one] = $0[one].flatMap { $0 > 1 ? $0 - 1 : nil } }
         }
         await settle(results)
         return results
@@ -219,8 +228,9 @@ actor ToolService {
             if case .unreadable(let why) = state { agentLog.error("tools: tools.json can't be read, left as it is: \(why, privacy: .private)") }
             return false
         }
-        let input = migrationInput(state, codex: home + "/.codex", choice: defaults.string(forKey: Self.legacyAntigravityKey),
-                                   accents: Store.load().map { $0.accentColor.rawValue })
+        // (the profiles' file is read under its lock, which may be waited for)
+        let accents = await offActor { Store.load().map { $0.accentColor.rawValue } }
+        let input = migrationInput(state, codex: home + "/.codex", choice: defaults.string(forKey: Self.legacyAntigravityKey), accents: accents)
         return await offActor {
             guard case .create(let planned) = ToolMigrationPlanner.plan(input),
                   !planned.profiles.isEmpty || !planned.dismissedDefaults.isEmpty else { return false }
@@ -396,7 +406,10 @@ actor ToolService {
     private struct Probe: Sendable {
         let exchange: UsageExchange
         let home: String
-        let asked: OSAllocatedUnfairLock<Set<String>>
+        let asked: OSAllocatedUnfairLock<[String: Int]>
+#if CL_AUDIT_CHECKS
+        let reading: OSAllocatedUnfairLock<(@Sendable (Bool) async -> Void)?>
+#endif
 
         func read(_ profile: ToolProfileEntry) async -> ToolCollectionOutcome {
             guard ToolCollectionGate.evaluate(profile).isAllowed else {
@@ -424,7 +437,10 @@ actor ToolService {
             }
             do {
                 let key = try await exchange.localSeatKey(vendor: vendor, product: product, profile: ToolService.seatProfile(folder: seatFolder, usual: usual))
-                let manual = asked.withLock { $0.contains(profile.id) }
+                let manual = asked.withLock { $0[profile.id] != nil }
+#if CL_AUDIT_CHECKS
+                await reading.withLock { $0 }?(manual)
+#endif
                 // (just short of the interval: another program's reading of this round is enough)
                 let age = manual ? 10 : max(30, profile.effectivePollMinutes * 60 - 30)
                 let result = try await exchange.refresh(RefreshRequest(source, maxAge: .seconds(age), isManual: manual, wait: .seconds(5), timeout: .seconds(20)))

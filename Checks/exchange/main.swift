@@ -775,14 +775,14 @@ do {
     }
     var suites: [String] = []
     /// A Mac of its own: a home, a data folder, and what the old card had been told.
-    func mac(_ name: String, choice: String? = nil) -> (home: String, owner: URL, sent: Sent, service: ToolService, defaults: UserDefaults) {
+    func mac(_ name: String, choice: String? = nil, clock: (@Sendable () -> Date)? = nil) -> (home: String, owner: URL, sent: Sent, service: ToolService, defaults: UserDefaults) {
         let h = home + "/tool-macs/\(name)", own = URL(fileURLWithPath: h + "/data")
         try? fm.removeItem(atPath: h)
         try! fm.createDirectory(atPath: h, withIntermediateDirectories: true)
         let suite = "cl-audit-exchange-service-\(name)-\(getpid())", d = UserDefaults(suiteName: suite)!, sent = Sent()
         suites.append(suite)
         if let choice { d.set(choice, forKey: ToolService.legacyAntigravityKey) }
-        let service = ToolService(owner: own, home: h, defaults: d, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() }, announce: {}, send: { sent.take($0) })
+        let service = ToolService(owner: own, home: h, defaults: d, prefix: "test.\(getpid()).n-uf", clock: clock ?? { moment ?? Date() }, announce: {}, send: { sent.take($0) })
         return (h, own, sent, service, d)
     }
     let event = "{\"timestamp\":\"\(UTCInstant(at(60))!.text)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":38,\"window_minutes\":300,\"resets_at\":\(Int(fiveEnd.timeIntervalSince1970))},\"secondary\":{\"used_percent\":12.5,\"window_minutes\":10080,\"resets_at\":\(Int(weekEnd.timeIntervalSince1970))}}}}\n"
@@ -885,6 +885,88 @@ do {
           "closed: nothing is read or made")
     off { await asked.service.applyLegacyAntigravity(shown: true) }
     check(!fm.fileExists(atPath: asked.owner.path) && runs(asked.home) == 2, "…and the data folder is not made again")
+
+    /// What the card told the tool profiles, and where a test holds the reads.
+    final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: [Bool] = [], released = 0
+        @discardableResult func add(_ v: Bool) -> Int { lock.lock(); defer { lock.unlock() }; held.append(v); return held.count }
+        var all: [Bool] { lock.lock(); defer { lock.unlock() }; return held }
+        func release(_ n: Int) { lock.lock(); defer { lock.unlock() }; released = n }
+        func isReleased(_ n: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return released >= n }
+    }
+
+    // the card: Show limits, then Stop while the command is still being read
+    /// An `agy` that says it started, and answers only once it is let go.
+    func slowAgy(_ h: String) {
+        agy(h)
+        make(h + "/.local/bin/agy", """
+        #!/bin/sh
+        : > "\(h)/agy-started"
+        n=0
+        while [ ! -f "\(h)/agy-go" ] && [ $n -lt 80 ]; do /bin/sleep 0.05; n=$((n+1)); done
+        echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"\(iso(fiveEnd))"}]}]}}}'
+        """, mode: 0o700)
+    }
+    @MainActor func cardOf(_ m: (home: String, owner: URL, sent: Sent, service: ToolService, defaults: UserDefaults), _ told: Seen) -> OtherProducts {
+        let t = OtherProducts(owner: URL(fileURLWithPath: m.home + "/card"), home: m.home, defaults: m.defaults, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() })
+        let service = m.service
+        t.tellToolsForChecks = { shown in await service.applyLegacyAntigravity(shown: shown); told.add(shown) }
+        return t
+    }
+    func consent(_ service: ToolService) -> [Bool] { (try? service.store.load())?.profiles.map(\.probeConsent) ?? [] }
+
+    let rapid = mac("rapid"), rapidTold = Seen()
+    slowAgy(rapid.home)
+    check(off { await rapid.service.migrateOnce() } && consent(rapid.service) == [false], "a profile without consent, for the card")
+    MainActor.assumeIsolated {
+        let t = cardOf(rapid, rapidTold)
+        t.show("antigravity")
+        check(pump(10) { fm.fileExists(atPath: rapid.home + "/agy-started") }, "Show limits: the command is being read")
+        t.hide("antigravity")
+        pump(0.3) { false }
+        make(rapid.home + "/agy-go", "")
+        check(pump(15) { rapidTold.all.count == 2 }, "both choices reach the tool profiles (\(rapidTold.all))")
+    }
+    check(rapidTold.all == [false, false] && consent(rapid.service) == [false], "Stop during the first read is never undone by Show limits (\(rapidTold.all))")
+
+    let shut = mac("shut"), shutTold = Seen()
+    slowAgy(shut.home)
+    MainActor.assumeIsolated {
+        let t = cardOf(shut, shutTold)
+        t.show("antigravity")
+        check(pump(10) { fm.fileExists(atPath: shut.home + "/agy-started") }, "a read under way")
+        let go = shut.home + "/agy-go"
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { _ = FileManager.default.createFile(atPath: go, contents: nil) }
+        off { await t.close() }
+        t.hide("antigravity")
+        t.show("antigravity")
+        pump(1) { false }
+    }
+    check(shutTold.all.isEmpty && !fm.fileExists(atPath: shut.owner.path), "closed: the tool profiles are told nothing, and nothing is written for them (\(shutTold.all))")
+
+    // two asks for one profile at once: still a person's ask until the last is done
+    // (its clock goes on 20 s at every look, so the second ask is past the collector's shortest gap between two)
+    let ticks = Seen(), start = now
+    let twice = mac("twice", clock: { start.addingTimeInterval(TimeInterval(20 * ticks.add(true))) }), manual = Seen()
+    codex(twice.home)
+    check(off { await twice.service.migrateOnce() }, "a profile to ask twice about")
+    twice.service.readingForChecks.withLock { hook in
+        hook = { asked in
+            let n = manual.add(asked)
+            for _ in 0..<500 where !manual.isReleased(n) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+    }
+    let service = twice.service, id = "tool-codex-default", done = Seen()
+    Task.detached { _ = await service.refresh(id: id); done.add(true) }
+    check(pump { manual.all.count == 1 }, "the first ask is reading")
+    Task.detached { _ = await service.refresh(id: id); done.add(true) }
+    check(pump { service.askedForChecks[id] == 2 }, "…and a second one waits for it")
+    manual.release(1)
+    check(pump { manual.all.count == 2 && done.all.count == 1 }, "the first is done, the second is reading")
+    check(manual.all == [true, true] && service.askedForChecks == [id: 1], "…still as a person's ask (\(manual.all), \(service.askedForChecks))")
+    manual.release(2)
+    check(pump { done.all.count == 2 } && service.askedForChecks.isEmpty, "both done: no ask is left (\(service.askedForChecks))")
     for s in suites { UserDefaults.standard.removePersistentDomain(forName: s) }
 }
 
