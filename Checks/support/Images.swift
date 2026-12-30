@@ -41,8 +41,9 @@ enum Images {
         return r
     }
 
-    /// The devices of the images in `hdiutil info`'s answer whose file is `filePath`: each such block's first device (the whole image),
-    /// once, in order. (support/images.sh's images_let_go reads the same blocks; macOS says a path in /private with it or without.)
+    /// The devices of the images in `hdiutil info`'s answer whose file is `filePath`, or an export's `.<name>.partial-<tag>.dmg` beside
+    /// it (an attachment can stay under the name from before the rename): each such block's first device (the whole image), once, in
+    /// order. (support/images.sh's images_let_go reads the same blocks; macOS says a path in /private with it or without.)
     static func devices(in infoOutput: String, for filePath: String) -> [String] {
         func bare(_ path: String) -> String { path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path }
         func forms(_ path: String) -> Set<String> {
@@ -54,10 +55,17 @@ enum Images {
             return out
         }
         let wanted = forms(filePath)
+        let targetDirForms = forms((filePath as NSString).deletingLastPathComponent)
+        let partialPrefix = ".\((filePath as NSString).lastPathComponent).partial-"
+        func isPartial(_ path: String) -> Bool {
+            let base = (path as NSString).lastPathComponent
+            return base.hasPrefix(partialPrefix) && base.hasSuffix(".dmg") && base.count > partialPrefix.count + 4
+                && !targetDirForms.isDisjoint(with: forms((path as NSString).deletingLastPathComponent))
+        }
         var found: [String] = []
         var path: String?, device: String?
         func endBlock() {
-            if let path, let device, !wanted.isDisjoint(with: forms(path)), !found.contains(device) { found.append(device) }
+            if let path, let device, !wanted.isDisjoint(with: forms(path)) || isPartial(path), !found.contains(device) { found.append(device) }
             path = nil; device = nil
         }
         for line in infoOutput.split(separator: "\n").map(String.init) {
@@ -134,7 +142,7 @@ enum Images {
 
     /// SessionsExport.run
     static func export(_ job: SessionsExport.Job, cancel: @escaping () -> Bool = { false }, progress: ((String, Double) -> Void)? = nil) throws -> SessionsExport.Outcome {
-        try again { try SessionsExport.run(job, cancel: cancel, progress: progress) }
+        try again({ try SessionsExport.run(job, cancel: cancel, progress: progress) }, onRetry: { detachImage(job.destination.path) })
     }
 
     /// SessionsImport.open
