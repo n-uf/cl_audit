@@ -47,6 +47,10 @@ func put(_ path: String, _ text: String) {
     try! fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     try! Data(text.utf8).write(to: URL(fileURLWithPath: path))
 }
+/// Makes folders of the throwaway home the owner's alone whatever the umask is, as a tool's folder has to be. Each is named below `home`.
+func keepPrivate(_ folders: String..., line: Int = #line) {
+    for folder in folders { check(chmod(home + "/" + folder, 0o700) == 0, "\(folder) is the owner's alone", line: line) }
+}
 func uuid(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
 /// Every file below a folder with its bytes and when it was written.
 func disk(_ top: String) -> [String: String] {
@@ -79,6 +83,17 @@ func record(_ e: AccountEntry, week: Double) {
     _ = Store.writeStatus(e.id, s)
 }
 func entry(_ id: String) -> AccountEntry? { Store.load().first { $0.id == id } }
+
+// The home and the data folder in it, the owner's alone from the start: the shared readings refuse a folder that others may write to
+try! fm.createDirectory(at: Store.folder, withIntermediateDirectories: true)
+do {
+    var folder = home
+    check(chmod(folder, 0o700) == 0, "the home is the owner's alone")
+    for part in Store.folder.path.dropFirst(home.count).split(separator: "/") {
+        folder += "/" + part
+        check(chmod(folder, 0o700) == 0, "\(folder.dropFirst(home.count + 1)) is the owner's alone")
+    }
+}
 
 // ============ 0. the profiles file is decoded once for each written state of it (Store.loadFile) ============
 // (first, while nothing else of the suite reads the file: the counts are this part's own)
@@ -894,6 +909,7 @@ MainActor.assumeIsolated {
     check(chmod(home + "/.local/bin/agy", 0o700) == 0 && chmod(home, 0o700) == 0, "an agy of its own")
     put(home + "/codex-two/sessions/rollout.jsonl", "")
     _ = symlink(home + "/.codex", home + "/codex-link")
+    keepPrivate(".codex", ".codex/sessions", ".local", ".local/bin", "codex-two", "codex-two/sessions")
 
     var reads: [String] = []
     final class Asked { var alerts = 0 }
@@ -919,24 +935,24 @@ MainActor.assumeIsolated {
     check(model.toolDraft(.codex).folder == home + "/.codex" && model.toolDraft(.codex).name == "Codex" && model.newToolValue(.codex).ready,
           "Codex: its usual folder filled in, ready to add")
     model.addNewTool(.codex)
-    let codex = model.tools.first { $0.provider == .codex }
-    check(codex != nil && saved().map(\.id) == model.tools.map(\.id) && model.selection == ToolKeys.key(codex?.id ?? "") && model.draft == nil,
+    guard let codex = model.tools.first(where: { $0.provider == .codex }) else { check(false, "the Codex profile was added"); return }
+    check(saved().map(\.id) == model.tools.map(\.id) && model.selection == ToolKeys.key(codex.id) && model.draft == nil,
           "added, saved in tools.json, its page open and the untouched Claude setup gone")
-    check(codex.map { $0.notify && $0.iconHidden && !$0.menuBar } == true && accountsFile() == untouched, "alerts on, no icons, accounts.json as it was")
-    check(pump { reads == [codex?.id ?? ""] }, "the agent is asked to read Codex once it is added (\(reads))")
+    check(codex.notify && codex.iconHidden && !codex.menuBar && accountsFile() == untouched, "alerts on, no icons, accounts.json as it was")
+    check(pump { reads == [codex.id] }, "the agent is asked to read Codex once it is added (\(reads))")
     check(asked.alerts == 1, "added with alerts on: macOS is asked to allow them (\(asked.alerts))")
-    check(model.readingTools == [codex!.id] && (try? store.loadStatus(for: codex!.id)) == nil, "Reading… and nothing read or written here")
-    answer(codex!.id, .codex)
+    check(model.readingTools == [codex.id] && (try? store.loadStatus(for: codex.id)) == nil, "Reading… and nothing read or written here")
+    answer(codex.id, .codex)
     check(model.readingTools.isEmpty, "the agent's record ends Reading…")
-    model.editTool(codex!.id) { $0.notify = false }
+    model.editTool(codex.id) { $0.notify = false }
     check(asked.alerts == 1, "alerts off asks for nothing")
-    model.editTool(codex!.id) { $0.notify = true }
+    model.editTool(codex.id) { $0.notify = true }
     check(asked.alerts == 2, "alerts on again asks (\(asked.alerts))")
-    model.editTool(codex!.id) { $0.name = "Codex" }
+    model.editTool(codex.id) { $0.name = "Codex" }
     check(asked.alerts == 2, "another change doesn't")
     model.readPatience = 0.2
-    model.refreshTool(codex!.id)
-    check(model.readingTools == [codex!.id] && pump { model.readingTools.isEmpty }, "without an answer Reading… ends by itself")
+    model.refreshTool(codex.id)
+    check(model.readingTools == [codex.id] && pump { model.readingTools.isEmpty }, "without an answer Reading… ends by itself")
     model.readPatience = 45
 
     // the same folder under other spellings
@@ -950,11 +966,11 @@ MainActor.assumeIsolated {
     model.pickToolFolder(.codex, home + "/codex-two")
     reads = []
     model.addNewTool(.codex)
-    let second = model.tools.first { $0.id != codex?.id }
-    check(pump { reads == [second?.id ?? ""] }, "…and it is read once added too")
-    check(second?.name == "Codex 2" && second?.folder == home + "/codex-two", "another folder is another profile")
-    model.setToolFolder(second?.id ?? "", home + "/codex-link")
-    check(model.toolProblems[second?.id ?? ""] == "That folder is already the profile “Codex”." && saved().first { $0.id == second?.id }?.folder == home + "/codex-two",
+    guard let second = model.tools.first(where: { $0.id != codex.id }) else { check(false, "the second Codex profile was added"); return }
+    check(pump { reads == [second.id] }, "…and it is read once added too")
+    check(second.name == "Codex 2" && second.folder == home + "/codex-two", "another folder is another profile")
+    model.setToolFolder(second.id, home + "/codex-link")
+    check(model.toolProblems[second.id] == "That folder is already the profile “Codex”." && saved().first { $0.id == second.id }?.folder == home + "/codex-two",
           "refused on a folder change too, and nothing changed")
 
     // ＋ Add profile ▸ Antigravity: consent off, and nothing run
@@ -975,12 +991,12 @@ MainActor.assumeIsolated {
     let page = SavedTool(id: agy.id, model: model)
     let claudeOnly = Set(ClaudeOnlyFeature.allCases.map(\.rawValue))
     check(page.value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display"], "Antigravity's cards (\(page.value.cardTitles))")
-    check(SavedTool(id: codex!.id, model: model).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces"], "Codex's cards")
-    check(claudeOnly.isDisjoint(with: page.value.cardTitles) && claudeOnly.isDisjoint(with: SavedTool(id: codex!.id, model: model).value.cardTitles),
+    check(SavedTool(id: codex.id, model: model).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces"], "Codex's cards")
+    check(claudeOnly.isDisjoint(with: page.value.cardTitles) && claudeOnly.isDisjoint(with: SavedTool(id: codex.id, model: model).value.cardTitles),
           "no Claude card on either")
     check(page.value.alerts?.pollChoices.first == 5 && page.value.alerts?.resting == true && page.value.source?.canRefresh == false,
           "no interval under 5 minutes; alerts at rest and no Refresh until it is allowed")
-    check(SavedTool(id: codex!.id, model: model).value.alerts?.pollChoices.first == 1, "Codex may be read every minute")
+    check(SavedTool(id: codex.id, model: model).value.alerts?.pollChoices.first == 1, "Codex may be read every minute")
     let act = page.actions
     act.setPollMinutes(1)
     check(saved().first { $0.id == agy.id }?.pollMinutes == 5, "asked for 1 minute: 5")
@@ -1013,7 +1029,7 @@ MainActor.assumeIsolated {
     check((try? store.loadStatus(for: agy.id)) == nil && !fm.fileExists(atPath: agyRan), "…and runs and writes nothing itself")
     // another Antigravity home has to be allowed again
     put(home + "/other-home/.gemini/antigravity-cli/settings.json", "{}")
-    check(chmod(home + "/other-home", 0o700) == 0, "another home")
+    keepPrivate("other-home", "other-home/.gemini", "other-home/.gemini/antigravity-cli")
     model.setToolFolder(agy.id, home + "/.gemini/antigravity-cli")
     check(saved().first { $0.id == agy.id }?.probeConsent == true, "another folder of the same home keeps the leave")
     model.setToolFolder(agy.id, home + "/other-home")
@@ -1034,7 +1050,7 @@ MainActor.assumeIsolated {
           "two programs and more: every badge says which")
 
     // one order for all: a tool moved writes tools.json alone
-    let keys = [agy.id, codex!.id, second!.id].map { ToolKeys.key($0) }
+    let keys = [agy.id, codex.id, second.id].map { ToolKeys.key($0) }
     check(model.stripIDs == ["ann", "ben", keys[1], keys[2], keys[0]], "the tools follow the Claude profiles as they were added (\(model.stripIDs))")
     model.moveProfile(keys[0], to: 0)
     check(model.stripIDs == [keys[0], "ann", "ben", keys[1], keys[2]] && saved().first { $0.id == agy.id }?.position == .start && accountsFile() == untouched,
@@ -1050,11 +1066,11 @@ MainActor.assumeIsolated {
 
     // removed: the tool's folder stays
     let moved = accountsFile()
-    model.askRemoveTool(codex!.id)
-    check(model.pendingToolRemoval?.id == codex!.id, "Remove asks first")
+    model.askRemoveTool(codex.id)
+    check(model.pendingToolRemoval?.id == codex.id, "Remove asks first")
     model.selection = keys[1]
-    model.removeToolProfile(codex!.id)
-    check(model.pendingToolRemoval == nil && !saved().contains { $0.id == codex!.id } && model.selection == keys[0] && accountsFile() == moved
+    model.removeToolProfile(codex.id)
+    check(model.pendingToolRemoval == nil && !saved().contains { $0.id == codex.id } && model.selection == keys[0] && accountsFile() == moved
           && fm.fileExists(atPath: home + "/.codex/auth.json") && fm.fileExists(atPath: home + "/.codex/sessions/rollout.jsonl"),
           "removed from tools.json alone: its folder stays, and the tile before it opens (\(model.selection ?? "none"))")
     model.removeKeepingToolOrder("ann")
@@ -1112,7 +1128,12 @@ MainActor.assumeIsolated {
         }
     }
     for width in [CGFloat(340), 460, 760, 1200] {
-        try! store.edit { $0.profiles[0].probeConsent = false; $0.profiles[0].enabled = true }
+        try! store.edit {
+            guard let at = $0.profiles.firstIndex(where: { $0.id == "tool-agy" }) else { return }
+            $0.profiles[at].probeConsent = false; $0.profiles[at].enabled = true
+        }
+        check((try? store.load().profiles)?.contains { $0.id == "tool-agy" && !$0.probeConsent && $0.enabled } == true,
+              "\(Int(width)) pt: the tool starts enabled and not allowed")
         let model = SettingsModel()
         model.useTools(store, home: home, read: { _ in })
         model.selection = ToolKeys.key("tool-agy")
