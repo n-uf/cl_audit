@@ -990,8 +990,8 @@ MainActor.assumeIsolated {
     // its page: its own cards, none of Claude's
     let page = SavedTool(id: agy.id, model: model)
     let claudeOnly = Set(ClaudeOnlyFeature.allCases.map(\.rawValue))
-    check(page.value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display"], "Antigravity's cards (\(page.value.cardTitles))")
-    check(SavedTool(id: codex.id, model: model).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces"], "Codex's cards")
+    check(page.value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display", "Menu bar"], "Antigravity's cards (\(page.value.cardTitles))")
+    check(SavedTool(id: codex.id, model: model).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces", "Menu bar"], "Codex's cards")
     check(claudeOnly.isDisjoint(with: page.value.cardTitles) && claudeOnly.isDisjoint(with: SavedTool(id: codex.id, model: model).value.cardTitles),
           "no Claude card on either")
     check(page.value.alerts?.pollChoices.first == 5 && page.value.alerts?.resting == true && page.value.source?.canRefresh == false,
@@ -1013,6 +1013,12 @@ MainActor.assumeIsolated {
     act.setNotifyPercent(75); act.setNotifyBack(false); act.setDockIcon(true); act.setMenuBar(true)
     let kept = saved().first { $0.id == agy.id }
     check(kept?.notifyPercent == 75 && kept?.notifyBack == false && kept?.iconHidden == false && kept?.menuBar == true, "alert level, back notice and surfaces are saved")
+    var chosen = MenuBarLook(); chosen.style = .ring; chosen.colours = .profile
+    act.setMenuBarLook(MenuBarChoices(chosen))
+    check(saved().first { $0.id == agy.id }?.menuBarLook == chosen && page.menuBarCard != nil && accountsFile() == untouched,
+          "the menu bar card's look is saved, in tools.json alone")
+    act.setMenuBarLook(MenuBarChoices(MenuBarLook()))
+    check(saved().first { $0.id == agy.id }?.menuBarLookJSON == nil, "…and the default look is not written")
     check(act.rename("Ann") == "Another profile has this name." && act.rename("  ") == "A profile needs a name.", "a name is one of a kind, and needed")
     check(act.rename("Gem") == nil && act.relabel("GEM") == nil && saved().first { $0.id == agy.id }?.name == "Gem", "renamed and relabelled")
     act.pickAccent("pink"); act.pickBadgeSymbol("leaf")
@@ -1030,8 +1036,11 @@ MainActor.assumeIsolated {
     // another Antigravity home has to be allowed again
     put(home + "/other-home/.gemini/antigravity-cli/settings.json", "{}")
     keepPrivate("other-home", "other-home/.gemini", "other-home/.gemini/antigravity-cli")
+    try! fm.createDirectory(atPath: home + "/.gemini/antigravity-cli", withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    keepPrivate(".gemini", ".gemini/antigravity-cli")
     model.setToolFolder(agy.id, home + "/.gemini/antigravity-cli")
-    check(saved().first { $0.id == agy.id }?.probeConsent == true, "another folder of the same home keeps the leave")
+    check(saved().first { $0.id == agy.id }.map { $0.probeConsent && $0.folder == ToolFolderRules.real(home + "/.gemini/antigravity-cli") && $0.folder != home } == true,
+          "another folder of the same home keeps the leave")
     model.setToolFolder(agy.id, home + "/other-home")
     check(saved().first { $0.id == agy.id }.map { !$0.probeConsent && $0.folder == home + "/other-home" && $0.cachedSeatKey == nil } == true
           && !model.readingTools.contains(agy.id), "another home: not allowed any more, and nothing waited for")
@@ -1069,7 +1078,12 @@ MainActor.assumeIsolated {
     model.askRemoveTool(codex.id)
     check(model.pendingToolRemoval?.id == codex.id, "Remove asks first")
     model.selection = keys[1]
+    let history = Store.folder.appendingPathComponent("limit-history")
+    LimitHistory.save([LimitSnapshot(at: Date(), five: 1, fiveResets: nil, week: 2, weekResets: nil, who: nil)], for: codex.id, in: history)
+    LimitHistory.flush()
+    check(fm.fileExists(atPath: history.appendingPathComponent("\(codex.id).json").path), "a tool's limit history is there")
     model.removeToolProfile(codex.id)
+    check(!fm.fileExists(atPath: history.appendingPathComponent("\(codex.id).json").path), "…and goes with the profile")
     check(model.pendingToolRemoval == nil && !saved().contains { $0.id == codex.id } && model.selection == keys[0] && accountsFile() == moved
           && fm.fileExists(atPath: home + "/.codex/auth.json") && fm.fileExists(atPath: home + "/.codex/sessions/rollout.jsonl"),
           "removed from tools.json alone: its folder stays, and the tile before it opens (\(model.selection ?? "none"))")
@@ -1413,6 +1427,188 @@ MainActor.assumeIsolated {
     check(pump { gone.all.count == 1 } && seen.all.count == 1, "a folder that is gone: said, and no Terminal (\(gone.all))")
     ClaudeCLI.openTerminal = keepTerminal; ClaudeLogin.goneSeam = keepGone
     keep([]); try! Store.save([])
+}
+
+// ============ 9. the Codex and Antigravity profiles in the menu bar and in cl_audit's Dock menu; the data folder ============
+MainActor.assumeIsolated {
+    let store = ToolProfilesStore(baseFolder: Store.folder)
+    try? fm.removeItem(at: store.toolsURL); try? fm.removeItem(at: store.statusDirectoryURL)
+    let now = Date()
+    var ann = profile("ann", 90), ben = profile("ben", 91)
+    ann.menuBar = true
+    signIn(ann); signIn(ben); record(ann, week: 30); record(ben, week: 40)
+    try! Store.save([ann, ben])
+    func codex(_ id: String = "tool-cdx", _ change: (inout ToolProfileEntry) -> Void = { _ in }) -> ToolProfileEntry {
+        var e = ToolProfileEntry(id: id, provider: .codex, name: "Codex", label: "CDX", accent: "teal", folder: home + "/.codex", menuBar: true); change(&e); return e
+    }
+    func agy(_ id: String = "tool-agy", _ change: (inout ToolProfileEntry) -> Void = { _ in }) -> ToolProfileEntry {
+        var e = ToolProfileEntry(id: id, provider: .antigravity, name: "Antigravity", label: "AGY", accent: "blue", folder: home, probeConsent: true, menuBar: true)
+        change(&e); return e
+    }
+    let tools = [codex { $0.position = .after("claude:ann") },
+                 agy { $0.position = .start },
+                 agy("tool-ask") { $0.name = "Other"; $0.folder = home + "/other-home"; $0.probeConsent = false },
+                 codex("tool-off") { $0.name = "Off"; $0.enabled = false },
+                 codex("tool-quiet") { $0.name = "Quiet"; $0.menuBar = false },
+                 ToolProfileEntry(id: "tool-later", provider: .unsupported("future-ai"), name: "Later", label: "LTR", menuBar: true)]
+    try! store.save(ToolProfilesDocument(profiles: tools))
+    func window(_ group: String, _ kind: ToolLimitWindowKind, _ used: Double, hours: Double = 3) -> ToolLimitWindow {
+        ToolLimitWindow(group: group, kind: kind, usedPercent: used, resetsAt: now.addingTimeInterval(hours * 3600))
+    }
+    func read(_ id: String, _ provider: ProviderKind, _ limits: [ToolLimitWindow], ago: TimeInterval = 90, credits: Double? = nil, problem: String? = nil) {
+        try! store.saveStatus(ToolStatusRecord(profileID: id, provider: provider, state: problem == nil ? "ok" : "error", updatedAt: now.addingTimeInterval(-ago),
+                                               limits: limits, creditsRemaining: credits, problem: problem))
+    }
+    let both = [window("group:gemini", .fiveHour, 95), window("group:gemini", .weekly, 10), window("group:claude-gpt", .fiveHour, 40), window("group:claude-gpt", .weekly, 70)]
+    read("tool-cdx", .codex, [window("all", .fiveHour, 38), window("all", .weekly, 71, hours: 50)], credits: 4)
+    read("tool-agy", .antigravity, both)
+    read("tool-ask", .antigravity, both)
+
+    final class FakeSlot: MenuBarSlot {
+        let id: String
+        var isVisible = true
+        var item: NSStatusItem? { nil }
+        var place: MenuBarPlace? { nil }
+        init(_ id: String) { self.id = id }
+    }
+    final class FakeBar: MenuBarHost {
+        var live: [FakeSlot] = []
+        func make(name: String, id: String, delegate: NSMenuDelegate) -> MenuBarSlot { let s = FakeSlot(id); live.insert(s, at: 0); return s }
+        func remove(_ slot: MenuBarSlot) { live.removeAll { $0 === slot } }
+        func setAccessory(_ on: Bool) {}
+    }
+    let suite = "cl-audit-toolbar-\(getpid())", defaults = UserDefaults(suiteName: "cl-audit-toolbar-\(getpid())")!
+    defaults.removePersistentDomain(forName: suite)
+    var refreshed: [String] = [], terminals: [String] = [], opened: [String] = []
+    let icons = ToolMenuBar(store: store, refresh: { refreshed.append($0) }, terminal: { terminals.append($0.id) })
+    let bar = FakeBar()
+    let items = MenuBarItems(profiles: { [MenuBarItems.Profile(show: ProfileShow.load(ann))] }, refresh: { _ in }, host: bar, defaults: defaults)
+    items.extras = icons.extras
+    let accounts = disk(Store.folder.path)["accounts.json"], statuses = disk(Store.statusFolder.path)
+    items.update(now: now)
+    let cdx = ToolKeys.key("tool-cdx"), antigravity = ToolKeys.key("tool-agy"), ask = ToolKeys.key("tool-ask")
+    check(bar.live.map(\.id) == [antigravity, "ann", cdx, ask], "Claude's and the tools' icons in the one order; off, switched off and unknown ones have none (\(bar.live.map(\.id)))")
+    check(items.shown == [antigravity, "ann", cdx, ask].sorted(), "…and the mark would name them (\(items.shown))")
+
+    // what each icon draws
+    func row(_ id: String) -> ToolRow { icons.rows().first { $0.entry.id == id }! }
+    let c = ToolMenuBar.item(row("tool-cdx"), now: now), a = ToolMenuBar.item(row("tool-agy"), now: now), q = ToolMenuBar.item(row("tool-ask"), now: now)
+    check(c.label == "CDX" && c.five == 38 && c.week == 71 && !c.noFive && !c.stale && c.countdown == nil && c.oldAge == nil, "Codex: its 5-hour and week (\(c))")
+    check(a.five == 95 && a.week == 70, "Antigravity: the worst of each over its groups (\(a.five ?? -1), \(a.week ?? -1))")
+    check(q.five == nil && q.week == nil && !q.stale && q.countdown == nil && !q.signIn, "not allowed: no number, whatever was read before")
+    check(ToolMenuBar.words(row("tool-cdx"), now: now) == "Codex: 5-hour 38% · week 71%"
+          && ToolMenuBar.words(row("tool-ask"), now: now) == "Antigravity Other: Consent needed in Settings", "the tooltips")
+    let full = ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "ok", updatedAt: now.addingTimeInterval(-7200),
+                                                                limits: [window("all", .fiveHour, 12), window("all", .weekly, 100, hours: 30)]))
+    let f = ToolMenuBar.item(full, now: now)
+    check(f.stale && f.oldAge == "2h" && f.countdown != nil && ToolMenuBar.value(full, now: now).full?.hasPrefix("Week full · in ") == true
+          && ToolMenuBar.value(full, now: now).oldAge == "2 h 0 min old" && ToolMenuBar.value(full, now: now).readAt == nil,
+          "old numbers say their age, and a full limit its countdown (\(f.oldAge ?? "-"), \(ToolMenuBar.value(full, now: now).oldAge ?? "-"))")
+    let weekly = ToolMenuBar.item(ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "ok", updatedAt: now,
+                                                                                    limits: [window("all", .weekly, 5)])), now: now)
+    check(weekly.noFive && weekly.week == 5, "a week alone is drawn alone")
+
+    // what each menu says
+    var v = ToolMenuBar.value(row("tool-cdx"), now: now)
+    check(v.title == "Codex" && v.groups.map(\.title) == [nil] && v.groups.first?.lines.map(\.limit.name) == ["5-hour", "Week"] && v.credits == "4 left"
+          && v.note == nil && v.problem == nil && v.readAt != nil && v.light != nil, "Codex's row: its limits and credits (\(v.groups))")
+    v = ToolMenuBar.value(row("tool-agy"), now: now)
+    check(v.groups.map(\.title) == ["Gemini", "Claude and GPT"] && v.groups.map { $0.lines.map(\.limit.p) } == [[95, 10], [40, 70]], "Antigravity's row: by group")
+    v = ToolMenuBar.value(row("tool-ask"), now: now)
+    check(v.note == "Consent needed in Settings" && v.groups.isEmpty && v.full == nil && v.readAt == nil && v.credits == nil, "not allowed: it says so, with no number")
+    let none = ToolMenuBar.value(ToolRow(entry: codex()), now: now)
+    check(none.note == "No sessions yet" && none.problem == nil && none.groups.isEmpty, "nothing read yet: said calmly")
+    let failed = ToolMenuBar.value(ToolRow(entry: agy(), status: ToolStatusRecord(profileID: "tool-agy", provider: .antigravity, state: "error", problem: "agy gave no reading")), now: now)
+    check(failed.problem == "agy gave no reading" && failed.note == nil, "a failed first read says why")
+
+    func menu(_ key: String) -> NSMenu { let m = NSMenu(title: key); items.menuNeedsUpdate(m); return m }
+    func titles(_ key: String) -> [String] { menu(key).items.filter { !$0.isSeparatorItem && $0.view == nil }.map(\.title) }
+    check(titles(cdx) == ["Open Terminal", "Refresh now", "Dashboard", "Settings…"] && menu(cdx).items.first?.view != nil, "Codex's menu (\(titles(cdx)))")
+    check(titles(antigravity) == ["Refresh now", "Dashboard", "Settings…"], "Antigravity's menu has no Terminal (\(titles(antigravity)))")
+    check(titles(ask) == ["Dashboard", "Settings…"] && menu(ask).items.first?.view != nil, "not allowed: nothing to refresh (\(titles(ask)))")
+    check(!(titles(cdx) + titles(antigravity) + titles(ask)).contains { $0.contains("Claude") || $0.hasPrefix("Switch") || $0.contains("window") },
+          "no account, window or switch row of Claude's on any")
+    let keepSeam = ManagerOpen.openSeam
+    ManagerOpen.openSeam = { note, object, _ in opened.append("\(note == ManagerOpen.dashboardNote ? "dashboard" : note == ManagerOpen.settingsNote ? "settings" : "?") \(object ?? "-")") }
+    func click(_ key: String, _ title: String) {
+        guard let i = menu(key).items.first(where: { $0.title == title }), let action = i.action else { check(false, "\(title) is there for \(key)"); return }
+        _ = NSApp.sendAction(action, to: i.target, from: i)
+    }
+    click(cdx, "Open Terminal"); click(cdx, "Refresh now"); click(antigravity, "Refresh now"); click(cdx, "Dashboard"); click(antigravity, "Settings…")
+    check(terminals == ["tool-cdx"] && refreshed == ["tool-cdx", "tool-agy"] && opened == ["dashboard -", "settings \(antigravity)"],
+          "each row does its own: \(terminals), \(refreshed), \(opened)")
+    ManagerOpen.openSeam = keepSeam
+    check(disk(Store.folder.path)["accounts.json"] == accounts && disk(Store.statusFolder.path) == statuses,
+          "drawing the icons and using the menus writes neither accounts.json nor status/")
+    try! store.edit { $0.profiles[0].enabled = false }
+    items.update(now: now)
+    check(bar.live.map(\.id) == [antigravity, "ann", ask] && titles(cdx).isEmpty, "a profile disabled: its icon goes (\(bar.live.map(\.id)))")
+    defaults.removePersistentDomain(forName: suite)
+
+    // the look, as the profile keeps it
+    var e = codex()
+    var look = MenuBarLook(); look.style = .ring; look.label = true
+    check(e.menuBarLook == MenuBarLook() && e.menuBarLookJSON == nil, "no look written: the default one")
+    e.menuBarLook = look
+    check(e.menuBarLook == look && (try? JSONDecoder().decode(ToolProfileEntry.self, from: JSONEncoder().encode(e)))?.menuBarLook == look, "a look round-trips")
+    e.menuBarLook = MenuBarLook()
+    check(e.menuBarLookJSON == nil, "…the default takes it out")
+    e.menuBarLookJSON = .object(["later": .int(1), "style": .string("future")])
+    e.menuBarLook = MenuBarLook()
+    check(e.menuBarLookJSON == .object(["later": .int(1)]), "…and keeps what a newer version wrote beside it")
+
+    // cl_audit's Dock menu
+    let app = AppDelegate()
+    func dock() -> [String] { app.managerDockMenu().items.filter { !$0.isSeparatorItem }.map(\.title) }
+    let tail = ["Dashboard", "Launcher", "Settings…"]
+    func keep(_ list: [ToolProfileEntry]) { try! store.save(ToolProfilesDocument(profiles: list)) }
+    keep([])
+    check(dock() == ["Open Claude Ann", "Open Claude Ben"] + tail, "Claude alone (\(dock()))")
+    keep([codex { $0.position = .after("claude:ann") }, agy { $0.position = .start }])
+    check(dock() == ["Open Antigravity Settings", "Open Claude Ann", "Open Codex in Terminal", "Open Claude Ben"] + tail, "both, in the one order (\(dock()))")
+    let codexRow = app.managerDockMenu().items.first { $0.title == "Open Codex in Terminal" }
+    check(codexRow?.representedObject as? String == "tool-cdx" && codexRow?.action == #selector(AppDelegate.openToolFromMenu(_:)), "…Codex's row opens its own Terminal")
+    try! Store.save([])
+    keep([codex { $0.name = "Work" }, agy()])
+    check(dock() == ["Open Codex Work in Terminal", "Open Antigravity Settings"] + tail, "tools alone: never “Set up cl_audit…” (\(dock()))")
+    keep([codex { $0.enabled = false }])
+    check(dock() == ["All profiles disabled…"] + tail, "a disabled tool alone: all disabled (\(dock()))")
+    var rest = ann; rest.enabled = false
+    try! Store.save([rest])
+    check(dock() == ["All profiles disabled…"] + tail, "everything disabled, of both kinds (\(dock()))")
+    keep([codex()])
+    check(dock() == ["Open Codex in Terminal"] + tail, "a tool on beside a disabled Claude profile: not all disabled (\(dock()))")
+
+    // the limit history of a removed tool is a leftover; a profile's is not
+    try! Store.save([ann])
+    let history = Store.folder.appendingPathComponent("limit-history")
+    for id in ["tool-cdx", "tool-gone"] {
+        LimitHistory.save([LimitSnapshot(at: now, five: 1, fiveResets: nil, week: 2, weekResets: nil, who: nil)], for: id, in: history)
+    }
+    LimitHistory.flush()
+    let leftover = Cleanup.run("check", dry: true)
+    check(leftover.contains("limit history of tool-gone") && !leftover.contains { $0.hasSuffix("tool-cdx") }, "the clean-up takes a removed tool's history alone (\(leftover))")
+    LimitHistory.forget("tool-cdx", in: history); LimitHistory.forget("tool-gone", in: history)
+
+    // the data folder stays the owner's alone under a umask that would leave it group-writable
+    func modeOf(_ url: URL) -> Int { (try? fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? -1 }
+    let mark = AgentMark(pid: getpid(), started: now, beat: now, version: "1", build: "1", path: "/made-up", profiles: 0, failing: [], pollRange: nil)
+    let was = umask(0o002)
+    check(chmod(Store.folder.path, 0o775) == 0, "a data folder left group-writable")
+    Agent.writeMark(mark)
+    check(modeOf(Store.folder) == 0o700, "the agent's mark sets it to the owner alone (\(String(modeOf(Store.folder), radix: 8)))")
+    _ = chmod(Store.folder.path, 0o775)
+    _ = try? Store.edit { $0 }
+    check(modeOf(Store.folder) == 0o700, "…and so does a change of the profiles")
+    let aside = Store.folder.deletingLastPathComponent().appendingPathComponent("usage-n-uf-aside")
+    try? fm.removeItem(at: aside)
+    try! fm.moveItem(at: Store.folder, to: aside)
+    Agent.writeMark(mark)
+    check(modeOf(Store.folder) == 0o700 && fm.fileExists(atPath: Agent.markURL.path), "a folder made by the mark is the owner's alone")
+    try! fm.removeItem(at: Store.folder)
+    try! fm.moveItem(at: aside, to: Store.folder)
+    umask(was)
+    try? fm.removeItem(at: store.toolsURL); try! Store.save([])
 }
 
 print("profiles: \(passed) passed, \(failed) failed")

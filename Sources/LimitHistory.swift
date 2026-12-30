@@ -300,8 +300,15 @@ enum LimitHistory {
     @discardableResult
     static func record(_ u: Usage, profile id: String, owner: String?, lastSpike: Date?, now: Date = Date(),
                        in folder: URL = defaultFolder) -> LimitSpike? {
+        guard let list = keep(snapshot(u, owner: owner, now: now), profile: id, now: now, in: folder) else { return nil }
+        return spike(list, lastSpike: lastSpike, now: now)
+    }
+
+    /// `s` kept for `id` (in memory now, in the file a moment later): the list with it, or nil when it has no number or is older
+    /// than the newest kept. No spike is looked for: a Codex or Antigravity profile's alerts are its own (ToolAlertEvaluator).
+    @discardableResult
+    static func keep(_ s: LimitSnapshot, profile id: String, now: Date = Date(), in folder: URL = defaultFolder) -> [LimitSnapshot]? {
         let before = loaded(id, in: folder, now: now)            // (what the file holds is read once, and kept, before any early return)
-        let s = snapshot(u, owner: owner, now: now)
         guard s.five != nil || s.week != nil else { return nil }
         if let newest = before.last, s.at < newest.at { return nil }
         let list = adding(s, to: before)
@@ -309,7 +316,7 @@ enum LimitHistory {
         let old = held.withLock { $0.cache.updateValue(list, forKey: k) }
         withExtendedLifetime(old) {}
         schedule(list, id: id, folder: folder)
-        return spike(list, lastSpike: lastSpike, now: now)
+        return list
     }
 
     /// Replaces a profile's history (the checks; the reader only ever adds).

@@ -249,6 +249,23 @@ struct MenuBarGlyph {
 /// The profiles' menu bar icons, in the agent: one per profile with its switch on, each with that profile's menu.
 @preconcurrency @MainActor
 final class MenuBarItems: NSObject, NSMenuDelegate {
+    /// An icon that isn't a Claude profile's (a Codex or Antigravity profile's, ToolMenuBar.swift), as it is put up beside them.
+    struct Extra {
+        var id: String                  // its key among the icons, never a Claude profile's id
+        var look: MenuBarLook
+        var item: MenuBarGlyph.Item
+        var words: String               // the tooltip and the accessibility label
+    }
+
+    /// Where those icons come from.
+    struct Extras {
+        var icons: @MainActor (_ now: Date) -> [Extra]
+        /// Every profile's key, Claude's and theirs, in the one order.
+        var order: @MainActor () -> [String]
+        /// Fills the menu of the icon `id`; false: none of theirs.
+        var fill: @MainActor (_ id: String, _ menu: NSMenu, _ now: Date) -> Bool
+    }
+
     struct Profile {
         /// The profile as its headline surfaces show it (ProfileShow: ProfileCore's one value and its words): the icon, the
         /// row and the menu draw this and decide nothing.
@@ -267,6 +284,8 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     /// The Capacity item and the capacity line in the profiles' menus (CapacityBarItem.swift); nil where there is none (a check).
     /// Its status item stands after every profile's, in the same rounds.
     var capacity: CapacityBarItem?
+    /// The other AI tools' icons; nil: there are none (a check).
+    var extras: Extras?
     /// The profiles whose icon is up, for the agent's mark (In the menu bar's switch waits until it's there or gone).
     var shown: [String] { items.keys.filter { $0 != CapacityBarItem.id }.sorted() }
 
@@ -321,8 +340,25 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
     /// Adds, removes and redraws the icons as the profiles say (the agent calls this every 30 s and after a change).
     func update(now: Date = Date()) {
         let all = profiles(), list = all.filter { $0.entry.menuBar }
-        arrange(list.map(\.entry.id), anyProfile: !all.isEmpty, now: now)
+        let others = extras?.icons(now) ?? []
+        var ids = list.map(\.entry.id) + others.map(\.id)
+        if !others.isEmpty, let order = extras?.order() {
+            // the one order of all profiles; one it doesn't name stays where it is, after those it does
+            let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+            ids = ids.enumerated().sorted { (rank[$0.element] ?? Int.max, $0.offset) < (rank[$1.element] ?? Int.max, $1.offset) }.map(\.element)
+        }
+        arrange(ids, anyProfile: !all.isEmpty, now: now)       // (Capacity counts Claude's profiles alone)
         for p in list { draw(p, now: now) }
+        for e in others { draw(e) }
+    }
+
+    private func draw(_ e: Extra) {
+        guard let button = items[e.id]?.item?.button else { return }
+        button.image = MenuBarGlyph(look: e.look, item: e.item).image()
+        button.title = ""
+        button.imagePosition = .imageOnly
+        button.toolTip = e.words
+        button.setAccessibilityLabel(e.words)
     }
 
     /// Whether there was any profile at the last look, with a menu bar icon or without (the Capacity item needs no profile's icon).
@@ -468,6 +504,7 @@ final class MenuBarItems: NSObject, NSMenuDelegate {
         let id = menu.title, now = Date()
         // the Capacity item's own menu (CapacityBarItem)
         if id == CapacityBarItem.id { capacity?.fill(menu, now: now); return }
+        if extras?.fill(id, menu, now) == true { return }
         guard let p = profiles().first(where: { $0.entry.id == id }) else { return }
         // (a click on the status line opens the status page and closes the menu)
         let row = NSMenuItem(); row.view = MenuBarRow(profile: p, now: now, close: { [weak menu] in menu?.cancelTracking() }).menuView()

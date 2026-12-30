@@ -3,8 +3,9 @@
 //
 // It removes only what is provably cl_audit's: Dock icon apps in /Applications or ~/Applications (a bundle id under
 // local.usage-n-uf. and a profile id in Info.plist) that no profile wants, second copies of a profile's app, the files
-// macOS keeps under such an id in ~/Library (six places), saved usage of unknown profiles, Dock pins and recent-app
-// entries of apps that are gone (one Dock change, only when there is one), and old Terminal scripts it wrote.
+// macOS keeps under such an id in ~/Library (six places), saved usage of unknown profiles, the limit history of removed
+// Codex and Antigravity profiles, Dock pins and recent-app entries of apps that are gone (one Dock change, only when there is
+// one), and old Terminal scripts it wrote.
 // Never: Claude Code folders, Claude window data folders, Keychain items, or anything without cl_audit's id. Dock
 // icon apps of profiles with Usage in the Dock off are removed by the opening rules (Rules.swift), which also keep
 // their Dock place, as are a disabled profile's: to this clean-up it is a profile like any other. Fail safe: with the
@@ -90,6 +91,15 @@ enum Cleanup {
         for f in staleStatus(in: Store.statusFolder, ids: ids) {
             if !dry { try? fm.removeItem(at: f); Store.release(f.deletingPathExtension().lastPathComponent) }
             removed.append("saved usage of \(f.deletingPathExtension().lastPathComponent)")
+        }
+        // (the limit history of a removed Codex or Antigravity profile, whose ids start "tool-"; a removed Claude profile's goes with
+        // its reader, UsageReader.forget)
+        let history = Store.folder.appendingPathComponent("limit-history")
+        for name in (try? fm.contentsOfDirectory(atPath: history.path)) ?? [] where name.hasPrefix("tool-") && name.hasSuffix(".json") {
+            let id = String(name.dropLast(".json".count))
+            guard !ids.contains(id) else { continue }
+            if !dry { LimitHistory.forget(id, in: history) }
+            removed.append("limit history of \(id)")
         }
         // 4. Dock pins and recent-app entries of Dock icon apps that are gone: one Dock change, only when there is one
         let stale = { (t: [String: Any]) -> Bool in

@@ -7,6 +7,7 @@
 // - migrateOnce: the profiles made once, from files and what an older version kept of the person's choice about Antigravity. Nothing
 //   is started by it.
 // - A profile whose alerts are on is told about by the group and limit that crossed (ToolAlertEvaluator), through the agent's alert.
+// - Each good reading also goes into the profile's limit history (LimitHistory), as a Claude profile's do.
 // - close: for Uninstall. Once it returns nothing here writes to the data folder or starts anything.
 
 import AgentUsageExchange
@@ -142,6 +143,7 @@ actor ToolService {
         await collector.close()
         await exchange.close()
         await calls.drain()
+        LimitHistory.flush()          // (a history file is written a moment after its reading)
     }
 
     // MARK: the work
@@ -199,6 +201,7 @@ actor ToolService {
             switch result {
             case .collected(let record):
                 wrote = true
+                await remember(record)
                 await alert(record)
             case .timedOut: wrote = true
             case .storeFailed(_, let why): failed = why
@@ -209,6 +212,26 @@ actor ToolService {
         if let failed, failed != trouble { agentLog.error("tools: not saved: \(failed, privacy: .private)") }
         trouble = failed
         if wrote { announce() }
+    }
+
+    // MARK: the limit history
+
+    /// A good reading's two limits (the ones a small place shows: ToolRow.primary) go into the profile's limit history, as a
+    /// Claude profile's do. A failed attempt, which keeps the last numbers, adds nothing.
+    private func remember(_ record: ToolStatusRecord) async {
+        guard record.state == "ok" else { return }
+        let store = self.store, now = clock()
+        await offActor {
+            let id = record.profileID
+            guard let profile = (try? store.load())?.profiles.first(where: { $0.id == id }),
+                  record.extraFields[ToolStatusRecord.sourceFieldName] == .string(profile.sourceID),
+                  let folder = store.limitHistoryFolder(for: id) else { return }
+            let two = ToolRow(entry: profile, status: record).primary(now: now)
+            let snapshot = LimitSnapshot(at: min(record.updatedAt ?? now, now), five: two.fiveHour?.usedPercent,
+                                         fiveResets: two.fiveHour?.resetsAt, week: two.weekly?.usedPercent,
+                                         weekResets: two.weekly?.resetsAt, who: record.cachedSeatKey.map(Account.sha8))
+            LimitHistory.keep(snapshot, profile: id, now: now, in: folder)
+        }
     }
 
     // MARK: the profiles made
@@ -295,9 +318,7 @@ actor ToolService {
     }
 
     static func words(_ event: ToolAlertEvent, profile: ToolProfileEntry, grouped: Bool, now: Date) -> Alert {
-        let provider = event.provider.displayName
-        var who = profile.name.isEmpty ? provider : profile.name
-        if !who.localizedCaseInsensitiveContains(provider) { who = "\(provider) \(who)" }
+        var who = ToolRow(entry: profile).fullName
         if grouped, event.groupID != "all" { who += " · \(event.groupLabel)" }
         let limit: String
         switch event.windowKind {

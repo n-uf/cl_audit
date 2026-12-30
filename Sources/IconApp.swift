@@ -112,7 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
     }
     @objc func showMainScreen() { manager.showMain() }
     /// Settings at the first profile's page, whose Profile card turns it on (the Dock menu's line while every profile is disabled).
-    @objc func showDisabledProfiles() { manager.closePalette(); manager.showMain(page: .settings, account: Store.load().first?.id) }
+    @objc func showDisabledProfiles() {
+        manager.closePalette()
+        manager.showMain(page: .settings, account: dockCatalog(Store.load(), dockTools()).first?.stripID)
+    }
 
     /// A click on the Capacity widget (cl-audit://dashboard) opens the Dashboard, also while cl_audit is open with no window (a plain click
     /// on a widget would only show the launcher then). No other address does anything.
@@ -208,7 +211,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
         }
     }
 
-    /// Its Dock menu: a long press opens the main screen; right-click lists the accounts.
+    /// The Codex and Antigravity profiles as tools.json has them now.
+    private func dockTools() -> [ToolProfileEntry] { (try? ToolService.shared.store.load())?.profiles ?? [] }
+    /// All profiles in their one order.
+    private func dockCatalog(_ list: [AccountEntry], _ tools: [ToolProfileEntry]) -> [CatalogProfile] {
+        ProfileCatalog.merge(claudeProfiles: list.map(\.catalogSummary), toolProfiles: tools)
+    }
+    @objc func openToolFromMenu(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String, let e = dockTools().first(where: { $0.id == id }) { Launcher.openCodex(e) }
+    }
+    @objc func openToolSettingsFromMenu(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        showSettingsWindow(Notification(name: ManagerOpen.settingsNote, object: ToolKeys.key(id)))
+    }
+
+    /// Its Dock menu: a long press opens the main screen; right-click lists the profiles.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { managerDockMenu() }
     func managerDockMenu() -> NSMenu {
         let m = NSMenu(); m.autoenablesItems = false
@@ -222,15 +239,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, MainMenuActions {
             add("Settings…", #selector(showSettingsWindow))
             return m
         }
-        let list = Store.load()
-        for e in ActiveProfiles.enabled(list) {
-            let i = NSMenuItem(title: "Open Claude \(e.name)", action: #selector(openAccountFromMenu(_:)), keyEquivalent: "")
-            i.target = self; i.representedObject = e.id; m.addItem(i)
+        let list = Store.load(), tools = dockTools(), catalog = dockCatalog(list, tools)
+        for p in ProfileCatalog.enabled(catalog) {
+            let title: String, action: Selector
+            switch p {
+            case .claude(let c): (title, action) = ("Open Claude \(c.name)", #selector(openAccountFromMenu(_:)))
+            case .tool(let t):
+                let row = ToolRow(entry: t)
+                (title, action) = t.capabilities.supportsTerminalLaunch
+                    ? ("Open \(row.fullName) in Terminal", #selector(openToolFromMenu(_:)))
+                    : ("Open \(row.name) Settings", #selector(openToolSettingsFromMenu(_:)))
+            }
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self; i.representedObject = p.localID; m.addItem(i)
         }
         // every one disabled: said, and a click leads to the first one's page, where it is turned on
-        if ActiveProfiles.allDisabled(list) { add(ActiveProfiles.allDisabledTitle + "…", #selector(showDisabledProfiles)) }
+        if ProfileCatalog.allDisabled(catalog) { add(ActiveProfiles.allDisabledTitle + "…", #selector(showDisabledProfiles)) }
         // no profile yet (or only the "main" an older version made by itself): the way in is the first-run page
-        if FirstRun.needed(list) { add("Set up cl_audit…", #selector(showSettingsWindow)) }
+        if tools.isEmpty && FirstRun.needed(list) { add("Set up cl_audit…", #selector(showSettingsWindow)) }
         m.addItem(.separator())
         add("Dashboard", #selector(showMainScreen))
         add("Launcher", #selector(showLauncher))

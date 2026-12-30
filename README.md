@@ -355,7 +355,8 @@ General ▸ Capacity has a line saying it exists and where to add it.
 Codex and Antigravity on this Mac are profiles of their own, beside Claude's. cl_audit adds the one it finds by itself, and
 **＋ Add profile** in Settings adds another folder. Each has a card on the Dashboard, a key in the top strip and a row in the
 launcher, in the one order you drag; its page in Settings holds its name, colour, folder and alerts. With Claude alone there is
-no trace of them. Their limits are in no Capacity total and no usage history, which are Claude's.
+no trace of them. Their limits are in no Capacity total and no usage history, which are Claude's. cl_audit does keep each
+reading's 5-hour and weekly percents (this week and the one before), as it does for a Claude profile; no screen draws them yet.
 
 - **Codex:** read from the session files Codex already wrote, about every 5 minutes: only the limits its server sent after a
   turn, nothing else of a conversation. Nothing is started, so a number is as old as Codex's last use, and the card says when it
@@ -365,7 +366,11 @@ no trace of them. Their limits are in no Capacity total and no usage history, wh
   group of models with its own 5-hour and weekly limit; the launcher shows the fullest of the groups you see, or the one group
   picked on its page.
 
-They have no Dock or menu bar icons yet.
+**In the menu bar** on a tool's page gives it an icon among the Claude profiles', in the same order and with the same looks
+(Style, Colours, Label, When full). It is off until you switch it on. Its menu has the limits by group, the credits, **Open
+Terminal** (Codex), **Refresh now**, **Dashboard** and **Settings…**. A right-click on cl_audit's own Dock icon lists these
+profiles with Claude's: a Codex one opens Codex in Terminal, an Antigravity one its page. They have no Dock icons of their own
+yet.
 
 ### Which account is in use
 

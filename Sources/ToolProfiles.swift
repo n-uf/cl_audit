@@ -151,6 +151,9 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
     var cachedSeatKey: String?
     var iconHidden: Bool
     var menuBar: Bool
+    /// The menu bar icon's look as the file has it (JSON key `"menuBarLook"`); nil: the default look, and nothing is written. Kept as
+    /// JSON: this file knows no look (ToolReading.swift reads and writes it as one), so what a newer version wrote is written back.
+    var menuBarLookJSON: ToolJSONValue?
 
     /// The alert level as the file has it (`nil`: none written). Kept as read, so a value outside the bounds round-trips.
     private var _notifyPercent: Int?
@@ -267,6 +270,7 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         case cachedSeatKey
         case iconHidden
         case menuBar
+        case menuBarLook
         case notifyPercent
         case notifyBack
 
@@ -342,6 +346,7 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         self.cachedSeatKey = cachedSeatKey
         self.iconHidden = iconHidden
         self.menuBar = menuBar
+        self.menuBarLookJSON = try c.decodeIfPresent(ToolJSONValue.self, forKey: .menuBarLook)
         self._notifyPercent = notifyPercent
         self.notifyBack = notifyBack
         self.extraFields = extras
@@ -390,6 +395,7 @@ struct ToolProfileEntry: Identifiable, Codable, Equatable, Hashable, Sendable {
         }
         try c.encode(iconHidden, forKey: .iconHidden)
         try c.encode(menuBar, forKey: .menuBar)
+        if let menuBarLookJSON { try c.encode(menuBarLookJSON, forKey: .menuBarLook) }
         if let _notifyPercent { try c.encode(_notifyPercent, forKey: .notifyPercent) }
         if let notifyBack { try c.encode(notifyBack, forKey: .notifyBack) }
     }

@@ -782,6 +782,22 @@ do {
     let read = records(off { await dev.service.collectDue() })
     check(read.first?.state == "ok" && read.first?.limits.map(\.usedPercent).sorted() == [12.5, 38], "its session files are read (\(read.first?.limits ?? []))")
     check(mode((try? dev.service.store.statusURL(for: "tool-codex-default").path) ?? "") == 0o600, "…into tool-status, the owner's alone")
+    // its two limits go into the profile's limit history, as a Claude profile's do
+    let history = dev.owner.appendingPathComponent("limit-history")
+    LimitHistory.flush()
+    let snapshots = LimitHistory.readFile("tool-codex-default", in: history, now: now)
+    check(snapshots.count == 1 && snapshots.first?.five == 38 && snapshots.first?.week == 12.5 && snapshots.first?.who != nil,
+          "…and into its limit history (\(snapshots))")
+    check(mode(history.appendingPathComponent("tool-codex-default.json").path) == 0o600 && mode(history.path) == 0o700, "…the owner's alone")
+    // a Claude profile with the same id keeps the history file to itself
+    let clash = mac("clash")
+    codex(clash.home)
+    let twin = AccountEntry(id: "tool-codex-default", name: "Twin", label: "TWIN", configDir: "~/.claude-twin")
+    try! fm.createDirectory(at: clash.owner, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try! JSONEncoder().encode(ConfigFile(accounts: [twin])).write(to: clash.owner.appendingPathComponent("accounts.json"))
+    check(off { await clash.service.migrateOnce() } && records(off { await clash.service.collectDue() }).count == 1, "a tool whose id a Claude profile has is read")
+    LimitHistory.flush()
+    check(!fm.fileExists(atPath: clash.owner.appendingPathComponent("limit-history").path), "…and writes no history under that id")
     let looker = UsageExchange(.init(owner: dev.owner, home: dev.home, notificationPrefix: "test.\(getpid()).n-uf"))
     let key = off { try? await looker.localSeatKey(vendor: "openai", product: .codex, profile: ToolService.seatProfile(folder: dev.home + "/.codex", usual: ".codex")) }
     check(key != nil && read.first?.cachedSeatKey == key?.rawValue && (try? dev.service.store.load())?.profiles.first?.cachedSeatKey == key?.rawValue,

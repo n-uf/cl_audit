@@ -80,7 +80,7 @@ enum Agent {
     static func writeMark(_ m: AgentMark) {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970; enc.outputFormatting = [.sortedKeys]
         guard let data = try? enc.encode(m) else { return }
-        try? FileManager.default.createDirectory(at: Store.folder, withIntermediateDirectories: true)
+        try? Store.makeFolder()
         try? data.write(to: markURL, options: .atomic)
     }
 

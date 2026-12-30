@@ -300,25 +300,6 @@ extension ToolProfileCard {
     }
 }
 
-extension FullLimit {
-    /// The full limit among a tool's 5-hour and weekly rows, or nil. Full: 100% as it reads and not yet reset. Of two, the one
-    /// that resets last holds (an unknown reset counts as last, and the week wins a tie).
-    static func holding(_ limits: [Limit], now: Date = Date()) -> FullLimit? {
-        func full(_ id: String) -> Limit? {
-            limits.first { $0.id == id }.flatMap { ($0.p?.rounded() ?? 0) >= 100 && ($0.resets ?? .distantFuture) > now ? $0 : nil }
-        }
-        switch (full("5h"), full("wk")) {
-        case (nil, nil): return nil
-        case (let five?, nil): return FullLimit(kind: .fiveHour, resets: five.resets)
-        case (nil, let week?): return FullLimit(kind: .week, resets: week.resets)
-        case (let five?, let week?):
-            let fiveLater = (five.resets ?? .distantFuture) > (week.resets ?? .distantFuture)
-            return fiveLater ? FullLimit(kind: .fiveHour, resets: five.resets, alsoFull: .week)
-                             : FullLimit(kind: .week, resets: week.resets, alsoFull: .fiveHour)
-        }
-    }
-}
-
 // MARK: - A profile's card
 
 extension AccountCard {

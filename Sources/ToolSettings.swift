@@ -9,7 +9,8 @@ import ProfileCore
 extension ToolProfileSettings {
     init(tool id: String, model: SettingsModel, width: CGFloat) {
         let page = SavedTool(id: id, model: model)
-        self.init(live: LiveValue([model, DashboardPrefs.shared]) { page.value }, actions: page.actions, width: width)
+        self.init(live: LiveValue([model, DashboardPrefs.shared]) { page.value }, actions: page.actions, width: width,
+                  menuBar: { page.menuBarCard })
     }
 }
 
@@ -32,8 +33,19 @@ struct SavedTool {
         v.enabled = e.enabled
         v.source = source(e)
         if can.includes(.alerts) { v.alerts = alerts(e) }
-        if can.includes(.dockIcon) || can.includes(.menuBar) { v.surfaces = surfaces(e) }
+        if can.includes(.dockIcon) { v.surfaces = surfaces(e) }
+        v.menuBar = can.includes(.menuBar)
         return v
+    }
+
+    /// Settings ▸ a tool's Menu bar card: a Claude profile's card, on the tool's own switch and look.
+    var menuBarCard: MenuBarCard? {
+        guard let e = model.tool(id), e.capabilities.includes(.menuBar) else { return nil }
+        let actions = actions
+        return MenuBarCard(icon: ToolKeys.key(id), on: e.menuBar, look: e.menuBarLook, label: e.label,
+                           accent: TileColor(rawValue: e.accent).flatMap { ProfileLED.lamp($0).color } ?? Painter.orange,
+                           info: "An icon for this profile in the menu bar, drawn by the cl_audit agent. Its menu has the limits, \(e.capabilities.supportsTerminalLaunch ? "Open Terminal, " : "")Refresh now and Settings. The icons stand in the order of the profiles in Settings, left to right, and that order wins over a ⌘-drag in the menu bar.",
+                           setOn: { actions.setMenuBar($0) }, choose: { actions.setMenuBarLook(MenuBarChoices($0)) })
     }
 
     private func source(_ e: ToolProfileEntry) -> ToolProfileSettingsValue.Source {
@@ -87,7 +99,7 @@ struct SavedTool {
             s.compactChoices = [ChoiceOption(id: "", title: "Worst across visible groups")]
                 + e.capabilities.knownGroupIDs.map { ChoiceOption(id: $0, title: ToolLimitWords.group($0)) }
         }
-        s.dockIcon = !e.iconHidden; s.menuBar = e.menuBar
+        s.dockIcon = !e.iconHidden
         return s
     }
 
@@ -131,6 +143,7 @@ struct SavedTool {
         a.setCompact = { group in model.editTool(id, saved: "compact display") { $0.compactProjection = CompactLimitProjection(groupID: group) } }
         a.setDockIcon = { on in model.editTool(id, saved: "Dock icon \(on ? "on" : "off")") { $0.iconHidden = !on } }
         a.setMenuBar = { on in model.editTool(id, saved: "menu bar \(on ? "on" : "off")") { $0.menuBar = on } }
+        a.setMenuBarLook = { choices in model.editTool(id, saved: "menu bar look") { $0.menuBarLook = MenuBarLook(choices) } }
         return a
     }
 }
