@@ -251,6 +251,15 @@ MainActor.assumeIsolated {
         check(Images.devices(in: info + block("/none-e2/a b.dmg", 7) + block("/none-e2/a b.dmg", 4), for: "/none-e2/a b.dmg") == ["/dev/disk4", "/dev/disk7"],
               "images: every block of the file, each device once, in order")
         check(Images.devices(in: info, for: "/none-e2/gone.dmg") == [] && Images.devices(in: head, for: "/none-e2/a b.dmg") == [], "images: no block of the file, no device")
+        let partials = head + block("/var/none-e2/.s.dmg.partial-0a1b.dmg", 8) + block("/private/var/none-e2/.s.dmg.partial-2c3d.dmg", 9)
+            + block("/var/none-e2/.s.dmg.partial-0a1b.dmg", 8)
+        check(Images.devices(in: partials, for: "/var/none-e2/s.dmg") == ["/dev/disk8", "/dev/disk9"]
+              && Images.devices(in: partials, for: "/private/var/none-e2/s.dmg") == ["/dev/disk8", "/dev/disk9"],
+              "images: the file's partial sibling is its own, /private or not on either side, each device once, in order")
+        let strangers = head + block("/var/none-e2/.other.dmg.partial-0a1b.dmg", 10) + block("/var/none-e2/elsewhere/.s.dmg.partial-0a1b.dmg", 11)
+            + block("/var/none-e2/.s.dmg.partial-.dmg", 12) + block("/var/none-e2/.s.dmg.partial-abc.zip", 13)
+        check(Images.devices(in: strangers, for: "/var/none-e2/s.dmg") == [],
+              "images: not another file's partial, one in another folder, one with no tag or one that isn't a .dmg: \(Images.devices(in: strangers, for: "/var/none-e2/s.dmg"))")
     }
 
     // ---- the suites' own way with images (support/Images.swift): a busy moment is waited for, a few times; nothing else is
