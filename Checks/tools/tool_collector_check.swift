@@ -91,9 +91,8 @@ enum ToolCollectorCheck {
     }
 
     /// Real (symlink-free) temporary base folder: `TMPDIR` when set and every ancestor allows
-    /// `ToolDirectorySecurity`'s `O_RDONLY | O_DIRECTORY` walk, otherwise `/private/tmp`
-    /// (`/tmp` is a symlink which the code under test refuses, and under `Checks/guard/base.sb`
-    /// `DARWIN_USER_TEMP_DIR` denies `file-read-data` on the parent `T` folder).
+    /// `ToolDirectorySecurity`'s walk, otherwise `/private/tmp`
+    /// (`/tmp` is a symlink which the code under test refuses).
     static func tempBasePath() -> String {
         if let env = ProcessInfo.processInfo.environment["TMPDIR"], !env.isEmpty {
             var trimmed = env
@@ -385,6 +384,49 @@ enum ToolCollectorCheck {
             }
 
             check(nextDescriptor() == firstFree, "no descriptor leaked, refused or accepted")
+        }
+        testSearchOnlyAncestor()
+    }
+
+    /// A folder above the trusted one may be passable but not listable. The modes leave the owner without read
+    /// permission too: the fixtures are ours, so 0711 alone would still let the check list them.
+    static func testSearchOnlyAncestor() {
+        withTempDir { dir in
+            let parent = dir.appendingPathComponent("search_only", isDirectory: true)
+            try makeDir(parent)
+            let home = parent.appendingPathComponent("home", isDirectory: true)
+            try makeCodexHome(home)
+            let target = parent.appendingPathComponent("target", isDirectory: true)
+            try makeDir(target)
+            try makeDir(target.appendingPathComponent("child", isDirectory: true))
+            let link = parent.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            let file = parent.appendingPathComponent("file")
+            try makeFile(file, "x\n")
+
+            // Restored before the temporary folder is removed.
+            defer { _ = Darwin.chmod(parent.path, 0o700) }
+            let firstFree = nextDescriptor()
+            for mode: mode_t in [0o311, 0o111] {
+                let label = "ancestor of mode \(String(mode, radix: 8))"
+                check(Darwin.chmod(parent.path, mode) == 0, "chmod \(label)")
+                let listing = Darwin.open(parent.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                let listingError = Darwin.errno
+                if listing >= 0 { _ = Darwin.close(listing) }
+                if Darwin.geteuid() != 0 {
+                    check(listing < 0 && listingError == EACCES, "\(label) can't be listed")
+                }
+                check(directoryError(home.path) == nil, "\(label): the folder below is accepted")
+                check(ToolMigrationPlanner.probeCodexFolder(at: home.path) == .detected(folder: home.path),
+                      "\(label): Codex probe detects the folder below")
+                check(directoryError(link.path + "/child") == .symlinkRejected(link.path),
+                      "\(label): a symlink inside it is refused")
+                check(directoryError(link.path) == .symlinkRejected(link.path), "\(label): a symlink as the folder is refused")
+                check(directoryError(file.path + "/child") == .notDirectory(file.path), "\(label): a file as a parent is refused")
+                check(directoryError(parent.path) == .ioError(EACCES) || Darwin.geteuid() == 0,
+                      "\(label): as the trusted folder itself it must be readable")
+            }
+            check(nextDescriptor() == firstFree, "no descriptor leaked below a search-only ancestor")
         }
     }
 

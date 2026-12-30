@@ -118,6 +118,8 @@ enum ToolDirectorySecurity {
     /// - The path is normalized lexically; relative paths, NUL bytes and `..` are refused.
     /// - Every component from `/` down is checked with `fstatat(AT_SYMLINK_NOFOLLOW)`, opened relative to its
     ///   parent with `O_NOFOLLOW`, and must still be the same directory (`st_dev`, `st_ino`) once opened.
+    /// - The folders above the final one are opened for search only: passing through them needs no right to
+    ///   list them, which a `0711` parent or a sandbox rule may withhold.
     /// - The final directory must be owned by `expectedUID`, without group or world write, and the full path
     ///   must still lead to it.
     static func openVerifiedOwnedDirectory(
@@ -128,7 +130,10 @@ enum ToolDirectorySecurity {
             throw .invalidPath
         }
 
-        var curFD = Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        // Split by bytes: a "/" followed by a combining mark is one Character, but still a separator.
+        let segments = normalized.utf8.split(separator: 0x2F)
+        let rootAccess = segments.isEmpty ? O_RDONLY | O_DIRECTORY : Darwin.O_SEARCH
+        var curFD = Darwin.open("/", rootAccess | O_CLOEXEC)
         guard curFD >= 0 else { throw .ioError(Darwin.errno) }
         var handedOver = false
         defer { if !handedOver { _ = Darwin.close(curFD) } }
@@ -137,11 +142,11 @@ enum ToolDirectorySecurity {
         guard Darwin.fstat(curFD, &finalFSt) == 0 else { throw .ioError(Darwin.errno) }
 
         var walked = ""
-        // Split by bytes: a "/" followed by a combining mark is one Character, but still a separator.
-        for segment in normalized.utf8.split(separator: 0x2F) {
+        for (index, segment) in segments.enumerated() {
             let name = String(decoding: segment, as: UTF8.self)
             walked += "/" + name
-            let next = try openDirectoryComponent(parentFD: curFD, name: name, displayPath: walked)
+            let next = try openDirectoryComponent(
+                parentFD: curFD, name: name, displayPath: walked, traverseOnly: index < segments.count - 1)
             _ = Darwin.close(curFD)
             curFD = next.fd
             finalFSt = next.stat
@@ -158,11 +163,13 @@ enum ToolDirectorySecurity {
     }
 
     /// Opens the directory `name` directly inside `parentFD`, never through a symlink, and proves that what was
-    /// opened is what was checked. The caller closes `fd`.
+    /// opened is what was checked. The caller closes `fd`. With `traverseOnly`, `fd` is good for opening and
+    /// checking what is inside, not for listing it.
     static func openDirectoryComponent(
         parentFD: Int32,
         name: String,
-        displayPath: String
+        displayPath: String,
+        traverseOnly: Bool = false
     ) throws(ToolDirectorySecurityError) -> (fd: Int32, stat: Darwin.stat) {
         var segLSt = Darwin.stat()
         if Darwin.fstatat(parentFD, name, &segLSt, AT_SYMLINK_NOFOLLOW) != 0 {
@@ -172,7 +179,8 @@ enum ToolDirectorySecurity {
         if type == S_IFLNK { throw .symlinkRejected(displayPath) }
         if type != S_IFDIR { throw .notDirectory(displayPath) }
 
-        let fd = Darwin.openat(parentFD, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let access = traverseOnly ? Darwin.O_SEARCH : O_RDONLY | O_DIRECTORY
+        let fd = Darwin.openat(parentFD, name, access | O_NOFOLLOW | O_CLOEXEC)
         if fd < 0 { throw failure(Darwin.errno, path: displayPath) }
 
         var segFSt = Darwin.stat()
