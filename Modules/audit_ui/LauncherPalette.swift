@@ -1,4 +1,4 @@
-// audit_ui · the launcher palette, over the Dock: the capacity block, a search field, a row per profile with its real icon and mini bars, and the
+// audit_ui · the launcher palette, over the Dock: the capacity block, a search field, a row per profile with its badge or icon and mini bars, and the
 // dashboard's week. What it lists, chooses and opens is the app's (Sources/Launcher.swift, ManagerUI.swift).
 import AddressPrivacy
 import AppKit
@@ -26,8 +26,13 @@ public struct PaletteValue {
         public var full: Full?
         /// The 5-hour limit (nil: the plan has none) and the week (nil: no plan).
         public var five: Level?, week: Level?
+        /// What a click on the row does; nil: it opens the profile's Claude.
+        public var help: String?
         public init(id: String, icon: NSImage) { self.id = id; self.icon = icon }
     }
+    /// The search field's hint and the keys' line at the foot, as the chosen row takes them.
+    public static let claudePrompt = "Open Claude for…", claudeKeys = "click or ↩ desktop · ⌘↩ terminal"
+    public var prompt = PaletteValue.claudePrompt, keys = PaletteValue.claudeKeys
     /// The profiles the filter lets through, the chosen one among them, and how many there are in all.
     public var rows: [Row] = [], selected = 0, profiles = 0
     /// Every profile is disabled: the words that say so.
@@ -146,6 +151,7 @@ public struct PaletteView: View {
     public let rowsCap: CGFloat?
     /// The row the pointer chose last: the list doesn't scroll for it.
     @State private var pointerPick: String?
+    @Environment(\.accessibilityReduceMotion) private var still
 
     public init(live: LiveValue<PaletteValue>, actions: PaletteActions, block: @escaping () -> CapacityLauncherBlock, week: @escaping () -> DashboardCard,
                 privacy: AddressPrivacy, rowsCap: CGFloat? = nil) {
@@ -162,7 +168,7 @@ public struct PaletteView: View {
             if v.showsBlock { block().face(v.face) }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Open Claude for…", text: Binding(get: { v.query }, set: { actions.setQuery($0) })).textFieldStyle(.plain)
+                TextField(v.prompt, text: Binding(get: { v.query }, set: { actions.setQuery($0) })).textFieldStyle(.plain)
                     .onChange(of: v.query) { _ in actions.filtered() }
                 if v.profiles > 1 { KbdBadge(text: "⌘1–\(min(v.profiles, 9))") }
             }
@@ -174,7 +180,8 @@ public struct PaletteView: View {
             week().padding(.top, 2)
 
             HStack(spacing: 10) {
-                Text("click or ↩ desktop · ⌘↩ terminal").font(.caption2).foregroundStyle(.secondary)
+                Text(v.keys).font(.caption2).foregroundStyle(.secondary).lineLimit(1).cutLineWatch(v.keys, font: .caption2)
+                    .contentTransition(.opacity).animation(FaceTheme.of(v.face).animation(.standard, reduceMotion: still), value: v.keys)
                 Spacer()
                 Button(action: actions.settings) { Image(systemName: "gearshape") }.buttonStyle(.plain)
                     .foregroundStyle(.secondary).help("Settings…")
@@ -237,10 +244,11 @@ public struct PaletteView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             ProfileLED(light: row.light)
-                            Text(row.name).font(.system(size: 13, weight: .semibold))
+                            Text(row.name).font(.system(size: 13, weight: .semibold)).labelEdgeWatch(row.name)
                             if row.open { OpenBadge() }
                             AccountValue(text: row.subtitle, size: 10, privacy: privacy).font(.caption2).lineLimit(1)
                                 .foregroundStyle(row.needsSignIn ? Color.red : Color.secondary)
+                                .labelEdgeWatch(row.subtitle)
                             Spacer(minLength: 0)
                             // while a limit is full, one value: how long until it's back
                             if let full = row.full {
@@ -264,7 +272,7 @@ public struct PaletteView: View {
                 .contentShape(Rectangle())
                 .onHover { if $0 { pointerPick = row.id; actions.select(i) } }
                 .onTapGesture { actions.open(row.id) }        // one click opens that account's Claude window
-                .help("Open Claude \(row.name)")
+                .help(row.help ?? "Open Claude \(row.name)")
             }
         }
     }

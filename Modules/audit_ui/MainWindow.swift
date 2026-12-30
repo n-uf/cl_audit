@@ -1,6 +1,6 @@
 // audit_ui · the one cl_audit window: a top bar to switch between Dashboard and Settings, and the page; and the Dashboard itself: the profiles'
-// cards, the capacity card where it was put, the other AI tools and the usage history. What shows and what the keys do is the app's
-// (Sources/Launcher.swift, ManagerUI.swift).
+// cards (Claude's and the other tools' alike), the capacity card where it was put and the usage history. What shows and what the keys do is
+// the app's (Sources/Launcher.swift, ManagerUI.swift).
 import AppKit
 import CLUI
 import SwiftUI
@@ -29,9 +29,8 @@ public struct MainScreenValue: Equatable {
 
 public struct MainScreenActions {
     public var settings: () -> Void = {}
-    /// The Dashboard shows a place for the capacity card, or not any more; and the same for the other tools' card.
+    /// The Dashboard shows a place for the capacity card, or not any more.
     public var capacityShown: () -> Void = {}, capacityHidden: () -> Void = {}
-    public var othersShown: () -> Void = {}, othersHidden: () -> Void = {}
     /// The request to scroll to the capacity card is taken.
     public var jumped: () -> Void = {}
     public init() {}
@@ -40,11 +39,9 @@ public struct MainScreenActions {
 public struct MainScreenParts {
     let cards: () -> ProfileCards
     let capacity: (CapacityCard.Form) -> CapacityCard
-    let others: () -> OtherProductsCard
     let stats: (() -> StatsSection)?
-    public init(cards: @escaping () -> ProfileCards, capacity: @escaping (CapacityCard.Form) -> CapacityCard, others: @escaping () -> OtherProductsCard,
-                stats: (() -> StatsSection)?) {
-        self.cards = cards; self.capacity = capacity; self.others = others; self.stats = stats
+    public init(cards: @escaping () -> ProfileCards, capacity: @escaping (CapacityCard.Form) -> CapacityCard, stats: (() -> StatsSection)?) {
+        self.cards = cards; self.capacity = capacity; self.stats = stats
     }
 }
 
@@ -81,7 +78,6 @@ public struct MainScreenView: View {
                 Color.clear.onAppear(perform: actions.capacityShown).onDisappear(perform: actions.capacityHidden)
             }
         }
-        .background { Color.clear.onAppear(perform: actions.othersShown).onDisappear(perform: actions.othersHidden) }
     }
 
     private func scrollToCapacity(_ proxy: ScrollViewProxy) {
@@ -108,8 +104,6 @@ public struct MainScreenView: View {
                     Text("No profile selected: pick one or more above.").foregroundStyle(face.muted)
                 }
                 if place == .aboveHistory { parts.capacity(.full).id(Self.cardID) }
-                // other AI tools signed in on this Mac (Modules/audit_ui/OtherProductsCard.swift): nothing at all with none
-                parts.others()
                 if !v.noneShown, v.allDisabled == nil, let stats = parts.stats, v.history { stats().padding(.top, 6) }
             }
             .padding(16)

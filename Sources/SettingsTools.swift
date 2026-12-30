@@ -55,49 +55,49 @@ extension SettingsModel {
 
     // MARK: all profiles, in their one order
 
-    private var claudeSummaries: [ClaudeProfileSummary] {
-        accounts.map { ClaudeProfileSummary(id: $0.id, name: $0.name, label: $0.label, enabled: $0.enabled,
-                                            accent: $0.accentColor.rawValue, badgeSymbol: $0.badgeSymbol) }
-    }
+    private var claudeSummaries: [ClaudeProfileSummary] { accounts.map(\.catalogSummary) }
 
     var catalog: [CatalogProfile] { ProfileCatalog.merge(claudeProfiles: claudeSummaries, toolProfiles: tools) }
 
     /// The tiles' ids, in order: a Claude profile's own, a tool's key (ToolKeys).
-    var stripIDs: [String] { catalog.map { Self.stripID($0) } }
-
-    private static func stripID(_ profile: CatalogProfile) -> String {
-        switch profile {
-        case .claude(let c): return c.id
-        case .tool(let t): return ToolKeys.key(t.id)
-        }
-    }
+    var stripIDs: [String] { catalog.map(\.stripID) }
 
     /// How many programs the profiles are of: from two on, a badge says which (ProfileBadge).
     var providerCount: Int { Set(catalog.map(\.provider)).count }
 
     /// Every profile's name but `id`'s own (a Claude profile's id or a tool's key).
     func profileNames(except id: String? = nil) -> [String] {
-        catalog.filter { Self.stripID($0) != id }.map(\.name)
+        catalog.filter { $0.stripID != id }.map(\.name)
+    }
+
+    /// The dashboard's move (a card or a profile key dropped): the profiles in the order of `wanted`, saved as the tile bar saves
+    /// its own, on the files as they are now. False when that order isn't what's saved.
+    func saveDashboardOrder(_ wanted: [String]) -> Bool {
+        takeInOutsideChanges()
+        reloadTools()
+        return setStripOrder(wanted)
     }
 
     /// The tiles' new order. The Claude profiles' order among themselves goes to accounts.json, only when it changed; where
-    /// the tools stand goes to tools.json.
-    func setStripOrder(_ wanted: [String]) {
+    /// the tools stand goes to tools.json. False when it couldn't be saved.
+    @discardableResult
+    func setStripOrder(_ wanted: [String]) -> Bool {
         let current = catalog
-        let byStrip = Dictionary(current.map { (Self.stripID($0), $0.id) }, uniquingKeysWith: { a, _ in a })
+        let byStrip = Dictionary(current.map { ($0.stripID, $0.id) }, uniquingKeysWith: { a, _ in a })
         let order = wanted.compactMap { byStrip[$0] }
-        guard order != current.map(\.id) else { return }
+        guard order != current.map(\.id) else { return true }
         let claude = order.filter { $0.provider == .claude }.map(\.localID)
         // (a Claude order that couldn't be saved leaves the tools where they are; before the first Apply it is only shown)
-        if claude != accounts.map(\.id), !setOrder(claude), !saved.isEmpty { return }
-        placeTools(order)
+        if claude != accounts.map(\.id), !setOrder(claude), !saved.isEmpty { return false }
+        return placeTools(order)
     }
 
-    /// The tools placed for `wanted`, written only when something of them changes.
-    func placeTools(_ wanted: [CatalogProfileID]) {
+    /// The tools placed for `wanted`, written only when something of them changes. False when the write failed.
+    @discardableResult
+    func placeTools(_ wanted: [CatalogProfileID]) -> Bool {
         let claude = claudeSummaries
-        guard ToolOrder.placing(wanted, claude: claude, tools: tools) != tools else { return }
-        writeTools("order") { store in
+        guard ToolOrder.placing(wanted, claude: claude, tools: tools) != tools else { return true }
+        return writeTools("order") { store in
             try store.edit { $0.profiles = ToolOrder.placing(wanted, claude: claude, tools: $0.profiles) }
         }
     }

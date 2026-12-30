@@ -1,10 +1,11 @@
 // Launcher: what the "cl_audit" app itself shows.
-//   Click on its Dock icon  → the launcher palette: every account with its real icon and mini bars.
-//   Press and hold          → the main screen: a card per account plus a summary.
-//   Click an account's icon → opens Claude for that account (desktop window).
-// Both read the status the icon apps save, so they need no login of their own.
-// Here: what audit_ui's views (LauncherPalette.swift, MainWindow.swift, TopStrip.swift, AccountCard.swift, ProfileControls.swift) show of
-// the profiles (LauncherModel.swift) and do. Opening Claude and Terminal is OpenClaude.swift's, when each window opens ManagerUI.swift's.
+//   Click on its Dock icon  → the launcher palette: every profile with its badge or icon and mini bars.
+//   Press and hold          → the main screen: a card per profile plus a summary.
+//   Click a Claude profile  → opens Claude for that account (desktop window); a Codex or Antigravity one, its Settings page.
+// Both read the status the agent and the icon apps save, so they need no login of their own.
+// Here: what audit_ui's views (LauncherPalette.swift, MainWindow.swift, TopStrip.swift, AccountCard.swift, ToolProfileCard.swift,
+// ProfileControls.swift) show of the profiles (LauncherModel.swift, ToolRows.swift) and do. Opening Claude and Terminal is
+// OpenClaude.swift's, when each window opens ManagerUI.swift's.
 
 import AddressPrivacy
 import AppKit
@@ -21,7 +22,13 @@ extension AccountChips {
     init(model: LauncherModel, moveProfile: @escaping ([String]) -> Void) {
         // (every profile has a key, a hidden one's is unlatched, so a drop's place is its place among all of them)
         self.init(live: LiveValue([model]) {
-            model.rows.map { Chip(id: $0.id, name: $0.entry.name, light: ProfileLED.lamp($0.entry.ownColor).color, on: !model.hidden.contains($0.id)) }
+            model.listed.map { profile in
+                let on = !model.hidden.contains(profile.id)
+                switch profile {
+                case .claude(let row): return Chip(id: row.id, name: row.entry.name, light: ProfileLED.lamp(row.entry.ownColor).color, on: on)
+                case .tool(let row): return Chip(id: row.id, name: row.name, light: row.light, on: on)
+                }
+            }
         }, toggle: { model.toggle($0) }, move: { model.move($0, to: $1, among: $2, save: moveProfile) })
     }
 }
@@ -65,7 +72,8 @@ extension TopStripValue {
         default: help = Agent.isAlive(model.agent) ? "Refresh now (⌘R)" : "Start the agent and refresh (⌘R)"
         }
         // (one profile needs no key, unless it is a hidden one: with the others disabled its key is the only way to its card)
-        self.init(keys: model.rows.count > 1 || (!model.rows.isEmpty && model.shownRows.isEmpty), words: StripWords(text: w.text, dim: w.dim, tone: w.tone, help: w.help, opens: opens),
+        let listed = model.listed
+        self.init(keys: listed.count > 1 || (!listed.isEmpty && model.shown.isEmpty), words: StripWords(text: w.text, dim: w.dim, tone: w.tone, help: w.help, opens: opens),
                   key: Key(waiting: waiting, updating: updating, refreshing: model.refreshing, help: help))
     }
 }
@@ -109,7 +117,7 @@ extension PaletteView {
     init(model: LauncherModel, week: WeekSummary, actions: LauncherActions, rowsCap: CGFloat? = nil) {
         let capacity = CapacityBilling.shared, face = FacePrefs.shared, prefs = DashboardPrefs.shared
         var a = PaletteActions()
-        a.open = { id in if let row = model.rows.first(where: { $0.id == id }) { actions.open(row) } }
+        a.open = { id in if let profile = model.listed.first(where: { $0.id == id }) { actions.activate(profile) } }
         a.select = { model.selected = $0 }
         a.setQuery = { model.query = $0 }
         a.filtered = { model.selectMostRoom() }
@@ -120,8 +128,19 @@ extension PaletteView {
         // anything to say (no profile: no block and no gap); the block observes its own value
         self.init(live: LiveValue([model, capacity.choices, capacity.present, face, prefs]) {
             var v = PaletteValue()
-            v.rows = model.filtered.map { PaletteValue.Row($0, icons: prefs.profileBadgeStyle) }
-            v.selected = model.selected; v.profiles = model.rows.count; v.query = model.query
+            let found = model.filtered, style = prefs.profileBadgeStyle, providers = model.providers
+            v.rows = found.map { profile in
+                switch profile {
+                case .claude(let row): return PaletteValue.Row(row, icons: style, providers: providers)
+                case .tool(let row): return PaletteValue.Row(row, icons: style, providers: providers)
+                }
+            }
+            v.selected = model.selected; v.profiles = model.listed.count; v.query = model.query
+            // (the words follow the row chosen: a tool's opens its Settings, not a desktop window)
+            if found.indices.contains(model.selected), case .tool(let row) = found[model.selected] {
+                v.keys = "click or ↩ settings" + (row.entry.capabilities.supportsTerminalLaunch ? " · ⌘↩ terminal" : "")
+            }
+            if model.rows.isEmpty && !model.tools.isEmpty { v.prompt = "Search profiles…" }
             v.allDisabled = model.allDisabledWords
             v.showsBlock = capacity.choices.value.launcher && capacity.present.value && !model.rows.isEmpty
             v.face = face.face
@@ -132,17 +151,30 @@ extension PaletteView {
 }
 
 extension PaletteValue.Row {
-    /// `icons`: Profile icons, how the row's badge looks.
-    init(_ row: AccountRow, icons: IdentityBadgeStyle = .standard) {
+    /// `icons`: Profile icons, how the row's badge looks; `providers`: how many programs the profiles are of.
+    init(_ row: AccountRow, icons: IdentityBadgeStyle = .standard, providers: Int = 1) {
         self.init(id: row.id, icon: row.icon)
         name = row.entry.name; light = ProfileLED.lamp(row.entry.ownColor).color
-        identityBadge = row.entry.identityBadge(style: icons)
+        identityBadge = row.entry.identityBadge(style: icons, providers: providers)
         open = row.activity.desktopOpen; subtitle = row.subtitle; needsSignIn = row.needsLogin
         full = row.full.map { .init(words: $0.countdown() ?? "full", help: "\($0.title) · \($0.both())") }
         guard !row.show.planEnded else { return }
         let limits = row.limits
         if row.status?.noFiveHour != true { five = .init(row.fiveHour, elapsed: Limit.markElapsed("5h", in: limits)) }
         week = .init(row.weekly, elapsed: Limit.markElapsed("wk", in: limits))
+    }
+
+    /// A Codex or Antigravity profile's row: its two worst limits over the groups shown (or its pinned group's).
+    init(_ row: ToolRow, icons: IdentityBadgeStyle = .standard, providers: Int = 1) {
+        self.init(id: row.id, icon: NSImage())          // (never drawn: the row has its badge)
+        name = row.name; light = row.light
+        identityBadge = row.badge(style: icons, providers: providers)
+        subtitle = row.subtitle; help = "Settings for \(row.name)"
+        let compact = row.compact(), limits = [compact.five, compact.week].compactMap { $0 }
+        full = AtLimit.blocker(limits).map { .init(words: $0.countdown() ?? "full", help: "\($0.title) · \($0.both())") }
+        guard !limits.isEmpty else { return }
+        five = compact.five.map { .init($0.p, elapsed: $0.markElapsed) }
+        week = .init(compact.week?.p, elapsed: compact.week?.markElapsed)
     }
 }
 
@@ -187,27 +219,26 @@ extension WindowNav {
 extension MainScreenView {
     /// `jump`: the window's, whose launcher block was clicked (WindowNav.jumpToCapacity).
     init(model: LauncherModel, stats: StatsModel? = nil, actions: LauncherActions, jump nav: WindowNav? = nil) {
-        let capacity = CapacityBilling.shared, prefs = DashboardPrefs.shared, others = OtherProducts.shared
+        let capacity = CapacityBilling.shared, prefs = DashboardPrefs.shared
         var a = MainScreenActions()
         a.settings = { actions.openSettings(model) }
         // Capacity reads the profiles' files while the Dashboard shows a place for it (any but Off), whether or not it has a card to draw
         // at the moment: with no profile the card is gone, and the first one added must bring it back with no relaunch
         a.capacityShown = { capacity.shown() }; a.capacityHidden = { capacity.hidden() }
-        a.othersShown = { others.shown() }; a.othersHidden = { others.hidden() }
         a.jumped = { nav?.jumpToCapacity = false }
         self.init(
-            // (Usage history off: no history section; where the capacity card sits, followed at once, and whether it has anything to say)
+            // (Usage history off, or no Claude profile beside the tools: no history section, which is Claude's alone; where the capacity
+            // card sits, followed at once, and whether it has anything to say)
             live: LiveValue([model, prefs, capacity.choices, capacity.present]) {
-                MainScreenValue(place: .init(CapacityBilling.placement(capacity.choices.value)), capacityPresent: capacity.present.value,
-                                noProfiles: model.rows.isEmpty && model.allDisabled == nil, noneShown: !model.rows.isEmpty && model.shownRows.isEmpty,
-                                allDisabled: model.allDisabledWords, history: prefs.history)
+                let listed = model.listed
+                return MainScreenValue(place: .init(CapacityBilling.placement(capacity.choices.value)), capacityPresent: capacity.present.value,
+                                       noProfiles: listed.isEmpty && model.allDisabled == nil, noneShown: !listed.isEmpty && model.shown.isEmpty,
+                                       allDisabled: model.allDisabledWords, history: prefs.history && !(model.rows.isEmpty && !model.tools.isEmpty))
             },
             jump: LiveValue(nav.map { [$0] } ?? []) { nav?.jumpToCapacity ?? false }, actions: a,
             parts: MainScreenParts(
                 cards: { ProfileCards(model: model, actions: actions) },
                 capacity: { CapacityCard(feed: capacity.card, privacy: AddressPrivacy.shared, billing: capacity.source, form: $0) },
-                // other AI tools signed in on this Mac: nothing at all with none
-                others: { OtherProductsCard(feed: others.card, show: { others.show($0) }, hide: { others.hide($0) }) },
                 stats: stats.map { s in { StatsSection(stats: s) } }))
     }
 }
@@ -225,20 +256,55 @@ extension MainScreenValue.Place {
 }
 
 extension ProfileCards {
-    /// The dashboard's cards (audit_ui's grid of them, dragged into another order: ProfileOrderViews.swift), each an AccountCard.
+    /// The dashboard's cards (audit_ui's grid of them, dragged into another order: ProfileOrderViews.swift), each an AccountCard or a
+    /// ToolProfileCard, in the profiles' one order.
     init(model: LauncherModel, actions: LauncherActions) {
-        self.init(live: LiveValue([model]) { model.shownRows.map { AccountCard.slots($0) } },
-                  move: { model.move($0, to: $1, among: $2, save: actions.moveProfile) }) { id in
-            if let row = model.shownRows.first(where: { $0.id == id }) { AccountCard(row: row, actions: actions) }
+        self.init(live: LiveValue([model]) {
+            model.shown.map { profile in
+                switch profile {
+                case .claude(let row): return AccountCard.slots(row)
+                case .tool(let row): return ToolProfileCard.slots(row)
+                }
+            }
+        }, move: { model.move($0, to: $1, among: $2, save: actions.moveProfile) }) { id in
+            if let profile = model.shown.first(where: { $0.id == id }) {
+                switch profile {
+                case .claude(let row): AccountCard(row: row, actions: actions, providers: model.providers)
+                case .tool(let row): ToolProfileCard(row: row, actions: actions, providers: model.providers)
+                }
+            }
         }
+    }
+}
+
+// MARK: - A Codex or Antigravity profile's card
+
+extension ToolProfileCard {
+    init(row: ToolRow, actions: LauncherActions, providers: Int = 1) {
+        let prefs = DashboardPrefs.shared
+        var a = ToolCardActions()
+        a.settings = { actions.toolSettings(row) }
+        a.terminal = { actions.toolTerminal(row) }
+        a.enable = { actions.toolAllow(row) }
+        a.disable = { actions.toolDisable(row) }
+        self.init(live: LiveValue([prefs]) {
+            row.card(design: prefs.cardStyle, timeGone: prefs.timeGone.look, badge: prefs.profileBadgeStyle, providers: providers)
+        }, actions: a)
+    }
+
+    /// What this card puts in the slots of its row: one per limit of a program with one group; a grouped card's bars are its own.
+    static func slots(_ row: ToolRow, now: Date = Date()) -> CardSlots {
+        let groups = row.asksConsent ? [] : row.groups(now: now)
+        let limits = groups.count == 1 && groups[0].title == nil ? groups[0].limits : []
+        return CardSlots(count: limits.count, fullRows: AtLimit.blocker(limits, now: now) != nil, card: row.id)
     }
 }
 
 // MARK: - A profile's card
 
 extension AccountCard {
-    init(row: AccountRow, actions: LauncherActions) {
-        let prefs = DashboardPrefs.shared, card = CardFacts(row: row)
+    init(row: AccountRow, actions: LauncherActions, providers: Int = 1) {
+        let prefs = DashboardPrefs.shared, card = CardFacts(row: row, providers: providers)
         var a = AccountCardActions()
         a.open = { actions.open(row) }
         a.terminal = { actions.terminal(row) }
@@ -284,6 +350,8 @@ extension AccountCard {
 @preconcurrency @MainActor
 struct CardFacts {
     let row: AccountRow
+    /// How many programs the profiles are of: from two on, the badge says Claude.
+    var providers = 1
 
     /// What the card says in place of its numbers, or nil while it has them (CardParts.swift).
     private var notice: UsageNotice? { UsageNotice.of(row) }
@@ -330,7 +398,7 @@ struct CardFacts {
                                  badge: PlanBadge(plan: show.plan, updated: row.status?.updatedAt, tone: tone, oldSince: old?.at, ended: show.planEnded, endedSince: show.planEndedSince),
                                  controls: ProfileControlsValue(row))
         v.name = row.entry.name; v.light = ProfileLED.lamp(row.entry.ownColor).color
-        v.identityBadge = row.entry.identityBadge(style: prefs.profileBadgeStyle)
+        v.identityBadge = row.entry.identityBadge(style: prefs.profileBadgeStyle, providers: providers)
         if let n = show.claudeNotice(), n.hasMark { v.claudeDot = n.tone }
         v.ownWindow = row.entry.desktop == .separate && row.entry.claudeWindow ? DesktopMode.ownMark : nil
         // the split by hand: the line names Terminal's account (the one read), "· Terminal"; its lamp stays the usual one

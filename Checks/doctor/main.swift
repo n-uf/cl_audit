@@ -91,7 +91,7 @@ func mark(_ change: (inout AgentMark) -> Void = { _ in }) {
 let outline: [(String, [String])] = [
     ("This cl_audit", ["Version", "macOS", "Data folder", "Writing"]), ("Background agent", ["Reading", "Last sign of life", "Login item"]),
     ("Profiles", ["Profile list", "Claude Code folders", "Account records", "Kept apart"]), ("Shared readings", ["Library", "cl_audit", "cl_quick", "agent-usage's command"]),
-    ("Waiting on you", ["Helper"]), ("Backups", ["Folder", "Storage", "Originals kept for now", "Room"]), ("Dock icons", ["Icon programs", "Icon apps", "Drawn by the Dock"]), ("Other tools", ["Found"])]
+    ("Waiting on you", ["Helper"]), ("Backups", ["Folder", "Storage", "Originals kept for now", "Room"]), ("Dock icons", ["Icon programs", "Icon apps", "Drawn by the Dock"]), ("Other tools", ["Codex and Antigravity"])]
 
 // MARK: 1. a Mac cl_audit was never on
 do {
@@ -141,7 +141,10 @@ put(home + "/live/a.jsonl", String(repeating: "line\n", count: 4000))
 for i in 1...3 { try! store.ingest(tree: home + "/live", profile: "studio", id: "2026120\(i)-101010-abc\(i)", kind: .manual, createdAt: real.addingTimeInterval(Double(i - 9) * 86400)) }
 let event = "{\"timestamp\":\"\(UTCInstant(real.addingTimeInterval(-5400))!.text)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":38,\"window_minutes\":300,\"resets_at\":\(Int(real.timeIntervalSince1970) + 7200)}}}}\n"
 put(home + "/.codex/sessions/2026/12/23/rollout-a.jsonl", event); put(home + "/.codex/auth.json", "{}")
-_ = off { await OtherProducts(owner: Store.folder, home: home, defaults: UserDefaults(suiteName: suite)!, prefix: "test.\(getpid()).n-uf").collectNow() }
+// (Codex's profile made and read as the agent does: its reading is kept beside cl_audit's own, under a key of this Mac's)
+let tools = ToolService(owner: Store.folder, home: home, defaults: UserDefaults(suiteName: suite)!, prefix: "test.\(getpid()).n-uf", announce: {}, send: { _ in 0 })
+check(off { await tools.migrateOnce() } && !off { await tools.collectDue() }.isEmpty, "(Codex's profile, made and read)")
+off { await tools.close() }
 
 do {
     let m = mac(iconApps: ["studio", "garden"]), was = disk(), (r, _) = examine(m)
@@ -166,7 +169,7 @@ do {
     expect(r, "Originals kept for now", .ok, "none", what: "in good order")
     expect(r, "Room", .ok, "on the disk, the last 5 of a profile and any under 30 days kept", what: "in good order")
     expect(r, "Icon programs", .ok, "both", what: "in good order"); expect(r, "Icon apps", .ok, "2 profiles", what: "in good order"); expect(r, "Drawn by the Dock", .ok, "1 of 2 now", what: "in good order")
-    expect(r, "Found", .ok, "Codex, 1 limit, measured", what: "in good order")
+    expect(r, "Codex and Antigravity", .ok, "Codex: on, its usual folder, last read", what: "in good order")
     let said = r.sections.flatMap(\.findings).map(\.detail).joined(separator: "\n")
     check(![token, home, "ann", "bea@", "example.com", uuid(11), uuid(21), "Workshop", "Daughters", ".claude"].contains { said.localizedCaseInsensitiveContains($0) }, "even as it is shown, no address, id, organisation, key or path is in it")
 }
@@ -305,6 +308,31 @@ do {
     let looked = report.sections.flatMap(\.findings).filter { $0.name != "Writing" && !($0.status == .note && $0.detail.isEmpty) }
     check(!report.sections.isEmpty && looked.isEmpty, "given up: no look reads on (\(looked.map(\.name)))")
     check(redactor.names.isEmpty && !examine().redactor.names.isEmpty, "…nor are the records read for the redactor")
+}
+
+// MARK: 4c. the Codex and Antigravity profiles: where each stands, and nothing that names a person or a place
+do {
+    let store = ToolProfilesStore(baseFolder: Store.folder), kept = try! Data(contentsOf: store.toolsURL)
+    let mine = home + "/Kestrel Work/codex", outside = "/Volumes/Falcon Drive/agy"
+    try! store.save(ToolProfilesDocument(profiles: [
+        ToolProfileEntry(id: "tool-kestrel", provider: .codex, name: "Zoë's Codex", label: "ZOE", folder: home + "/.codex"),
+        ToolProfileEntry(id: "tool-falcon", provider: .codex, name: "Falcon", label: "FLC", folder: mine),
+        ToolProfileEntry(id: "tool-bakery", provider: .antigravity, name: "Bakery", label: "BKR", folder: outside),
+        ToolProfileEntry(id: "tool-quoted", provider: .antigravity, name: "Quoted", label: "QTD", enabled: false, folder: home, probeConsent: true),
+        ToolProfileEntry(id: "tool-party", provider: .unsupported("zeta-ai"), name: "Party", label: "PTY")]))
+    try! store.saveStatus(ToolStatusRecord(profileID: "tool-falcon", provider: .codex, state: "error", updatedAt: Date().addingTimeInterval(-7300),
+                                           problem: "can't read \(mine)/sessions", cachedSeatKey: "local-0123456789abcdef"))
+    let was = disk(), f = examine().report.finding("Codex and Antigravity")
+    check(disk() == was, "(…only read)")
+    let expected = ["Codex: on, its usual folder, never read", "Codex 2: on, another folder in your home, last read 2 h ago, the last try failed",
+                    "Antigravity: on, a folder outside your home, agy not allowed, never read", "Antigravity 2: off, its usual folder, agy allowed, never read",
+                    "A program this version doesn't know: on, no folder, not read by this version"].joined(separator: "; ")
+    check(f.status == .warning && f.detail == expected, "each profile by its program, its folder by where it is (\(f.status.rawValue): \(f.detail))")
+    let named = [home, "/Volumes", "Zoë", "Falcon", "Bakery", "Quoted", "Party", "Kestrel", "tool-", "local-0123", "sessions", "zeta"]
+    check(!named.contains { f.detail.localizedCaseInsensitiveContains($0) }, "no name, id, path, key or reading's words (\(named.filter { f.detail.localizedCaseInsensitiveContains($0) }))")
+    put(store.toolsURL.path, "{")
+    expect(examine().report, "Codex and Antigravity", .failed, "tools.json is there and can't be read", what: "a broken tools.json")
+    try! kept.write(to: store.toolsURL)
 }
 
 // MARK: 5. the sheet's run

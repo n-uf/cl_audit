@@ -116,8 +116,11 @@ final class ManagerUI {
         profileSettings: { [weak self] r in self?.showMain(page: .settings, account: r.id) },
         settingsLink: { [weak self] l in self?.showMain(page: .settings, account: l.profile, section: l.section) },
         moveProfile: { [weak self] ids in                       // the tile bar's own save; not saved: the cards and keys go back
-            if self?.settings.setOrder(ids) == false { Animated.change { self?.model.reload() } }
+            if self?.settings.saveDashboardOrder(ids) == false { Animated.change { self?.model.reload() } }
         },
+        toolTerminal: { [weak self] r in self?.closePalette(); Launcher.openCodex(r.entry) },
+        toolAllow: { [weak self] r in self?.changeTool { $0.allowReading(r.entry.id) } },
+        toolDisable: { [weak self] r in self?.changeTool { $0.disableTool(r.entry.id) } },
         switchAccount: { [weak self] key in self?.showSwitch(key) },
         newAccount: { [weak self] r in
             let fromPalette = self?.paletteShown ?? false
@@ -168,6 +171,10 @@ final class ManagerUI {
         // the profiles in a new order (Settings' tile bar): the dashboard and the launcher follow at once
         appObservers.append(dn.addObserver(forName: Store.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.followOrder() }
+        })
+        // tools.json or a tool's reading written (the agent's, Settings', a card's): the cards, keys and rows follow at once
+        appObservers.append(dn.addObserver(forName: ToolService.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followTools() }
         })
         // A Claude window or Dock icon starting or quitting shows on the cards right away, not at the next check.
         let ws = NSWorkspace.shared.notificationCenter
@@ -258,6 +265,20 @@ final class ManagerUI {
         }
     }
 
+    /// The tools' profiles or their readings changed: what is on screen takes them, smoothly; the launcher takes its height again.
+    private func followTools() {
+        guard dashboardShown || paletteShown else { return }
+        Animated.change(still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { model.reload() }
+        refitPalette()
+    }
+
+    /// A card's own change to a tool's profile (Enable reading, Disable), written by the model; why not, when it couldn't be.
+    private func changeTool(_ change: (LauncherModel) -> String?) {
+        var why: String?
+        Animated.change(still: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) { why = change(model) }
+        if let why { ClaudeLogin.tellGone("Couldn't save: \(why)") }
+    }
+
     private var paletteWatch: AnyCancellable?
     private var queryWatch: AnyCancellable?
     /// The rows' scrolling height the panel was made with (nil: every row shows).
@@ -321,13 +342,12 @@ final class ManagerUI {
             case 2 where e.modifierFlags.contains(.command): self.actions.mainScreen(); return nil   // ⌘D
             case 36, 76:
                 guard list.indices.contains(self.model.selected) else { return nil }
-                let row = list[self.model.selected]
-                if e.modifierFlags.contains(.command) { self.actions.terminal(row) } else { self.actions.open(row) }
+                self.actions.activate(list[self.model.selected], terminal: e.modifierFlags.contains(.command))
                 return nil
             default:
                 if e.modifierFlags.contains(.command), let c = e.charactersIgnoringModifiers, let n = Int(c), n >= 1,
                    list.indices.contains(n - 1) {
-                    self.actions.open(list[n - 1]); return nil
+                    self.actions.activate(list[n - 1]); return nil
                 }
                 return e
             }
@@ -510,7 +530,9 @@ final class ManagerUI {
             // the way back from a sign-in: the page and card were chosen (SettingsModel.show), nothing is reset to General
         } else if page == .settings {
             // From an icon: that account's page. From inside the app: the Dashboard tile.
-            if let account, settings.accounts.contains(where: { $0.id == account }) {
+            // (a tool's page is named by its key; the file is read again, as it may be one just added)
+            if ToolKeys.id(account) != nil { settings.reloadTools() }
+            if let account, ToolKeys.id(account).map({ settings.tool($0) != nil }) ?? settings.accounts.contains(where: { $0.id == account }) {
                 settings.reloadIfClean(); settings.selection = account
                 settings.scrollTo = section                 // a link's section on that page (SettingsLink), scrolled to
             } else {

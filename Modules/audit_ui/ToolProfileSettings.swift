@@ -311,7 +311,7 @@ struct ToolProfileSettingsPage: View {
                 SSwitch(isOn: Binding(get: { s.menuBar }, set: { actions.setMenuBar($0) }), on: "shows the usage", off: "no icon")
             }
             SRowLine(text: s.compact == nil ? "Saved for this profile. Tool profiles have no Dock or menu bar icons yet."
-                     : "Saved for this profile. Compact display, the Dock icon and the menu bar are not shown for tool profiles yet.")
+                     : "Saved for this profile. The launcher shows the compact display; tool profiles have no Dock or menu bar icons yet.")
         }
     }
 }

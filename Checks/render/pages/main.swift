@@ -822,6 +822,87 @@ if ProcessInfo.processInfo.environment["TIMEGONE_ONLY"] != nil { print("done"); 
         }
     }
     model.tools = []
+    toolSurfaceRenders()
+}
+/// The dashboard's Codex and Antigravity cards and the launcher with both kinds, as the app maps them: every state at the narrowest
+/// and a wide card, in Std, Black and Silver, with and without High Contrast; a label cut or run past the edge is a failure.
+/// Pictures labels-toolcard-*, labels-toolpalette-*.
+@MainActor func toolSurfaceRenders() {
+    let now = Date(), faceBefore = FacePrefs.shared.face
+    func window(_ group: String, _ kind: ToolLimitWindowKind, _ used: Double, _ hours: Double) -> ToolLimitWindow {
+        ToolLimitWindow(group: group, kind: kind, usedPercent: used, resetsAt: now.addingTimeInterval(hours * 3600))
+    }
+    func tool(_ id: String, _ provider: ProviderKind, _ name: String, _ folder: String, allowed: Bool = false, _ limits: [ToolLimitWindow] = [],
+              credits: Double? = nil) -> ToolRow {
+        let e = ToolProfileEntry(id: id, provider: provider, name: name, label: String(name.prefix(3)).uppercased(), accent: "teal", folder: folder,
+                                 probeConsent: allowed)
+        return ToolRow(entry: e, status: limits.isEmpty ? nil : ToolStatusRecord(profileID: id, provider: provider, state: "ok",
+                                                                                updatedAt: now.addingTimeInterval(-3 * 86400), limits: limits, creditsRemaining: credits))
+    }
+    let states = [
+        tool("tool-codex", .codex, "Codex", home + "/.codex", [window("all", .fiveHour, 100, 2), window("all", .weekly, 86, 90)], credits: 1234.5),
+        tool("tool-fresh", .codex, "Codex side", home + "/codex-side"),
+        tool("tool-agy", .antigravity, "Antigravity", home, allowed: true, [window("group:gemini", .fiveHour, 5, 2), window("group:gemini", .weekly, 100, 90),
+                                                                            window("group:claude-gpt", .fiveHour, 97, 3), window("group:claude-gpt", .weekly, 40, 120)]),
+        tool("tool-asks", .antigravity, "Antigravity side", home + "/side"),
+        tool("tool-later", .unsupported("future-ai"), "Later", "")]
+    let launcher = LauncherModel()
+    let claude = [AccountEntry(id: "work", name: "Work", label: "WORK", configDir: "~/.claude-work"), AccountEntry(id: "lab", name: "Lab", label: "LAB", configDir: "~/.claude-lab")]
+    launcher.rows = claude.map { cardRow($0, now: now) }
+    launcher.tools = states
+    launcher.providers = 3
+    launcher.order = ["work", states[0].id, "lab"] + states.dropFirst().map(\.id)
+    let acts = LauncherActions(open: { _ in }, terminal: { _ in }, logIn: { _ in }, mainScreen: {}, settings: {})
+    func shot(_ v: some View, _ name: String, _ w: CGFloat, _ h: CGFloat) {
+        let box = CutBox()
+        watchedPictures.append((name, box))
+        snapshot(v.collectingCutLabels(edges: true) { box.found = $0 }, name, w, h)
+    }
+    for f in [Face.std, .black, .silver] {
+        for contrast in [false, true] {
+            let face = FaceTheme.of(f), tag = f.rawValue + (contrast ? "-hc" : ""), bg = face.light ? Color(white: 0.86) : Color(white: 0.1)
+            for w in [CGFloat(320), 460] {
+                shot(VStack(alignment: .leading, spacing: 12) {
+                    ForEach(states) { ToolProfileCard(row: $0, actions: acts, providers: 3).fixedSize(horizontal: false, vertical: true) }
+                }.frame(width: w).padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(bg)
+                    .face(f, highContrast: contrast).environment(\.colorScheme, face.light ? .light : .dark),
+                     "labels-toolcard-\(tag)-w\(Int(w))", w + 32, 1900)
+            }
+            FacePrefs.shared.face = f
+            shot(PaletteView(model: launcher, week: WeekSummary(), actions: acts).padding(20).background(bg)
+                    .face(f, highContrast: contrast).environment(\.colorScheme, face.light ? .light : .dark),
+                 "labels-toolpalette-\(tag)", 480, 900)
+        }
+    }
+    FacePrefs.shared.face = faceBefore
+    // the Dashboard's own grid with both kinds side by side, three and two cards a row: their heads and first bars stand level
+    let seats = [u1, u2]
+    var signed = claude
+    for (i, seat) in seats.enumerated() {
+        signed[i].seat = seat
+        var record = StatusRecord(state: "ok"); record.loginEmail = seat.email; record.numbersOwner = seat.email; record.expectedEmail = seat.email
+        record.fiveHour = Double(24 + 40 * i); record.fiveHourResets = now.addingTimeInterval(2 * 3600)
+        record.weekly = Double(71 - 30 * i); record.weeklyResets = now.addingTimeInterval(90 * 3600)
+        record.plan = "Max"; record.updatedAt = now.addingTimeInterval(-60); record.source = "Anthropic"
+        record.resolved = AccountResolver.resolve(signed[i], among: [signed[i]], app: .unknown, code: seat, loginEmail: seat.email, names: [:], now: now)
+        _ = Store.writeStatus(signed[i].id, record)
+    }
+    defer { signed.forEach { Store.removeStatus($0.id) } }
+    let grid = LauncherModel()
+    grid.rows = signed.map { cardRow($0, now: now) }
+    let codex = tool("tool-codex", .codex, "Codex", home + "/.codex", [window("all", .fiveHour, 38, 2), window("all", .weekly, 86, 90)], credits: 12.5)
+    grid.tools = [codex, states[2], states[3]]
+    grid.providers = 3
+    grid.order = ["work", codex.id, "lab", states[2].id, states[3].id]
+    for f in [Face.std, .silver] {
+        let face = FaceTheme.of(f)
+        for w in [CGFloat(1148), 724] {
+            shot(ProfileCards(model: grid, actions: acts).frame(width: w, alignment: .topLeading).padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(face.light ? Color(white: 0.86) : Color(white: 0.1))
+                    .face(f).environment(\.colorScheme, face.light ? .light : .dark),
+                 "labels-tooldash-\(f.rawValue)-w\(Int(w))", w + 32, w > 900 ? 1100 : 1400)
+        }
+    }
 }
 MainActor.assumeIsolated { labelRenders() }
 if ProcessInfo.processInfo.environment["LABELS_ONLY"] != nil { print("done"); exit(0) }

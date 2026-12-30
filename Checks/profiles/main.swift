@@ -1181,5 +1181,222 @@ MainActor.assumeIsolated {
     }
 }
 
+// ============ 8. the Codex and Antigravity profiles on the Dashboard, the strip and the launcher ============
+MainActor.assumeIsolated {
+    let store = ToolProfilesStore(baseFolder: Store.folder)
+    let agyRan = home + "/agy-ran-cards"
+    put(home + "/.local/bin/agy", "#!/bin/sh\n: > \"\(agyRan)\"\n")
+    check(chmod(home + "/.local/bin/agy", 0o700) == 0 && chmod(home, 0o700) == 0, "an agy that leaves a mark when it is run")
+    put(home + "/.codex/sessions/rollout.jsonl", "")
+    let now = Date()
+    let ann = profile("ann", 80), ben = profile("ben", 81)
+    func codex(_ change: (inout ToolProfileEntry) -> Void = { _ in }) -> ToolProfileEntry {
+        var e = ToolProfileEntry(id: "tool-cdx", provider: .codex, name: "Codex", label: "CDX", accent: "teal", folder: home + "/.codex"); change(&e); return e
+    }
+    func agy(_ change: (inout ToolProfileEntry) -> Void = { _ in }) -> ToolProfileEntry {
+        var e = ToolProfileEntry(id: "tool-agy", provider: .antigravity, name: "Antigravity", label: "AGY", accent: "blue", folder: home); change(&e); return e
+    }
+    func keep(_ tools: [ToolProfileEntry]) {
+        try? fm.removeItem(at: store.toolsURL); try? fm.removeItem(at: store.statusDirectoryURL)
+        try! store.save(ToolProfilesDocument(profiles: tools))
+    }
+    func window(_ group: String, _ kind: ToolLimitWindowKind, _ used: Double, hours: Double = 3) -> ToolLimitWindow {
+        ToolLimitWindow(group: group, kind: kind, usedPercent: used, resetsAt: now.addingTimeInterval(hours * 3600))
+    }
+    func read(_ id: String, _ provider: ProviderKind, _ limits: [ToolLimitWindow], credits: Double? = nil) {
+        try! store.saveStatus(ToolStatusRecord(profileID: id, provider: provider, state: "ok", updatedAt: now.addingTimeInterval(-90), limits: limits, creditsRemaining: credits))
+    }
+    let cdx = ToolKeys.key("tool-cdx"), antigravity = ToolKeys.key("tool-agy")
+    var links: [audit_ui.SettingsLink] = [], opened: [String] = [], terminals: [String] = []
+    let actions = LauncherActions(open: { opened.append($0.id) }, terminal: { terminals.append($0.id) }, logIn: { _ in }, mainScreen: {}, settings: {},
+                                  settingsLink: { links.append($0) }, toolTerminal: { terminals.append($0.id) })
+    let model = LauncherModel()
+    model.hidden = []
+    // (an agent that runs, so the strip says what it would of the numbers)
+    Agent.writeMark(AgentMark(pid: getpid(), started: Date().addingTimeInterval(-600), beat: Date(), version: "26.12.1", build: "7", path: "/made-up",
+                              profiles: 0, failing: [], pollRange: [5, 15]))
+    func screen() -> MainScreenValue { MainScreenView(model: model, actions: actions).live.value }
+    func palette() -> PaletteValue { PaletteView(model: model, week: WeekSummary(), actions: actions).live.value }
+    func strip() -> StripState { StripState.of(model, AgentStarter.shared) }
+    func ids() -> [String] { model.listed.map(\.id) }
+
+    // nothing at all, then Claude alone
+    keep([]); try! Store.save([]); model.reload()
+    check(screen().noProfiles && screen().allDisabled == nil && ids().isEmpty, "no profile of any program: “No profiles yet”")
+    try! Store.save([ann, ben]); signIn(ann); signIn(ben); record(ann, week: 20); record(ben, week: 60); model.reload()
+    check(ids() == ["ann", "ben"] && model.tools.isEmpty && model.providers == 1 && !screen().noProfiles && screen().history == DashboardPrefs.shared.history,
+          "Claude alone: its profiles, as they were (\(ids()))")
+    check(palette().rows.allSatisfy { $0.identityBadge?.providerPip == nil } && palette().prompt == PaletteValue.claudePrompt && palette().keys == PaletteValue.claudeKeys,
+          "…no corner marker with one program, and the launcher's words are Claude's")
+
+    // tools alone
+    keep([codex(), agy()]); read("tool-cdx", .codex, [window("all", .fiveHour, 38), window("all", .weekly, 71)], credits: 4)
+    try! Store.save([]); model.reload()
+    check(ids() == [cdx, antigravity] && model.rows.isEmpty && model.providers == 2 && !screen().noProfiles && !screen().noneShown && !screen().history,
+          "tools alone: their cards, never “No profiles yet”, and no Claude usage history (\(ids()))")
+    check(TopStripValue(model, AgentStarter.shared).keys && AccountChips(model: model, moveProfile: { _ in }).live.value.map(\.name) == ["Codex", "Antigravity"], "a key each in the strip")
+    var p = palette()
+    check(p.profiles == 2 && p.rows.map(\.subtitle) == ["Codex · ~/.codex", "Allow agy in Settings"] && p.prompt == "Search profiles…",
+          "the launcher lists both, each with its program and folder, or that agy is to be allowed (\(p.rows.map(\.subtitle)))")
+    check(p.rows[0].five == .init(38, elapsed: p.rows[0].five?.elapsed) && p.rows[0].week?.p == 71 && p.rows[1].five == nil && p.rows[1].week == nil
+          && p.rows.allSatisfy { $0.identityBadge?.providerPip != nil }, "…Codex with its two limits, none for the one not allowed, and each badge says its program")
+    if case .updated(let ago, _) = strip() { check(ago != nil, "the strip says how old the tools' numbers are (\(ago ?? "-"))") } else { check(false, "the strip: \(strip())") }
+    keep([agy()]); model.reload()
+    if case .nothingToRead = strip() { passed += 1 } else { check(false, "a tool not allowed yet: nothing is waited for (\(strip()))") }
+    check(palette().keys == "click or ↩ settings", "a tool's row chosen: the foot says what a click does (\(palette().keys))")
+
+    // both, in the one order
+    keep([codex(), agy { $0.position = .after("claude:ann"); $0.probeConsent = true }])
+    read("tool-cdx", .codex, [window("all", .fiveHour, 90), window("all", .weekly, 71)]); read("tool-agy", .antigravity, [window("group:gemini", .fiveHour, 5)])
+    try! Store.save([ann, ben]); model.reload()
+    check(ids() == ["ann", antigravity, "ben", cdx] && model.filtered.map(\.id) == ids(), "both kinds, in the catalog's order (\(ids()))")
+    check(palette().rows.map(\.id) == ids() && palette().rows.allSatisfy { $0.identityBadge?.providerPip != nil }, "…in the launcher too, each badge with its program")
+    check(AccountCard(row: model.rows[0], actions: actions, providers: model.providers).live.value.identityBadge?.providerPip != nil, "…and a Claude card's badge")
+    model.query = "anti"; check(model.filtered.map(\.id) == [antigravity], "a search finds a tool"); model.query = ""
+    model.selectMostRoom()
+    check(model.filtered[model.selected].id == antigravity, "the one with the most room is chosen, tools among them (\(model.filtered[model.selected].id))")
+    model.toggle(cdx)
+    check(model.shown.map(\.id) == ["ann", antigravity, "ben"], "a tool's key hides its card")
+    model.toggle(cdx)
+    actions.activate(model.listed[0]); actions.activate(model.listed[3]); actions.activate(model.listed[3], terminal: true); actions.activate(model.listed[1], terminal: true)
+    check(opened == ["ann"] && terminals == [cdx] && links == [audit_ui.SettingsLink(profile: cdx), audit_ui.SettingsLink(profile: antigravity)],
+          "a click opens Claude, or a tool's Settings page; ⌘↩ a Codex Terminal, which Antigravity has none of (\(opened), \(terminals), \(links))")
+
+    // every one disabled
+    for (tools, accounts, first) in [([codex { $0.enabled = false }], [profile("ann", 80, enabled: false)], "ann"),
+                                     ([codex { $0.enabled = false; $0.position = .start }], [profile("ann", 80, enabled: false)], cdx),
+                                     ([codex { $0.enabled = false }], [], cdx)] {
+        keep(tools); try! Store.save(accounts); model.reload(); links = []
+        actions.openSettings(model)
+        check(model.allDisabled == first && ids().isEmpty && !screen().noProfiles && screen().allDisabled != nil && strip() == .allDisabled && links == [audit_ui.SettingsLink(profile: first)],
+              "all disabled: said as that, with Settings at the first one, \(first) (\(model.allDisabled ?? "-"))")
+    }
+    keep([codex()]); try! Store.save([profile("ann", 80, enabled: false)]); model.reload()
+    check(model.allDisabled == nil && ids() == [cdx], "a tool on beside a disabled Claude profile: not all disabled")
+
+    // a move among tools alone is written to tools.json alone
+    keep([codex(), agy()]); try! Store.save([ann, ben]); model.reload()
+    let settings = SettingsModel()
+    settings.useTools(store, home: home, read: { _ in })
+    func file(_ name: String) -> String { disk(Store.folder.path)[name] ?? "gone" }
+    var accountsFile = file("accounts.json"), toolsFile = file("tools.json")
+    func drop(_ id: String, _ to: Int) { _ = model.move(id, to: to, among: model.shown.map(\.id)) { check(settings.saveDashboardOrder($0), "saved") } }
+    drop(cdx, 0)
+    check(file("accounts.json") == accountsFile && file("tools.json") != toolsFile, "a tool dragged first: tools.json alone is written")
+    model.reload(); check(ids() == [cdx, "ann", "ben", antigravity], "…and it stands there when read again (\(ids()))")
+    toolsFile = file("tools.json")
+    drop(antigravity, 1)
+    model.reload(); check(file("accounts.json") == accountsFile && ids() == [cdx, antigravity, "ann", "ben"], "another tool: accounts.json still as it was (\(ids()))")
+    drop("ben", 2)
+    model.reload(); check(file("accounts.json") != accountsFile && ids() == [cdx, antigravity, "ben", "ann"] && Store.load().map(\.id) == ["ben", "ann"],
+                          "a Claude profile moved among Claude ones: both files say so (\(ids()))")
+    try? fm.removeItem(at: Store.configURL); keep([codex(), agy()]); model.reload()
+    let alone = SettingsModel(); alone.useTools(store, home: home, read: { _ in })
+    _ = model.move(antigravity, to: 0, among: ids()) { check(alone.saveDashboardOrder($0), "saved") }
+    model.reload(); check(!fm.fileExists(atPath: Store.configURL.path) && ids() == [antigravity, cdx], "with tools alone no accounts.json is made (\(ids()))")
+    accountsFile = file("accounts.json")
+
+    // the two numbers a small place shows, and the card's groups
+    let both = [window("group:gemini", .fiveHour, 95), window("group:gemini", .weekly, 10), window("group:claude-gpt", .fiveHour, 40), window("group:claude-gpt", .weekly, 70)]
+    func row(_ change: (inout ToolProfileEntry) -> Void) -> ToolRow {
+        ToolRow(entry: agy { $0.probeConsent = true; change(&$0) }, status: ToolStatusRecord(profileID: "tool-agy", provider: .antigravity, state: "ok", updatedAt: now, limits: both))
+    }
+    func two(_ r: ToolRow) -> [Double?] { [r.compact().five?.p, r.compact().week?.p] }
+    for (what, change, expected) in [("worst across visible groups", { (_: inout ToolProfileEntry) in }, [95.0, 70]),
+                                     ("a pinned group", { $0.compactGroup = "group:claude-gpt" }, [40, 70]),
+                                     ("a hidden group", { $0.hiddenGroups = ["group:claude-gpt"] }, [95, 10]),
+                                     ("a pinned group that is hidden", { $0.hiddenGroups = ["group:claude-gpt"]; $0.compactGroup = "group:claude-gpt" }, [95, 10]),
+                                     ("every group hidden counts as none", { $0.hiddenGroups = ["group:claude-gpt", "group:gemini"] }, [95, 70])] as [(String, (inout ToolProfileEntry) -> Void, [Double])] {
+        let r = row(change), shownRow = PaletteValue.Row(r)
+        check(two(r) == expected && [shownRow.five?.p, shownRow.week?.p] == expected, "the launcher's row, \(what): \(two(r))")
+    }
+    var groups = row { _ in }.groups()
+    check(groups.map(\.title) == ["Gemini", "Claude and GPT"] && groups.allSatisfy { $0.limits.map(\.name) == ["5-hour", "Week"] } && groups[0].limits.map(\.p) == [95, 10],
+          "the card: a section a group, each its 5-hour and week, no group named on a row (\(groups.map(\.title)))")
+    groups = row { $0.hiddenGroups = ["group:claude-gpt"] }.groups()
+    check(groups.map(\.title) == ["Gemini"], "…a hidden group has no section")
+    let one = ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "ok", updatedAt: now,
+                                                               limits: [window("all", .fiveHour, 50, hours: -1), window("all", .other("window_43200m"), 5)]))
+    check(one.groups().map(\.title) == [nil] && one.groups()[0].limits.map(\.name) == ["5-hour", "30-day"] && one.groups()[0].limits[0].p == nil && one.worst == nil,
+          "one group has no header; a window past its reset has no number (\(one.groups()[0].limits.map(\.name)))")
+    check(ToolProfileCard.slots(one).count == 2 && ToolProfileCard.slots(row { _ in }).count == 0, "one group's bars stand level with the Claude cards'; sections are their own")
+    func said(_ r: ToolRow) -> ToolCardValue { r.card(design: .segments, timeGone: .mark, badge: .standard, providers: 2) }
+    check(said(ToolRow(entry: codex())).note == "No Codex sessions found yet" && said(ToolRow(entry: codex())).problem == nil
+          && said(ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "error", problem: "Codex gave no reading"))).note == "No Codex sessions found yet",
+          "Codex with no session yet: said calmly, no problem")
+    let failed = said(ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "error", updatedAt: now,
+                                                                      limits: [window("all", .fiveHour, 1)], creditsRemaining: 12.5, problem: "Codex gave no reading")))
+    check(failed.problem == "Last refresh failed: Codex gave no reading" && failed.groups.count == 1 && failed.credits == "\(12.5.formatted()) left" && failed.terminal
+          && failed.measured?.hasPrefix("Measured ") == true, "a failed read keeps the last numbers, says so, and shows the credits left")
+    check(said(ToolRow(entry: agy())).asksConsent && said(ToolRow(entry: agy())).groups.isEmpty && !said(ToolRow(entry: agy())).terminal, "Antigravity not allowed: the card asks, and shows no number")
+    let later = said(ToolRow(entry: ToolProfileEntry(id: "tool-later", provider: .unsupported("future-ai"), name: "Later", label: "LTR")))
+    check(later.kind == .unsupported && later.note?.contains("can't read future-ai") == true && !later.asksConsent && !later.terminal, "a program this version doesn't know: a calm card")
+
+    // the card's two keys, as the app wires them: tools.json is written and the agent told; nothing runs here
+    keep([agy()]); try! Store.save([ann]); model.reload()
+    var told = 0
+    model.toolsWritten = { told += 1 }
+    var wired = actions
+    wired.toolAllow = { check(model.allowReading($0.entry.id) == nil, "saved") }
+    wired.toolDisable = { check(model.disableTool($0.entry.id) == nil, "saved") }
+    _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber, with: "AXEnhancedUserInterface")
+    func press(_ title: String) {
+        guard let tool = model.tools.first else { check(false, "no tool card to press \(title) on"); return }
+        let host = NSHostingView(rootView: ToolProfileCard(row: tool, actions: wired).frame(width: 340).face(.std))
+        host.frame = CGRect(x: 0, y: 0, width: 340, height: 500)
+        let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        w.contentView = host
+        host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        func read(_ o: NSObject, _ name: String) -> Any? { o.responds(to: NSSelectorFromString(name)) ? o.value(forKey: name) : nil }
+        func find(_ e: Any) -> NSObject? {
+            guard let o = e as? NSObject else { return nil }
+            if read(o, "accessibilityRole") as? String == "AXButton", [read(o, "accessibilityLabel") as? String, read(o, "accessibilityTitle") as? String].contains(title) { return o }
+            return ((read(o, "accessibilityChildren") as? [Any]) ?? []).lazy.compactMap(find).first
+        }
+        let key = find(host)
+        check(key != nil, "the card has \(title)")
+        _ = key?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        w.contentView = nil
+    }
+    press("Enable reading")
+    check((try? store.load())?.profiles.map(\.probeConsent) == [true] && told == 1 && model.tools.first?.asksConsent == false, "Enable reading: allowed in tools.json, the agent told (\(told))")
+    check(!pump(0.5) { fm.fileExists(atPath: agyRan) } && (try? store.loadStatus(for: "tool-agy")) == nil, "…and agy isn't run here, nor any reading written")
+    keep([agy()]); model.reload()
+    press("Disable")
+    check((try? store.load())?.profiles.map(\.enabled) == [false] && told == 2 && model.tools.isEmpty, "Disable: off in tools.json, the agent told, the card gone (\(told))")
+    check(!fm.fileExists(atPath: agyRan), "…agy never run")
+
+    // Codex in Terminal: the folder reaches Codex whole, whatever is in its name, and nothing in it runs
+    let odd = home + "/odd codex \"two\" 'one' $(touch pwned-a) `touch pwned-b`; touch pwned-c"
+    put(odd + "/sessions/rollout.jsonl", "")
+    let scripts = home + "/terminal-scripts", bin = home + "/fake-bin", got = home + "/codex-home-got"
+    try! fm.createDirectory(atPath: scripts, withIntermediateDirectories: true)
+    put(bin + "/codex", "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"\(got)\"\n")
+    check(chmod(bin + "/codex", 0o700) == 0, "a stand-in codex")
+    final class Opened: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: [String] = []
+        func add(_ s: String) { lock.lock(); defer { lock.unlock() }; held.append(s) }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return held }
+    }
+    let seen = Opened(), gone = Opened(), keepTerminal = ClaudeCLI.openTerminal, keepGone = ClaudeLogin.goneSeam
+    ClaudeCLI.openTerminal = { seen.add($0.path); return true }
+    ClaudeLogin.goneSeam = { gone.add($0) }
+    Launcher.openCodex(codex { $0.folder = odd }, scripts: scripts)
+    check(pump { seen.all.count == 1 }, "a press opens Terminal once")
+    let script = seen.all.first ?? ""
+    let run = Process()
+    run.executableURL = URL(fileURLWithPath: "/bin/zsh"); run.arguments = ["-f", script]
+    run.environment = ["HOME": home, "PATH": bin + ":/usr/bin:/bin"]
+    do { try run.run(); run.waitUntilExit() } catch { check(false, "the script runs (\(error))") }
+    check(run.terminationStatus == 0 && (try? String(contentsOfFile: got, encoding: .utf8)) == odd, "CODEX_HOME is the folder, byte for byte")
+    check(["pwned-a", "pwned-b", "pwned-c"].allSatisfy { !fm.fileExists(atPath: home + "/" + $0) }, "…and nothing in its name was run")
+    Launcher.openCodex(codex { $0.folder = home + "/not there" }, scripts: scripts)
+    check(pump { gone.all.count == 1 } && seen.all.count == 1, "a folder that is gone: said, and no Terminal (\(gone.all))")
+    ClaudeCLI.openTerminal = keepTerminal; ClaudeLogin.goneSeam = keepGone
+    keep([]); try! Store.save([])
+}
+
 print("profiles: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

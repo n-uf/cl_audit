@@ -151,7 +151,6 @@ enum AgentTrash {
         _ = AppTrash.waited {
             await DataRemoval([.init("the agent's own writers") {
                 await SharedReadings.live?.close()
-                await OtherProducts.shared.close()
                 await ToolService.shared.close()
             }]).run(gate: AppGate.writers)
         }

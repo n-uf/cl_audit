@@ -90,6 +90,18 @@ enum Launcher {
         }
     }
 
+    /// A Codex card's Terminal key, on a person's click alone: Codex in Terminal with CODEX_HOME set to the profile's folder. The folder
+    /// is checked and single-quoted in an owner-only script (ToolTerminalLaunch); it is on no command line. Off the main thread.
+    static func openCodex(_ tool: ToolProfileEntry, scripts: String = ToolTerminalLaunch.defaultScriptDirectory()) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let launch = try? ToolTerminalLaunch.prepareAndWrite(for: tool, scriptDirectory: scripts) else {
+                ClaudeLogin.tellGone("Codex wasn't started: its folder isn't there, or isn't safe to use.")
+                return
+            }
+            if !ClaudeCLI.openTerminal(URL(fileURLWithPath: launch.scriptPath)) { ClaudeLogin.tellGone("Terminal didn't open.") }
+        }
+    }
+
     /// The Terminal key's script, line by line: plain `claude` in the shell's place, on the folder.
     static func terminalLines(_ account: Account, claude: String) -> [String] {
         let q = SignInScript.q
