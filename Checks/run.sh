@@ -209,7 +209,7 @@ else
   # the programs' own temporary folder: the guard closes the account's shared one, where the live app writes
   temp="$(cd "$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)" && pwd -P)" || exit 1
   suite_temp="$temp/cl_audit-checks-$$"
-  mkdir -p "$suite_temp" || exit 1
+  mkdir -p "$suite_temp" && chmod 700 "$suite_temp" || exit 1
 fi
 # guard_for PART: sets `guard` to what that part's program is started with (nothing: it runs unguarded, and why is said)
 guard_for() {
@@ -377,7 +377,8 @@ fresh_home() {
   [[ -n "$HOME" && "$1" != "$HOME" ]] || { echo "refusing: home is the real home" >&2; exit 2; }
   # (never emptied with an image still mounted in it, which a run that was killed leaves)
   images_let_go "$1" || { echo "refusing: an image is still attached in $1" >&2; exit 1; }
-  rm -rf "$1"; mkdir -p "$1"
+  # (the owner's alone whatever the umask is: the app refuses a folder the group can write to)
+  rm -rf "$1"; mkdir -p "$1"; chmod 700 "$1"
 }
 
 # The checks' preference domains land in the real ~/Library/Preferences whatever CFFIXED_USER_HOME says (cfprefsd writes

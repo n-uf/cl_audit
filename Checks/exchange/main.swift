@@ -34,6 +34,15 @@ func off<T>(_ work: @escaping () async -> T) -> T { Uninstall.waited(work) }
     return ok()
 }
 func mode(_ p: String) -> Int { ((try? fm.attributesOfItem(atPath: p))?[.posixPermissions] as? Int) ?? -1 }
+/// Makes `dir`, and every folder above it inside the throwaway home, the owner's alone whatever the umask is: a
+/// tool's folder that the group can write to is refused.
+func keepPrivate(_ dir: String) {
+    var d = dir
+    while d.hasPrefix(home + "/") {
+        guard chmod(d, 0o700) == 0 else { fatalError("chmod 0700 failed: \(d)") }
+        d = (d as NSString).deletingLastPathComponent
+    }
+}
 func object(_ url: URL) -> [String: Any] { (try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
 func uuid(_ n: Int) -> String { String(format: "00000000-0000-4000-8000-%012d", n) }
 func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
@@ -45,6 +54,7 @@ let seat = Seat(account: uuid(1), organization: uuid(2), email: address), team =
 let folder = home + "/.claude-work", authFolder = AuthFolder(path: folder)
 func signIn(_ s: Seat, _ dir: String = folder) {
     try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    keepPrivate(dir)
     let j: [String: Any] = ["oauthAccount": ["accountUuid": s.account, "organizationUuid": s.organization ?? "", "emailAddress": s.email ?? "", "organizationName": workshop]]
     try! JSONSerialization.data(withJSONObject: j).write(to: URL(fileURLWithPath: dir + "/.claude.json"))
 }
@@ -106,7 +116,7 @@ let mine = Sharer(owner, peers: [quick, cli])
 let other = Sharer(quick)
 let key = off { await mine.shared.seatKey(seat) }!
 func file(_ root: URL, _ k: SeatKey = key) -> URL { root.appendingPathComponent("readings/v2/claude/\(k.rawValue).json") }
-func clear() { for u in [owner.appendingPathComponent("readings"), quick, cli] { try? fm.removeItem(at: u) }; try? fm.createDirectory(at: owner, withIntermediateDirectories: true) }
+func clear() { for u in [owner.appendingPathComponent("readings"), quick, cli] { try? fm.removeItem(at: u) }; try? fm.createDirectory(at: owner, withIntermediateDirectories: true); keepPrivate(owner.path) }
 
 // MARK: 1. seats, names and folders
 do {
@@ -710,7 +720,9 @@ do {
     func collect(_ h: String) -> Bool { off { await tools(h).collectNow() } }
     func rows(_ h: String) -> [OtherProduct] { off { await tools(h).rowsNow() } }
     func make(_ path: String, _ text: String, mode m: Int = 0o600) {
-        try! fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let dir = (path as NSString).deletingLastPathComponent
+        try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        keepPrivate(dir)
         try! Data(text.utf8).write(to: URL(fileURLWithPath: path)); try! fm.setAttributes([.posixPermissions: m], ofItemAtPath: path)
     }
     let claudeOnly = home + "/only-claude"
@@ -770,15 +782,24 @@ do {
         var all: [ToolService.Alert] { lock.lock(); defer { lock.unlock() }; return held }
     }
     func make(_ path: String, _ text: String, mode m: Int = 0o600) {
-        try! fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let dir = (path as NSString).deletingLastPathComponent
+        try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        keepPrivate(dir)
         try! Data(text.utf8).write(to: URL(fileURLWithPath: path)); try! fm.setAttributes([.posixPermissions: m], ofItemAtPath: path)
     }
     var suites: [String] = []
+    /// Changes a service's first tool profile; with none there, the check fails instead of the program trapping.
+    func editFirst(_ service: ToolService, line: Int = #line, _ change: (inout ToolProfileEntry) -> Void) {
+        var found = false
+        try! service.store.edit { if !$0.profiles.isEmpty { change(&$0.profiles[0]); found = true } }
+        check(found, "a tool profile to change", line: line)
+    }
     /// A Mac of its own: a home, a data folder, and what the old card had been told.
     func mac(_ name: String, choice: String? = nil, clock: (@Sendable () -> Date)? = nil) -> (home: String, owner: URL, sent: Sent, service: ToolService, defaults: UserDefaults) {
         let h = home + "/tool-macs/\(name)", own = URL(fileURLWithPath: h + "/data")
         try? fm.removeItem(atPath: h)
         try! fm.createDirectory(atPath: h, withIntermediateDirectories: true)
+        keepPrivate(h)
         let suite = "cl-audit-exchange-service-\(name)-\(getpid())", d = UserDefaults(suiteName: suite)!, sent = Sent()
         suites.append(suite)
         if let choice { d.set(choice, forKey: ToolService.legacyAntigravityKey) }
@@ -851,10 +872,10 @@ do {
           "…which starts nothing and writes nothing, asked by a person too (\(denied))")
     off { await unasked.service.applyLegacyAntigravity(shown: true) }
     check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [true] && runs(unasked.home) == 0, "Show limits on the card: consent, kept on the profile")
-    try! unasked.service.store.edit { $0.profiles[0].enabled = false }
+    editFirst(unasked.service) { $0.enabled = false }
     check(off { await unasked.service.collectDue() } == [.denied(profileID: "tool-antigravity-default", reason: .disabled)]
           && runs(unasked.home) == 0 && !fm.fileExists(atPath: unasked.service.store.statusDirectoryURL.path), "turned off: nothing is started or written")
-    try! unasked.service.store.edit { $0.profiles[0].enabled = true }
+    editFirst(unasked.service) { $0.enabled = true }
     off { await unasked.service.applyLegacyAntigravity(shown: false) }
     check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [false], "Stop takes the consent back")
 
@@ -868,7 +889,7 @@ do {
     agy(asked.home)
     check(off { await asked.service.migrateOnce() } && (try? asked.service.store.load())?.profiles.map(\.probeConsent) == [true] && runs(asked.home) == 0,
           "shown on the old card: consent carries over, and making the profile starts nothing")
-    try! asked.service.store.edit { $0.profiles[0].notify = true }
+    editFirst(asked.service) { $0.notify = true }
     let first = records(off { await asked.service.collectDue() })
     check(runs(asked.home) == 1 && first.first?.limits.map(\.group).sorted() == ["group:claude-gpt", "group:gemini"], "due: its command runs once (\(first.first?.limits ?? []))")
     check(asked.sent.all.map(\.title) == ["Antigravity · Gemini: 5-hour limit at 95%"] && asked.sent.all.first?.thread == "tool-antigravity-default",
