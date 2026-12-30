@@ -51,6 +51,7 @@ enum ToolProfilesCheckMain {
         testFolderRulesAndDuplicates()
         testToolOrderPlacement()
         testNewToolDraft()
+        testMenuBarLookField()
 
         let (passed, failed) = tally.withLock { $0 }
         print("tool_profiles_check: \(passed) passed, \(failed) failed")
@@ -1144,6 +1145,24 @@ enum ToolProfilesCheckMain {
         check(placed([cB, cA, tX], [x], claude).map(\.position) == [.end], "Claude profiles swapped, the tool last")
         check(placed([tY, tX], [x, y], []).map(\.id) == ["y", "x"], "with no Claude profile: the file's order")
         check(placed([tY, tX], [x, y], []).map(\.position) == [.end, .end], "…with nothing placed at the start")
+    }
+
+    // MARK: 15. The menu bar icon's look in tools.json
+
+    static func testMenuBarLookField() {
+        withTempDir { dir in
+            let store = ToolProfilesStore(baseFolder: dir)
+            try store.save(ToolProfilesDocument(profiles: [ToolProfileEntry(id: "tool-x", provider: .codex, name: "X", label: "X")]))
+            func written() throws -> String { String(decoding: try Data(contentsOf: store.toolsURL), as: UTF8.self) }
+            check(try store.load().profiles.first?.menuBarLookJSON == nil && !written().contains("menuBarLook"), "no look: none written")
+            let look = ToolJSONValue.object(["style": .string("ring"), "later": .int(3)])
+            try store.edit { $0.profiles[0].menuBarLookJSON = look }
+            check(try store.load().profiles.first?.menuBarLookJSON == look, "a look, with a field of a newer version, round-trips")
+            try store.edit { $0.profiles[0].name = "Y" }
+            check(try store.load().profiles.first?.menuBarLookJSON == look, "…and another edit keeps it")
+            try store.edit { $0.profiles[0].menuBarLookJSON = nil }
+            check(try !written().contains("menuBarLook"), "…and none is written once it is gone")
+        }
     }
 
     // MARK: 14. A tool profile being added

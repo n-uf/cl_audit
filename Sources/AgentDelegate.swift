@@ -28,6 +28,7 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
     private var discoverTimer: Timer?
     private var signInWatch: SignInFiles?
     private var menuBar: MenuBarItems?                  // the profiles' menu bar icons (MenuBarItems.swift)
+    private var toolIcons: ToolMenuBar?                 // the Codex and Antigravity profiles' among them (ToolMenuBar.swift)
     var dockPanels: DockIconPanels?                     // the Dock icons' panels, asked for by their apps (DockIconPanel.swift)
     private var capacityWidget: CapacityWidgetWriter?   // the Capacity widget's file (CapacityWidgetWriter.swift)
     private lazy var claudeUpdates = ClaudeUpdateWatch(defaults: defaults)   // reopens windows an update closed
@@ -94,16 +95,10 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.refresh(id) }
         })
         // the other AI tools' profiles (ToolService): made once, from files alone, then read as each is due (tick); what another
-        // program wrote of them is taken in at once
+        // program wrote of them is taken in at once, and their menu bar icons show what any program wrote, this one too
         observers.append(dn.addObserver(forName: ToolService.changed, object: nil, queue: .main) { [weak self] note in
             let own = note.object as? String == "\(Darwin.getpid())"
-            MainActor.assumeIsolated {
-                guard let self, !self.away, !own else { return }
-                Task {
-                    await ToolService.shared.reload()
-                    await ToolService.shared.collectDue()
-                }
-            }
+            MainActor.assumeIsolated { self?.toolsChanged(own: own) }
         })
         Task {
             await ToolService.shared.migrateOnce()
@@ -121,6 +116,9 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
         // carries over once
         MenuBarLegacy.carryOver()
         menuBar = MenuBarItems(profiles: { [weak self] in self?.menuBarProfiles() ?? [] }, refresh: { [weak self] id in self?.refresh(id) })
+        let tools = ToolMenuBar(store: ToolService.shared.store, refresh: { [weak self] id in self?.refresh(id) })
+        toolIcons = tools
+        menuBar?.extras = tools.extras
         dockPanels = DockIconPanels(away: { [weak self] in self?.away ?? true })
         // what cl_audit's own quick chat left behind: once, the empty folders go to the Trash (OldQuickChats)
         let entries = Store.load()
@@ -215,6 +213,19 @@ final class AgentDelegate: NSObject, NSApplicationDelegate {
             }
         })
         cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in Cleanup.runSoon("every 6 hours") }
+    }
+
+    /// tools.json or a tool's reading was written (`own`: by this program, a round of readings): the icons are drawn again and the
+    /// mark says which are up (Settings' switch waits for it); another program's write is read in too.
+    func toolsChanged(own: Bool) {
+        guard !away else { return }
+        menuBar?.update()
+        beat()
+        guard !own else { return }
+        Task {
+            await ToolService.shared.reload()
+            await ToolService.shared.collectDue()
+        }
     }
 
     // MARK: listening (the lease and the socket)

@@ -24,8 +24,13 @@ public struct MenuBarCardValue: Equatable {
     public var styles: [LookOption], colours: [LookOption], whenFulls: [LookOption]
     /// The one choice of When full there is with these colours (a full limit can't turn crimson in the system's); nil: any.
     public var countdownOnly: String?
-    public init(on: Bool, look: MenuBarChoices, styles: [LookOption], colours: [LookOption], whenFulls: [LookOption], countdownOnly: String?) {
+    /// What the card says about the icon and its menu: a Claude profile's unless another is given.
+    public var info: String
+    public static let claudeInfo = "An icon for this profile in the menu bar, like its Dock icon: drawn by the cl_audit agent, so it works with or without the Dock icon. Its menu has the limits, Open Claude window, Refresh now and Profile settings. The icons stand in the order of the profiles in Settings, left to right, and that order wins over a ⌘-drag in the menu bar."
+    public init(on: Bool, look: MenuBarChoices, styles: [LookOption], colours: [LookOption], whenFulls: [LookOption], countdownOnly: String?,
+                info: String = MenuBarCardValue.claudeInfo) {
         self.on = on; self.look = look; self.styles = styles; self.colours = colours; self.whenFulls = whenFulls; self.countdownOnly = countdownOnly
+        self.info = info
     }
 }
 
@@ -49,6 +54,8 @@ public struct MenuBarCard: View {
         self._owner = StateObject(wrappedValue: owner()); self.value = value; self.dark = dark; self.glyph = glyph
         self.setOn = setOn; self.progress = progress; self.choose = choose
     }
+
+    nonisolated static let title = "Menu bar"
 
     /// The previews: the profile as its limits fill up.
     static let lane: [(title: String, five: Double?, week: Double?, full: String?)] =
@@ -88,7 +95,7 @@ public struct MenuBarCard: View {
 
     public var body: some View {
         let dark = self.dark(owner)
-        SCard(title: "Menu bar", info: "An icon for this profile in the menu bar, like its Dock icon: drawn by the cl_audit agent, so it works with or without the Dock icon. Its menu has the limits, Open Claude window, Refresh now and Profile settings. The icons stand in the order of the profiles in Settings, left to right, and that order wins over a ⌘-drag in the menu bar.") {
+        SCard(title: Self.title, info: value.info) {
             SRow(label: "In the menu bar", info: "On: an icon for this profile in the menu bar. Off: none; the usage is read either way.", first: true) {
                 SSwitch(isOn: Binding(get: { value.on }, set: { setOn($0) }), on: "shows the usage", off: "no icon",
                         progress: progress)

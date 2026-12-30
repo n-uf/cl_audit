@@ -8,6 +8,13 @@ the notes before updating.
 
 ## Unreleased
 
+- **Codex and Antigravity profiles in the menu bar**: **In the menu bar** on a tool's page (off until you switch it on) puts its
+  icon among the Claude profiles', in the one order and with the same looks. Its menu has the limits by group, the credits,
+  **Open Terminal** (Codex), **Refresh now**, **Dashboard** and **Settings…**. cl_audit's Dock menu lists these profiles with
+  Claude's, and someone with only these tools is no longer offered **Set up cl_audit…** there. Their 5-hour and weekly percents
+  are kept in the limit history, and removing a profile removes its history.
+- **The data folder stays yours alone**: cl_audit sets its folder to owner-only whenever it writes there, also when it was
+  started with a looser umask.
 - **Codex and Antigravity profiles on the Dashboard and in the launcher**: each has its own card in the grid of Claude's, a key in
   the top strip and a row in the launcher, in the one order you can drag. Antigravity's card shows its limits by group (Gemini, Claude
   and GPT) and asks **Enable reading** or **Disable** before anything runs `agy`; a Codex card shows its credits and opens Codex in

@@ -1047,7 +1047,19 @@ MainActor.assumeIsolated {
             var f = ToolProfileSettingsValue.Surfaces()
             if antigravity { f.compact = ""; f.compactChoices = [ChoiceOption(id: "", title: "Worst across visible groups")] }
             v.surfaces = f
+            v.menuBar = true
             return v
+        }
+        @Published var icon = false
+        var iconCard: MenuBarCard {
+            MenuBarCard(owner: LiveOwner(self),
+                        value: MenuBarCardValue(on: icon, look: MenuBarChoices(style: "bars", colours: "levels", whenFull: "countdown", label: false),
+                                                styles: [LookOption(id: "bars", title: "Two bars"), LookOption(id: "ring", title: "Ring")],
+                                                colours: [LookOption(id: "levels", title: "Levels"), LookOption(id: "system", title: "System")],
+                                                whenFulls: [LookOption(id: "countdown", title: "Countdown"), LookOption(id: "red", title: "Crimson only")],
+                                                countdownOnly: nil, info: "An icon for this profile in the menu bar."),
+                        dark: { _ in true }, glyph: { _, _, _, _, _ in NSImage(size: NSSize(width: 20, height: 14)) },
+                        setOn: { self.icon = $0 }, progress: { _, _ in .done }, choose: { _ in })
         }
     }
     struct ToolPage: View {
@@ -1058,13 +1070,13 @@ MainActor.assumeIsolated {
             actions.setConsent = { tool.consent = $0 }
             actions.setEnabled = { tool.enabled = $0 }
             actions.setNotify = { tool.notify = $0 }
-            return ToolProfileSettings(live: LiveValue([tool]) { tool.value }, actions: actions, width: width)
+            return ToolProfileSettings(live: LiveValue([tool]) { tool.value }, actions: actions, width: width, menuBar: { tool.iconCard })
                 .padding(8).frame(width: width + 16, alignment: .topLeading).background(ChassisBackground())
         }
     }
     let claudeCards = ["Claude Code", "Claude window", "Waiting on you", "Sessions", "Fable", "Capacity/Billing", "Stats"]
-    check(Tool(.codex).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces"]
-          && Tool(.antigravity).value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display"]
+    check(Tool(.codex).value.cardTitles == ["Profile", "Codex", "Alerts", "Surfaces", "Menu bar"]
+          && Tool(.antigravity).value.cardTitles == ["Profile", "Antigravity", "Alerts", "Compact display", "Menu bar"]
           && claudeCards.allSatisfy { card in !Tool(.codex).value.cardTitles.contains(card) && !Tool(.antigravity).value.cardTitles.contains(card) },
           "a tool's page has its own cards and none of Claude's")
     func on(_ host: NSView, _ name: String) -> (name: String, object: NSObject, frame: CGRect)? { elements(host).first { $0.name == name } }
@@ -1111,6 +1123,71 @@ MainActor.assumeIsolated {
                   "tool page, \(Int(width)) pt: after \(control), no control moves (done \(done()), \(moved.prefix(4)), \(height) → \(host.fittingSize.height))")
         }
         w.contentView = nil
+    }
+    // the Menu bar card, the page's last: switched on it unfolds below its switch, and nothing above moves
+    for width in [CGFloat(340), 460, 1100] {
+        let tool = Tool(.antigravity)
+        tool.consent = true
+        var cut: [CutLabel] = []
+        // (held at the top of its window: centred, it would all move by half of what unfolds)
+        let (w, host) = window(ToolPage(tool: tool, width: width).face(.std).collectingCutLabels(edges: true) { cut = $0 }
+                                   .frame(height: 2600, alignment: .top), CGSize(width: width + 16, height: 2600))
+        settle(host)
+        let first = elements(host)
+        _ = on(host, "In the menu bar")?.object.perform(presses)
+        settle(host); settle(host)
+        let now = elements(host)
+        func places(_ l: [(name: String, object: NSObject, frame: CGRect)]) -> [String: [CGRect]] { Dictionary(grouping: l, by: \.name).mapValues { $0.map(\.frame) } }
+        let was = places(first), here = places(now)
+        let moved = was.filter { name, frames in
+            guard name != "In the menu bar", let same = here[name], same.count == frames.count else { return name != "In the menu bar" }
+            return zip(frames, same).contains { a, b in abs(a.minX - b.minX) > 0.5 || abs(a.maxY - b.maxY) > 0.5 || abs(a.width - b.width) > 0.5 }
+        }
+        let switched = (was["In the menu bar"]?.first, here["In the menu bar"]?.first)
+        check(tool.icon && moved.isEmpty && now.count > first.count && switched.0 != nil
+              && abs((switched.0?.minX ?? 0) - (switched.1?.minX ?? 9)) <= 0.5 && abs((switched.0?.maxY ?? 0) - (switched.1?.maxY ?? 9)) <= 0.5,
+              "tool page, \(Int(width)) pt: the menu bar switched on unfolds below, no control above moves (on \(tool.icon), \(moved.prefix(4)), \(switched))")
+        check(cut.isEmpty, "tool page, \(Int(width)) pt, with its menu bar card open: no label is cut (\(cut))")
+        picture(host, .std, "tool-menubar-card-\(Int(width))")
+        w.contentView = nil
+    }
+    // the row at the top of a tool's menu in the menu bar, light and dark
+    do {
+        let now = Date()
+        func line(_ name: String, _ id: String, _ p: Double, _ window: TimeInterval, _ resets: String, stale: Bool = false) -> ToolMenuRowValue.Line {
+            .init(limit: Limit(id: id, title: name, name: name, p: p, resets: now.addingTimeInterval(window / 2), window: window, stale: stale), resets: resets)
+        }
+        var codex = ToolMenuRowValue()
+        codex.title = "Codex"; codex.light = .systemTeal; codex.readAt = "Updated 14:02 · 12 min ago"; codex.credits = "4 left"
+        codex.groups = [.init(id: "all", title: nil, lines: [line("5-hour", "5h", 38, 5 * 3600, "in 2h 5m"), line("Week", "wk", 71, 7 * 86400, "in 2d 2h")])]
+        var agy = ToolMenuRowValue()
+        agy.title = "Antigravity Workstation Laptop"; agy.light = .systemBlue; agy.full = "Week full · 5-hour too · in 6d 23h"
+        agy.groups = [.init(id: "group:gemini", title: "Gemini", lines: [line("5-hour", "5h", 100, 5 * 3600, "back at 15:28"), line("Week", "wk", 100, 7 * 86400, "back Thu 09:40")]),
+                      .init(id: "group:claude-gpt", title: "Claude and GPT", lines: [line("5-hour", "5h", 40, 5 * 3600, "in 4h 59m"), line("Week", "wk", 96, 7 * 86400, "in 6d 23h")])]
+        var old = codex
+        old.title = "Codex Work"; old.readAt = nil; old.oldAge = "2 h 10 min old"; old.problem = "Last refresh failed: Codex gave no reading (unreadable)"
+        old.groups = [.init(id: "all", title: nil, lines: [line("30-day", "window_43200m", 12, 30 * 86400, "in 21d 4h", stale: true)])]
+        var asks = ToolMenuRowValue()
+        asks.title = "Antigravity"; asks.note = "Consent needed in Settings"
+        var empty = ToolMenuRowValue()
+        empty.title = "Codex"; empty.light = .systemTeal; empty.note = "No sessions yet"
+        for (name, v) in [("codex", codex), ("antigravity-full", agy), ("old", old), ("consent", asks), ("empty", empty)] {
+            for face in [Face.silver, .std] {
+                var cut: [CutLabel] = []
+                let back = face == .silver ? Color(white: 0.93) : Color(white: 0.17)
+                let row = ToolMenuRow(value: v).background(back).environment(\.colorScheme, face == .silver ? .light : .dark).collectingCutLabels(edges: true) { cut = $0 }
+                let (w, host) = window(row, CGSize(width: 330, height: 400))
+                host.appearance = NSAppearance(named: face == .silver ? .aqua : .darkAqua)
+                host.setFrameSize(host.fittingSize)
+                settle(host)
+                check(cut.isEmpty && abs(host.fittingSize.width - 330) <= 0.5, "tool menu row, \(name), \(face.rawValue): 330 pt wide, no label cut (\(cut), \(host.fittingSize))")
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("toolmenu-\(name)-\(face == .silver ? "light" : "dark").png"))
+                }
+                w.contentView = nil
+            }
+        }
     }
 
     final class Adding: ObservableObject {

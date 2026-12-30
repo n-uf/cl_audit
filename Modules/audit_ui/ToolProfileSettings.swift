@@ -40,7 +40,7 @@ public struct ToolProfileSettingsValue: Equatable {
     public struct Surfaces: Equatable {
         /// What a compact place shows, for a program with more than one limit group; nil: it has one.
         public var compact: String?, compactChoices: [ChoiceOption] = []
-        public var dockIcon = false, menuBar = false
+        public var dockIcon = false
         public init() {}
     }
 
@@ -52,12 +52,14 @@ public struct ToolProfileSettingsValue: Equatable {
     public var source: Source?
     public var alerts: Alerts?
     public var surfaces: Surfaces?
+    /// The program's profiles may have a menu bar icon: the page ends with the Menu bar card.
+    public var menuBar = false
     public init() {}
 
     /// The titles of the cards the page has, in order.
     public var cardTitles: [String] {
         [ToolProfileSettingsPage.profileTitle, source?.title, alerts.map { _ in ToolProfileSettingsPage.alertsTitle },
-         surfaces.map { ToolProfileSettingsPage.surfacesTitle($0) }].compactMap { $0 }
+         surfaces.map { ToolProfileSettingsPage.surfacesTitle($0) }, menuBar ? MenuBarCard.title : nil].compactMap { $0 }
     }
 }
 
@@ -76,6 +78,7 @@ public struct ToolProfileSettingsActions {
     public var setNotify: (Bool) -> Void = { _ in }, setNotifyPercent: (Int) -> Void = { _ in }, setNotifyBack: (Bool) -> Void = { _ in }
     public var setCompact: (String) -> Void = { _ in }
     public var setDockIcon: (Bool) -> Void = { _ in }, setMenuBar: (Bool) -> Void = { _ in }
+    public var setMenuBarLook: (MenuBarChoices) -> Void = { _ in }
     public init() {}
 }
 
@@ -83,12 +86,18 @@ public struct ToolProfileSettings: View {
     @ObservedObject var live: LiveValue<ToolProfileSettingsValue>
     let actions: ToolProfileSettingsActions
     let width: CGFloat
+    /// The Menu bar card as the profile is now; nil: none.
+    let menuBar: () -> MenuBarCard?
 
-    public init(live: LiveValue<ToolProfileSettingsValue>, actions: ToolProfileSettingsActions, width: CGFloat) {
-        self.live = live; self.actions = actions; self.width = width
+    public init(live: LiveValue<ToolProfileSettingsValue>, actions: ToolProfileSettingsActions, width: CGFloat,
+                menuBar: @escaping () -> MenuBarCard? = { nil }) {
+        self.live = live; self.actions = actions; self.width = width; self.menuBar = menuBar
     }
 
-    public var body: some View { ToolProfileSettingsPage(v: live.value, actions: actions, width: width) }
+    public var body: some View {
+        let v = live.value
+        return ToolProfileSettingsPage(v: v, actions: actions, width: width, menuBar: v.menuBar ? menuBar() : nil)
+    }
 }
 
 /// The 48 pt preview of a badge: the badge itself, larger, with room for the corner marker.
@@ -137,6 +146,7 @@ struct ToolProfileSettingsPage: View {
     let v: ToolProfileSettingsValue
     let actions: ToolProfileSettingsActions
     let width: CGFloat
+    var menuBar: MenuBarCard? = nil
     @Environment(\.face) private var face
 
     nonisolated static let profileTitle = "Profile", alertsTitle = "Alerts"
@@ -151,7 +161,9 @@ struct ToolProfileSettingsPage: View {
         if let s = v.source { first.append(AnyView(sourceCard(s))) }
         let alerts = v.alerts.map { AnyView(alertsCard($0).resting($0.resting)) }
         let surfaces = v.surfaces.map { AnyView(surfacesCard($0).resting(!v.enabled)) }
-        let rest = [alerts, surfaces].compactMap { $0 }
+        // (last: what it unfolds when switched on is below its switch, so nothing above it moves)
+        let icon = menuBar.map { card in AnyView(card.resting(!v.enabled).modifier(SmoothChange(value: card.value.on))) }
+        let rest = [alerts, surfaces, icon].compactMap { $0 }
         let groups = [first] + rest.map { [$0] }
         return SettingsColumns(width: width, groups: groups, two: rest.isEmpty ? groups : [first, rest])
     }
@@ -307,11 +319,7 @@ struct ToolProfileSettingsPage: View {
             SRow(label: "Dock icon", info: "A Dock icon showing this profile's usage.", first: s.compact == nil) {
                 SSwitch(isOn: Binding(get: { s.dockIcon }, set: { actions.setDockIcon($0) }), on: "shows the usage", off: "no Dock icon")
             }
-            SRow(label: "Menu bar", info: "A menu bar icon showing this profile's usage.") {
-                SSwitch(isOn: Binding(get: { s.menuBar }, set: { actions.setMenuBar($0) }), on: "shows the usage", off: "no icon")
-            }
-            SRowLine(text: s.compact == nil ? "Saved for this profile. Tool profiles have no Dock or menu bar icons yet."
-                     : "Saved for this profile. The launcher shows the compact display; tool profiles have no Dock or menu bar icons yet.")
+            SRowLine(text: "Dock icon: saved for this profile; tool profiles have no Dock icons yet.")
         }
     }
 }

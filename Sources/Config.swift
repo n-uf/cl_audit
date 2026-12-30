@@ -5,6 +5,7 @@
 //   ~/Library/Application Support/usage-n-uf/status/<id>.json what each icon last saw (no secrets)
 //   ~/Library/Application Support/usage-n-uf/public-summaries/ what the widget may read of them (PublicSummaries.swift)
 
+import Darwin
 import Foundation
 import os
 import ProfileCore
@@ -22,6 +23,16 @@ enum Store {
     static let statusChanged = AppPlaces.statusChanged
 
     static var exists: Bool { FileManager.default.fileExists(atPath: configURL.path) }
+
+    /// The data folder, made owner only (0700), and set so when it is there already: a process started under a umask of 002 would
+    /// otherwise leave it group-writable. The mode is set through a descriptor that follows no link.
+    static func makeFolder() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fd = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        _ = Darwin.fchmod(fd, 0o700)
+        _ = Darwin.close(fd)
+    }
 
     static func load() -> [AccountEntry] { loadChecked() ?? [] }
 
@@ -241,7 +252,7 @@ enum Store {
     /// can't be opened, or another held it for `lockWait`) nothing is read, changed or written: it throws (FileLock.Refused).
     @discardableResult
     static func edit(_ change: ([AccountEntry]) -> [AccountEntry]) throws -> [AccountEntry] {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try makeFolder()
         let lock: FileLock
         do { lock = try FileLock(folder.appendingPathComponent("accounts.lock"), wait: lockWait, every: 0.02) }
         catch {
@@ -454,6 +465,7 @@ enum Store {
     /// of this user that reads them: docs/contract/usage-file.md.)
     static func writeStatus(_ id: String, _ s: StatusRecord) -> Data? {
         guard let data = StatusCodec.encode(s) else { return nil }
+        try? makeFolder()
         try? FileManager.default.createDirectory(at: statusFolder, withIntermediateDirectories: true)
         // the numbers of the account the profile was on, kept once when another account's take their place, so a switch
         // can still remember its last week (FolderRules.noteAccounts)

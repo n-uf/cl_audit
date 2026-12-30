@@ -166,6 +166,7 @@ extension SettingsModel {
         guard let entry = tool(id) else { return }
         let key = ToolKeys.key(id), before = stripIDs, wasOpen = selection == key
         guard writeTools(nil, { try ToolCatalogEditor.remove(id, from: $0) }) else { return }
+        if let folder = toolStore?.limitHistoryFolder(for: id) { LimitHistory.forget(id, in: folder) }
         toolProblems[id] = nil
         if wasOpen {
             let rest = stripIDs

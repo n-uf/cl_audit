@@ -84,23 +84,29 @@ final class MenuBarLookWatch: ObservableObject {
 
 extension MenuBarCard {
     init(entry: AccountEntry, edit: @escaping EntryEdit) {
-        let look = entry.menuBarLook
+        self.init(icon: entry.id, on: entry.menuBar, look: entry.menuBarLook, label: entry.label, accent: entry.accentNSColor,
+                  setOn: { on in edit { $0.menuBar = on } }, choose: { look in edit { $0.menuBarLook = look } })
+    }
+
+    /// The card of any profile's icon. `icon`: its key among the menu bar's icons.
+    init(icon: String, on: Bool, look: MenuBarLook, label: String, accent: NSColor, info: String = MenuBarCardValue.claudeInfo,
+         setOn: @escaping (Bool) -> Void, choose: @escaping (MenuBarLook) -> Void) {
         self.init(
             owner: LiveOwner(MenuBarLookWatch()),
             value: MenuBarCardValue(
-                on: entry.menuBar, look: MenuBarChoices(look),
+                on: on, look: MenuBarChoices(look),
                 styles: MenuBarStyle.allCases.map { LookOption(id: $0.rawValue, title: $0.title, help: "\($0.title): \($0.blurb)") },
                 colours: MenuBarColours.allCases.map { LookOption(id: $0.rawValue, title: $0.title, help: "\($0.title): \($0.blurb)") },
                 whenFulls: MenuBarWhenFull.allCases.map { LookOption(id: $0.rawValue, title: $0.title) },
-                countdownOnly: look.colours == .system ? MenuBarWhenFull.countdown.rawValue : nil),
+                countdownOnly: look.colours == .system ? MenuBarWhenFull.countdown.rawValue : nil, info: info),
             dark: { ($0.object as! MenuBarLookWatch).dark },
             glyph: { choices, five, week, full, dark in
-                MenuBarGlyph(look: MenuBarLook(choices), item: MenuBarGlyph.Item(label: entry.label.isEmpty ? "?" : entry.label, accent: entry.accentNSColor,
+                MenuBarGlyph(look: MenuBarLook(choices), item: MenuBarGlyph.Item(label: label.isEmpty ? "?" : label, accent: accent,
                                                                                  five: five, week: week, countdown: full)).image(dark: dark)
             },
-            setOn: { on in edit { $0.menuBar = on } },
-            progress: { on, since in MenuBarItems.progress(entry.id, on, since: since) },
-            choose: { look in edit { $0.menuBarLook = MenuBarLook(look) } })
+            setOn: setOn,
+            progress: { on, since in MenuBarItems.progress(icon, on, since: since) },
+            choose: { choose(MenuBarLook($0)) })
     }
 }
 
