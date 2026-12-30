@@ -27,6 +27,15 @@ func put(_ path: String, _ text: String = "x") {
     try! Data(text.utf8).write(to: URL(fileURLWithPath: path))
 }
 func there(_ path: String) -> Bool { fm.fileExists(atPath: path) }
+/// Makes `dir`, and every folder above it inside the throwaway home, the owner's alone whatever the umask is: a
+/// tool's folder that the group can write to is refused.
+func keepPrivate(_ dir: String) {
+    var d = dir
+    while d.hasPrefix(home + "/") {
+        guard chmod(d, 0o700) == 0 else { fatalError("chmod 0700 failed: \(d)") }
+        d = (d as NSString).deletingLastPathComponent
+    }
+}
 let bin = home + "/bin-stand-in"
 var refuse = Set<String>()          // names the stand-in Trash won't take
 Uninstall.toTrash = { url in
@@ -168,6 +177,7 @@ func world() -> (apps: [URL], chosen: URL) {
     let f = Store.folder.path
     put(f + "/accounts.json", "{}"); put(f + "/status/work.json"); put(f + "/backups/work/keep.txt"); put(f + "/billing/register.json")
     put(f + "/readings/v2/claude/anthropic/s-0123456789abcdef.json")
+    keepPrivate(f + "/readings/v2/claude/anthropic")          // (and the data folder above it: readings are written there)
     let apps = ["cl_audit Work", "cl_audit Main"].map { URL(fileURLWithPath: home + "/Apps2/\($0).app") }
     apps.forEach { put($0.path + "/Contents/Info.plist") }
     return (apps, URL(fileURLWithPath: home + "/Chosen"))
@@ -196,6 +206,7 @@ do {
     echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.95,"reset_time":"\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(7200)))"}]}]}}}'
     """)
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dev + "/.local/bin/agy")
+    keepPrivate(dev + "/.gemini/antigravity-cli"); keepPrivate(dev + "/.local/bin")
     let suite = "cl-audit-removal-tools-\(getpid())", d = UserDefaults(suiteName: suite)!
     // (as Uninstall does: the exchange and the app's own gate, both closed before the folder goes)
     let gate = LifecycleGate()
@@ -227,6 +238,7 @@ do {
     echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.95,"reset_time":"\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(7200)))"}]}]}}}'
     """)
     try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dev + "/.local/bin/agy")
+    keepPrivate(dev + "/.gemini/antigravity-cli"); keepPrivate(dev + "/.local/bin")
     let suite = "cl-audit-removal-service-\(getpid())", d = UserDefaults(suiteName: suite)!
     d.set("shown", forKey: ToolService.legacyAntigravityKey)
     let service = ToolService(owner: Store.folder, home: dev, defaults: d, prefix: "test.\(getpid()).n-uf", announce: {}, send: { _ in 0 })
