@@ -171,7 +171,7 @@ extension PaletteValue.Row {
         identityBadge = row.badge(style: icons, providers: providers)
         subtitle = row.subtitle; help = "Settings for \(row.name)"
         let compact = row.compact(), limits = [compact.five, compact.week].compactMap { $0 }
-        full = AtLimit.blocker(limits).map { .init(words: $0.countdown() ?? "full", help: "\($0.title) · \($0.both())") }
+        full = FullLimit.holding(limits).map { .init(words: $0.countdown() ?? "full", help: "\($0.title) · \($0.both())") }
         guard !limits.isEmpty else { return }
         five = compact.five.map { .init($0.p, elapsed: $0.markElapsed) }
         week = .init(compact.week?.p, elapsed: compact.week?.markElapsed)
@@ -296,7 +296,26 @@ extension ToolProfileCard {
     static func slots(_ row: ToolRow, now: Date = Date()) -> CardSlots {
         let groups = row.asksConsent ? [] : row.groups(now: now)
         let limits = groups.count == 1 && groups[0].title == nil ? groups[0].limits : []
-        return CardSlots(count: limits.count, fullRows: AtLimit.blocker(limits, now: now) != nil, card: row.id)
+        return CardSlots(count: limits.count, fullRows: FullLimit.holding(limits, now: now) != nil, card: row.id)
+    }
+}
+
+extension FullLimit {
+    /// The full limit among a tool's 5-hour and weekly rows, or nil. Full: 100% as it reads and not yet reset. Of two, the one
+    /// that resets last holds (an unknown reset counts as last, and the week wins a tie).
+    static func holding(_ limits: [Limit], now: Date = Date()) -> FullLimit? {
+        func full(_ id: String) -> Limit? {
+            limits.first { $0.id == id }.flatMap { ($0.p?.rounded() ?? 0) >= 100 && ($0.resets ?? .distantFuture) > now ? $0 : nil }
+        }
+        switch (full("5h"), full("wk")) {
+        case (nil, nil): return nil
+        case (let five?, nil): return FullLimit(kind: .fiveHour, resets: five.resets)
+        case (nil, let week?): return FullLimit(kind: .week, resets: week.resets)
+        case (let five?, let week?):
+            let fiveLater = (five.resets ?? .distantFuture) > (week.resets ?? .distantFuture)
+            return fiveLater ? FullLimit(kind: .fiveHour, resets: five.resets, alsoFull: .week)
+                             : FullLimit(kind: .week, resets: week.resets, alsoFull: .fiveHour)
+        }
     }
 }
 

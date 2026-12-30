@@ -1188,6 +1188,7 @@ MainActor.assumeIsolated {
     put(home + "/.local/bin/agy", "#!/bin/sh\n: > \"\(agyRan)\"\n")
     check(chmod(home + "/.local/bin/agy", 0o700) == 0 && chmod(home, 0o700) == 0, "an agy that leaves a mark when it is run")
     put(home + "/.codex/sessions/rollout.jsonl", "")
+    keepPrivate(".codex", ".codex/sessions")
     let now = Date()
     let ann = profile("ann", 80), ben = profile("ben", 81)
     func codex(_ change: (inout ToolProfileEntry) -> Void = { _ in }) -> ToolProfileEntry {
@@ -1238,7 +1239,8 @@ MainActor.assumeIsolated {
     var p = palette()
     check(p.profiles == 2 && p.rows.map(\.subtitle) == ["Codex · ~/.codex", "Allow agy in Settings"] && p.prompt == "Search profiles…",
           "the launcher lists both, each with its program and folder, or that agy is to be allowed (\(p.rows.map(\.subtitle)))")
-    check(p.rows[0].five == .init(38, elapsed: p.rows[0].five?.elapsed) && p.rows[0].week?.p == 71 && p.rows[1].five == nil && p.rows[1].week == nil
+    let cdxRow = p.rows.first, agyRow = p.rows.dropFirst().first
+    check(cdxRow?.five == .init(38, elapsed: cdxRow?.five?.elapsed) && cdxRow?.week?.p == 71 && agyRow != nil && agyRow?.five == nil && agyRow?.week == nil
           && p.rows.allSatisfy { $0.identityBadge?.providerPip != nil }, "…Codex with its two limits, none for the one not allowed, and each badge says its program")
     if case .updated(let ago, _) = strip() { check(ago != nil, "the strip says how old the tools' numbers are (\(ago ?? "-"))") } else { check(false, "the strip: \(strip())") }
     keep([agy()]); model.reload()
@@ -1251,14 +1253,18 @@ MainActor.assumeIsolated {
     try! Store.save([ann, ben]); model.reload()
     check(ids() == ["ann", antigravity, "ben", cdx] && model.filtered.map(\.id) == ids(), "both kinds, in the catalog's order (\(ids()))")
     check(palette().rows.map(\.id) == ids() && palette().rows.allSatisfy { $0.identityBadge?.providerPip != nil }, "…in the launcher too, each badge with its program")
-    check(AccountCard(row: model.rows[0], actions: actions, providers: model.providers).live.value.identityBadge?.providerPip != nil, "…and a Claude card's badge")
+    check(model.rows.first.map { AccountCard(row: $0, actions: actions, providers: model.providers).live.value.identityBadge?.providerPip != nil } == true, "…and a Claude card's badge")
     model.query = "anti"; check(model.filtered.map(\.id) == [antigravity], "a search finds a tool"); model.query = ""
     model.selectMostRoom()
-    check(model.filtered[model.selected].id == antigravity, "the one with the most room is chosen, tools among them (\(model.filtered[model.selected].id))")
+    let chosen = model.filtered.indices.contains(model.selected) ? model.filtered[model.selected].id : nil
+    check(chosen == antigravity, "the one with the most room is chosen, tools among them (\(chosen ?? "none"))")
     model.toggle(cdx)
     check(model.shown.map(\.id) == ["ann", antigravity, "ben"], "a tool's key hides its card")
     model.toggle(cdx)
-    actions.activate(model.listed[0]); actions.activate(model.listed[3]); actions.activate(model.listed[3], terminal: true); actions.activate(model.listed[1], terminal: true)
+    let listed = model.listed
+    if listed.indices.contains(3) {
+        actions.activate(listed[0]); actions.activate(listed[3]); actions.activate(listed[3], terminal: true); actions.activate(listed[1], terminal: true)
+    } else { check(false, "four profiles to click (\(listed.map(\.id)))") }
     check(opened == ["ann"] && terminals == [cdx] && links == [audit_ui.SettingsLink(profile: cdx), audit_ui.SettingsLink(profile: antigravity)],
           "a click opens Claude, or a tool's Settings page; ⌘↩ a Codex Terminal, which Antigravity has none of (\(opened), \(terminals), \(links))")
 
@@ -1317,8 +1323,17 @@ MainActor.assumeIsolated {
     check(groups.map(\.title) == ["Gemini"], "…a hidden group has no section")
     let one = ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "ok", updatedAt: now,
                                                                limits: [window("all", .fiveHour, 50, hours: -1), window("all", .other("window_43200m"), 5)]))
-    check(one.groups().map(\.title) == [nil] && one.groups()[0].limits.map(\.name) == ["5-hour", "30-day"] && one.groups()[0].limits[0].p == nil && one.worst == nil,
-          "one group has no header; a window past its reset has no number (\(one.groups()[0].limits.map(\.name)))")
+    let only = one.groups().first?.limits ?? []
+    check(one.groups().map(\.title) == [nil] && only.map(\.name) == ["5-hour", "30-day"] && only.first.map { $0.p == nil } == true && one.worst == nil,
+          "one group has no header; a window past its reset has no number (\(only.map(\.name)))")
+    // a full limit holds the row: of two, the later reset; one past its reset does not
+    func held(_ limits: [ToolLimitWindow]) -> String? {
+        PaletteValue.Row(ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "ok", updatedAt: now, limits: limits))).full?.help
+    }
+    check(held([window("all", .fiveHour, 100), window("all", .weekly, 99.4)])?.hasPrefix("5-hour full ·") == true
+          && held([window("all", .fiveHour, 100), window("all", .weekly, 100, hours: 30)])?.hasPrefix("Week full · 5-hour too") == true
+          && held([window("all", .fiveHour, 100, hours: 30), window("all", .weekly, 99.5)])?.hasPrefix("5-hour full · Week too") == true
+          && held([window("all", .fiveHour, 100, hours: -1), window("all", .weekly, 50)]) == nil, "a tool's full limit, as its row says it")
     check(ToolProfileCard.slots(one).count == 2 && ToolProfileCard.slots(row { _ in }).count == 0, "one group's bars stand level with the Claude cards'; sections are their own")
     func said(_ r: ToolRow) -> ToolCardValue { r.card(design: .segments, timeGone: .mark, badge: .standard, providers: 2) }
     check(said(ToolRow(entry: codex())).note == "No Codex sessions found yet" && said(ToolRow(entry: codex())).problem == nil
@@ -1372,6 +1387,8 @@ MainActor.assumeIsolated {
     put(odd + "/sessions/rollout.jsonl", "")
     let scripts = home + "/terminal-scripts", bin = home + "/fake-bin", got = home + "/codex-home-got"
     try! fm.createDirectory(atPath: scripts, withIntermediateDirectories: true)
+    let oddRel = String(odd.dropFirst(home.count + 1))
+    keepPrivate(oddRel, oddRel + "/sessions", "terminal-scripts")
     put(bin + "/codex", "#!/bin/sh\nprintf '%s' \"$CODEX_HOME\" > \"\(got)\"\n")
     check(chmod(bin + "/codex", 0o700) == 0, "a stand-in codex")
     final class Opened: @unchecked Sendable {

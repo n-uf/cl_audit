@@ -141,6 +141,10 @@ put(home + "/live/a.jsonl", String(repeating: "line\n", count: 4000))
 for i in 1...3 { try! store.ingest(tree: home + "/live", profile: "studio", id: "2026120\(i)-101010-abc\(i)", kind: .manual, createdAt: real.addingTimeInterval(Double(i - 9) * 86400)) }
 let event = "{\"timestamp\":\"\(UTCInstant(real.addingTimeInterval(-5400))!.text)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":38,\"window_minutes\":300,\"resets_at\":\(Int(real.timeIntervalSince1970) + 7200)}}}}\n"
 put(home + "/.codex/sessions/2026/12/23/rollout-a.jsonl", event); put(home + "/.codex/auth.json", "{}")
+// (as Codex makes them: a umask of 002 would leave them open to the group, which refuses them)
+for (path, mode) in [("", 0o700), ("/.codex", 0o700), ("/.codex/sessions", 0o700), ("/.codex/auth.json", 0o600)] as [(String, mode_t)] {
+    check(chmod(home + path, mode) == 0, "(Codex's\(path) is the owner's alone)")
+}
 // (Codex's profile made and read as the agent does: its reading is kept beside cl_audit's own, under a key of this Mac's)
 let tools = ToolService(owner: Store.folder, home: home, defaults: UserDefaults(suiteName: suite)!, prefix: "test.\(getpid()).n-uf", announce: {}, send: { _ in 0 })
 check(off { await tools.migrateOnce() } && !off { await tools.collectDue() }.isEmpty, "(Codex's profile, made and read)")

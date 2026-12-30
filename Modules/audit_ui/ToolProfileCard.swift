@@ -84,8 +84,9 @@ private struct ToolCardBody: View {
 
     private var head: some View {
         Button(action: actions.settings) {
-            HStack(alignment: .top, spacing: 4) {
-                if let badge = v.badge { LargeBadge(spec: badge) }
+            HStack(alignment: .top, spacing: 10) {
+                // (the size a Claude card's badge has, since the two stand side by side)
+                if let badge = v.badge { IdentityBadgeView(badge).frame(minWidth: 32, minHeight: 32) }
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         ProfileLED(light: v.light)
