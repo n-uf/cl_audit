@@ -1156,11 +1156,16 @@ enum ToolProfilesCheckMain {
             func written() throws -> String { String(decoding: try Data(contentsOf: store.toolsURL), as: UTF8.self) }
             check(try store.load().profiles.first?.menuBarLookJSON == nil && !written().contains("menuBarLook"), "no look: none written")
             let look = ToolJSONValue.object(["style": .string("ring"), "later": .int(3)])
-            try store.edit { $0.profiles[0].menuBarLookJSON = look }
+            func change(_ apply: (inout ToolProfileEntry) -> Void) throws {
+                try store.edit { doc in
+                    if let i = doc.profiles.firstIndex(where: { $0.id == "tool-x" }) { apply(&doc.profiles[i]) }
+                }
+            }
+            try change { $0.menuBarLookJSON = look }
             check(try store.load().profiles.first?.menuBarLookJSON == look, "a look, with a field of a newer version, round-trips")
-            try store.edit { $0.profiles[0].name = "Y" }
+            try change { $0.name = "Y" }
             check(try store.load().profiles.first?.menuBarLookJSON == look, "…and another edit keeps it")
-            try store.edit { $0.profiles[0].menuBarLookJSON = nil }
+            try change { $0.menuBarLookJSON = nil }
             check(try !written().contains("menuBarLook"), "…and none is written once it is gone")
         }
     }

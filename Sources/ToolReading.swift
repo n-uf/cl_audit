@@ -109,9 +109,9 @@ struct ToolRow: Identifiable, Equatable {
     }
 
     /// Its numbers are old (ProfileCore's FreshnessPolicy). A profile read less often than that policy's age is given its own interval
-    /// and a little more, so a reading on time is never old.
+    /// and a little more, so a reading on time is never old. Numbers that may not be shown are never old: nothing is said of them.
     func isOld(now: Date = Date()) -> Bool {
-        guard let at = status?.updatedAt else { return false }
+        guard mayShow, let at = status?.updatedAt else { return false }
         var policy = FreshnessPolicy.standard
         policy.maxAge = max(policy.maxAge, TimeInterval(entry.effectivePollMinutes * 60 + 5 * 60))
         return (policy.stage(observedAt: at, now: now) ?? .stale) == .stale
