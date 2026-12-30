@@ -87,7 +87,7 @@ struct Diagnostics: @unchecked Sendable {
                look(backups, "Folder") { $0.backupsFolder }, look(backups, "Storage") { $0.storage }, look(backups, "Originals kept for now") { $0.originals },
                look(backups, "Room") { $0.room },
                look(dock, "Icon programs") { $0.iconPrograms }, look(dock, "Icon apps") { $0.iconApps }, look(dock, "Drawn by the Dock") { $0.drawn },
-               Doctor.Check("Other tools", "Found") { await others() }]
+               look("Other tools", "Codex and Antigravity") { $0.toolProfiles }]
     }
 
     // MARK: this cl_audit
@@ -300,12 +300,39 @@ struct Diagnostics: @unchecked Sendable {
 
     // MARK: other tools
 
-    /// As the Dashboard's card has them, from what is kept: none is asked.
-    private func others() async -> Found {
-        guard !Task.isCancelled else { return Self.givenUp }
-        let rows = await OtherProducts(owner: Store.folder, home: mac.home, defaults: CapacityPrefsStore.defaults, gate: mac.gate, clock: mac.clock).rowsNow()
-        guard !rows.isEmpty else { return (.note, "none signed in on this Mac") }
-        return (.ok, rows.map { $0.offer ? "\($0.name), not read until you ask for it" : "\($0.name), \(Self.count($0.limits.count, "limit")), \($0.measured)" }.joined(separator: "; "))
+    /// The Codex and Antigravity profiles from what is kept (tools.json, tool-status): no program is run and nothing is asked. A profile
+    /// is named by its program alone, its folder only by where it is: no name, path, id or reading's own words leave with it.
+    private var toolProfiles: Found {
+        let store = ToolProfilesStore(baseFolder: Store.folder)
+        let document: ToolProfilesDocument
+        do { document = try store.load() } catch { return (.failed, "tools.json is there and can't be read") }
+        guard !document.profiles.isEmpty else { return (.note, "no profile of another program") }
+        var seen: [String: Int] = [:]
+        let found: [Found] = document.profiles.map { t in
+            let program = t.provider.isKnown ? t.provider.displayName : "A program this version doesn't know"
+            seen[program, default: 0] += 1
+            let who = seen[program] == 1 ? program : "\(program) \(seen[program] ?? 0)"
+            var said = [t.enabled ? "on" : "off", toolFolder(t)], status = Doctor.Status.ok
+            if !t.capabilities.supportsProbing { return (.note, "\(who): \(said.joined(separator: ", ")), not read by this version") }
+            if t.capabilities.requiresOptIn { said.append(t.probeConsent ? "agy allowed" : "agy not allowed") }
+            let record: ToolStatusRecord?
+            do { record = try store.loadStatus(for: t.id) } catch { return (.warning, "\(who): \(said.joined(separator: ", ")), its reading can't be read") }
+            if let at = record?.updatedAt { said.append("last read \(AccountBook.ago(at, now: mac.clock()))") }
+            else { said.append("never read") }
+            if !t.canProbe { status = .note }
+            else if record?.state == "error" { said.append("the last try failed"); status = .warning }
+            else if record?.updatedAt == nil { status = .note }
+            return (status, "\(who): \(said.joined(separator: ", "))")
+        }
+        let worst = Doctor.Status.allCases.last { s in found.contains { $0.0 == s } } ?? .ok
+        return (worst, found.map(\.1).joined(separator: "; "))
+    }
+
+    private func toolFolder(_ t: ToolProfileEntry) -> String {
+        let folder = t.provider == .antigravity ? ToolMigrationPlanner.antigravityHome(t.folder) : t.folder
+        if folder.isEmpty { return "no folder" }
+        if folder == NewToolDraft.usualFolder(t.provider, home: mac.home) { return "its usual folder" }
+        return folder.hasPrefix(mac.home + "/") ? "another folder in your home" : "a folder outside your home"
     }
 
     // MARK: words

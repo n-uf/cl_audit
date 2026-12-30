@@ -641,10 +641,8 @@ do {
           "the names' column takes 110 pt at the least and two fifths of a wide list at the most (\(CapacityRows.nameCap(listWidth: 340)), \(CapacityRows.nameCap(listWidth: 700)))")
 }
 
-// ---- other AI tools (Modules/audit_ui/OtherProductsCard.swift) and a billing row that needs a look (BillingReview): the words, and pictures
-// of both at a regular and a narrow width into Checks/.work/audit_ui/out
+// ---- a billing row that needs a look (BillingReview): pictures at a regular and a narrow width into Checks/.work/audit_ui/out
 MainActor.assumeIsolated {
-    check(OtherProduct.percent(38.4) == "38%" && OtherProduct.percent(nil) == "–" && OtherProduct.fill(130) == 1 && OtherProduct.fill(-2) == 0 && OtherProduct.fill(nil) == 0, "another tool's percent and its bar, held inside it")
     /// The size a view takes and its picture, in one face.
     func draw(_ v: some View, _ name: String?, face: FaceTheme, width: CGFloat) -> CGSize {
         let host = NSHostingView(rootView: v.frame(width: width).padding(name == nil ? 0 : 16).background(name == nil ? Color.clear : (face.light ? Color.hex(0xd9dbe0) : Color.hex(0x17181b)))
@@ -660,10 +658,6 @@ MainActor.assumeIsolated {
         }
         return host.fittingSize
     }
-    let tools = [
-        OtherProduct(id: "codex", name: "Codex", measured: "measured 13:10", limits: [.init(id: "a", name: "5-hour", percent: 38, words: "resets 15:28"), .init(id: "b", name: "Week", percent: 86, words: "resets Sat 09:00")]),
-        OtherProduct(id: "antigravity", name: "Antigravity", measured: "measured 14:02", limits: [.init(id: "c", name: "Claude and GPT · 5-hour", percent: 97, words: "resets 16:40"), .init(id: "d", name: "Gemini · Week", percent: nil, words: "")], canStop: true)]
-    let offer = [tools[0], OtherProduct(id: "antigravity", name: "Antigravity", offer: true)]
     let billing = BillingSource(edit: { _, _ in })
     let row = BillingAccount(key: "a", name: "Work", plan: "Ultra", kind: .renews, date: Date(timeIntervalSince1970: 1_800_000_000), price: 200, typed: true, paysThisMonth: true)
     var asks = row
@@ -671,21 +665,9 @@ MainActor.assumeIsolated {
     billing.set(accounts: [row, asks], total: nil)
     for (n, face) in [("std", FaceTheme.of(.std)), ("silver", FaceTheme.of(.silver))] {
         for (w, width) in [("wide", CGFloat(720)), ("narrow", 440)] {
-            _ = draw(OtherProductsCard(feed: Feed(tools), show: { _ in }, hide: { _ in }), "tools-\(n)-\(w)", face: face, width: width)
-            _ = draw(OtherProductsCard(feed: Feed(offer), show: { _ in }, hide: { _ in }), "offer-\(n)-\(w)", face: face, width: width)
             _ = draw(BillingCard(source: billing), "billing-review-\(n)-\(w)", face: face, width: width)
         }
     }
-    // with no other tool the Dashboard is exactly what it was: no card, no gap where one would be
-    @MainActor func page(_ card: Bool, _ list: [OtherProduct]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Color.gray.frame(height: 40)
-            if card { OtherProductsCard(feed: Feed(list), show: { _ in }, hide: { _ in }) }
-            Color.gray.frame(height: 40)
-        }
-    }
-    let without = draw(page(false, []), nil, face: .std, width: 600).height, none = draw(page(true, []), nil, face: .std, width: 600).height, some = draw(page(true, tools), nil, face: .std, width: 600).height
-    check(without == 94 && none == without && some > without + 60, "no other tool: no card and no gap (\(without), \(none), \(some))")
     // the line under a row moves nothing above it
     func height(_ a: BillingAccount) -> CGFloat { let s = BillingSource(edit: { _, _ in }); s.set(accounts: [a], total: nil); return draw(BillingRow(account: a, first: true).environment(\.billingSource, s), nil, face: .std, width: 640).height }
     var plain = asks; plain.review = nil
@@ -1224,6 +1206,79 @@ MainActor.assumeIsolated {
         }
     }
     check(FaceTheme.of(.std).animation(.standard, reduceMotion: true) == nil, "the switch between pages is at once with Reduce motion")
+
+    // ---- a Codex or Antigravity profile's card on the dashboard: every state at narrow widths, in every face and contrast, with its
+    // own keys and none of Claude's, and each key doing its own thing
+    let soon = Date()
+    func pair(_ five: Double, _ week: Double) -> [Limit] {
+        [Limit(id: "5h", title: "5-hour session", name: "5-hour", p: five, resets: soon.addingTimeInterval(2.2 * 3600), window: 5 * 3600),
+         Limit(id: "wk", title: "Week", name: "Week", p: week, resets: soon.addingTimeInterval(90 * 3600), window: 7 * 86400)]
+    }
+    let unread = "This version of cl_audit can't read future-ai. The profile is kept as it is."
+    func toolCard(_ state: String) -> ToolCardValue {
+        let codex = state.hasPrefix("codex"), unknown = state == "unsupported"
+        var v = ToolCardValue(id: "tool:" + state, kind: codex ? .codex : unknown ? .unsupported : .antigravity)
+        v.name = codex ? "Codex" : unknown ? "Later" : "Antigravity"
+        v.provider = codex ? "Codex" : unknown ? "future-ai" : "Antigravity"
+        v.folder = codex ? "~/.codex" : "~"
+        v.badge = IdentityBadgeSpec(name: v.name, tint: .hex(0x14b8a6), size: .large,
+                                    providerPip: IdentityProviderPip(label: v.provider, tint: .hex(0x4285f4), glyph: "paperplane"))
+        v.terminal = codex
+        switch state {
+        case "codex": v.measured = "Measured Thu 09:00"; v.groups = [.init(id: "all", title: nil, limits: pair(38, 86))]; v.credits = "12.5 left"
+        case "codex-empty": v.note = "No Codex sessions found yet"
+        case "antigravity":
+            v.measured = "Measured 14:02"
+            v.groups = [.init(id: "group:gemini", title: "Gemini", limits: pair(5, 100)), .init(id: "group:claude-gpt", title: "Claude and GPT", limits: pair(97, 40))]
+        case "antigravity-asks": v.asksConsent = true
+        default: v.note = unread
+        }
+        return v
+    }
+    let claudeKeys = ["Open window", "Show window", "Sign in", "Switch account", "Refresh now"]
+    for face in [Face.std, .black, .silver] {
+        for contrast in [false, true] {
+            for width in [CGFloat(320), 340, 460] {
+                for state in ["codex", "codex-empty", "antigravity", "antigravity-asks", "unsupported"] {
+                    let name = "tool card, \(state), \(face.rawValue)\(contrast ? ", high contrast" : ""), \(Int(width)) pt"
+                    var cut: [CutLabel] = []
+                    let shown = toolCard(state)
+                    let (w, host) = window(ToolProfileCard(live: LiveValue { shown }, actions: ToolCardActions())
+                        .frame(width: width).padding(8).background(ChassisBackground())
+                        .face(face, highContrast: contrast).collectingCutLabels(edges: true) { cut = $0 },
+                                           CGSize(width: width + 16, height: 640))
+                    settle(host)
+                    check(cut.isEmpty, "\(name): no label is cut (\(cut))")
+                    let keys = elements(host).map(\.name)
+                    let asks = state == "antigravity-asks"
+                    check(keys.contains("Settings") && keys.contains("Terminal") == state.hasPrefix("codex")
+                          && keys.contains("Enable reading") == asks && keys.contains("Disable") == asks && claudeKeys.allSatisfy { !keys.contains($0) },
+                          "\(name): its own keys and none of Claude's (\(keys))")
+                    if width != 340 && (face != .black || !contrast) { picture(host, face, "toolcard-\(state)-\(face.rawValue)\(contrast ? "-hc" : "")-\(Int(width))") }
+                    w.contentView = nil
+                }
+            }
+        }
+    }
+    do {
+        final class Card: ObservableObject { @Published var v: ToolCardValue; init(_ v: ToolCardValue) { self.v = v } }
+        let card = Card(toolCard("antigravity-asks"))
+        var pressed: [String] = []
+        var actions = ToolCardActions()
+        actions.enable = { pressed.append("enable"); card.v = toolCard("antigravity") }
+        actions.disable = { pressed.append("disable") }
+        actions.settings = { pressed.append("settings") }
+        actions.terminal = { pressed.append("terminal") }
+        let (w, host) = window(ToolProfileCard(live: LiveValue([card]) { card.v }, actions: actions).frame(width: 340).face(.std), CGSize(width: 340, height: 640))
+        settle(host)
+        func press(_ title: String) { _ = elements(host).first { $0.name == title }?.object.perform(presses); settle(host) }
+        press("Disable"); press("Settings"); press("Enable reading")
+        check(pressed == ["disable", "settings", "enable"] && !elements(host).contains { $0.name == "Enable reading" },
+              "tool card: each key does its own, and the prompt gives way to the bars (\(pressed))")
+        card.v = toolCard("codex"); settle(host); press("Terminal")
+        check(pressed.last == "terminal", "tool card: Terminal on a Codex card (\(pressed))")
+        w.contentView = nil
+    }
 }
 
 /// Colours for the pictures of a tool's page.

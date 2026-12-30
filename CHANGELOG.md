@@ -8,6 +8,11 @@ the notes before updating.
 
 ## Unreleased
 
+- **Codex and Antigravity profiles on the Dashboard and in the launcher**: each has its own card in the grid of Claude's, a key in
+  the top strip and a row in the launcher, in the one order you can drag. Antigravity's card shows its limits by group (Gemini, Claude
+  and GPT) and asks **Enable reading** or **Disable** before anything runs `agy`; a Codex card shows its credits and opens Codex in
+  **Terminal** on its folder when you ask. A click on a tool's row or card head opens its page. Someone with only these tools sees
+  their cards, not "No profiles yet". The **Other tools** card is gone: these profiles take its place.
 - **Codex and Antigravity profiles in Settings**: their tiles stand beside the Claude profiles in one order you can drag, and each
   has its own page: name, colour and badge, on or off, the folder it reads, alerts (level and "back" notice), and for Antigravity
   whether cl_audit may run `agy`. **＋ Add profile** asks whose profile it is: Claude, Codex or Antigravity. Removing one removes it

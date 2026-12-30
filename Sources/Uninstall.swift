@@ -77,7 +77,6 @@ enum Uninstall {
                 .init("this app's own writers") {
                     if !agentWaits { log("Stopping the cl_audit agent") }
                     await SharedReadings.live?.close()
-                    await OtherProducts.shared.close()
                     // (tools.json and tool-status/ go with the data folder; the tools' own folders are never touched)
                     await ToolService.shared.close()
                 },

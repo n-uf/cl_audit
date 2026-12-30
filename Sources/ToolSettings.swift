@@ -19,7 +19,6 @@ struct SavedTool {
     let id: String
     let model: SettingsModel
 
-    static let groupTitles = ["group:gemini": "Gemini", "group:claude-gpt": "Claude and GPT"]
     private static let pollSteps = [1, 2, 3, 5, 10, 15, 20, 30, 60]
 
     var value: ToolProfileSettingsValue {
@@ -54,7 +53,7 @@ struct SavedTool {
             s.programPicked = e.agyPath != nil
             let known = e.capabilities.knownGroupIDs
             let hidden = ToolAlertEvaluator.effectiveHiddenGroups(requestedHiddenGroups: e.hiddenGroups, presentGroups: [], knownGroups: known)
-            s.groups = known.map { .init(id: $0, title: Self.groupTitles[$0] ?? ToolAlertEvaluator.groupLabel(for: $0), shown: !hidden.contains($0)) }
+            s.groups = known.map { .init(id: $0, title: ToolLimitWords.group($0), shown: !hidden.contains($0)) }
         }
         s.canRefresh = e.canProbe
         s.reading = model.readingTools.contains(e.id)
@@ -86,7 +85,7 @@ struct SavedTool {
         if e.capabilities.supportsMultiGroupLimits {
             s.compact = e.compactProjection.pinnedGroupID ?? ""
             s.compactChoices = [ChoiceOption(id: "", title: "Worst across visible groups")]
-                + e.capabilities.knownGroupIDs.map { ChoiceOption(id: $0, title: Self.groupTitles[$0] ?? ToolAlertEvaluator.groupLabel(for: $0)) }
+                + e.capabilities.knownGroupIDs.map { ChoiceOption(id: $0, title: ToolLimitWords.group($0)) }
         }
         s.dockIcon = !e.iconHidden; s.menuBar = e.menuBar
         return s

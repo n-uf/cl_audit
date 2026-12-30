@@ -61,7 +61,8 @@
 #             line must exist, and no file of the Mac is read
 #   exchange  the readings shared with other programs of this user (Sources/SharedReadings.swift): what a record holds and never holds, its
 #             file's modes, a peer's newer reading shown with its own time and never one's own, a busy provider left alone by the
-#             schedule and Refresh now, the reader with a peer beside it; the other AI tools (Sources/OtherProducts.swift) on made-up homes
+#             schedule and Refresh now, the reader with a peer beside it; the Codex and Antigravity tool profiles (Sources/ToolService.swift)
+#             on made-up homes
 #   register  the subscription register (Sources/SubscriptionRegister.swift): the billing settings taken over with nothing lost or made up,
 #             twice the same, edits and an older app's edits, a stop half way, conflicts for review, the library's resolver
 #   removal   Uninstall's moves to the Trash (a stand-in folder) with an outcome each and another try, a chosen backups folder, the

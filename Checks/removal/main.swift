@@ -193,39 +193,7 @@ do {
     check(Uninstall.moveData(apps: apps, folder: Store.folder, places: [chosen]).map(\.outcome) == [.absent, .absent, .absent], "again: there is nothing left, and nothing fails")
 }
 
-// MARK: 5b. another tool's limits being read as the folder goes
-do {
-    let (apps, _) = world()
-    let dev = home + "/dev", ran = dev + "/agy-ran", readings = Store.folder.path + "/readings/v2/antigravity"
-    try? fm.removeItem(atPath: dev)
-    put(dev + "/.gemini/antigravity-cli/settings.json", "{}")
-    put(dev + "/.local/bin/agy", """
-    #!/bin/sh
-    echo run >> "\(ran)"
-    /bin/sleep 1.5
-    echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.95,"reset_time":"\(ISO8601DateFormatter().string(from: Date().addingTimeInterval(7200)))"}]}]}}}'
-    """)
-    try! fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dev + "/.local/bin/agy")
-    keepPrivate(dev + "/.gemini/antigravity-cli"); keepPrivate(dev + "/.local/bin")
-    let suite = "cl-audit-removal-tools-\(getpid())", d = UserDefaults(suiteName: suite)!
-    // (as Uninstall does: the exchange and the app's own gate, both closed before the folder goes)
-    let gate = LifecycleGate()
-    let tools = MainActor.assumeIsolated { OtherProducts(owner: Store.folder, home: dev, defaults: d, prefix: "test.\(getpid()).n-uf", gate: gate) }
-    MainActor.assumeIsolated { tools.show(OtherProducts.antigravity) }
-    let from = Date()
-    while !there(ran), Date().timeIntervalSince(from) < 10 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    check(there(ran) && !there(readings), "its command is running, nothing written yet")
-    Uninstall.waited { _ = await DataRemoval([.init("the other tools' readings") { await tools.close() }]).run(gate: gate) }
-    check(there(readings), "close waits for the round under way: what it writes is there before the folder goes")
-    check(Uninstall.moveData(apps: apps, folder: Store.folder, places: []).allSatisfy { $0.outcome == .trashed } && !there(Store.folder.path), "then the data goes to the Trash")
-    MainActor.assumeIsolated { tools.show(OtherProducts.antigravity) }
-    check(!Uninstall.waited { await tools.collectNow() }, "a round after that writes nothing")
-    RunLoop.main.run(until: Date().addingTimeInterval(2.5))
-    check(!there(Store.folder.path) && (try? String(contentsOfFile: ran, encoding: .utf8)) == "run\n", "…and no late write makes the folder again, nor is anything started after")
-    d.removePersistentDomain(forName: suite)
-}
-
-// MARK: 5c. a tool profile being read as the folder goes (ToolService)
+// MARK: 5b. a tool profile being read as the folder goes (ToolService)
 do {
     let (apps, _) = world()
     let dev = home + "/dev-tools", ran = dev + "/agy-ran"
@@ -262,7 +230,6 @@ do {
     Uninstall.waited {
         _ = await service.collectDue()
         _ = await service.refresh()
-        await service.applyLegacyAntigravity(shown: false)
         _ = await service.migrateOnce()
     }
     RunLoop.main.run(until: Date().addingTimeInterval(0.5))
@@ -450,9 +417,8 @@ do {
     func text(_ f: String) -> String { (try? String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)) ?? "" }
     let u = text("Uninstall.swift")
     check(!u.isEmpty && !u.contains("removeItem(at: Store.folder)") && !u.contains("removeItem(at: url)"), "Uninstall deletes neither the data folder nor a Dock icon app")
-    if let close = u.range(of: "SharedReadings.live?.close()"), let tools = u.range(of: "OtherProducts.shared.close()"), let profiles = u.range(of: "ToolService.shared.close()"),
-       let move = u.range(of: "moveData(apps:") {
-        check(max(close.lowerBound, tools.lowerBound, profiles.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
+    if let close = u.range(of: "SharedReadings.live?.close()"), let tools = u.range(of: "ToolService.shared.close()"), let move = u.range(of: "moveData(apps:") {
+        check(max(close.lowerBound, tools.lowerBound) < move.lowerBound, "…and stops its own writes before it moves the folder")
     }
     else { check(false, "Uninstall's steps found") }
     // the flows' lock comes first on every way in: before run's steps, before the command line quits cl_audit, before the agent stops itself

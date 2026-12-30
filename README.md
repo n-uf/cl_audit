@@ -149,8 +149,8 @@ Claude's status problems** is off. The other asks GitHub whether a newer cl_audi
 About ▸ **Updates** is off; nothing is downloaded or installed. There is no cl_audit server, no analytics and no sign-up, and nothing else goes over
 the network. **Renew sign-in** (off by default) runs Claude Code once with a tiny prompt when the saved access key has
 run out, so Claude Code fetches a fresh one itself; cl_audit never writes it. The one exception is your own choice: with
-Antigravity on this Mac and **Show limits** pressed on the Dashboard (see [Other AI tools](#other-ai-tools-on-this-mac)),
-cl_audit runs Antigravity's own command, which asks Google with its own sign-in.
+an Antigravity profile and its reading enabled (see [Other AI tools](#other-ai-tools-on-this-mac)),
+cl_audit's agent runs Antigravity's own command, which asks Google with its own sign-in.
 
 **What it shares on this Mac: percents and times, never who you are.** Other programs of yours can read what cl_audit
 measured, from files in its own folder; see [Readings shared on this Mac](#readings-shared-on-this-mac).
@@ -352,17 +352,20 @@ General ▸ Capacity has a line saying it exists and where to add it.
 
 ### Other AI tools on this Mac
 
-With another AI tool signed in on this Mac, the Dashboard has one more card, **Other tools**: its limits, read only, each
-dated when it was measured. With Claude alone there is no such card and no trace of one. These limits are in no total, no
-alert and no profile of yours.
+Codex and Antigravity on this Mac are profiles of their own, beside Claude's. cl_audit adds the one it finds by itself, and
+**＋ Add profile** in Settings adds another folder. Each has a card on the Dashboard, a key in the top strip and a row in the
+launcher, in the one order you drag; its page in Settings holds its name, colour, folder and alerts. With Claude alone there is
+no trace of them. Their limits are in no Capacity total and no usage history, which are Claude's.
 
 - **Codex:** read from the session files Codex already wrote, about every 5 minutes: only the limits its server sent after a
-  turn, nothing else of a conversation. Nothing is started, so a number is as old as Codex's last use. Codex counts as signed
-  in while its `~/.codex/auth.json` is there (looked for by name, never opened); a Codex that keeps its sign-in in the Keychain
-  isn't shown.
-- **Antigravity:** its limits come only from its own command, so it is offered first (**Show limits** / **Not now**) and its
-  `agy usage --json` runs every 15 minutes only after you say yes; **Stop** ends it. To be offered again after Not now or Stop:
-  `defaults delete local.usage-n-uf otherProduct.antigravity`.
+  turn, nothing else of a conversation. Nothing is started, so a number is as old as Codex's last use, and the card says when it
+  was measured. Its sign-in file is never opened. The card's **Terminal** key opens Codex on the profile's folder.
+- **Antigravity:** its limits come only from its own command, so nothing is run until you allow it: **Enable reading** on its
+  card (or on its page) lets `agy usage --json` run every 15 minutes; **Disable** turns the profile off. Its card shows each
+  group of models with its own 5-hour and weekly limit; the launcher shows the fullest of the groups you see, or the one group
+  picked on its page.
+
+They have no Dock or menu bar icons yet.
 
 ### Which account is in use
 
@@ -1996,7 +1999,8 @@ signed out; to watch its limits at the same time, give it a profile of its own (
 When something looks wrong, Settings ▸ General ▸ About ▸ **Diagnostics…** says what cl_audit finds out about itself, each finding marked
 OK, Note, Check or Failed: its data folder and writers, the background agent and its login item, the profiles (their folders, whether
 `.claude.json` is there and names an account, two that share a folder or a window), the readings shared with cl_quick and agent-usage's command,
-the Waiting on you helper, the backups and the room they take, the Dock icons, and other AI tools. It only reads: nothing is made,
+the Waiting on you helper, the backups and the room they take, the Dock icons, and the Codex and Antigravity profiles (on or off,
+allowed or not, when last read; their folders are said only as usual or elsewhere). It only reads: nothing is made,
 mended or changed, no program is started, nothing goes over the network, and the Keychain and the sign-ins are left alone.
 
 **Copy redacted report** and **Export JSON…** give the same as text or a file to send to someone, with email addresses, account and organisation

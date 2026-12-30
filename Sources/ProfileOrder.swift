@@ -147,11 +147,13 @@ extension LauncherModel {
     @discardableResult
     func move(_ id: String, to: Int, among shown: [String], save: ([String]) -> Void) -> [String]? {
         // (every profile in order, the disabled ones too, as the last look had them)
-        let all = Set(order).isSuperset(of: rows.map(\.id)) ? order : rows.map(\.id)
+        let current = listed.map(\.id)
+        let all = Set(order).isSuperset(of: current) ? order : current
         let ids = ProfileOrder.moving(id, to: to, among: shown, in: all)
         guard ids != all else { return nil }
         order = ids
         rows = ProfileOrder.apply(ids, to: rows, id: \.id)
+        tools = ProfileOrder.apply(ids, to: tools, id: \.id)
         save(ids)
         return ids
     }

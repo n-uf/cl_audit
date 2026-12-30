@@ -4,7 +4,8 @@
 // - ToolProfileCollector (ToolCollector.swift) says who is due and writes; what reads a tool is the exchange (cl_kit's UsageExchange), under
 //   this Mac's own seat keys: Codex's session files (its sign-in file is never opened), and Antigravity's own command, which is started
 //   only after the person's consent (ToolCollectionGate).
-// - migrateOnce: the profiles made once, from files and the old Dashboard card's choice. Nothing is started by it.
+// - migrateOnce: the profiles made once, from files and what an older version kept of the person's choice about Antigravity. Nothing
+//   is started by it.
 // - A profile whose alerts are on is told about by the group and limit that crossed (ToolAlertEvaluator), through the agent's alert.
 // - close: for Uninstall. Once it returns nothing here writes to the data folder or starts anything.
 
@@ -19,7 +20,7 @@ import ProfileCore
 actor ToolService {
     /// Said after tools.json or a tool's status was written (object: the writing process's id).
     static let changed = NoticeNames.app("tools-changed")
-    /// What the person said about Antigravity on the old Dashboard card (OtherProducts.swift): "shown" or "hidden".
+    /// What the person said about Antigravity on an older version's Dashboard card: "shown" or "hidden". Read once, by migrateOnce.
     static let legacyAntigravityKey = "otherProduct.antigravity"
     private static let alertsKey = "toolAlerts"
     private static let antigravityFolder = ".gemini/antigravity-cli"
@@ -109,15 +110,6 @@ actor ToolService {
             let wrote = await self.migrate()
             if wrote { self.announce() }
             return wrote
-        }
-    }
-
-    /// The old Dashboard card's Show limits and Stop, kept on the Antigravity profile until the card goes.
-    func applyLegacyAntigravity(shown: Bool) async {
-        await whileOpen(()) {
-            let made = await self.migrate()
-            let chosen = await self.choose(shown: shown)
-            if made || chosen { self.announce() }
         }
     }
 
@@ -252,37 +244,6 @@ actor ToolService {
                 return false
             }
             return made
-        }
-    }
-
-    /// Consent given or taken back on the old card: on the profile cl_audit found itself, which is made if it wasn't yet.
-    private func choose(shown: Bool) async -> Bool {
-        let store = self.store
-        guard case .present(let document) = await offActor({ ToolMigrationPlanner.inspectStoreFileState(at: store) }) else { return false }
-        let found = document.profiles.first { $0.provider == .antigravity && $0.autoDiscovered }
-        if let found, found.probeConsent == shown { return false }
-        if found == nil, !shown || document.profiles.contains(where: { $0.provider == .antigravity }) { return false }
-        let input = migrationInput(.missing, codex: nil, choice: "shown", accents: document.profiles.map(\.accent))
-        return await offActor {
-            var added: ToolProfileEntry?
-            if found == nil {
-                guard case .create(let planned) = ToolMigrationPlanner.plan(input), let entry = planned.profiles.first else { return false }
-                added = entry
-            }
-            do {
-                try store.edit { latest in
-                    if let found, let i = latest.profiles.firstIndex(where: { $0.id == found.id }) {
-                        latest.profiles[i].probeConsent = shown
-                    } else if let added, !latest.profiles.contains(where: { $0.provider == .antigravity }) {
-                        latest.dismissedDefaults.removeAll { $0 == ProviderKind.antigravity.rawValue }
-                        latest.profiles.append(added)
-                    }
-                }
-            } catch {
-                agentLog.error("tools: the choice wasn't saved: \(PlainWords.why(error), privacy: .public)")
-                return false
-            }
-            return true
         }
     }
 

@@ -1,7 +1,7 @@
-// The readings shared with other programs of this user (Sources/SharedReadings.swift, over cl_kit's AgentUsageExchange), and the other AI
-// tools of the Mac (Sources/OtherProducts.swift): what goes into a record and what never does, whose readings are taken and how they
-// are shown, a provider's busy deadline kept to, and the reader end to end with a peer beside it. (What the exchange itself promises is
-// checked in cl_kit's own suites.)
+// The readings shared with other programs of this user (Sources/SharedReadings.swift, over cl_kit's AgentUsageExchange), and the Codex
+// and Antigravity tool profiles (Sources/ToolService.swift): what goes into a record and what never does, whose readings are taken and
+// how they are shown, a provider's busy deadline kept to, and the reader end to end with a peer beside it. (What the exchange itself
+// promises is checked in cl_kit's own suites.)
 //
 // Runs only with HOME and CFFIXED_USER_HOME = .../Checks/.work/exchange/home (Checks/run.sh sets and guards it). Fake data only:
 // example.com addresses and made-up ids. The peers are folders of this home written by the library as another program would; the notices
@@ -709,68 +709,7 @@ do {
     SharedReadings.live = nil; UsageReader.claudeForAll = nil
 }
 
-// MARK: 6. the other AI tools
-do {
-    clear()
-    moment = now
-    let suite = "cl-audit-exchange-tools-\(getpid())"
-    @MainActor func tools(_ h: String) -> OtherProducts {
-        OtherProducts(owner: owner, home: h, defaults: UserDefaults(suiteName: suite)!, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() })
-    }
-    func collect(_ h: String) -> Bool { off { await tools(h).collectNow() } }
-    func rows(_ h: String) -> [OtherProduct] { off { await tools(h).rowsNow() } }
-    func make(_ path: String, _ text: String, mode m: Int = 0o600) {
-        let dir = (path as NSString).deletingLastPathComponent
-        try! fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        keepPrivate(dir)
-        try! Data(text.utf8).write(to: URL(fileURLWithPath: path)); try! fm.setAttributes([.posixPermissions: m], ofItemAtPath: path)
-    }
-    let claudeOnly = home + "/only-claude"
-    signIn(seat, claudeOnly + "/.claude-a")
-    check(!collect(claudeOnly) && rows(claudeOnly).isEmpty && !fm.fileExists(atPath: owner.appendingPathComponent("readings").path),
-          "a Mac with Claude alone: no other tool, no card, nothing written")
-
-    let dev = home + "/dev"
-    let event = "{\"timestamp\":\"\(UTCInstant(at(5400))!.text)\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":38,\"window_minutes\":300,\"resets_at\":\(Int(fiveEnd.timeIntervalSince1970))},\"secondary\":{\"used_percent\":12.5,\"window_minutes\":10080,\"resets_at\":\(Int(weekEnd.timeIntervalSince1970))}}}}\n"
-    make(dev + "/.codex/sessions/2026/12/23/rollout-a.jsonl", event)
-    check(!collect(dev) && rows(dev).isEmpty, "Codex used here once and not signed in now: not shown")
-    make(dev + "/.codex/auth.json", "{}")
-    check(collect(dev), "Codex signed in: its last limits are kept")
-    let row = rows(dev)
-    check(row.count == 1 && row[0].name == "Codex" && row[0].limits.map(\.name) == ["5-hour", "Week"] && row[0].limits.map(\.percent) == [38, 12.5] && !row[0].offer && !row[0].canStop,
-          "…and shown (\(row.map(\.limits)))")
-    check(row.first?.measured == "measured \(TimeWords.when(at(5400), now: now))", "…dated when Codex noted them (\(row.first?.measured ?? "-"))")
-    let kept = (try? fm.contentsOfDirectory(atPath: owner.appendingPathComponent("readings/v2/codex/openai").path)) ?? []
-    check(kept.count == 1 && kept[0].hasPrefix("local-"), "kept under a key of this Mac's own")
-
-    // Antigravity: offered, and its command started only after Show limits
-    let ran = dev + "/agy-ran"
-    make(dev + "/.gemini/antigravity-cli/settings.json", "{}")
-    make(dev + "/.local/bin/agy", """
-    #!/bin/sh
-    echo "$*" >> "\(ran)"
-    echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.95,"reset_time":"\(iso(fiveEnd))"}]},{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.4,"reset_time":"\(iso(weekEnd))"}]}]}}}'
-    """, mode: 0o700)
-    _ = collect(dev)
-    let offered = rows(dev).first { $0.id == "antigravity" }
-    check(offered?.offer == true && offered?.limits.isEmpty == true && !fm.fileExists(atPath: ran), "Antigravity is offered, and its command isn't started")
-    MainActor.assumeIsolated {
-        let t = tools(dev)
-        t.show("antigravity")
-        check(pump(15) { t.card.value.first { $0.id == "antigravity" }?.limits.isEmpty == false }, "Show limits: read at once")
-        let shown = t.card.value.first { $0.id == "antigravity" }
-        check(shown?.limits.map(\.name) == ["Claude and GPT · Week", "Gemini · 5-hour"] && shown?.limits.compactMap { $0.percent.map { Int($0.rounded()) } } == [60, 5] && shown?.canStop == true && shown?.offer == false,
-              "…as used percents, by group (\(shown.map { "\($0.limits)" } ?? "-"))")
-        check((try? String(contentsOfFile: ran, encoding: .utf8)) == "usage --json\n", "…with one run of its usage command")
-        t.hide("antigravity")
-        check(pump { !t.card.value.contains { $0.id == "antigravity" } } && t.card.value.map(\.id) == ["codex"], "Stop takes it off, and Codex stays")
-    }
-    _ = collect(dev)
-    check((try? String(contentsOfFile: ran, encoding: .utf8)) == "usage --json\n", "…and its command isn't started again")
-    UserDefaults.standard.removePersistentDomain(forName: suite)
-}
-
-// MARK: 7. the tool profiles (Sources/ToolService.swift): made once from files, read only when the gate lets them be, told about by group
+// MARK: 6. the tool profiles (Sources/ToolService.swift): made once from files, read only when the gate lets them be, told about by group
 do {
     clear()
     moment = now
@@ -870,19 +809,18 @@ do {
     check(denied == Array(repeating: .denied(profileID: "tool-antigravity-default", reason: .missingProbeConsent), count: 2)
           && runs(unasked.home) == 0 && !fm.fileExists(atPath: unasked.service.store.statusDirectoryURL.path) && !fm.fileExists(atPath: unasked.owner.appendingPathComponent("readings").path),
           "…which starts nothing and writes nothing, asked by a person too (\(denied))")
-    off { await unasked.service.applyLegacyAntigravity(shown: true) }
-    check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [true] && runs(unasked.home) == 0, "Show limits on the card: consent, kept on the profile")
+    // (the card's Enable reading and the page's switch write the profile; neither runs anything)
+    func allow(_ service: ToolService, _ on: Bool) { _ = try! ToolCatalogEditor.edit("tool-antigravity-default", in: service.store) { $0.probeConsent = on } }
+    allow(unasked.service, true)
+    check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [true] && runs(unasked.home) == 0, "allowed: consent, kept on the profile")
     editFirst(unasked.service) { $0.enabled = false }
     check(off { await unasked.service.collectDue() } == [.denied(profileID: "tool-antigravity-default", reason: .disabled)]
           && runs(unasked.home) == 0 && !fm.fileExists(atPath: unasked.service.store.statusDirectoryURL.path), "turned off: nothing is started or written")
     editFirst(unasked.service) { $0.enabled = true }
-    off { await unasked.service.applyLegacyAntigravity(shown: false) }
-    check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [false], "Stop takes the consent back")
-
-    off { await hidden.service.applyLegacyAntigravity(shown: true) }
-    let again = (try? hidden.service.store.load()) ?? ToolProfilesDocument()
-    check(again.profiles.map(\.id) == ["tool-antigravity-default"] && again.profiles.first?.probeConsent == true && again.dismissedDefaults.isEmpty,
-          "Show limits after Stop: the profile is made then")
+    allow(unasked.service, false)
+    check((try? unasked.service.store.load())?.profiles.map(\.probeConsent) == [false], "the consent taken back")
+    check(!off { await hidden.service.migrateOnce() } && (try? hidden.service.store.load())?.profiles.isEmpty == true,
+          "stopped before: a later look doesn't bring it back")
 
     // asked for on the old card before: read, and told about once, by name and group
     let asked = mac("shown", choice: "shown")
@@ -924,10 +862,9 @@ do {
     try! fm.removeItem(at: asked.owner)
     check(off { await asked.service.collectDue() }.isEmpty && off { await asked.service.refresh() }.isEmpty && !off { await asked.service.migrateOnce() },
           "closed: nothing is read or made")
-    off { await asked.service.applyLegacyAntigravity(shown: true) }
     check(!fm.fileExists(atPath: asked.owner.path) && runs(asked.home) == 2, "…and the data folder is not made again")
 
-    /// What the card told the tool profiles, and where a test holds the reads.
+    /// What was seen, and where a test holds the reads.
     final class Seen: @unchecked Sendable {
         private let lock = NSLock()
         private var held: [Bool] = [], released = 0
@@ -935,74 +872,6 @@ do {
         var all: [Bool] { lock.lock(); defer { lock.unlock() }; return held }
         func release(_ n: Int) { lock.lock(); defer { lock.unlock() }; released = n }
         func isReleased(_ n: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return released >= n }
-    }
-
-    // the card: Show limits, then Stop while the command is still being read
-    /// An `agy` that says it started, and answers only once it is let go.
-    func slowAgy(_ h: String) {
-        agy(h)
-        make(h + "/.local/bin/agy", """
-        #!/bin/sh
-        : > "\(h)/agy-started"
-        n=0
-        while [ ! -f "\(h)/agy-go" ] && [ $n -lt 80 ]; do /bin/sleep 0.05; n=$((n+1)); done
-        echo '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"\(iso(fiveEnd))"}]}]}}}'
-        """, mode: 0o700)
-    }
-    @MainActor func cardOf(_ m: (home: String, owner: URL, sent: Sent, service: ToolService, defaults: UserDefaults), _ told: Seen) -> OtherProducts {
-        let t = OtherProducts(owner: URL(fileURLWithPath: m.home + "/card"), home: m.home, defaults: m.defaults, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() })
-        let service = m.service
-        t.tellToolsForChecks = { shown in await service.applyLegacyAntigravity(shown: shown); told.add(shown) }
-        return t
-    }
-    func consent(_ service: ToolService) -> [Bool] { (try? service.store.load())?.profiles.map(\.probeConsent) ?? [] }
-
-    let rapid = mac("rapid"), rapidTold = Seen()
-    slowAgy(rapid.home)
-    check(off { await rapid.service.migrateOnce() } && consent(rapid.service) == [false], "a profile without consent, for the card")
-    MainActor.assumeIsolated {
-        let t = cardOf(rapid, rapidTold)
-        t.show("antigravity")
-        check(pump(10) { fm.fileExists(atPath: rapid.home + "/agy-started") }, "Show limits: the command is being read")
-        t.hide("antigravity")
-        pump(0.3) { false }
-        make(rapid.home + "/agy-go", "")
-        check(pump(15) { rapidTold.all.count == 2 }, "both choices reach the tool profiles (\(rapidTold.all))")
-    }
-    check(rapidTold.all == [false, false] && consent(rapid.service) == [false], "Stop during the first read is never undone by Show limits (\(rapidTold.all))")
-
-    let shut = mac("shut"), shutTold = Seen()
-    slowAgy(shut.home)
-    MainActor.assumeIsolated {
-        let t = cardOf(shut, shutTold)
-        t.show("antigravity")
-        check(pump(10) { fm.fileExists(atPath: shut.home + "/agy-started") }, "a read under way")
-        let go = shut.home + "/agy-go"
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { _ = FileManager.default.createFile(atPath: go, contents: nil) }
-        off { await t.close() }
-        t.hide("antigravity")
-        t.show("antigravity")
-        pump(1) { false }
-    }
-    check(shutTold.all.isEmpty && !fm.fileExists(atPath: shut.owner.path), "closed: the tool profiles are told nothing, and nothing is written for them (\(shutTold.all))")
-
-    // close waits for a choice already on its way to the tool profiles
-    let holding = mac("holding"), entered = Seen()
-    MainActor.assumeIsolated {
-        let t = OtherProducts(owner: URL(fileURLWithPath: holding.home + "/card"), home: holding.home, defaults: holding.defaults, prefix: "test.\(getpid()).n-uf", clock: { moment ?? Date() })
-        t.tellToolsForChecks = { _ in
-            entered.add(true)
-            for _ in 0..<1000 where !entered.isReleased(1) { try? await Task.sleep(nanoseconds: 10_000_000) }
-            entered.add(false)
-        }
-        t.show("antigravity")
-        check(pump(10) { entered.all.count == 1 }, "the choice is on its way to the tool profiles")
-        var closed = false
-        Task { await t.close(); closed = true }
-        pump(0.3) { false }
-        check(!closed && entered.all == [true], "close waits while it is being written")
-        entered.release(1)
-        check(pump(10) { closed } && entered.all == [true, false], "…and returns once it is done (\(entered.all))")
     }
 
     // the alert level and the back notice a profile has are the ones alerted by
