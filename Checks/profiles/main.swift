@@ -1507,6 +1507,12 @@ MainActor.assumeIsolated {
     let weekly = ToolMenuBar.item(ToolRow(entry: codex(), status: ToolStatusRecord(profileID: "tool-cdx", provider: .codex, state: "ok", updatedAt: now,
                                                                                     limits: [window("all", .weekly, 5)])), now: now)
     check(weekly.noFive && weekly.week == 5, "a week alone is drawn alone")
+    let agedReading = ToolStatusRecord(profileID: "tool-ask", provider: .antigravity, state: "ok", updatedAt: now.addingTimeInterval(-7200), limits: both)
+    let allowed = ToolRow(entry: agy("tool-ask"), status: agedReading), aged = ToolRow(entry: agy("tool-ask") { $0.probeConsent = false }, status: agedReading)
+    check(ToolMenuBar.item(allowed, now: now).stale && ToolMenuBar.words(allowed, now: now).hasSuffix(". Numbers 2 h 0 min old"), "allowed, that reading is old")
+    let held = ToolMenuBar.item(aged, now: now)
+    check(!held.stale && held.oldAge == nil && ToolMenuBar.words(aged, now: now) == "Antigravity: Consent needed in Settings",
+          "not allowed: an old reading is neither marked nor aged (\(ToolMenuBar.words(aged, now: now)))")
 
     // what each menu says
     var v = ToolMenuBar.value(row("tool-cdx"), now: now)
@@ -1540,7 +1546,9 @@ MainActor.assumeIsolated {
     ManagerOpen.openSeam = keepSeam
     check(disk(Store.folder.path)["accounts.json"] == accounts && disk(Store.statusFolder.path) == statuses,
           "drawing the icons and using the menus writes neither accounts.json nor status/")
-    try! store.edit { $0.profiles[0].enabled = false }
+    try! store.edit { doc in
+        if let i = doc.profiles.firstIndex(where: { $0.id == "tool-cdx" }) { doc.profiles[i].enabled = false }
+    }
     items.update(now: now)
     check(bar.live.map(\.id) == [antigravity, "ann", ask] && titles(cdx).isEmpty, "a profile disabled: its icon goes (\(bar.live.map(\.id)))")
     defaults.removePersistentDomain(forName: suite)
@@ -1605,6 +1613,26 @@ MainActor.assumeIsolated {
     try! fm.moveItem(at: Store.folder, to: aside)
     Agent.writeMark(mark)
     check(modeOf(Store.folder) == 0o700 && fm.fileExists(atPath: Agent.markURL.path), "a folder made by the mark is the owner's alone")
+    try! fm.removeItem(at: Store.folder)
+    try! fm.moveItem(at: aside, to: Store.folder)
+
+    // a link where the data folder belongs is refused: nothing is made, changed or written through it
+    func refused(_ url: URL) -> Bool {
+        do { try Store.makeFolder(at: url); return false } catch { return (error as? POSIXError)?.code == .ELOOP }
+    }
+    try! fm.moveItem(at: Store.folder, to: aside)
+    try! fm.createSymbolicLink(at: Store.folder, withDestinationURL: aside)
+    _ = chmod(aside.path, 0o775)
+    let behind = disk(aside.path)
+    var later = mark; later.version = "2"
+    Agent.writeMark(later)
+    check(refused(Store.folder) && (try? Store.edit { _ in [] }) == nil && Store.writeStatus(ann.id, StatusRecord(state: "ok")) == nil,
+          "a link in the data folder's place: refused, and said so to the caller")
+    check(modeOf(aside) == 0o775 && disk(aside.path) == behind, "…and what it points to is left as it was")
+    try! fm.removeItem(at: Store.folder)
+    let nowhere = aside.appendingPathComponent("not-made")
+    try! fm.createSymbolicLink(at: Store.folder, withDestinationURL: nowhere)
+    check(refused(Store.folder) && !fm.fileExists(atPath: nowhere.path), "a link to nothing: refused, and nothing made where it points")
     try! fm.removeItem(at: Store.folder)
     try! fm.moveItem(at: aside, to: Store.folder)
     umask(was)
